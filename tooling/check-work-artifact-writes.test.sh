@@ -125,6 +125,40 @@ case "$out" in
         ;;
 esac
 
+# Valid opt-out: a row naming an existing builtin without a symbol exemption
+# skips that file and still passes, so removing the consumption tracking cannot
+# go unnoticed.
+VALID_OPT_OUT="$(
+    cd "$ROOT" && ls crates/nexus-capability/src/builtins/*.rs \
+        | grep -vE '/(essay_scaffold|game_bible_scaffold|script_scaffold|work_commit)\.rs$' \
+        | head -1
+)"
+if [ -z "$VALID_OPT_OUT" ]; then
+    printf 'FAIL valid opt-out: no unexempted builtin to opt out\n'
+    failures=$((failures + 1))
+else
+    {
+        cat "$ALLOWLIST"
+        printf '%s\t-\t0\tvalid opt-out test row (I-000411)\n' "$VALID_OPT_OUT"
+    } > "$tmp_allowlist"
+    out="$(WORK_ARTIFACT_WRITE_ALLOWLIST="$tmp_allowlist" bash "$GUARD" 2>&1)"
+    got=$?
+    case "$out" in
+        *"opt-out (allowlist): $VALID_OPT_OUT"*)
+            if [ "$got" -eq 0 ]; then
+                printf 'ok   valid opt-out: %s is skipped and the scan passes\n' "$VALID_OPT_OUT"
+            else
+                printf 'FAIL valid opt-out: exit %s, want 0\n%s\n' "$got" "$out"
+                failures=$((failures + 1))
+            fi
+            ;;
+        *)
+            printf 'FAIL valid opt-out: missing opt-out line for %s\n%s\n' "$VALID_OPT_OUT" "$out"
+            failures=$((failures + 1))
+            ;;
+    esac
+fi
+
 if [ "$failures" -ne 0 ]; then
     echo "cfg fixture checks FAILED: $failures fixture(s) mismatched"
     exit 1
