@@ -13,7 +13,9 @@
 # bodies included, braces inside multi-line strings/comments ignored — and an
 # unbalanced body fails closed with a named diagnostic. Every classification
 # (gate, item kind, write count, symbol) reads the mask, so a gate or a
-# `std::fs::write` inside a string or comment is not code.
+# `std::fs::write` inside a string or comment is not code. An opt-out row whose
+# path matches no inventoried file fails the inventory scan with its allowlist
+# line number (I-000411).
 #
 # Usage (from repository root): bash tooling/check-work-artifact-writes.test.sh
 # Exit codes: 0 — every fixture matched its expected result; 1 — mismatch.
@@ -79,6 +81,49 @@ expect gate_in_raw_string.rs 1 "direct write: gate_in_raw_string.rs production"
 expect gate_in_raw_string.rs 1 "FAILED: 1 unexempted direct write(s)"
 expect opaque_macro_attr.rs 1 "$OPAQUE_MSG"
 expect opaque_block_attr.rs 1 "$OPAQUE_MSG"
+
+# I-000411: an opt-out row whose path matches no inventoried file must fail the
+# inventory scan, naming its allowlist line and path. The scan reads a copied
+# allowlist through WORK_ARTIFACT_WRITE_ALLOWLIST so the tracked file is untouched.
+ALLOWLIST="$ROOT/tooling/work-artifact-write-allowlist.tsv"
+STALE_PATH="crates/nexus-capability/src/builtins/nonexistent_fixture.rs"
+tmp_allowlist="$(mktemp "${TMPDIR:-/tmp}/work-artifact-allowlist.XXXXXX")"
+trap 'rm -f "$tmp_allowlist"' EXIT
+stale_line=$(($(wc -l < "$ALLOWLIST") + 1))
+
+# Positive control: the unmodified copy still scans clean.
+cp "$ALLOWLIST" "$tmp_allowlist"
+out="$(WORK_ARTIFACT_WRITE_ALLOWLIST="$tmp_allowlist" bash "$GUARD" 2>&1)"
+case "$out" in
+    *"Work artifact write guard OK"*) printf 'ok   stale opt-out: unmodified copy passes\n' ;;
+    *)
+        printf 'FAIL stale opt-out: unmodified copy\n%s\n' "$out"
+        failures=$((failures + 1))
+        ;;
+esac
+
+# Negative control: the stale row must fail with the row number and path.
+{
+    cat "$ALLOWLIST"
+    printf '%s\t-\t0\tstale opt-out test row (I-000411)\n' "$STALE_PATH"
+} > "$tmp_allowlist"
+out="$(WORK_ARTIFACT_WRITE_ALLOWLIST="$tmp_allowlist" bash "$GUARD" 2>&1)"
+got=$?
+case "$out" in
+    *"$tmp_allowlist:$stale_line: opt-out row matches no inventoried file: $STALE_PATH"*)
+        if [ "$got" -eq 1 ]; then
+            printf 'ok   stale opt-out: row %s %s fails the scan\n' "$stale_line" "$STALE_PATH"
+        else
+            printf 'FAIL stale opt-out: exit %s, want 1\n%s\n' "$got" "$out"
+            failures=$((failures + 1))
+        fi
+        ;;
+    *)
+        printf 'FAIL stale opt-out: missing diagnostic for row %s %s\n%s\n' \
+            "$stale_line" "$STALE_PATH" "$out"
+        failures=$((failures + 1))
+        ;;
+esac
 
 if [ "$failures" -ne 0 ]; then
     echo "cfg fixture checks FAILED: $failures fixture(s) mismatched"
