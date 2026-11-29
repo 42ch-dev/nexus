@@ -86,7 +86,7 @@ impl FromStr for TaskKind {
                     task_kind = other,
                     "Unrecognized task_kind, falling back to Unknown"
                 );
-                Ok(Self::Unknown) // Fallback to Unknown for invalid values
+                Ok(Self::Unknown)
             }
         }
     }
@@ -164,7 +164,6 @@ pub struct PendingReviewInput {
 /// }
 /// ```
 pub fn classify_pending_review(record: &PendingReviewInput) -> ReviewDecision {
-    // Threshold constants
     const DROP_THRESHOLD: usize = 50; // Very short = no meaningful content
     const HIGH_SIGNAL_MIN_LENGTH: usize = 80; // High-signal creative content can promote shorter
     const DEFAULT_PROMOTE_THRESHOLD: usize = 200; // Unknown tasks promote at this length
@@ -201,7 +200,6 @@ pub fn classify_pending_review(record: &PendingReviewInput) -> ReviewDecision {
                 ),
             };
         }
-        // Creative tasks with medium/low-signal digest go to fragment
         return ReviewDecision {
             pending_id: record.pending_id.clone(),
             action: ReviewAction::FragmentOnly,
@@ -240,7 +238,6 @@ pub fn classify_pending_review(record: &PendingReviewInput) -> ReviewDecision {
         };
     }
 
-    // Default: PromoteToLongTerm for substantial content with unknown task kind
     ReviewDecision {
         pending_id: record.pending_id.clone(),
         action: ReviewAction::PromoteToLongTerm,
@@ -297,10 +294,8 @@ pub struct MemoryFragment {
 /// ```
 #[must_use]
 pub fn create_fragment_from_review(record: &PendingReviewInput) -> MemoryFragment {
-    // Generate fragment ID (derived from pending_id with frag_ prefix)
     let fragment_id = format!("frag_{}", record.pending_id);
 
-    // Extract keywords from raw_digest
     let keywords = extract_keywords(&record.raw_digest);
 
     // Generate summary (truncate to 200 bytes max, UTF-8 safe). The raw digest
@@ -318,7 +313,6 @@ pub fn create_fragment_from_review(record: &PendingReviewInput) -> MemoryFragmen
         record.raw_digest.clone()
     };
 
-    // Default TTL based on task kind
     // V1.2 residual R9 (pipeline, nit): Fragment TTL has no cleanup mechanism
     // Fragment TTL cleanup deferred to V1.4; expired fragments consume disk until manual cleanup
     let ttl = match record
@@ -351,7 +345,6 @@ pub fn create_fragment_from_review(record: &PendingReviewInput) -> MemoryFragmen
 /// - Limit to top 10 keywords
 #[allow(clippy::too_many_lines)]
 fn extract_keywords(text: &str) -> Vec<String> {
-    // Common English stop words to filter out
     const STOP_WORDS: &[&str] = &[
         "the",
         "a",
@@ -466,7 +459,6 @@ fn extract_keywords(text: &str) -> Vec<String> {
         "ended",
     ];
 
-    // Split on whitespace and punctuation
     let words: Vec<String> = text
         .to_lowercase()
         .split(|c: char| {
@@ -484,7 +476,6 @@ fn extract_keywords(text: &str) -> Vec<String> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut keywords: Vec<String> = Vec::new();
     for word in words {
-        // Skip stop words
         if STOP_WORDS.contains(&word.as_str()) {
             continue;
         }
@@ -492,7 +483,6 @@ fn extract_keywords(text: &str) -> Vec<String> {
         if word.len() < 3 {
             continue;
         }
-        // Skip numbers
         if word.chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
@@ -502,14 +492,11 @@ fn extract_keywords(text: &str) -> Vec<String> {
         }
     }
 
-    // Limit to top 10 keywords
     keywords.truncate(10);
     keywords
 }
 
-// ──────────────────────────────────────────────────────────────────────────
 // Promotion functions (T5.9, T5.10)
-// ──────────────────────────────────────────────────────────────────────────
 
 /// Trait for summarizing session digests into long-term memory content.
 ///
@@ -571,10 +558,8 @@ pub fn check_session_already_promoted(
     bearer: MemoryBearerRef<'_>,
     session_id: &str,
 ) -> Result<bool, MemoryError> {
-    // List all long-term memories for this bearer
     let slugs = crate::memory_io::list_memories(home, bearer)?;
 
-    // Check each memory's source_session_ids
     for slug in slugs {
         if let Ok(memory) = crate::memory_io::load_memory(home, bearer, &slug) {
             if memory
@@ -649,7 +634,6 @@ pub async fn promote_to_long_term<S: SessionDigestSummarizer>(
     summarizer: &S,
 ) -> Result<LongTermMemory, MemoryError> {
     const MAX_DIGEST_BYTES: usize = 256 * 1024;
-    // 1. Check idempotency
     if check_session_already_promoted(home, bearer, &record.session_id)? {
         return Err(MemoryError::AlreadyPromoted {
             session_id: record.session_id.clone(),
@@ -677,7 +661,6 @@ pub async fn promote_to_long_term<S: SessionDigestSummarizer>(
         &record.raw_digest
     };
 
-    // 2. Call summarizer to generate content
     let body = summarizer
         .summarize(
             &record.session_id,
@@ -687,15 +670,12 @@ pub async fn promote_to_long_term<S: SessionDigestSummarizer>(
         )
         .await?;
 
-    // 3. Determine memory_kind from task_kind
     let memory_kind = task_kind_to_memory_kind(&record.task_kind);
 
-    // 4. Create LongTermMemory
     let mut memory = LongTermMemory::new(memory_kind);
     memory.set_body(&body);
     memory.add_source_session(&record.session_id);
 
-    // 5. Validate before saving
     memory.validate()?;
 
     // 6. Generate the authored slug from memory_id: only the leading `mem_`
@@ -705,7 +685,6 @@ pub async fn promote_to_long_term<S: SessionDigestSummarizer>(
     let slug = crate::long_term_memory::slug_from_memory_id(&memory.frontmatter.memory_id)
         .ok_or_else(|| MemoryError::InvalidIdFormat(memory.frontmatter.memory_id.clone()))?;
 
-    // 7. Save via memory_io
     crate::memory_io::save_memory(home, bearer, &slug, &memory)?;
 
     tracing::info!(
@@ -814,9 +793,7 @@ mod tests {
         );
         let fragment = create_fragment_from_review(&input);
         assert_ne!(fragment.keywords, [] as [std::string::String; 0]);
-        // Stop words should be filtered
         assert!(!fragment.keywords.contains(&"and".to_string()));
-        // Should have substantive keywords
         assert!(fragment
             .keywords
             .iter()
@@ -888,7 +865,6 @@ mod tests {
         assert_eq!("chapter".parse::<TaskKind>().unwrap(), TaskKind::Chapter);
         assert_eq!("research".parse::<TaskKind>().unwrap(), TaskKind::Research);
         assert_eq!("unknown".parse::<TaskKind>().unwrap(), TaskKind::Unknown);
-        // Invalid values fall back to Unknown
         assert_eq!("invalid".parse::<TaskKind>().unwrap(), TaskKind::Unknown);
     }
 
@@ -951,7 +927,6 @@ mod tests {
     async fn promote_to_long_term_creates_valid_memory() {
         use std::path::PathBuf;
 
-        // Mock summarizer
         struct MockSummarizer;
         // `unused_async_trait_impl` (clippy 1.98): test mock, no async I/O — trait contract.
         #[allow(clippy::unused_async_trait_impl)]
@@ -982,7 +957,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Check memory properties
         assert!(memory.frontmatter.memory_id.starts_with("mem_"));
         assert_eq!(memory.frontmatter.memory_kind, "story_summary");
         assert!(memory.body.contains("summarized memory entry"));
@@ -1020,7 +994,6 @@ mod tests {
         let input = sample_input("chapter", "First promotion.");
         let summarizer = MockSummarizer;
 
-        // First promotion succeeds
         let _ = promote_to_long_term(
             &home,
             MemoryBearerRef::Creator("ctr_test"),
@@ -1030,7 +1003,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Second promotion with same session_id fails
         let result = promote_to_long_term(
             &home,
             MemoryBearerRef::Creator("ctr_test"),
@@ -1174,7 +1146,6 @@ mod tests {
         .await
         .expect("promotion should succeed with UTF-8-safe truncation");
 
-        // The body must be valid UTF-8 and <= MAX_DIGEST_BYTES
         assert!(
             memory.body.len() <= 256 * 1024,
             "body should be truncated to max_digest_bytes, got {} bytes",
@@ -1200,7 +1171,6 @@ mod tests {
                 raw_digest: &str,
                 _: Option<&str>,
             ) -> Result<String, MemoryError> {
-                // Return raw_digest as body — simulates PassthroughSummarizer
                 Ok(raw_digest.to_string())
             }
         }
@@ -1208,7 +1178,6 @@ mod tests {
         let home = PathBuf::from("/tmp/test_promotion_size_guard");
         let _ = std::fs::remove_dir_all(&home);
 
-        // Create a digest larger than 256 KiB
         let big_digest = "x".repeat(300 * 1024);
         let input = PendingReviewInput {
             pending_id: "p_trunc".into(),
@@ -1228,7 +1197,6 @@ mod tests {
         )
         .await
         .expect("promotion should succeed");
-        // The body should be truncated to 256 KiB, not the full 300 KiB input
         assert!(
             memory.body.len() <= 256 * 1024,
             "body should be truncated to max_digest_bytes, got {} bytes",
@@ -1270,13 +1238,11 @@ mod utf8_fragment_tests {
             "summary must be valid UTF-8"
         );
 
-        // Emoji (4-byte) digest.
         let emoji = "🫠".repeat(200); // 4-byte astral chars
         let frag = create_fragment_from_review(&pending(&emoji));
         assert!(frag.summary.ends_with("..."));
         assert!(frag.summary.is_char_boundary(frag.summary.len()));
 
-        // A short multibyte digest under 200 bytes is not truncated.
         let short = "猫".repeat(50); // 150 bytes
         let frag = create_fragment_from_review(&pending(&short));
         assert!(!frag.summary.ends_with("..."));

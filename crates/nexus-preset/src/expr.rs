@@ -758,7 +758,6 @@ fn compare(lhs: &serde_json::Value, op: CmpOp, rhs: &serde_json::Value) -> Resul
 }
 
 // Context dependency scanning (V1.56 P3 — DF-56 dependent slice)
-// ---------------------------------------------------------------------------
 
 /// What external context data a conditional expression depends on.
 ///
@@ -1149,7 +1148,6 @@ mod tests {
 
     #[test]
     fn depth_32_succeeds() {
-        // 32 parens wrap a simple field access.
         let expr = format!("{}_context.x{}", "(".repeat(32), ")".repeat(32));
         let result = parse(&expr);
         assert!(

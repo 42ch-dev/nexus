@@ -990,7 +990,6 @@ mod tests {
         assert!(matches!(err, KbStoreError::Duplicate { ref name, .. } if name == "char_lin_xia"));
     }
 
-    // Simulates resolving world_refs like "char_lin_xia" against stored items.
     #[tokio::test]
     async fn test_world_refs_resolve_by_canonical_name() {
         let store = InMemoryKbStore::with_validation_mode(ValidationMode::Novel);
