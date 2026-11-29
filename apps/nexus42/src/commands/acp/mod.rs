@@ -449,7 +449,6 @@ fn print_show_details(agent: &AgentEntry) {
 
 const DEFAULT_AGENT_CONFIG_FILE: &str = "acp-default-agent.toml";
 
-/// Current schema version for the default agent config file.
 const DEFAULT_AGENT_CONFIG_SCHEMA_VERSION: u32 = 1;
 
 /// Validate that an agent reference contains only safe printable characters.
@@ -618,7 +617,6 @@ pub(super) fn resolve_launch_command(agent: &AgentEntry) -> Result<(String, Vec<
     }
 }
 
-/// Describe the agent's distribution for display.
 fn describe_distribution(agent: &AgentEntry) -> String {
     match agent.distribution.source_kind() {
         "npx" => agent

@@ -90,7 +90,6 @@ function pinned(id, next) {
   ]);
 }
 
-/** The registry the suite composes from. */
 function writeRegistry(home) {
   writePackage(home, {
     id: 'prompt-step',

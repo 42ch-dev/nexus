@@ -69,7 +69,6 @@ fn world_kb_help_lists_subcommands() {
     }
 }
 
-/// `creator world kb rescan --help` advertises the work-scoped `--work` mode.
 #[test]
 fn world_kb_rescan_help_shows_the_work_mode() {
     let output = Command::cargo_bin("nexus42")

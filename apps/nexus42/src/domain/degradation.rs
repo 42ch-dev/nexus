@@ -479,7 +479,7 @@ impl DegradationGuard {
             if let Some(downgraded) = self.current_mode.downgrade() {
                 self.current_mode = downgraded;
             }
-            self.failure_timestamps.clear(); // Reset after degradation
+            self.failure_timestamps.clear();
         }
     }
 
@@ -990,7 +990,7 @@ mod tests {
     #[test]
     fn max_degradation_depth_respects_policy() {
         let policy = DegradationPolicy {
-            max_degradation_depth: 1, // Only one level allowed
+            max_degradation_depth: 1,
             failure_threshold: 1,
             ..Default::default()
         };

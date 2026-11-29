@@ -306,7 +306,6 @@ export function logoutCreator(service: ServiceCore, segment: string) {
   return service.core.logoutCreator(creatorId);
 }
 
-/** Family list clamp shared with the native surface (1..=100; absent → native default). */
 function boundedLimit(searchParams: URLSearchParams): number | undefined {
   return parseOptionalInteger(searchParams, 'limit', { min: 1, max: 100 });
 }

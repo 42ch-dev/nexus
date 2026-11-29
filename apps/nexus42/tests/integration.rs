@@ -74,7 +74,6 @@ fn cli_shows_help() {
         .stdout(predicate::str::contains("daemon").not());
 }
 
-/// Test that CLI shows version
 #[test]
 fn cli_shows_version() {
     Command::cargo_bin("nexus42")
@@ -88,7 +87,6 @@ fn cli_shows_version() {
         )));
 }
 
-/// Test init workspace command (now under `creator init`)
 #[test]
 fn init_workspace_creates_structure() {
     let tmp = TempDir::new().unwrap();
@@ -128,7 +126,6 @@ fn init_workspace_creates_structure() {
         );
 }
 
-/// Test init workspace does not re-initialize
 #[test]
 fn init_workspace_idempotent() {
     let tmp = TempDir::new().unwrap();
@@ -231,7 +228,6 @@ fn auth_logout() {
         .stdout(predicate::str::contains("Not logged in"));
 }
 
-/// Test creator command group
 #[test]
 fn creator_help() {
     Command::cargo_bin("nexus42")
@@ -246,7 +242,6 @@ fn creator_help() {
         .stdout(predicate::str::contains("credentials"));
 }
 
-/// Test creator list (no data)
 #[test]
 fn creator_list_empty() {
     let tmp = TempDir::new().unwrap();
@@ -339,7 +334,6 @@ fn retired_platform_context_assemble_is_unknown() {
     }
 }
 
-/// Test soul command group help (now under `creator soul`)
 #[test]
 fn soul_help() {
     Command::cargo_bin("nexus42")
@@ -355,7 +349,6 @@ fn soul_help() {
         .stdout(predicate::str::contains("validate"));
 }
 
-/// Test soul requires active creator
 #[test]
 fn soul_requires_active_creator() {
     let tmp = TempDir::new().unwrap();
@@ -370,7 +363,6 @@ fn soul_requires_active_creator() {
         .stderr(predicate::str::contains("No active creator"));
 }
 
-/// Test soul validate requires active creator
 #[test]
 fn soul_validate_requires_active_creator() {
     let tmp = TempDir::new().unwrap();
@@ -468,7 +460,6 @@ fn retired_creator_workspace_clone_is_unknown() {
     );
 }
 
-/// Test config command shows help (now under `system config`)
 #[test]
 fn config_help() {
     Command::cargo_bin("nexus42")
@@ -500,7 +491,6 @@ fn config_get_runtime_mode() {
         .stdout(predicate::str::contains("runtime_mode"));
 }
 
-/// Test config get non-existent key shows unset
 #[test]
 fn config_get_nonexistent_key() {
     let tmp = TempDir::new().unwrap();
@@ -516,7 +506,6 @@ fn config_get_nonexistent_key() {
         .stdout(predicate::str::contains("(unset)"));
 }
 
-/// Test config set updates value
 #[test]
 fn config_set_platform_url() {
     let tmp = TempDir::new().unwrap();
@@ -533,7 +522,6 @@ fn config_set_platform_url() {
         .stdout(predicate::str::contains("Set platform_url"));
 }
 
-/// Test config set invalid key fails
 #[test]
 fn config_set_invalid_key_fails() {
     let tmp = TempDir::new().unwrap();
@@ -550,7 +538,6 @@ fn config_set_invalid_key_fails() {
         .stderr(predicate::str::contains("Invalid config key"));
 }
 
-/// Test config unset reverts to default
 #[test]
 fn config_unset_resets_to_default() {
     let tmp = TempDir::new().unwrap();
@@ -577,7 +564,6 @@ fn config_unset_resets_to_default() {
         .stdout(predicate::str::contains("Unset"));
 }
 
-/// Test config path shows location
 #[test]
 fn config_path_shows_location() {
     let tmp = TempDir::new().unwrap();
@@ -592,7 +578,6 @@ fn config_path_shows_location() {
         .stdout(predicate::str::contains("config.toml"));
 }
 
-/// Test debug command shows help (now under `system debug`). v1.193 P2-T12:
 /// only the local `dump-workspace` leaf survives — the daemon-backed
 /// `replay-delta` leaf is gone, so help must not advertise it.
 #[test]
@@ -608,7 +593,6 @@ fn debug_help() {
         .stdout(predicate::str::contains("replay-delta").not());
 }
 
-/// Test debug dump-workspace runs without error (daemon may not be running)
 #[test]
 fn debug_dump_workspace_no_panic() {
     let tmp = TempDir::new().unwrap();
@@ -622,7 +606,6 @@ fn debug_dump_workspace_no_panic() {
         .success(); // Should not panic, may show daemon not running
 }
 
-/// Test debug dump-workspace with json format (default)
 #[test]
 fn debug_dump_workspace_json_format() {
     let tmp = TempDir::new().unwrap();
@@ -639,7 +622,6 @@ fn debug_dump_workspace_json_format() {
         .stdout(predicate::str::contains("\"config\""));
 }
 
-/// Test debug dump-workspace with toml format
 #[test]
 fn debug_dump_workspace_toml_format() {
     let tmp = TempDir::new().unwrap();
@@ -678,7 +660,6 @@ fn retired_debug_replay_delta_is_unknown() {
     }
 }
 
-/// Test doctor command shows help (now under `system doctor`)
 #[test]
 fn doctor_help() {
     Command::cargo_bin("nexus42")
@@ -691,7 +672,6 @@ fn doctor_help() {
         .stdout(predicate::str::contains("Diagnostic"));
 }
 
-/// Test doctor runs (daemon may not be running)
 #[test]
 fn doctor_check_no_panic() {
     let tmp = TempDir::new().unwrap();
@@ -746,7 +726,6 @@ fn doctor_check_reports_only_local_checks() {
     );
 }
 
-/// Test doctor shows home directory check
 #[test]
 fn doctor_check_shows_config_status() {
     let tmp = TempDir::new().unwrap();
@@ -760,7 +739,6 @@ fn doctor_check_shows_config_status() {
         .stdout(predicate::str::contains("Home directory"));
 }
 
-/// Test doctor shows combined diagnostics output
 #[test]
 fn doctor_check_shows_database_status() {
     let tmp = TempDir::new().unwrap();
@@ -774,7 +752,6 @@ fn doctor_check_shows_database_status() {
         .stdout(predicate::str::contains("diagnostics"));
 }
 
-/// Test doctor shows ACP registry check
 #[test]
 fn doctor_check_shows_version_compatibility() {
     let tmp = TempDir::new().unwrap();
@@ -788,7 +765,6 @@ fn doctor_check_shows_version_compatibility() {
         .stdout(predicate::str::contains("ACP registry"));
 }
 
-/// Test identity command shows help (now under `system identity`)
 #[test]
 fn identity_help() {
     Command::cargo_bin("nexus42")
@@ -805,7 +781,6 @@ fn identity_help() {
         .stdout(predicate::str::contains("unlink"));
 }
 
-/// Test identity unlink requires `creator_id`
 #[test]
 fn identity_unlink_requires_creator_id() {
     let tmp = TempDir::new().unwrap();

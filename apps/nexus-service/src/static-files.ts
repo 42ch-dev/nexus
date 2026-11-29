@@ -57,7 +57,6 @@ function notFound(): HttpError {
 interface StaticHit {
   /** Containment-verified realpath: the bytes actually served (§5 step 4). */
   real: string;
-  /** Whether the served file's normalized location sits under the `assets/` tier. */
   assets: boolean;
 }
 

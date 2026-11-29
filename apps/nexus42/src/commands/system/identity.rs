@@ -219,7 +219,6 @@ async fn use_identity(creator_id: String) -> Result<()> {
     Ok(())
 }
 
-/// Link a local identity to a platform Creator.
 async fn link_identity(creator_id: String, platform_id: String) -> Result<()> {
     if !is_valid_creator_id(&platform_id) {
         return Err(DomainError::InvalidIdFormat(format!(
@@ -235,7 +234,6 @@ async fn link_identity(creator_id: String, platform_id: String) -> Result<()> {
     Ok(())
 }
 
-/// Unlink a local identity from its platform Creator.
 async fn unlink_identity(creator_id: String) -> Result<()> {
     let pool = open_global_db().await?;
     unlink_from_platform(&pool, &creator_id).await?;

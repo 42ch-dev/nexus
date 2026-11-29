@@ -23,7 +23,6 @@ use clap::Subcommand;
 use crate::config::CliConfig;
 use crate::errors::{CliError, Result};
 
-//
 // The per-Work cron model, defaults, normalizer, validators, and stable error
 // code constants now live in `nexus-orchestration::schedule::work_schedule`
 // (`nexus-orchestration` cannot depend on the CLI crate; the retained runtime
@@ -76,7 +75,6 @@ pub fn resolve_schedule(stored: Option<&str>) -> WorkSchedule {
 }
 
 /// Inputs from `creator works cron set` flags (spec §3.1).
-//
 // The bool fields are a 1:1 mirror of clap's `--no-<role>` / `--all-off`
 // flags; restructuring into enums would diverge from the CLI surface, so we
 // accept the bool count here.

@@ -119,7 +119,6 @@ async fn chronology_advance_idempotent_on_repeat() {
     ));
 }
 
-/// `creator works chronology` is registered as a subcommand of `creator works`.
 #[test]
 fn works_help_lists_chronology_subcommand() {
     use assert_cmd::Command;
@@ -138,7 +137,6 @@ fn works_help_lists_chronology_subcommand() {
     );
 }
 
-/// `creator works chronology --help` lists set/show/advance.
 #[test]
 fn chronology_help_lists_set_show_advance() {
     use assert_cmd::Command;
@@ -159,7 +157,6 @@ fn chronology_help_lists_set_show_advance() {
     }
 }
 
-/// `creator works chronology set --help` documents the `--auto` flag.
 #[test]
 fn chronology_set_help_documents_auto_flag() {
     use assert_cmd::Command;

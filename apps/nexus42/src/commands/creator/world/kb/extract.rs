@@ -178,7 +178,6 @@ async fn list_extract_jobs(config: &CliConfig) -> Result<()> {
     Ok(())
 }
 
-/// Print a single job in detail.
 fn print_job_detail(job: &nexus_local_db::KbExtractJob) {
     println!("Job:           {}", job.job_id);
     println!("  Creator:     {}", job.creator_id);

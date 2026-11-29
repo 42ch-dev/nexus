@@ -40,7 +40,6 @@ fn build_number_map() -> HashMap<&'static str, u32> {
     m
 }
 
-/// Get the static number word map.
 fn number_map() -> &'static HashMap<&'static str, u32> {
     use std::sync::LazyLock;
     static MAP: LazyLock<HashMap<&'static str, u32>> = LazyLock::new(build_number_map);

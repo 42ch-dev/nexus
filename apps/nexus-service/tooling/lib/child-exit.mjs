@@ -11,7 +11,6 @@ export function mapChildExit(result) {
   return 1;
 }
 
-/** Self-test fixtures for mapChildExit: [name, spawnSync-like result, expected]. */
 /** @type {Array<[string, { status: number | null, signal: string | null }, number]>} */
 export const CHILD_EXIT_CASES = [
   ["status 0", { status: 0, signal: null }, 0],

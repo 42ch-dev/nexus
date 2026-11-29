@@ -359,7 +359,6 @@ async fn rescan_reuses_preexisting_pending_candidate_without_duplicate() {
 }
 
 // v1.193 P0-T13 — obsolete entrances retired, retained neighbours intact
-// ═══════════════════════════════════════════════════════════════════════
 
 /// The retired `creator kb` / `creator knowledge` / `creator reference` groups
 /// are unknown.

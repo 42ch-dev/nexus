@@ -1982,7 +1982,6 @@ async fn view_knowledge(
     Ok(Some(lines.join("\n")))
 }
 
-//
 // Every memory arm is one core bearer operation behind the Character's
 // activity lease: capture, the retained pending reads/dismiss, the bounded
 // review drain, fragments and the revision-checked promote. This leaf only

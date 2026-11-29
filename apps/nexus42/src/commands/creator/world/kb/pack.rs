@@ -772,7 +772,6 @@ mod tests {
             let _ = i;
         }
 
-        // Seed one relation Alice → Bob (both confirmed — must be exported).
         // SAFETY: test-only INSERT into kb_relationships.
         let rel_id = "rel_export_001".to_string();
         sqlx::query(

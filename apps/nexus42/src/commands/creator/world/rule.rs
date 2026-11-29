@@ -182,7 +182,6 @@ pub async fn run(cmd: RuleCommand, config: &CliConfig) -> Result<()> {
     Ok(())
 }
 
-//
 // These take the open `&CoreService` plus its admitted `&Principal` so
 // integration tests can drive them against a hermetic direct-core home
 // without re-opening the writer (same seam as `world/kb/service.rs`).

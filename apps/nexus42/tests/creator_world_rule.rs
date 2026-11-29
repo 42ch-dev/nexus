@@ -185,7 +185,6 @@ async fn cli_rule_list_json_renders_core_projection() {
     );
 }
 
-/// `creator world rule --help` lists the four subcommands.
 #[test]
 fn world_rule_help_lists_subcommands() {
     let output = Command::cargo_bin("nexus42")
@@ -560,7 +559,6 @@ async fn deactivate_cross_world_rule_rejected_naming_rule_id() {
     );
 }
 
-/// `deactivate` on an unknown rule id → named reject naming the rule id.
 #[tokio::test]
 async fn deactivate_unknown_rule_rejected_naming_rule_id() {
     let env = fresh_env().await;

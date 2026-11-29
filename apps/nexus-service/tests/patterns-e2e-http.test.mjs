@@ -65,7 +65,6 @@ describe('patterns end-to-end (v1.239 P3-T6)', () => {
     if (home) rmSync(home, { recursive: true, force: true });
   });
 
-  /** One listing page, parsed. */
   async function list(search = '') {
     const response = await fetch(`${service.url}${PATH}${search}`);
     const text = await response.text();

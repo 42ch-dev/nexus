@@ -45,7 +45,6 @@ async function startProfileService(home) {
   return startService({ home, host: '127.0.0.1', port: 0, allowRemote: false, domainOnly: true });
 }
 
-/** The daemon config store: `<user home>/.nexus42/config.toml`. */
 const configPathFor = (home) => join(home, '.nexus42', 'config.toml');
 
 const PROFILE_URL_PATH = '/v1/daemon/agent-host/profile';

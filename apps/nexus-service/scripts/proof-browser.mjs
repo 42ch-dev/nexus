@@ -290,7 +290,6 @@ function seedFixtureHome(home) {
   }
 }
 
-/** Resolve a real python3 absolute path the ACP fixture can be launched with. */
 function resolvePython() {
   return execFileSync('which', ['python3'], { encoding: 'utf8' }).trim();
 }
@@ -361,8 +360,6 @@ async function stopService(handle) {
   await stopChild(handle.child);
 }
 
-/**
- */
 async function restartService(handle, { providerEnv } = {}) {
   const home = handle.home;
   const logPath = handle.logPath;
@@ -476,7 +473,6 @@ function resolveChromium() {
   return candidates.find((p) => p && existsSync(p)) ?? null;
 }
 
-/** Minimal CDP client over the page target's WebSocket. */
 class CdpClient {
   constructor(wsUrl) {
     this.wsUrl = wsUrl;
@@ -592,7 +588,6 @@ async function openPageTarget(debugPort, pageUrl) {
   return info;
 }
 
-/** Evaluate an expression in the page; `awaitPromise` resolves real promises. */
 async function evaluate(client, expression, { awaitPromise = true, timeoutMs = 30_000 } = {}) {
   const result = await client.send(
     'Runtime.evaluate',
@@ -645,7 +640,6 @@ async function waitForPageCondition(client, expression, opts = {}) {
   return pollUntilTruthy(() => evaluate(client, expression), expression, opts);
 }
 
-/** Poll a structured page call until truthy; same semantics as waitForPageCondition. */
 async function waitForPageFunction(client, fn, args = [], opts = {}) {
   return pollUntilTruthy(() => callPage(client, fn, args), fn, opts);
 }
@@ -686,7 +680,6 @@ function writeEvidence(outDir, filename, payload) {
 
 const MAX_EVIDENCE_TAIL_CHARS = 4_000;
 
-/** Redact fixture-home paths and API-key header values from child output. */
 function redactChildOutput(text, fixtureHome) {
   let out = text;
   if (fixtureHome) out = out.split(fixtureHome).join('<fixture-home>');
@@ -1223,7 +1216,6 @@ async function observeInterrupted(serviceHandle, operationId) {
 }
 
 
-/** Snapshot process-tree Cargo/native traces for a root pid set. */
 function psRows() {
   const out = execFileSync('ps', ['-eo', 'pid=,ppid=,command='], { encoding: 'utf8' });
   return out
@@ -1766,7 +1758,6 @@ function deriveProvenanceCompleteness(provenance) {
 
 // ── Environment provenance (common evidence protocol) ───────────────────────
 
-/** First non-empty stdout line of a version probe; null when unavailable. */
 function firstVersionLine(command, args) {
   const res = spawnSync(command, args, { cwd: repoRoot, encoding: 'utf8' });
   if (res.error || res.status !== 0) return null;
@@ -2140,7 +2131,6 @@ async function main() {
   }
 }
 
-/** SHA-256 of the loadable native binding artifact (path + bytes). */
 function nativeBindingHash() {
   const candidates = [
     resolve(repoRoot, 'packages/nexus-native-darwin-arm64/native/nexus_core_node.node'),
@@ -2150,7 +2140,6 @@ function nativeBindingHash() {
   return path ? sha256File(path) : null;
 }
 
-/** Canonical hash over the schema source tree (paths + bytes). */
 function schemaTreeHash() {
   const schemasDir = resolve(repoRoot, 'schemas');
   const files = [];

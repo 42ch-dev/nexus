@@ -536,7 +536,6 @@ impl CliConfig {
         Ok(())
     }
 
-    /// Validate that a key is in the allowed set.
     fn validate_key(key: &str) -> anyhow::Result<()> {
         if VALID_CONFIG_KEYS.contains(&key) {
             Ok(())

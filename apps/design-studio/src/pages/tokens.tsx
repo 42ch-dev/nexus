@@ -2,10 +2,6 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { useTheme } from '@/components/theme-provider';
 import { SurfaceSourceBadges } from '@/components/surface-source-badge';
 
-/* ------------------------------------------------------------------ */
-/*  Data — token inventory from SSOT                                    */
-/* ------------------------------------------------------------------ */
-
 interface ColorToken {
   label: string;
   varName: string;
@@ -310,11 +306,9 @@ interface TypoSpecimen {
 }
 
 const TYPO_SPECIMENS: TypoSpecimen[] = [
-  // ── Content voice (V1.121 v0.4 display tier — sans) ──
   { label: 'display-32', role: 'Content voice · page-level creative titles', textClass: 'text-display-32', familyClass: 'font-display-32', sampleText: 'The Orchard of Small Hours' },
   { label: 'display-24', role: 'Content voice · work / world titles', textClass: 'text-display-24', familyClass: 'font-display-24', sampleText: 'Chapter Six — The Long Descent' },
   { label: 'display-20', role: 'Content voice · card & chapter titles', textClass: 'text-display-20', familyClass: 'font-display-20', sampleText: 'A Field Guide to Tidal Magic' },
-  // ── Interface voice (sans) ──
   { label: 'heading-32', role: 'Page / view title', textClass: 'text-heading-32', familyClass: 'font-heading-32', weightClass: 'font-heading', sampleText: 'Heading 32 — The quick brown fox' },
   { label: 'heading-24', role: 'Section title', textClass: 'text-heading-24', familyClass: 'font-heading-24', weightClass: 'font-heading', sampleText: 'Heading 24 — The quick brown fox' },
   { label: 'heading-20', role: 'Card title / dense section', textClass: 'text-heading-20', familyClass: 'font-heading-20', weightClass: 'font-heading', sampleText: 'Heading 20 — The quick brown fox' },
@@ -327,7 +321,6 @@ const TYPO_SPECIMENS: TypoSpecimen[] = [
   { label: 'copy-12', role: 'Footnotes, dense metadata, existing utility', textClass: 'text-copy-12', familyClass: 'font-copy-12', sampleText: 'Body 12 — The quick brown fox jumps over the lazy dog. (copy-12 formalizes an existing Tailwind utility.)' },
   { label: 'button-14', role: 'Default button label', textClass: 'text-button-14', familyClass: 'font-button-14', weightClass: 'font-button', sampleText: 'Button 14 — Continue' },
   { label: 'button-12', role: 'Compact button label', textClass: 'text-button-12', familyClass: 'font-button-12', weightClass: 'font-semibold', sampleText: 'BUTTON 12 — SAVE' },
-  // ── Interface voice (mono) ──
   { label: 'label-12-mono', role: 'IDs, table figures, code-like values', textClass: 'text-label-12-mono', familyClass: 'font-label-12-mono', weightClass: 'font-medium', sampleText: 'mono-12 — 0xDEAD_BEEF_2024' },
   { label: 'copy-13-mono', role: 'Dense mono body', textClass: 'text-copy-13-mono', familyClass: 'font-copy-13-mono', sampleText: 'mono-13 — const answer = 42; // the quick brown fox' },
 ];
@@ -995,10 +988,6 @@ const READING_CHROME_SPECIMENS: ReadingChromeSpecimen[] = [
   },
 ];
 
-/* ------------------------------------------------------------------ */
-/*  Helpers                                                             */
-/* ------------------------------------------------------------------ */
-
 /**
  * Single shared, visible (not display:none) off-screen probe element reused
  * for every live computed read on this page (W-002). Creating/attaching a
@@ -1097,19 +1086,13 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-/** Format a px value as rem (1rem = 16px). */
 function pxToRem(px: number): string {
   return `${px / 16}rem`;
 }
 
-/** Trim a ratio to at most `decimals` places without trailing zeros. */
 function trimRatio(value: number, decimals: number): string {
   return String(Number(value.toFixed(decimals)));
 }
-
-/* ------------------------------------------------------------------ */
-/*  Sub-components                                                      */
-/* ------------------------------------------------------------------ */
 
 function SectionHeading({ id, children }: { id: string; children: ReactNode }) {
   return (
@@ -1990,10 +1973,6 @@ function StructuralSection() {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Sections                                                            */
-/* ------------------------------------------------------------------ */
-
 function SubNav() {
   const items = [
     { label: 'Colors', href: '#tokens-colors' },
@@ -2391,10 +2370,6 @@ function CanvasSection() {
     </section>
   );
 }
-
-/* ------------------------------------------------------------------ */
-/*  Page                                                                */
-/* ------------------------------------------------------------------ */
 
 export function TokensPage() {
   return (

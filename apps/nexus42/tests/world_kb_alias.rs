@@ -170,7 +170,6 @@ async fn canonical_kb_show_shows_seeded_block() {
     assert_eq!(shown["body"]["summary"], CLI_SUMMARY);
 }
 
-/// `kb_delete` soft-deletes the seeded block.
 #[tokio::test]
 async fn canonical_kb_delete_soft_deletes_block() {
     let (_dir, pool, key_block_id) = fresh_pool_with_block(

@@ -328,7 +328,6 @@ const BLOCK_PROVIDER = 'mock-acp-block';
 const LATE_PROVIDER = 'mock-acp-late';
 const FAIL_PROVIDER = 'mock-acp-fail';
 
-/** Hermetic ACP peer for the Actor HTTP journey's success and failure rows. */
 const ACTOR_HTTP_PEER = `#!/usr/bin/env python3
 """Deterministic local ACP peer for the P0-T6 Actor HTTP journey.
 
@@ -610,7 +609,6 @@ describe('actor-http Agent-Host Actor journey (P0-T6)', { concurrency: 1 }, () =
     return { status: response.status, payload, text, headers: response.headers };
   }
 
-  /** Poll the authority's own Character read until the run leaves `running`. */
   async function waitForCharacterOutcome(operationId) {
     const deadline = Date.now() + 30_000;
     for (;;) {
@@ -621,7 +619,6 @@ describe('actor-http Agent-Host Actor journey (P0-T6)', { concurrency: 1 }, () =
     }
   }
 
-  /** Poll the authority's session row until its live operation is retired. */
   async function waitForIdleSession(sessionId) {
     const deadline = Date.now() + 30_000;
     for (;;) {

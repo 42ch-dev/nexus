@@ -29,7 +29,6 @@ use direct::DirectFixture;
 use direct_actor::fixture_creator_id;
 use std::process::Output;
 
-/// Run `creator world kb queue-extract` with `args`.
 fn queue_extract(fixture: &DirectFixture, args: &[&str]) -> Output {
     let mut command_args = vec!["creator", "world", "kb", "queue-extract"];
     command_args.extend_from_slice(args);
@@ -40,7 +39,6 @@ fn queue_extract(fixture: &DirectFixture, args: &[&str]) -> Output {
         .expect("run world kb queue-extract")
 }
 
-/// Run `creator world kb extract-status` with `args`.
 fn extract_status(fixture: &DirectFixture, args: &[&str]) -> Output {
     let mut command_args = vec!["creator", "world", "kb", "extract-status"];
     command_args.extend_from_slice(args);

@@ -10,7 +10,6 @@ use predicates::prelude::*;
 use serde_json::json;
 use std::path::Path;
 
-/// Write a manifest JSON to `dir` and return its path.
 fn write_manifest(dir: &Path, module_id: &str, extra: &serde_json::Value) -> std::path::PathBuf {
     let mut manifest = json!({
         "module_id": module_id,

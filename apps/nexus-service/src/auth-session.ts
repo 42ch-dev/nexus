@@ -15,7 +15,6 @@ export const SESSION_TTL_MS = 28_800_000;
 export const TOKEN_TTL_MS = SESSION_TTL_MS;
 export const SESSION_COOKIE = 'nexus_session';
 
-/** 256-bit base64url identifier (tokens and session ids alike). */
 function randomId(): string {
   return randomBytes(32).toString('base64url');
 }
@@ -40,7 +39,6 @@ export function sessionCookie(sessionId: string, secure: boolean): string {
 }
 
 export class AuthSessionStore {
-  /** Unconsumed tokens, mapped to their expiry instant. */
   private readonly tokens = new Map<string, number>();
   /** Consumed tokens, retained until their own expiry so replay is reported as replay. */
   private readonly consumedTokens = new Map<string, number>();
@@ -65,7 +63,6 @@ export class AuthSessionStore {
     return true;
   }
 
-  /** True when the token was already consumed and has not yet expired. */
   wasConsumed(token: string): boolean {
     const expiresAt = this.consumedTokens.get(token);
     return expiresAt !== undefined && expiresAt > this.now();

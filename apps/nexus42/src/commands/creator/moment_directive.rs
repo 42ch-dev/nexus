@@ -1018,7 +1018,6 @@ mod tests {
         .unwrap();
     }
 
-    /// Build a `WorkRecord` with sane defaults for the test DB.
     fn work_record(work_id: &str, world_id: Option<&str>, profile: Option<&str>) -> WorkRecord {
         WorkRecord {
             work_id: work_id.to_string(),

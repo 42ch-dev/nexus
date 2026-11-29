@@ -468,9 +468,6 @@ fn project_summary(row: &CheckpointSummary) -> InspectDto {
     } else {
         None
     };
-    // Two-class flag (contract §3): `false` ONLY for corrupt bytes;
-    // valid-JSON-unexpected-shape is byte-readable → `true`, with the
-    // shape anomaly carried in the classification/explanation.
     let context_unreadable = unreadable_kind.is_some();
     let context_readable =
         unreadable_kind.map(|kind| matches!(kind, UnreadableKind::UnexpectedShape));

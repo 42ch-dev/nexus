@@ -28,9 +28,7 @@ import { wirePayload } from './world-kb.js';
 const NEXUS_DIR = '.nexus42';
 const CONFIG_FILE = 'config.toml';
 const PROFILE_TABLE = 'agent_profile';
-/** Bound on a stored agent name, in code points; longer values are rejected at the fold. */
 const MAX_NAME_LENGTH = 200;
-/** Bound on a stored launch command, in code points; longer values are rejected at the fold. */
 const MAX_LAUNCH_COMMAND_LENGTH = 4096;
 
 /**

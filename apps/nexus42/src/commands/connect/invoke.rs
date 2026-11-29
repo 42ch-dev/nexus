@@ -3965,7 +3965,6 @@ mod tests {
         drop(temp);
     }
 
-    // -----------------------------------------------------------------------
     // v1.207 P3 — the §B.3 durable-operation handshake on the Connect writes
     async fn receipt_handler(
         peer: PeerId,
@@ -4259,7 +4258,6 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
     // F3 — compute receipt metadata precedes the typed preflight, and an
     // authorized terminal replay needs no execution environment
     #[tokio::test(flavor = "multi_thread")]
@@ -4347,7 +4345,6 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
     // F4 — a rejected write is never assumed effect-free
     #[tokio::test(flavor = "multi_thread")]
     async fn partial_upsert_commit_is_observed_and_a_settlement_fault_is_not_retryable() {
@@ -4493,7 +4490,6 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
     // QC1-W001 — §B.3's Busy/in-progress answer vs the uncertain one
     #[tokio::test(flavor = "multi_thread")]
     async fn a_live_owner_answers_busy_and_an_unknown_owner_uncertain() {

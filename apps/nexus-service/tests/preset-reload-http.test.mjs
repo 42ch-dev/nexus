@@ -38,7 +38,6 @@ function seedHome() {
   return home;
 }
 
-/** User preset bundle: `<user home>/.nexus42/presets/<id>`. */
 function bundleDir(home) {
   return join(home, '.nexus42', 'presets', PRESET_ID);
 }
