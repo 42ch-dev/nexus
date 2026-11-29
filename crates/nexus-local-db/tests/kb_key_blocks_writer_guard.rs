@@ -116,6 +116,23 @@ fn without_comments(text: &str) -> String {
                     }
                 }
             }
+            b'\'' => {
+                // A char literal is one unit, so `'"'` must not open a string. A lifetime (`'a`)
+                // is not a literal: copy the quote and keep scanning.
+                if bytes.get(index + 1) == Some(&b'\\') {
+                    let end = (index + 4).min(bytes.len());
+                    out.extend_from_slice(&bytes[index..end]);
+                    index = end;
+                } else if bytes.get(index + 2) == Some(&b'\'')
+                    && bytes.get(index + 1) != Some(&b'\'')
+                {
+                    out.extend_from_slice(&bytes[index..index + 3]);
+                    index += 3;
+                } else {
+                    out.push(b'\'');
+                    index += 1;
+                }
+            }
             b'/' if bytes.get(index + 1) == Some(&b'/') => {
                 while let Some(&byte) = bytes.get(index) {
                     out.push(if byte == b'\n' { b'\n' } else { b' ' });
@@ -286,8 +303,9 @@ fn kb_key_blocks_writes_live_only_in_the_store() {
     );
 }
 
-/// I-000371: the old per-line, case-sensitive scan let lowercase, line-wrapped and
-/// `OR REPLACE` writes through. The fixture workspace is throwaway; no file under
+/// I-000371: the pre-change matcher compared one line at a time against uppercase tokens
+/// (`["UPDATE", "kb_key_blocks"]`, …), so a lowercase keyword, a line-wrapped statement or an
+/// `OR REPLACE` insert passed it. The fixture workspace is throwaway; no file under
 /// `crates/`/`apps/` changes.
 #[test]
 fn case_wrapped_and_conflict_writes_are_offenders() {
@@ -323,7 +341,7 @@ fn case_wrapped_and_conflict_writes_are_offenders() {
     .expect("conflict-clause fixture");
     std::fs::write(
         src.join("comments.rs"),
-        "fn comments() {\n    // insert into kb_key_blocks is prose, not a write\n    // update\n    // kb_key_blocks\n    /* delete from\n       kb_key_blocks */\n}\n",
+        "fn comments() {\n    let quote = '\"';\n    // insert into kb_key_blocks is prose, not a write\n    // update\n    // kb_key_blocks\n    /* delete from\n       kb_key_blocks */\n}\n",
     )
     .expect("comment fixture");
 
