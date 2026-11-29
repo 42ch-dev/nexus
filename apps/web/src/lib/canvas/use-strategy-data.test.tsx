@@ -33,7 +33,6 @@ const SIGNAL_PATH = `${SCHEDULES_PATH}/:scheduleId/signal`;
 
 const IDEA = 'Add a lighthouse keeper';
 
-/** One schedule row for the preset under test, carrying its visible version. */
 function listResponse(coreContextVersion: number) {
   return {
     items: [

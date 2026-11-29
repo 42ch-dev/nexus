@@ -21,7 +21,6 @@ import { NexusClientError, type TransportErrorKind } from '@/lib/nexus';
 import { ToastProvider, Toaster, useToast } from '@/lib/use-toast';
 import { useErrorToast } from '@/api/queries';
 
-/** Drive the toast API from inside the provider tree. */
 function ToastControls({
   onReady,
 }: {

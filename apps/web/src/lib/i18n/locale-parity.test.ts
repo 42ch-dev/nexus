@@ -83,7 +83,6 @@ const NAMESPACE_PAIRS: ReadonlyArray<{ name: string; en: JsonRecord; zh: JsonRec
   { name: 'worldRules', en: enWorldRules, zh: zhWorldRules },
 ];
 
-/** Flatten a nested namespace object into dotted leaf keys. */
 function flattenKeys(obj: JsonRecord, prefix = ''): string[] {
   const keys: string[] = [];
   for (const [key, value] of Object.entries(obj)) {
@@ -97,7 +96,6 @@ function flattenKeys(obj: JsonRecord, prefix = ''): string[] {
   return keys;
 }
 
-/** Collect leaf VALUES (strings) of a nested namespace object. */
 function flattenValues(obj: JsonRecord, values: string[] = []): string[] {
   for (const value of Object.values(obj)) {
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
@@ -152,7 +150,6 @@ const SHELL_ENTRANCE_KEYS: readonly string[] = [
   'hub.operating.modules.empty',
 ];
 
-/** Setup keys owned by the `setup` namespace — wizard step + progress labels (AR-17). */
 const SETUP_ENTRANCE_KEYS: readonly string[] = [
   'step.entrance.title',
   'step.entrance.description',

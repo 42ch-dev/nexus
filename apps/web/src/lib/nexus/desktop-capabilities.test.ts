@@ -19,7 +19,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DesktopBridge } from '@/lib/nexus/desktop-bridge';
 import { ElectronDesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
 
-/** Install a fake version-1 bridge capturing the operation + payload. */
 function mockBridge(
   invoke: (operation: string, payload?: unknown) => Promise<unknown>,
   onStatusChanged?: (listener: (status: unknown) => void) => () => void,

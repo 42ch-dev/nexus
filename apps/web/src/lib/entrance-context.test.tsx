@@ -24,7 +24,6 @@ interface ProbeValue {
   isFirstRun: boolean;
 }
 
-/** Renders the current context value + a setEntrance('developer') affordance. */
 function EntranceProbe({ onChange }: { onChange: (value: ProbeValue) => void }) {
   const { entrance, isLoading, isFirstRun, setEntrance } = useEntrance();
   onChange({ entrance, isLoading, isFirstRun });
@@ -188,7 +187,6 @@ describe('EntranceProvider resolution (AR-16/AR-20)', () => {
   });
 });
 
-/** Captures the router URL so tests can assert the provider never rewrites it. */
 function UrlProbe({ onPathname }: { onPathname: (url: string) => void }) {
   const { pathname, search, hash } = useLocation();
   onPathname(`${pathname}${search}${hash}`);
