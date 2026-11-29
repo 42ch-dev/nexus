@@ -57,7 +57,6 @@ function makeDesktop(overrides: Partial<DesktopCapabilities> = {}): DesktopCapab
   };
 }
 
-/** Browser branch seam: the derived gate reads the unguarded runtime status. */
 function statusClient(read: () => Promise<{ workspace_initialized: boolean }>): NexusClient {
   return { runtimeStatus: vi.fn(read) } as unknown as NexusClient;
 }

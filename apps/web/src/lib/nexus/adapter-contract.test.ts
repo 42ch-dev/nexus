@@ -41,14 +41,12 @@ const ADAPTER_IMPLS = new Set([
   '/src/lib/nexus/desktop-capabilities.ts',
 ]);
 
-/** Raw sources for every source module (tests excluded by the glob pattern). */
 const sources = import.meta.glob('/src/**/*.{ts,tsx}', {
   query: '?raw',
   import: 'default',
   eager: true,
 }) as Record<string, string>;
 
-/** Test modules and the test harness directory are not production transport. */
 const isTestArtifact = (path: string): boolean =>
   /\.(test|spec)\.(ts|tsx)$/.test(path) || path.startsWith('/src/test/');
 

@@ -16,7 +16,6 @@ import { parsePresetYaml } from './preset-yaml';
 import { buildStrategyGraph } from './strategy-graph';
 import { applyTrajectoryOverlay } from '@/components/canvas/strategy-canvas/simulation-overlay';
 
-/** A representative preset exercising outer states, inner graph, and converge. */
 const SAMPLE_YAML = `
 preset:
   id: novel-writing

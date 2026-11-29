@@ -35,7 +35,6 @@ import { renderHook } from '@testing-library/react';
 
 import { TIMELINE_SHORTCUT_DESCRIPTOR, useTimelineShortcut } from '../keyboard-shortcuts';
 
-/** Dispatch a `keydown` on `document` with the given key + modifiers. */
 function dispatchKey(
   key: string,
   opts: { meta?: boolean; ctrl?: boolean; alt?: boolean; shift?: boolean } = {},
@@ -53,7 +52,6 @@ function dispatchKey(
   return event;
 }
 
-/** Append a focusable element, focus it; return cleanup that removes it. */
 function focusElement(tag: string, attrs: Record<string, string> = {}): () => void {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
@@ -67,7 +65,6 @@ function focusElement(tag: string, attrs: Record<string, string> = {}): () => vo
   };
 }
 
-/** Append a focusable child inside a container; return cleanup. */
 function focusInsideContainer(
   containerTag: string,
   containerAttrs: Record<string, string>,

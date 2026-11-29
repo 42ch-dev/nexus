@@ -690,7 +690,6 @@ describe('BrowserClient compute runs (V1.147 P1)', () => {
 // immediately. See the v1.129 `profile-create-reliability` record (local).
 // § Classification algorithm for the locked ordering.
 describe('BrowserClient transport classification (V1.129 P0)', () => {
-  /** Build a client with a fetchImpl stub that rejects with the given cause. */
   function clientThrowing(cause: unknown, baseUrl?: string): BrowserClient {
     const fetchImpl = vi.fn<typeof globalThis.fetch>().mockRejectedValue(cause);
     return new BrowserClient({
@@ -699,7 +698,6 @@ describe('BrowserClient transport classification (V1.129 P0)', () => {
     });
   }
 
-  /** Build a client with a fetchImpl stub that resolves with the given Response. */
   function clientResponding(response: Response, baseUrl?: string): BrowserClient {
     const fetchImpl = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response);
     return new BrowserClient({
@@ -816,7 +814,6 @@ describe('BrowserClient transport classification (V1.129 P0)', () => {
 describe('BrowserClient workflow observation stream (v1.201 P1)', () => {
   const encoder = new TextEncoder();
 
-  /** A `Response` whose SSE body is exactly `chunks`, in order, then EOF. */
   function chunkedResponse(chunks: Uint8Array[]): Response {
     return new Response(
       new ReadableStream<Uint8Array>({
@@ -829,19 +826,16 @@ describe('BrowserClient workflow observation stream (v1.201 P1)', () => {
     );
   }
 
-  /** A `Response` streaming the given SSE text, one network chunk per argument. */
   function frameResponse(...frames: string[]): Response {
     return chunkedResponse(frames.map((frame) => encoder.encode(frame)));
   }
 
-  /** A client whose one fetch call resolves with `response`. */
   function clientReturning(response: Response): BrowserClient {
     return new BrowserClient({
       fetchImpl: (async () => response) as unknown as typeof fetch,
     });
   }
 
-  /** Drain the iterator into an array (the transport's consumer shape). */
   async function collect(
     client: BrowserClient,
     runId: string,

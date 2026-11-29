@@ -16,7 +16,6 @@ import {
   type Command,
 } from './command-registry';
 
-/** Factory for a minimal command; overrides only what each test cares about. */
 function makeCommand(
   overrides: Partial<Command> & Pick<Command, 'id'>,
 ): Command {
@@ -28,7 +27,6 @@ function makeCommand(
   };
 }
 
-/** Resolve a Command's key fields into the strings `filterCommands` ranks on. */
 function resolve(command: Command, label?: string, keywords?: string[]) {
   return {
     ...command,

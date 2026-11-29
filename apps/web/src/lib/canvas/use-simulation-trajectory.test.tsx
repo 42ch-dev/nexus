@@ -28,7 +28,6 @@ function Harness({ entry = 'draft' }: { entry?: string }) {
   );
 }
 
-/** A document held across renders so a test can mutate it mid-request. */
 function MutableHarness({ doc }: { doc: WorkflowDocument }) {
   const simulation = useSimulationTrajectory(doc);
   return (

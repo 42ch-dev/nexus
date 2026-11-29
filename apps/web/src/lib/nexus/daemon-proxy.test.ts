@@ -93,7 +93,6 @@ interface HttpObservation {
   body: string;
 }
 
-/** Run `handler` inside a real loopback HTTP server and observe the wire result. */
 async function withHttpServer(
   handler: (req: IncomingMessage, res: ServerResponse) => void,
 ): Promise<HttpObservation> {
@@ -124,7 +123,6 @@ async function withHttpServer(
   }
 }
 
-/** Run `handler` against a real loopback socket and observe stream completion. */
 async function withSocketServer(
   handler: (socket: Socket) => void,
 ): Promise<{ data: string; closed: boolean }> {

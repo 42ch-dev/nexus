@@ -8,7 +8,6 @@ import {
 } from '@/lib/nexus/connection-storage';
 import type { DesktopBridge } from '@/lib/nexus/desktop-bridge';
 
-/** Test seam: a structurally valid version-1 bridge with a plain invoke stub. */
 function mockBridge(invoke: (operation: string, payload?: unknown) => Promise<unknown>): void {
   const bridge = {
     version: 1,

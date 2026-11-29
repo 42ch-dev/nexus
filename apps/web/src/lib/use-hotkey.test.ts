@@ -11,7 +11,6 @@ import { renderHook } from '@testing-library/react';
 
 import { useHotkey } from './use-hotkey';
 
-/** Dispatch a cancelable `keydown` on `document` with the given key + modifiers. */
 function dispatchKey(key: string, opts: { meta?: boolean; ctrl?: boolean } = {}): KeyboardEvent {
   const event = new KeyboardEvent('keydown', {
     key,
@@ -24,7 +23,6 @@ function dispatchKey(key: string, opts: { meta?: boolean; ctrl?: boolean } = {})
   return event;
 }
 
-/** Append a focusable element, focus it; return cleanup that removes it. */
 function focusElement(tag: string, attrs: Record<string, string> = {}): () => void {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
@@ -38,7 +36,6 @@ function focusElement(tag: string, attrs: Record<string, string> = {}): () => vo
   };
 }
 
-/** Append a focusable child inside a container; return cleanup that removes both. */
 function focusInsideContainer(
   containerTag: string,
   containerAttrs: Record<string, string>,

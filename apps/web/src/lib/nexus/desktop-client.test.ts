@@ -15,7 +15,6 @@ import {
   DesktopClient,
 } from '@/lib/nexus/desktop-client';
 
-/** Install a fake typed preload bridge with the given trusted runtime metadata. */
 function mockBridge(localEndpoint: string): void {
   (window as unknown as { nexusDesktop?: DesktopBridge }).nexusDesktop = {
     version: 1,
@@ -29,7 +28,6 @@ function restoreBridge(): void {
   delete (window as unknown as { nexusDesktop?: unknown }).nexusDesktop;
 }
 
-/** Pin `window.location` for origin-sensitive desktop base URL resolution. */
 function stubLocation(partial: { hostname?: string; port?: string; protocol?: string }) {
   const current = window.location;
   Object.defineProperty(window, 'location', {
