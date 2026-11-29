@@ -159,8 +159,34 @@ jobs:
           pnpm --filter @42ch/nexus-contracts run build
           pnpm --filter @42ch/nexus-provider-acp build
 
+      # The sealed-runtime proof is the only evidence of enforcement, so CI
+      # installs the upstream runtime and makes its absence a failure
+      # (NEXUS_REQUIRE_REAL_DSH). The npm route matches the SDK fork's own CI;
+      # the resolved binary must live in the npm global bin, which keeps a
+      # PATH-shadowed dsh from silently becoming the proof subject.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: runner.os == 'macOS'
+        with:
+          node-version: 24
+
+      - name: Install the real dsh runtime
+        if: runner.os == 'macOS'
+        run: |
+          npm install -g @deepseek-ai/dsh@0.2.2-rc.1
+          bin="$(command -v dsh)"
+          case "$bin" in
+            "$(npm prefix -g)"/bin/*) ;;
+            *)
+              echo "::error::dsh resolved outside the npm global bin: $bin"
+              exit 1
+              ;;
+          esac
+          echo "DSH_RUNTIME_BIN=$bin" >> "$GITHUB_ENV"
+
       - name: Run macOS integration tests
         if: runner.os == 'macOS'
+        env:
+          NEXUS_REQUIRE_REAL_DSH: "1"
         run: cargo test -p nexus-agent-host --tests
 
   desktop-clean-home:

@@ -91,6 +91,13 @@ fn real_dsh() -> Option<PathBuf> {
     match resolve_dsh_executable(None) {
         Ok(bin) => Some(bin),
         Err(reason) => {
+            // CI sets NEXUS_REQUIRE_REAL_DSH=1: there the suite is the only
+            // proof of sealed-runtime enforcement, so a missing runtime must
+            // fail instead of skipping. Locally the skip stays loud.
+            assert!(
+                std::env::var("NEXUS_REQUIRE_REAL_DSH").ok().as_deref() != Some("1"),
+                "NEXUS_REQUIRE_REAL_DSH=1 requires a real dsh runtime: {reason}"
+            );
             eprintln!("SKIP: no real upstream dsh runtime resolves on this host: {reason}");
             None
         }
