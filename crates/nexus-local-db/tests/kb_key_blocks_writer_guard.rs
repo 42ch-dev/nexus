@@ -3,6 +3,8 @@
 //! Classification mirrors `.mstar/sdd/v233-knowledge-ir-p1/inventory.md` §3: `tests/` and
 //! `migrations/` are fixtures by path, a file's last exact `#[cfg(test)]` line cuts its test module,
 //! and a module declared behind a `#[cfg(test…)]` attribute in its parent `mod.rs` is test-only.
+//! Matching is case-insensitive and ignores line breaks; comments are blanked first, while string
+//! contents stay scanned because a write's SQL text lives in a string.
 
 use std::path::{Path, PathBuf};
 
@@ -56,10 +58,105 @@ fn declared_behind_cfg_test(path: &Path) -> bool {
     })
 }
 
-/// `(token, line)` pairs over every identifier run. Non-identifier characters — spaces, tabs,
-/// line breaks, quotes, comment markers — only separate tokens, and a string `\n`/`\t`/`\r`
-/// escape counts as its whitespace character, so a statement split across lines still meets its
-/// neighbours.
+/// End byte of a raw string opening at `start` (`r"…"`, `r#"…"#`, `br#"…"#`), if any.
+fn raw_string_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut index = start;
+    if bytes.get(index) == Some(&b'b') {
+        index += 1;
+    }
+    if bytes.get(index) != Some(&b'r') {
+        return None;
+    }
+    index += 1;
+    let mut hashes = 0;
+    while bytes.get(index) == Some(&b'#') {
+        hashes += 1;
+        index += 1;
+    }
+    if bytes.get(index) != Some(&b'"') {
+        return None;
+    }
+    index += 1;
+    let closing = format!("\"{}", "#".repeat(hashes));
+    text.get(index..)?
+        .find(&closing)
+        .map(|offset| index + offset + closing.len())
+}
+
+/// Blank out Rust comments so prose that mentions SQL is not read as a write. Line comments,
+/// nested block comments and raw strings are skipped as units; ordinary strings are copied
+/// verbatim because a write's SQL text lives in a string. Newlines are preserved, so line numbers
+/// still match the source.
+fn without_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if let Some(end) = raw_string_end(text, index) {
+            out.extend_from_slice(&bytes[index..end]);
+            index = end;
+            continue;
+        }
+        match bytes[index] {
+            b'"' => {
+                out.push(b'"');
+                index += 1;
+                while index < bytes.len() {
+                    let byte = bytes[index];
+                    out.push(byte);
+                    index += 1;
+                    if byte == b'\\' {
+                        if let Some(&escaped) = bytes.get(index) {
+                            out.push(escaped);
+                            index += 1;
+                        }
+                    } else if byte == b'"' {
+                        break;
+                    }
+                }
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'/') => {
+                while let Some(&byte) = bytes.get(index) {
+                    out.push(if byte == b'\n' { b'\n' } else { b' ' });
+                    index += 1;
+                    if byte == b'\n' {
+                        break;
+                    }
+                }
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                let mut depth = 0;
+                while index < bytes.len() {
+                    if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'*') {
+                        depth += 1;
+                        out.extend_from_slice(b"  ");
+                        index += 2;
+                    } else if bytes[index] == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                        depth -= 1;
+                        out.extend_from_slice(b"  ");
+                        index += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        out.push(if bytes[index] == b'\n' { b'\n' } else { b' ' });
+                        index += 1;
+                    }
+                }
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(out).expect("comment masking preserves UTF-8")
+}
+
+/// `(token, line)` pairs over every identifier run. Non-identifier characters separate tokens, and
+/// a string `\n`/`\t`/`\r` escape counts as whitespace, so a statement split across lines still
+/// meets its neighbours. Comments are already blanked by `without_comments`.
 fn tokens_with_lines(text: &str) -> Vec<(&str, usize)> {
     let mut tokens = Vec::new();
     let mut line = 1;
@@ -92,27 +189,51 @@ fn tokens_with_lines(text: &str) -> Vec<(&str, usize)> {
     tokens
 }
 
-/// Lines holding a `kb_key_blocks` write, matched case-insensitively and across line breaks
-/// (SQL keywords and unquoted identifiers are case-insensitive). Token equality is still the
-/// delimiter guard: `kb_key_blocks_new` and `my_kb_key_blocks` do not match.
+const fn is_keyword(token: &str, keyword: &str) -> bool {
+    token.eq_ignore_ascii_case(keyword)
+}
+
+/// True when a write starts at `at`: `UPDATE kb_key_blocks`, `INSERT [OR <action>] INTO
+/// kb_key_blocks`, `REPLACE INTO kb_key_blocks` or `DELETE FROM kb_key_blocks`, case-insensitively
+/// and across line breaks. Token equality is the delimiter guard: `kb_key_blocks_new` and
+/// `my_kb_key_blocks` do not match.
+fn starts_kb_key_blocks_write(tokens: &[(&str, usize)], at: usize) -> bool {
+    let at_keyword = |offset: usize, keyword: &str| {
+        tokens
+            .get(at + offset)
+            .is_some_and(|(token, _)| is_keyword(token, keyword))
+    };
+    let at_table = |offset: usize| at_keyword(offset, "kb_key_blocks");
+    if at_keyword(0, "update") {
+        return at_table(1);
+    }
+    if at_keyword(0, "delete") {
+        return at_keyword(1, "from") && at_table(2);
+    }
+    if at_keyword(0, "replace") {
+        return at_keyword(1, "into") && at_table(2);
+    }
+    if at_keyword(0, "insert") {
+        if at_keyword(1, "into") {
+            return at_table(2);
+        }
+        if at_keyword(1, "or") {
+            let conflict = ["replace", "ignore", "abort", "fail", "rollback"]
+                .iter()
+                .any(|action| at_keyword(2, action));
+            return conflict && at_keyword(3, "into") && at_table(4);
+        }
+    }
+    false
+}
+
+/// Lines whose tokens hold a `kb_key_blocks` write, one entry per line.
 fn kb_key_blocks_write_lines(text: &str) -> Vec<usize> {
     let tokens = tokens_with_lines(text);
-    let is = |token: &str, keyword: &str| token.eq_ignore_ascii_case(keyword);
-    let mut lines = Vec::new();
-    for pair in tokens.windows(2) {
-        if is(pair[0].0, "update") && is(pair[1].0, "kb_key_blocks") {
-            lines.push(pair[0].1);
-        }
-    }
-    for triple in tokens.windows(3) {
-        if is(triple[0].0, "insert") && is(triple[1].0, "into") && is(triple[2].0, "kb_key_blocks")
-            || is(triple[0].0, "delete")
-                && is(triple[1].0, "from")
-                && is(triple[2].0, "kb_key_blocks")
-        {
-            lines.push(triple[0].1);
-        }
-    }
+    let mut lines: Vec<usize> = (0..tokens.len())
+        .filter(|&at| starts_kb_key_blocks_write(&tokens, at))
+        .map(|at| tokens[at].1)
+        .collect();
     lines.sort_unstable();
     lines.dedup();
     lines
@@ -141,7 +262,8 @@ fn offenders_in(workspace: &Path) -> Vec<String> {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("readable source file");
-        for line in kb_key_blocks_write_lines(production_prefix(&text)) {
+        let source = without_comments(production_prefix(&text));
+        for line in kb_key_blocks_write_lines(&source) {
             offenders.push(format!("{relative}:{line}"));
         }
     }
@@ -164,10 +286,11 @@ fn kb_key_blocks_writes_live_only_in_the_store() {
     );
 }
 
-/// I-000371: the old per-line, case-sensitive scan let a lowercase or line-wrapped write through.
-/// The fixture workspace is throwaway; no file under `crates/`/`apps/` changes.
+/// I-000371: the old per-line, case-sensitive scan let lowercase, line-wrapped and
+/// `OR REPLACE` writes through. The fixture workspace is throwaway; no file under
+/// `crates/`/`apps/` changes.
 #[test]
-fn lowercase_and_wrapped_writes_are_offenders() {
+fn case_wrapped_and_conflict_writes_are_offenders() {
     let dir = tempfile::tempdir().expect("temp workspace");
     let workspace = dir.path();
     std::fs::create_dir_all(workspace.join("apps")).expect("apps root");
@@ -193,16 +316,29 @@ fn lowercase_and_wrapped_writes_are_offenders() {
         "fn boundaries() {\n    let a = \"UPDATE kb_key_blocks_new\";\n    let b = \"DELETE FROM my_kb_key_blocks\";\n}\n",
     )
     .expect("boundary fixture");
+    std::fs::write(
+        src.join("conflict.rs"),
+        "fn conflict() {\n    let a = \"insert or replace into kb_key_blocks (key_block_id) values (?)\";\n    let b = \"REPLACE INTO kb_key_blocks (key_block_id) values (?)\";\n}\n",
+    )
+    .expect("conflict-clause fixture");
+    std::fs::write(
+        src.join("comments.rs"),
+        "fn comments() {\n    // insert into kb_key_blocks is prose, not a write\n    // update\n    // kb_key_blocks\n    /* delete from\n       kb_key_blocks */\n}\n",
+    )
+    .expect("comment fixture");
 
     let mut offenders = offenders_in(workspace);
     offenders.sort();
     assert_eq!(
         offenders,
         vec![
+            "crates/probe/src/conflict.rs:2".to_string(),
+            "crates/probe/src/conflict.rs:3".to_string(),
             "crates/probe/src/escaped.rs:2".to_string(),
             "crates/probe/src/lowercase.rs:2".to_string(),
             "crates/probe/src/wrapped.rs:2".to_string(),
         ],
-        "lowercase and line-wrapped writes must be offenders; delimited names must not"
+        "lowercase, wrapped and conflict-clause writes must be offenders; delimited names and \
+         comment prose must not"
     );
 }
