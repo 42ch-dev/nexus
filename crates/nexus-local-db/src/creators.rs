@@ -121,6 +121,24 @@ pub async fn require_creator_holder(
     require_subject_holder(pool, &HolderSubject::Creator(creator_id.to_string())).await
 }
 
+/// Whether the workspace carries an active `creators` row for `creator_id`.
+///
+/// This is the one "is this Creator active here" predicate: the CLI bootstrap
+/// repair leg reads it from a read-only pool and from the write pool.
+///
+/// # Errors
+///
+/// Returns [`LocalDbError::Sqlx`] on database failure.
+pub async fn creator_is_active(pool: &SqlitePool, creator_id: &str) -> Result<bool, LocalDbError> {
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM creators WHERE creator_id = ? AND status = 'active')",
+    )
+    .bind(creator_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(exists != 0)
+}
+
 /// Unreferenced-only deletion of a stored Creator and its holder (§2.2).
 ///
 /// The holder row and the workspace `creators` row are removed in one

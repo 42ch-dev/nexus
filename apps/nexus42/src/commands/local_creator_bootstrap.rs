@@ -294,13 +294,8 @@ async fn converge_identity(row: &nexus_local_db::LocalIdentityRow) -> Result<()>
         let read_only_pool = nexus_local_db::open_pool_read_only(&db_path)
             .await
             .map_err(CliError::from)?;
-        let row_exists: i64 = sqlx::query_scalar!(
-            "SELECT EXISTS(SELECT 1 FROM creators WHERE creator_id = ? AND status = 'active')",
-            creator_id
-        )
-        .fetch_one(&read_only_pool)
-        .await?;
-        if row_exists == 1 && already_active {
+        let row_exists = nexus_local_db::creator_is_active(&read_only_pool, creator_id).await?;
+        if row_exists && already_active {
             println!(
                 "Identity {creator_id} is already converged (active + workspace row present)."
             );
@@ -309,13 +304,8 @@ async fn converge_identity(row: &nexus_local_db::LocalIdentityRow) -> Result<()>
     }
 
     let workspace_pool = crate::db::Schema::init(&db_path).await?;
-    let row_exists: i64 = sqlx::query_scalar!(
-        "SELECT EXISTS(SELECT 1 FROM creators WHERE creator_id = ? AND status = 'active')",
-        creator_id
-    )
-    .fetch_one(&workspace_pool)
-    .await?;
-    let repaired = row_exists == 0;
+    let row_exists = nexus_local_db::creator_is_active(&workspace_pool, creator_id).await?;
+    let repaired = !row_exists;
     if repaired || !already_active {
         nexus_local_db::ensure_creator_row(&workspace_pool, creator_id, &row_display_name).await?;
     }
