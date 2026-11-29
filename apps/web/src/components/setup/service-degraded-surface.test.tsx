@@ -33,7 +33,6 @@ function withResolvers<T>(): Deferred<T> {
 
 type ProfileRead = () => Promise<{ profile: { name: string } | null }>;
 
-/** A stored agent profile = a provider is selected (its readiness probe failed). */
 const SELECTED_PROFILE: ProfileRead = () => Promise.resolve({ profile: { name: 'Claude Code' } });
 const UNSELECTED_PROFILE: ProfileRead = () => Promise.resolve({ profile: null });
 
@@ -93,7 +92,6 @@ const HEALTHY: DaemonRuntimeStatus = {
   degraded: { subsystems: [], reasons: [] },
 };
 
-/** Any non-engine cause keeps the banner/full-screen split. */
 const DB_DEGRADED: DaemonRuntimeStatus = {
   degraded: { subsystems: ['db'], reasons: ['db not ready'] },
 };

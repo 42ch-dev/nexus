@@ -33,16 +33,11 @@ export interface PromoteAllResult {
 }
 
 export interface SuggestedRelationshipsPaneProps {
-  /** Relationships with `needs_review = true` (extraction suggestions). */
   suggestions: WorldKbRelationshipProjection[];
   entities: WorldKbEntityProjection[];
-  /** Promote a single suggestion (clears needs_review). */
   onPromote: (rel: WorldKbRelationshipProjection) => void;
-  /** Delete a single suggestion. */
   onDelete: (rel: WorldKbRelationshipProjection) => void;
-  /** Promote all currently-visible suggestions (bulk). Returns result counts. */
   onPromoteAll: (rels: WorldKbRelationshipProjection[]) => Promise<PromoteAllResult>;
-  /** Whether a promote/delete mutation is in flight (disables actions). */
   pending?: boolean;
 }
 
@@ -54,7 +49,6 @@ type PromoteAllStatus =
   | { kind: 'running'; total: number }
   | { kind: 'done'; result: PromoteAllResult };
 
-/** A uniform 8px colored dot badge for a confidence band. */
 function ConfidenceBadge({ confidence, bandLabel }: { confidence: number | undefined | null; bandLabel: string }) {
   const band = confidenceBand(confidence);
   return (

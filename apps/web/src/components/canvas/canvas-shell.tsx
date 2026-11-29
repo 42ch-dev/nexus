@@ -77,11 +77,8 @@ export interface CanvasShellProps {
   onConnect?: OnConnect;
   /** Edge reconnect handler — when set, edges become draggable to a new end (RF `edgesReconnectable` defaults to true). */
   onReconnect?: OnReconnect<Edge>;
-  /** Graph-level summary spoken to assistive tech (A8). */
   summaryText: string;
-  /** Accessible label for the canvas region. */
   ariaLabel: string;
-  /** Overlay children rendered above the graph (idea input, inspector, etc.). */
   children?: ReactNode;
   /**
    * When provided, the pan/zoom viewport is cached on user interaction and
@@ -89,7 +86,6 @@ export interface CanvasShellProps {
    * that have not opted in keep the previous re-fit behaviour).
    */
   surfaceKey?: string;
-  /** Optional re-layout action rendered inside the canvas when provided. */
   relayout?: () => void;
   /**
    * When set to `'timeline'` or `'work-timeline'`, the shell renders a
@@ -147,7 +143,6 @@ function CanvasShellInner({
       data-surface-kind={surfaceKind}
       className="relative h-[calc(100vh-180px)] min-h-[420px] w-full overflow-hidden rounded-card border border-gray-alpha-400 bg-canvas-surface"
     >
-      {/* Screen-reader graph summary (A8 #3) — live region, polite. */}
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {summaryText}
       </div>

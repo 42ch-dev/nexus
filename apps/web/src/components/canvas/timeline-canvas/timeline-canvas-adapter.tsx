@@ -129,20 +129,13 @@ export type TimelineLayer = 'brief' | 'narrative' | 'moment';
  * against the KB graph at projection time.
  */
 export interface ComputeNodePayload {
-  /** Timeline event row id (`compute:<id>` node id prefix). */
   eventId: string;
-  /** Module id from provenance (`extensions.compute.module_id`). */
   moduleId: string;
-  /**
-   */
   moduleVersion: string;
   moduleName: string;
-  /** Run correlation id — direct lane only (absent for preset-path nodes). */
   runId?: string;
   sourceKind?: 'direct_invoke' | 'preset';
-  /** Module event summary — the report digest (e.g. the damage line). */
   reportDigest?: string;
-  /** Affected KnowledgeEntries resolved against the KB graph by id. */
   affectedEntries: Array<{ id: string; title: string }>;
 }
 
@@ -177,7 +170,6 @@ export interface ComputeNodePayload {
  * `Node<TNodeData extends Record<string, unknown>>` constraint.
  */
 export interface TimelineNodeData extends WorldKbEntityProjection {
-  /** React Flow requires an index signature on node data. */
   [key: string]: unknown;
   layoutHint: 'event' | 'context' | 'brief' | 'compute';
   occurredAtHint?: string;
@@ -188,11 +180,8 @@ export interface TimelineNodeData extends WorldKbEntityProjection {
    * card chrome.
    */
   eraId?: string;
-  /** Era start hint (`body.attributes.start_hint`). Used for LR positioning. */
   startHint?: string;
-  /** Era end hint (`body.attributes.end_hint`). Surfaces in the time-span label. */
   endHint?: string;
-  /** Optional world-shape summary line for the era card. */
   worldSummary?: string;
   compute?: ComputeNodePayload;
 }
@@ -235,20 +224,14 @@ export type TimelineEntityPatch = {
 export type TimelineConflictInfo =
   | {
       kind: 'conflict';
-      /** Canonical version the daemon now holds (OCC). */
       currentVersion: number;
-      /** Entity id the patch targeted. */
       entityId: string;
-      /** Field path the daemon reports as conflicting (free-form). */
       conflictingPath: string;
-      /** The user's pending patch (kept so "Reapply" can re-submit). */
       draftPatch: TimelineEntityPatch;
-      /** Fields the user touched (drives overlap detection in the modal). */
       dirtyFields: TimelinePatchField[];
     }
   | {
       kind: 'validation';
-      /** Field-level validation messages from `validation_summary.errors[]`. */
       errors: string[];
     };
 
@@ -417,7 +400,6 @@ const MOMENT_LAYOUT_OPTIONS = {
 };
 
 const NODE_ID_PREFIX = 'entity:';
-/** V1.147 P2 T3 — compute log-event node id prefix (`compute:<event_id>`). */
 const COMPUTE_NODE_ID_PREFIX = 'compute:';
 const COMPUTE_KEY_BLOCK_PREFIX = 'log:';
 
@@ -827,7 +809,6 @@ function entityToTimelineNodeData(
  * `simplify:` deterministic vertical stack. P4 may swap in a richer
  * manuscript-aware layout (anchored scene-card grid) per layer-feel §9.
  */
-/** One vertical scene-stack region: a Work's chapters are Work-local. */
 interface MomentChapterGroup {
   workId: string | undefined;
   chapterId: number;
@@ -1572,9 +1553,7 @@ export function mapTimelineValidationEntry(entry: string): {
 export function extractTimelineConflict(
   error: unknown,
   context?: {
-    /** The patch the user was attempting (kept so "Reapply" can re-submit). */
     draftPatch?: TimelineEntityPatch;
-    /** Fields the user touched (drives overlap detection in the modal). */
     dirtyFields?: TimelinePatchField[];
   },
 ): TimelineConflictInfo | null {

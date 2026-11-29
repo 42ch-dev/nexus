@@ -102,8 +102,6 @@ function harnessHandlers() {
   ];
 }
 
-/** Mirrors the page composition: panel + form via the `directiveActions`
- * extension point, backed by the real `useInspectMoment` query. */
 function Harness({ workId = 'work-a', worldId = 'world-a' }: { workId?: string; worldId?: string }) {
   const inspect = useInspectMoment({ world_id: worldId, work_id: workId });
   const packet = inspect.data;

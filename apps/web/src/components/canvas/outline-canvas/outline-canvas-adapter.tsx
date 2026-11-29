@@ -63,7 +63,6 @@ export interface OutlineCanvasAdapterContext {
   outline: WorkOutline | undefined;
   chapters: ChapterSummary[];
   chapterById: Map<number, ChapterSummary>;
-  /** Always-defined fixture used to resolve Beat/Scene entities from node data. */
   fixture: SceneBeatFixturePayload;
   altViewSceneBeatFixture?: SceneBeatFixturePayload;
 
@@ -198,7 +197,6 @@ function OutlineInspectorRouter({
   );
 }
 
-/** Resolve the human-facing display title for a chapter (parent-scene helper). */
 function resolveChapterDisplayTitle(
   ctx: OutlineCanvasAdapterContext,
   chapterId: number,

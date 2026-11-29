@@ -232,7 +232,6 @@ export interface ModuleDetailView {
   data?: ModuleManifestView | null;
   isLoading: boolean;
   isError: boolean;
-  /** Idle/unstarted orchestration engine renders the neutral state instead. */
   isEngineUnavailable?: boolean;
   onRetry: () => void;
 }

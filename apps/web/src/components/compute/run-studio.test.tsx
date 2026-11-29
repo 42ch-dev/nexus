@@ -76,8 +76,6 @@ const MODULE: ModuleDetail = {
   schemas: { invocation: { type: 'object', properties: {}, required: [] } },
 };
 
-/** Module with one guided string field — lets tests populate invocation
- * values and pin the form-reset parity (PR #194 round 3). */
 const MODULE_WITH_FIELD: ModuleDetail = {
   ...MODULE,
   schemas: {
@@ -89,16 +87,12 @@ const MODULE_WITH_FIELD: ModuleDetail = {
   },
 };
 
-/** Second module id for the module-switch reset tests (PR #194 round 4) —
- * same schema so the guided field stays mounted and the reset is asserted
- * on the cleared value, not on field removal. */
 const MODULE_OTHER: ModuleDetail = {
   ...MODULE_WITH_FIELD,
   module_id: 'skill-check',
   name: 'Skill Check',
 };
 
-/** Distinct inspector content per deep-linked run id. */
 const RUN_TITLES: Record<string, string> = {
   'run-a': 'Run A timeline event',
   'run-b': 'Run B timeline event',
@@ -125,7 +119,6 @@ function runDetail(runId: string, eventTitle: string) {
   };
 }
 
-/** Base handlers: Worlds + Runs history (empty) + per-run detail. */
 function deepLinkHandlers(worlds: unknown[] = []) {
   return [
     http.get('/v1/daemon/narrative/worlds', () => HttpResponse.json({ worlds })),
@@ -232,7 +225,6 @@ describe('RunStudio deep-link `?run=` re-sync (V1.147 PR #194)', () => {
 });
 
 describe('RunStudio deep-link `?world=` re-sync (V1.147 PR #194)', () => {
-  /** Worlds list + Runs history + per-run detail + World KB graph. */
   function worldSyncHandlers(worlds: unknown[]) {
     return [
       ...deepLinkHandlers(worlds),
@@ -344,7 +336,6 @@ describe('RunStudio deep-link `?world=` re-sync (V1.147 PR #194)', () => {
 });
 
 describe('RunStudio module-switch re-sync (V1.147 PR #194 round 4)', () => {
-  /** Worlds list + Runs history + per-run detail + World KB graph. */
   function moduleSwitchHandlers(worlds: unknown[]) {
     return [
       ...deepLinkHandlers(worlds),
@@ -436,8 +427,6 @@ describe('RunStudio module-switch re-sync (V1.147 PR #194 round 4)', () => {
 });
 
 describe('RunStudio branch pre-fill (`?branch=` — Bugbot 1)', () => {
-  /** Worlds + Runs history + per-run detail + World KB graph + a capturing
-   * run POST (the Bugbot 1 contract: the Run request carries the fork). */
   function branchRunHandlers(worlds: unknown[], runBodies: unknown[]) {
     return [
       ...deepLinkHandlers(worlds),

@@ -45,7 +45,6 @@ interface InspectorPanelProps {
     draft: RelationshipForm;
   }) => void;
   onRelationshipSaved: () => void;
-  /** Optional adapter-driven inspector for node-based selections (graph mode). */
   nodeInspector?: ReactNode;
 }
 

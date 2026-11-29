@@ -17,7 +17,6 @@ import { useHandlers } from '@/test/msw-server';
 
 const CREATOR = 'creator-active';
 
-/** Wire the non-SOUL memory handlers as no-ops so MemoryPage fully renders. */
 function baselineMemoryHandlers(fragments: ReturnType<typeof jsonFragments>) {
   return [
     http.get('/v1/daemon/memory/pending-review', () =>

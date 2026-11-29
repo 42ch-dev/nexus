@@ -147,7 +147,6 @@ function makeMockClient(graph: WorldKbGraphResponse): NexusClient {
   } as unknown as NexusClient;
 }
 
-/** Graph with events but ZERO `block_type=era` entities (Brief is empty). */
 function eventsOnlyGraph(): WorldKbGraphResponse {
   return {
     entities: [
@@ -163,7 +162,6 @@ function eventsOnlyGraph(): WorldKbGraphResponse {
   };
 }
 
-/** Graph with era data → Brief is the default layer. */
 function eraGraph(): WorldKbGraphResponse {
   return {
     entities: [eraEntity({ key_block_id: 'kb-era-1', canonical_name: 'First Age' })],

@@ -87,7 +87,6 @@ function idsAtDepth(tree: EraTreeNode[], depth: number): string[] {
     .sort();
 }
 
-/** Silence + capture cycle warnings; returns the captured messages. */
 function captureWarnings() {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   return warn;

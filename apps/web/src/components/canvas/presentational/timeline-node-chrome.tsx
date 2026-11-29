@@ -24,9 +24,7 @@
 import { BookMarked, Flag, Hourglass, Milestone } from 'lucide-react';
 
 export interface TimelineBriefEraChromeProps {
-  /** Canonical era name (already resolved; wrapper applies unnamed fallback). */
   title: string;
-  /** Block-type pill label (e.g. "Era") — plain string, no contracts. */
   blockTypeLabel: string;
   /**
    * `null` → render the temporal-unknown pill with `temporalUnknownLabel`.
@@ -34,9 +32,7 @@ export interface TimelineBriefEraChromeProps {
   timeSpan: string | null;
   /** Resolved temporal-unknown pill copy (i18n stays in the RF wrapper). */
   temporalUnknownLabel: string;
-  /** Optional era id pill. */
   eraId?: string;
-  /** Optional world-summary line (clamped). */
   worldSummary?: string;
   /**
    * Version suffix is appended by this chrome as ` · v{version}`.
@@ -111,7 +107,6 @@ export function TimelineBriefEraChrome({
 export interface TimelineEventChromeProps {
   title: string;
   blockTypeLabel: string;
-  /** Resolved occurred-at hint, or null → temporal-unknown pill. */
   occurredAtHint: string | null;
   temporalUnknownLabel: string;
   sourceAnchorLabel: string;
@@ -205,7 +200,6 @@ export interface WorkTimelineNarrativeEventChromeProps {
   title: string;
   eventId: string;
   chapterAnchor: string | null;
-  /** Resolved "No chapter anchor" (or locale equivalent). */
   noChapterLabel: string;
   description?: string;
 }
@@ -266,7 +260,6 @@ export function WorkTimelineNarrativeEventChrome({
 export interface WorkTimelineMomentSceneChromeProps {
   title: string;
   sceneId: string;
-  /** Resolved manuscript-anchor badge (e.g. "Ch. 1 · sc-1"), or null. */
   manuscriptAnchorLabel: string | null;
   status?: string;
 }
@@ -317,7 +310,6 @@ export function WorkTimelineMomentSceneChrome({
 
 export interface WorkTimelineMomentBeatChromeProps {
   title: string;
-  /** Resolved manuscript-anchor badge, or null. */
   manuscriptAnchorLabel: string | null;
   status?: string;
 }

@@ -346,7 +346,6 @@ export function WorkTimelineCanvas({ workId, sceneBeatFixture }: WorkTimelineCan
               </div>
             ) : null}
           </div>
-          {/* Screen-reader graph summary — parity with CanvasShell (A8 #3). */}
           <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
             {surface.summaryText}
           </div>

@@ -36,7 +36,6 @@ import type { WorldKbEntityProjection } from '@42ch/nexus-contracts';
 import type { EraTreeNode } from './brief-era-tree';
 
 export interface BriefTimeBandsProps {
-  /** The era forest from `buildEraTree()` (Task 1). */
   tree: EraTreeNode[];
   onSelectEra?: (eraId: string) => void;
 }
@@ -61,10 +60,8 @@ const ERA_TYPE_COLORS: Readonly<Record<string, string>> = {
   'sub-age': 'var(--color-gray-700)',
 };
 
-/** Unknown/absent `era_type` → default Brief accent (legacy-compatible). */
 const DEFAULT_ERA_COLOR = 'var(--color-canvas-layer-brief-accent)';
 
-/** Band text rides on the colored fill — theme-independent white. */
 const BAND_TEXT_COLOR = 'var(--color-brand-white)';
 
 function eraColorOf(eraType: string | undefined): string {

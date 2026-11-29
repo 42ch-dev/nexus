@@ -49,13 +49,10 @@ export const PARENT_ERA_LABEL = 'parent_era';
  * renders compatibly — no validation enum).
  */
 export interface EraTreeNode {
-  /** The era KnowledgeEntry (`block_type === 'era'`). */
   era: WorldKbEntityProjection;
-  /** Freeform era type from `body.attributes.era_type`; absent when missing/empty. */
   era_type: string | undefined;
   /** Sub-eras (finer taxons) nested under this era, in deterministic order. */
   children: EraTreeNode[];
-  /** 0 = root; 1+ = nesting level under a root. */
   depth: number;
 }
 

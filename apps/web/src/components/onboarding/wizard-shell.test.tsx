@@ -81,7 +81,6 @@ function makeClient({
   return { client, calls };
 }
 
-/** Reports the router location so navigation (the wizard's exit signal) is assertable. */
 function LocationProbe() {
   const location = useLocation();
   return <div data-testid="location">{`${location.pathname}${location.search}`}</div>;

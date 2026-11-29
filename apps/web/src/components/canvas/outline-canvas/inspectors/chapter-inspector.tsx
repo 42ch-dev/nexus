@@ -32,9 +32,7 @@ interface ChapterInspectorProps {
   baseRevision: number;
   onPatchChapter: (chapter: number, request: OutlinePatchChapterRequest) => void;
   onMove: (chapterId: number, volumeId: number) => void;
-  /** True while a chapter patch mutation is in flight (metadata or content). */
   patchIsPending: boolean;
-  /** True while the orchestrator has a 409 conflict modal open for this chapter. */
   isConflicting: boolean;
   /** Monotonic counter the orchestrator bumps to request an editor reset after
    * a refetch (e.g. following conflict resolution). */

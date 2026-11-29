@@ -46,7 +46,6 @@ const MODULES_RESPONSE = {
   has_more: false,
 };
 
-/** Every card's source — healthy and populated. */
 function hubHandlers() {
   useHandlers(
     healthOk('0.1.0'),
@@ -90,7 +89,6 @@ function renderHub(options: { desktop?: DesktopCapabilities } = {}) {
   });
 }
 
-/** Minimal desktop capabilities: only the saved-profile IPC seam is exercised. */
 function profileDesktop(getAgentProfile: () => Promise<{ name: string } | null>) {
   return { getAgentProfile } as unknown as DesktopCapabilities;
 }

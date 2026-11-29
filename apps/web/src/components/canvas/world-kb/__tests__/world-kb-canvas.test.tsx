@@ -212,7 +212,6 @@ vi.mock('../use-view-preference', () => ({
   useReducedMotionPreference: () => true,
 }));
 
-/** Build a real NexusClientError 409 carrying a `current_version`. */
 function promoteConflictErr(currentVersion: number): NexusClientError {
   return new NexusClientError(409, 'world_kb_conflict', 'stale version', {
     current_version: currentVersion,
@@ -221,7 +220,6 @@ function promoteConflictErr(currentVersion: number): NexusClientError {
   });
 }
 
-/** Invoke the latest captured mutate call's onError callback inside act(). */
 async function rejectLastPromoteAsConflict(currentVersion: number) {
   const lastCall = mocks.promoteMutate.mock.calls.at(-1);
   if (!lastCall) throw new Error('no promoteCandidate.mutate call captured');

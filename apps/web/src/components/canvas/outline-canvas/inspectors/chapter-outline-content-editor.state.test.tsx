@@ -116,14 +116,12 @@ function saveStateLabel(): string {
   throw new Error('save-state indicator not rendered');
 }
 
-/** Simulate a user edit firing TipTap's onUpdate (clean -> dirty). */
 function editContent() {
   act(() => {
     editorOnUpdate?.();
   });
 }
 
-/** Simulate the author clicking "Save content" (dirty -> saving + dispatch). */
 function clickSave() {
   fireEvent.click(screen.getByRole('button', { name: /Save content/i }));
 }

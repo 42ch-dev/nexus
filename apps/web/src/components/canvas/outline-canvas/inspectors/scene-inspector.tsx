@@ -25,9 +25,7 @@ export interface SceneInspectorScene {
 }
 
 export interface SceneInspectorProps {
-  /** Selected Scene data, or `null` when no Scene is selected. */
   scene: SceneInspectorScene | null;
-  /** Display title of the parent chapter (for the *Part of* helper). */
   parentChapterTitle: string | null;
 }
 

@@ -74,7 +74,6 @@ function graphNodesWith(names: Record<string, string>): Node<TimelineNodeData>[]
   }));
 }
 
-/** Event with recorded observation (mirrors the Task 2 fixture). */
 const EVENT_WITH_OBSERVERS: Partial<TimelineNodeData> = {
   modules: {
     observation: {

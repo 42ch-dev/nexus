@@ -52,7 +52,6 @@ function renderForm(onClose = vi.fn()) {
   });
 }
 
-/** Capture the POST body; `respond` may return a custom HttpResponse. */
 function useCreateCapture(
   capture: { body?: WorldRuleCreateRequest },
   respond?: (body: WorldRuleCreateRequest) => Response,
@@ -79,7 +78,6 @@ function submit() {
   fireEvent.click(screen.getByRole('button', { name: 'Add rule' }));
 }
 
-/** A stored read-item projection for edit-mode tests (T2). */
 function makeStoredRule(over: Partial<WorldRule> = {}): WorldRule {
   return {
     rule_id: 'rul_edit',
@@ -94,7 +92,6 @@ function makeStoredRule(over: Partial<WorldRule> = {}): WorldRule {
   };
 }
 
-/** Capture the PATCH body; `respond` may return a custom HttpResponse. */
 function useUpdateCapture(
   capture: { body?: WorldRuleUpdateRequest },
   respond?: (body: WorldRuleUpdateRequest) => Response,

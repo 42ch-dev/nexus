@@ -23,14 +23,12 @@ function setNavigatorLanguage(language: string) {
   });
 }
 
-/** Surface the preference value from inside the provider for assertions. */
 function LocaleProbe({ onPreference }: { onPreference: (p: LocalePreference) => void }) {
   const { preference } = useLocale();
   onPreference(preference);
   return null;
 }
 
-/** Surface the resolved locale from inside the provider for assertions. */
 function LocaleResolvedProbe({ onResolved }: { onResolved: (r: 'en' | 'zh-CN') => void }) {
   const { resolvedLocale } = useLocale();
   onResolved(resolvedLocale);

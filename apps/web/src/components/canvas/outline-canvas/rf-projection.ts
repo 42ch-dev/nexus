@@ -39,7 +39,6 @@ export type { OutlineSceneStatus } from './graph-projection';
 
 /** React Flow node data for a Volume lane node. */
 export interface OutlineVolumeNodeData {
-  /** React Flow requires an index signature on node data. */
   [key: string]: unknown;
   workId: string;
   volumeId: number;
@@ -49,7 +48,6 @@ export interface OutlineVolumeNodeData {
 
 /** React Flow node data for a Chapter card node. */
 export interface OutlineChapterNodeData {
-  /** React Flow requires an index signature on node data. */
   [key: string]: unknown;
   workId: string;
   chapterId: number;
@@ -64,13 +62,11 @@ export interface OutlineChapterNodeData {
 
 /** React Flow node data for a Timeline Event lane node. */
 export interface OutlineTimelineEventNodeData {
-  /** React Flow requires an index signature on node data. */
   [key: string]: unknown;
   workId: string;
   eventId: string;
   title: string;
   description: string | null;
-  /** Chapter this event realizes, if any. */
   realizesChapterId: number | null;
 }
 
@@ -83,11 +79,9 @@ export interface OutlineTimelineEventNodeData {
  * (architect-locked §5.2 Q1).
  */
 export interface OutlineSceneNodeData {
-  /** React Flow requires an index signature on node data. */
   [key: string]: unknown;
   workId: string;
   sceneId: string;
-  /** Owning chapter id — drives `parentId = chapter:<chapterId>`. */
   chapterId: number;
   /** Scene title; `null`/empty → **Untitled Scene** fallback (Voice & Content). */
   title: string | null;
@@ -103,11 +97,9 @@ export interface OutlineSceneNodeData {
  * per §5.2 Q2.
  */
 export interface OutlineBeatNodeData {
-  /** React Flow requires an index signature on node data. */
   [key: string]: unknown;
   workId: string;
   beatId: string;
-  /** Owning scene id — drives `parentId = scene:<sceneId>`. */
   sceneId: string;
   /** Beat title; `null`/empty → **Untitled Beat** fallback (Voice & Content). */
   title: string | null;
@@ -117,7 +109,6 @@ export interface OutlineBeatNodeData {
 
 /** Edge data payload for outline structural / temporal edges. */
 export interface OutlineEdgeData {
-  /** React Flow requires an index signature on edge data. */
   [key: string]: unknown;
   relation: 'contains' | 'realizes_event' | 'foreshadows';
 }
@@ -127,7 +118,6 @@ const ORIGIN_Y = 40;
 const LANE_X = 320;
 const ROW_Y = 120;
 
-/** Column offset per lane kind (volumes → chapters → timeline). */
 const VOLUME_LANE = 0;
 const CHAPTER_LANE = 1;
 const TIMELINE_LANE = 2;
@@ -289,10 +279,8 @@ export function layoutTimelineEventNodes(outline: WorkOutline): Node<OutlineTime
   });
 }
 
-/** Relative offset from the parent's top-left where the first child starts. */
 const CHILD_ORIGIN_X = 8;
 const CHILD_ORIGIN_Y = 40;
-/** Vertical stride between stacked children inside the same parent. */
 const CHILD_ROW_Y = 56;
 
 export function layoutSceneNodes(

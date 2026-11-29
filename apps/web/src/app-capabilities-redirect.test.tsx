@@ -26,7 +26,6 @@ function makeClient() {
   return new BrowserClient();
 }
 
-/** Captures the resolved router location after redirects settle. */
 function LocationProbe({ onPathname }: { onPathname: (p: string) => void }) {
   const { pathname } = useLocation();
   onPathname(pathname);

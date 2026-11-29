@@ -25,9 +25,7 @@ export interface BeatInspectorBeat {
 }
 
 export interface BeatInspectorProps {
-  /** Selected Beat data, or `null` when no Beat is selected. */
   beat: BeatInspectorBeat | null;
-  /** Display title of the parent scene (for the *Part of* helper). */
   parentSceneTitle: string | null;
 }
 

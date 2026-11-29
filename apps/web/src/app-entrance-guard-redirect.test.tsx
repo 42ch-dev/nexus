@@ -25,7 +25,6 @@ function makeClient() {
   return new BrowserClient();
 }
 
-/** Captures the resolved router location after redirects settle. */
 function LocationProbe({ onPathname }: { onPathname: (p: string) => void }) {
   const { pathname } = useLocation();
   onPathname(pathname);
@@ -235,7 +234,6 @@ describe('EntranceGuard redirects (AR-19)', () => {
   });
 });
 
-/** Focused index-route tree using the real entrance-aware redirect. */
 function IndexTree({ onPathname }: { onPathname: (p: string) => void }) {
   return (
     <>
@@ -343,7 +341,6 @@ describe('resolveEntranceBounce (AR-19 classification)', () => {
   });
 });
 
-/** render helpers (wrap renderInApp with a client + guard tree). */
 function renderGuardTree(
   initialRouterEntries: string[] = ['/strategies'],
   onPathname: (p: string) => void = () => {},

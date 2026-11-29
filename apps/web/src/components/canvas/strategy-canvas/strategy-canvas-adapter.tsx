@@ -34,11 +34,8 @@ export interface StrategySurfaceGraph {
   activeSession: ActiveSession | null | undefined;
   trajectory: SimulationTrajectory | null;
   document: WorkflowDocument;
-  /** Pattern registry listing; supplies declared slots for slot nodes. */
   patterns?: PatternSummary[];
-  /** Slot node ids the author expanded into groups. */
   expandedSlots?: ReadonlySet<string>;
-  /** Authored nest-into-slot containment chrome (child slot id → parent slot id). */
   containment?: ReadonlyMap<string, string>;
 }
 
@@ -60,7 +57,6 @@ export interface StrategyCanvasAdapterContext {
     onReplaceSubtree: (nestId: string, pkg: { id: string; version: string }) => Promise<void>;
     onUnnest: (nestId: string) => Promise<void>;
   };
-  /** Pattern registry listing for the slot inspector / projection (compose path). */
   patterns?: PatternSummary[];
 }
 

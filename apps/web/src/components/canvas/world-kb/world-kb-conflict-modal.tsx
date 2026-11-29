@@ -28,11 +28,8 @@ const ENTITY_FIELD_LABEL_KEYS: Record<WorldKbEntityField, string> = {
 /** Draft carried by the `patch_entity` conflict modal. */
 export interface WorldKbEntityConflictDraft {
   entityName: string;
-  /** Fields the user's draft touches (drives overlap detection). */
   fields: WorldKbEntityField[];
-  /** Canonical values that now differ from the user's last known version. */
   changedFields: Array<{ field: WorldKbEntityField; from?: string; to?: string }>;
-  /** The user's pending field values, for the "What you were about to do" block. */
   draftValues: Partial<Record<WorldKbEntityField, string>>;
 }
 
@@ -114,13 +111,9 @@ export type WorldKbCanonicalStatus = 'adopted' | 'rejected' | 'merged';
 
 export interface WorldKbPromoteConflictDraft {
   candidateName: string;
-  /** The canonical promotion action that already occurred. */
   newStatus: WorldKbCanonicalStatus;
-  /** The user's pending promote action. */
   action: WorldKbPromoteAction;
-  /** Merge target id, when the user's action is `merge`. */
   mergeTargetId?: string;
-  /** Merge target label, when the user's action is `merge`. */
   mergeTargetLabel?: string;
 }
 

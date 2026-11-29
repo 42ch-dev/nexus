@@ -42,7 +42,6 @@ const NOVEL_WS = {
   creative_root: '/home/creator/Nexus/novel',
   display_name: '我的小说',
 };
-/** Same slug as creator-a's default — the multi-creator collision case. */
 const CREATOR_B_DEFAULT_WS = {
   creator_id: 'creator-b',
   workspace_slug: 'default',
@@ -50,7 +49,6 @@ const CREATOR_B_DEFAULT_WS = {
   display_name: 'B 的工作区',
 };
 
-/** Mutable service state so set-active flips what the active route serves. */
 let activeCreator = 'creator-a';
 let activeSlug = 'default';
 let activeStatus = 200;
@@ -66,9 +64,7 @@ let releaseCreate: (() => void) | null = null;
 
 interface WorkspaceHandlerOptions {
   items?: unknown[];
-  /** 200 serves the active workspace; 409 simulates a fresh home. */
   active?: number;
-  /** Creator id the active-workspace route reports. */
   activeCreatorId?: string;
 }
 

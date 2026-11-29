@@ -33,13 +33,9 @@ export interface WorldKbAltViewProps {
   onSelectRelationship: (relationship: WorldKbRelationshipProjection) => void;
   onCreateRelationship: () => void;
   onDeleteRelationship?: (relationship: WorldKbRelationshipProjection) => void;
-  /** V1.76: promote a suggested relationship (clear needs_review). */
   onPromoteSuggestion?: (rel: WorldKbRelationshipProjection) => void;
-  /** V1.76: delete a suggested relationship. */
   onDeleteSuggestion?: (rel: WorldKbRelationshipProjection) => void;
-  /** V1.76: bulk-promote all visible suggestions. Returns result counts. */
   onPromoteAllSuggestions?: SuggestedRelationshipsPaneProps['onPromoteAll'];
-  /** V1.76: whether a promote/delete mutation is in flight. */
   suggestionPending?: boolean;
   onActiveTabChange?: (tab: Tab) => void;
 }

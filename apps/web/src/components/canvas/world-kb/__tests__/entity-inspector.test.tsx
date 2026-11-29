@@ -157,8 +157,6 @@ describe('EntityInspector', () => {
   });
 
   describe('dirty-dialect-only submit construction (QC3-003)', () => {
-    /** One recorded `worldKbPatchEntity(worldId, request)` invocation. */
-    /** Module dialects carried by a patch request's `modules` key. */
     type PatchModules = Record<string, unknown>;
 
     type PatchEntityCall = [
@@ -170,7 +168,6 @@ describe('EntityInspector', () => {
       },
     ];
 
-    /** All recorded invocations of the mocked patch client method. */
     function patchCalls(client: NexusClient): PatchEntityCall[] {
       return vi.mocked(client.worldKbPatchEntity).mock.calls as PatchEntityCall[];
     }

@@ -71,7 +71,6 @@ function chapterProps(
   } as unknown as NodeProps;
 }
 
-/** The status pill is the rounded-pill chip carrying the status label. */
 function statusPill(container: HTMLElement): HTMLElement {
   const pill = container.querySelector('.rounded-pill.bg-gray-alpha-100') as HTMLElement;
   expect(pill).not.toBeNull();

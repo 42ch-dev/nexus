@@ -30,7 +30,7 @@
  * simplify: the listbox is flat — the registry's `group` field is not rendered
  * as ARIA group headings this iteration (flat ranked order from
  * `filterCommands` is what T3 specifies; grouped listbox markup is a follow-up
- * if authors ask for it). Upgrade path: wrap options in nested
+ * if authors ask for it). upgrade: wrap options in nested
  * `role="group"[aria-label]` per `group`, preserving rank within each group.
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';

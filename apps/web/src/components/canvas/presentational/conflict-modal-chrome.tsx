@@ -36,9 +36,7 @@ export interface ConflictModalChromeProps<T extends string = string> {
    */
   descriptionSuffix?: ReactNode;
   currentRevision: number;
-  /** Fallback description when `description` is omitted. */
   revisionLabel?: string;
-  /** Sentence after the revision number when no custom description is provided. */
   defaultDescription?: string;
   serverSectionTitle?: string;
   localSectionTitle?: string;
@@ -56,7 +54,6 @@ export interface ConflictModalChromeProps<T extends string = string> {
   reviewLabel?: string;
   reapplyTitleEnabled?: string;
   reapplyTitleDisabled?: string;
-  /** Live-region announcement fragments (screen readers). */
   liveRevisionText?: string;
   liveLocalChangesText?: string;
   liveServerChangesText?: string;
@@ -64,7 +61,6 @@ export interface ConflictModalChromeProps<T extends string = string> {
   liveNoOverlapText?: string;
   liveNothingLabel?: string;
   liveNothingDetectableLabel?: string;
-  /** Review row column labels. */
   reviewServerLabel?: (fieldLabel: string) => string;
   reviewLocalLabel?: (fieldLabel: string) => string;
   reviewUnchangedSuffix?: string;

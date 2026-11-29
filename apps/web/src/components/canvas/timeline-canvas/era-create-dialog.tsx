@@ -87,7 +87,6 @@ const RECOMMENDED_ERA_TYPES = [
   'sub-age',
 ] as const;
 
-/** Sentinel `<option>` value for the freeform era-type input. */
 const CUSTOM_ERA_TYPE = '__custom__';
 
 function mintEraEntityId(): string {

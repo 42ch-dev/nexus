@@ -57,11 +57,8 @@ const SORT_KEY_WORDS: Record<SortKey, string> = {
 };
 
 export interface TimelineAltViewProps {
-  /** Projected Timeline nodes (event + context KeyBlock rows). */
   nodes: Node<TimelineNodeData>[];
-  /** Currently-selected node id (highlights the matching row). */
   selectedNodeId: string | null;
-  /** Selection callback — opens the inspector that owns the write path. */
   onSelectNode: (nodeId: string) => void;
 }
 
@@ -212,8 +209,6 @@ export function TimelineAltView({
     </section>
   );
 }
-
-// ─── Sort + format helpers ──────────────────────────────────────────────────
 
 function compareNodes(
   a: TimelineNodeData,

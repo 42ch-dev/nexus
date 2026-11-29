@@ -1217,7 +1217,6 @@ export function TimelineCanvas({ worldId, sceneBeatFixture }: TimelineCanvasProp
               </div>
             ) : null}
           </div>
-          {/* Screen-reader graph summary — parity with CanvasShell (A8 #3). */}
           <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
             {surface.summaryText}
           </div>
@@ -1361,7 +1360,6 @@ function TimelineCanvasHeader({
   onLayerChange: (layer: TimelineLayer) => void;
   showLayerSwitcher: boolean;
   showCreateEra: boolean;
-  /** V1.159 P1 T3 + V1.160 P1 T2 — opens the era create dialog (live). */
   onCreateEra: () => void;
   /**
    * Hidden on the Brief layer when the time-band panel is the rendering

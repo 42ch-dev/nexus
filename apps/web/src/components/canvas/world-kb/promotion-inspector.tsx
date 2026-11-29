@@ -19,13 +19,9 @@ import { BLOCK_TYPE_LABELS, type WorldKbNodeData } from './types';
 
 export interface PromotionInspectorProps {
   worldId: string;
-  /** The selected pending-candidate node. */
   node: WorldKbNodeData;
-  /** The canonical candidate projection backing the node. */
   candidate: WorldKbCandidateProjection;
-  /** Confirmed KeyBlocks in this world (merge targets). */
   confirmedEntities: WorldKbEntityProjection[];
-  /** Called when a 409 conflict is detected. */
   onConflict: (payload: {
     currentVersion: number;
     candidateName: string;
@@ -34,7 +30,6 @@ export interface PromotionInspectorProps {
     mergeTargetId?: string;
     mergeTargetLabel?: string;
   }) => void;
-  /** External reseed signal (e.g. after "Use current" in the conflict modal). */
   reseedSignal?: number;
 }
 
@@ -213,7 +208,6 @@ function shortId(id: string): string {
   return id.length > 12 ? `${id.slice(0, 8)}…` : id;
 }
 
-/** Best-effort inference of the canonical promotion state from the recovery hint. */
 function inferCanonicalStatus(hint: string, action: WorldKbPromoteAction): WorldKbCanonicalStatus {
   const h = hint.toLowerCase();
   if (h.includes('adopt') || h.includes('confirm')) return 'adopted';

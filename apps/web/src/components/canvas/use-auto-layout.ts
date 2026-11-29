@@ -7,7 +7,6 @@ import type { CanvasSurfaceLayoutOptions } from './canvas-surface-adapter';
 export interface UseAutoLayoutResult<TNodeData extends Record<string, unknown>> {
   nodes: Node<TNodeData>[];
   isLayouting: boolean;
-  /** Trigger a re-layout. */
   relayout: () => void;
 }
 
