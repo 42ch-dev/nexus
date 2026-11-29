@@ -60,7 +60,6 @@ function sessionsHandler(items: unknown[]) {
   );
 }
 
-/** Always-more pages: exercises the bounded walk's truncated (lower-bound) path. */
 function truncatedSessionsHandler(items: unknown[]) {
   return http.get('/v1/daemon/orchestration/sessions', () =>
     HttpResponse.json({
