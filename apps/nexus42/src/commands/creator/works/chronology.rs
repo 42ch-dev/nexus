@@ -21,6 +21,8 @@ use clap::Subcommand;
 use crate::config::{self, CliConfig};
 use crate::errors::{CliError, Result};
 
+use super::resolve_work_id;
+
 /// `creator works chronology` subcommand group (spec §2.2).
 #[derive(Debug, Subcommand)]
 pub enum ChronologyCommand {
@@ -277,23 +279,6 @@ async fn handle_advance(
 
 /// SAFETY label for infallible `writeln!`/`write!` into a `String` (no IO).
 const WRITE_OK: &str = "write to String is infallible";
-
-/// Resolve `<work_ref>` / `<work_id>` to a concrete `work_id`.
-async fn resolve_work_id(
-    pool: &sqlx::SqlitePool,
-    creator_id: &str,
-    workspace_slug: &str,
-    ref_or_id: &str,
-) -> Result<String> {
-    nexus_local_db::works::resolve_work_id_by_ref_or_id(pool, creator_id, workspace_slug, ref_or_id)
-        .await?
-        .ok_or_else(|| {
-            CliError::Config(format!(
-                "No Work matches '{ref_or_id}' in workspace '{workspace_slug}'. \
-                 Use `nexus42 creator works list` to see available Works."
-            ))
-        })
-}
 
 /// Best-effort label for the most recent chronology advance log entry.
 ///
