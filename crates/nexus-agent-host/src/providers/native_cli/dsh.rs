@@ -142,9 +142,13 @@ const SEALED_PROFILE_MANIFEST: &str =
 const EMPTY_PATCH_LAYER: &str = "[]\n";
 
 /// The embedded, reviewed closed no-tool Cordis asset (architecture §3.4):
-/// upstream sdk-minimal's complete service tree minus its three
-/// tool-producing entries, with tools native, empty agents and provider
-/// retry maxRetries 0. Copied into the owned sealed child home and passed
+/// upstream 0.2.2-rc.1 sdk-minimal's complete service tree minus its six
+/// tool-producing entries, with the native tool executor, empty agents and
+/// zero provider retries. Zero retries takes two pins: `llm-retry` is dropped
+/// and `compaction-basic` carries `maxOverflowRetries: 0`, because that
+/// plugin retries an overflowing request on its own. Keeping `llm-retry`
+/// while regenerating this asset would let a failed model request spend a
+/// second upstream call. Copied into the owned sealed child home and passed
 /// as the single absolute `--patch` overlay.
 const DENY_ALL_PATCH: &str = include_str!("deny_all.cordis.patch.yml");
 
@@ -2876,9 +2880,10 @@ mod tests {
         );
     }
 
-    /// The embedded no-tools asset is exactly upstream sdk-minimal's closed
-    /// service allowlist minus its three tool producers, with the Nexus
-    /// pins (profile sdk, tools native, agents empty, retry maxRetries 0).
+    /// The embedded no-tools asset is upstream 0.2.2-rc.1 sdk-minimal's
+    /// closed service allowlist minus its tool producers, with the Nexus
+    /// pins (profile sdk, native tool executor, agents empty, compaction
+    /// overflow retries 0).
     #[test]
     fn deny_all_asset_is_the_closed_allowlist() {
         let ids: Vec<&str> = DENY_ALL_PATCH
@@ -2889,16 +2894,16 @@ mod tests {
         sorted.sort_unstable();
         let mut expected = vec![
             "agent",
-            "agent-invariant",
             "agent-loop",
-            "agent-loop-invariant",
+            "attachment-local",
+            "compaction-basic",
             "deepseek-llm-api-extensions",
-            "fs-local",
-            "invariants",
+            "filesystem",
+            "image-offload",
             "jobs",
             "llm",
             "llm-deepseek",
-            "llm-retry",
+            "mcp-resources",
             "plugin-package-inventory-deepseek",
             "pty",
             "sandbox",
@@ -2906,25 +2911,36 @@ mod tests {
             "sdk-app-startup",
             "sdk-jsonrpc-server",
             "session",
-            "session-invariant",
+            "session-checkpoint-policy",
             "session-log-deepseek",
             "session-projection",
             "session-title",
             "sessions",
-            "scope-invariant",
             "subprocess",
             "system-prompt",
-            "terminal-bash",
-            "terminal-pwsh",
             "timer",
+            "token-meter",
+            "tool-executor-native",
             "tools",
+            "working-directory",
         ];
         expected.sort_unstable();
         assert_eq!(
             sorted, expected,
             "the retained service IDs are exactly the architecture §3.4 allowlist"
         );
-        for forbidden in ["persistent-bash", "persistent-pwsh", "str-replace-editor"] {
+        for forbidden in [
+            "persistent-bash",
+            "persistent-pwsh",
+            "str-replace-editor",
+            "terminal-bash",
+            "terminal-pwsh",
+            "tool-fs",
+            "tool-working-directory",
+            // Zero upstream retries requires this row to stay out; the
+            // compaction pin alone would not catch a regenerated asset.
+            "llm-retry",
+        ] {
             assert!(
                 !ids.contains(&forbidden),
                 "tool producer {forbidden} must not be a retained service id"
@@ -2934,14 +2950,15 @@ mod tests {
             DENY_ALL_PATCH.contains("profile: sdk"),
             "sdk-app-startup profile pin"
         );
-        assert!(DENY_ALL_PATCH.contains("mode: native"), "tools native pin");
+        assert!(
+            DENY_ALL_PATCH.contains("tool-executor-native"),
+            "native tool executor pin"
+        );
         assert!(DENY_ALL_PATCH.contains("agents: []"), "empty agents pin");
         assert!(
-            DENY_ALL_PATCH.contains("maxRetries: 0"),
-            "provider retry pin"
+            DENY_ALL_PATCH.contains("maxOverflowRetries: 0"),
+            "compaction retry pin"
         );
-        assert!(DENY_ALL_PATCH.contains("process.platform === 'win32'"));
-        assert!(DENY_ALL_PATCH.contains("process.platform !== 'win32'"));
     }
 
     /// The COMPLETE serialized asset contract (fix wave, architecture
@@ -2967,7 +2984,7 @@ mod tests {
             let _ = write!(digest_hex, "{byte:02x}");
         }
         assert_eq!(
-            digest_hex, "d24cd62315fd82f27cf2684bb34e4374bb96a253b02d1e4dc5c01fda9ab40398",
+            digest_hex, "df3a22d47656deb1c8e4512163e7de5699f112feebe7821d2380946300ee7361",
             "the sealed deny_all asset drifted from the pinned upstream-derived contract"
         );
     }
