@@ -433,9 +433,7 @@ mod tests {
         names
     }
 
-    // -----------------------------------------------------------------
     // Digest (AR-91 #2)
-    // -----------------------------------------------------------------
 
     #[test]
     fn digest_missing_dir_is_stable_missing() {
@@ -493,9 +491,7 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------
     // Merge rule (AR-92 #5)
-    // -----------------------------------------------------------------
 
     #[test]
     fn merge_carries_last_good_on_skipped_and_drops_absent() {
@@ -584,9 +580,7 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------
     // Boot equivalence (AR-95 #1)
-    // -----------------------------------------------------------------
 
     #[test]
     fn hot_rebuild_equals_boot_constructor_for_identical_dir() {
@@ -619,9 +613,7 @@ mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // Mid-write keeps last-good (AR-95 #2)
-    // -------------------------------------------------------------------------
 
     #[tokio::test]
     async fn mid_write_keeps_last_good_and_snapshot_dispatch_survives_swap() {
@@ -870,9 +862,7 @@ mod tests {
         holder.publish_generation(std::sync::Arc::new(reg1));
     }
 
-    // -------------------------------------------------------------------------
     // No-op stability (AR-95 #5) + transient-error safety (I-1) + M-6
-    // -------------------------------------------------------------------------
 
     /// The real hot-reload action (mirror of the boot wiring): rebuild +
     /// merge + swap, updating the last-admitted mirror.

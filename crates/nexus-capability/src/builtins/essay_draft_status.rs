@@ -120,18 +120,14 @@ impl Capability for EssayDraftStatusFinalize {
         let (workspace_root, works_dir) = resolve_works_dirs(executor, &works_root)?;
         let draft_path = works_dir.join(&work_ref).join("Drafts").join("draft.md");
 
-        // Read current draft
         let content = tokio::fs::read_to_string(&draft_path)
             .await
             .map_err(|e| CapabilityError::Internal(format!("read draft.md: {e}")))?;
 
-        // Parse and update YAML frontmatter
         let updated_content = update_frontmatter_status(&content)?;
 
-        // Count words in body (excluding frontmatter)
         let word_count = count_body_words(&updated_content);
 
-        // Commit through the Work artifact port
         commit_work_bytes(
             executor,
             &workspace_root,
@@ -171,7 +167,6 @@ fn update_frontmatter_status(content: &str) -> Result<String, CapabilityError> {
         ));
     }
 
-    // Find the closing `---` after the opening.
     let after_open = &trimmed[3..]; // skip opening ---
     let closing_idx = after_open
         .find("\n---")
@@ -277,7 +272,6 @@ fn reorder_frontmatter_title_first(fm: &str) -> String {
 
 /// Count words in the essay body (after frontmatter `---` closing).
 fn count_body_words(text: &str) -> usize {
-    // Skip past the closing `---` of frontmatter
     let body = text.find("\n---").map_or(text, |idx| &text[idx + 4..]);
     body.split_whitespace().count()
 }
@@ -374,7 +368,6 @@ mod tests {
         let content =
             "---\ntitle: Test\nstatus: draft\nword_count: 0\n---\n\none two three four five";
         let result = update_frontmatter_status(content).unwrap();
-        // word_count should be recalculated
         assert!(
             result.contains("word_count: 5"),
             "expected word_count: 5 in result: {result}"
@@ -435,7 +428,6 @@ mod tests {
         let content = "---\ntitle: Test\nstatus: draft\nword_count: 0\n---\n\none two three";
         let result = update_frontmatter_status(content).unwrap();
 
-        // Count occurrences of lines that are exactly `---`.
         let delimiter_count = result.lines().filter(|l| *l == "---").count();
         assert_eq!(
             delimiter_count, 2,
@@ -452,7 +444,6 @@ mod tests {
         let once = update_frontmatter_status(content).unwrap();
         let twice = update_frontmatter_status(&once).unwrap();
 
-        // Both runs should have exactly 2 `---` delimiters.
         for (label, text) in [("once", &once), ("twice", &twice)] {
             let count = text.lines().filter(|l| *l == "---").count();
             assert_eq!(
@@ -460,7 +451,6 @@ mod tests {
                 "idempotent run {label}: expected 2 delimiters, got {count}.\n{text}"
             );
         }
-        // Body content preserved across both runs.
         assert!(twice.contains("one two three"));
         assert!(twice.contains("status: finalized"));
     }

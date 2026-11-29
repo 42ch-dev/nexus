@@ -2517,7 +2517,6 @@ mod tests {
 
     #[tokio::test]
     async fn activation_hops_neutral_only_byte_equivalent() {
-        //
         let stores = TestStores::new();
         for (name, id) in [("Hero", "kb_n1"), ("Castle", "kb_n2")] {
             stores

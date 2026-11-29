@@ -26,8 +26,6 @@ use spoke_operations::{
 use spoke_schemas::knowledge_entry::{KnowledgeEntryBody, KnowledgeEntryCanonicalName};
 use spoke_schemas::{Finding, KnowledgeEntry, PromoteRequest};
 
-// ── fixtures ───────────────────────────────────────────────────────────
-
 fn make_knowledge_entry() -> KnowledgeEntry {
     KnowledgeEntry {
         adoption_anchor: None,
@@ -293,8 +291,6 @@ fn build_assemble_packet_rejects_empty_packet_id() {
     );
     assert!(via_wrapper.is_reject());
 }
-
-// ── helpers ────────────────────────────────────────────────────────────
 
 /// Reduce a `SpokeResult` to a comparable ok/reject tag without requiring `T:
 /// PartialEq` (used where timestamp fields make full equality flaky).

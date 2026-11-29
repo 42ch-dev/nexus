@@ -526,7 +526,6 @@ mod tests {
 
     #[test]
     fn outlet_without_outlet_hint_is_ignored_for_routing() {
-        // "outlet"` (handbook); a bare outlet string must not open a slot.
         let routing = route_slots(vec![entry(
             "BareOutlet",
             "kb_b",
