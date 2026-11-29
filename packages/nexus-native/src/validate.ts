@@ -1,11 +1,3 @@
-/**
- *
- * Message shapes are bound to the generated contract types (`satisfies
- * ShapeOf<T>`), so a contract field added or renamed fails this build instead
- * of silently drifting. Validation never rewrites the caller's value: omission
- * stays omission (unless the schema marks the property required) and `null`
- * stays `null` where the schema allows it.
- */
 import type {
   CoreChangesRequest,
   CoreHostQuery,
@@ -16,7 +8,6 @@ import type {
 
 export const MAX_SAFE_INTEGER = 9007199254740991;
 
-/** `world-kb-entity-patch.schema.json` module key shape. */
 const MODULE_KEY_PATTERN = /^[a-z][a-z0-9_-]*$/;
 
 /** Fixed N-API contract value declared by `native-compatibility.schema.json`. */
@@ -33,15 +24,10 @@ interface FieldSpec {
   readonly minLength?: number;
   readonly maxLength?: number;
   readonly nullable?: boolean;
-  /** Nested object schema (`kind: 'object'` only). */
   readonly shape?: Shape;
-  /** JSON Schema `propertyNames.pattern` for object keys. */
   readonly valuePattern?: RegExp;
-  /** JSON Schema `oneOf` — an object must satisfy exactly one arm shape. */
   readonly oneOf?: readonly Shape[];
-  /** JSON Schema `anyOf` values for object maps. */
   readonly values?: readonly FieldSpec[];
-  /** Item spec for `kind: 'array'`. */
   readonly items?: FieldSpec;
 }
 

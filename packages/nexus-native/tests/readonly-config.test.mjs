@@ -32,7 +32,6 @@ import { openCore } from '../dist/index.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
-/** A provisioned home (config.toml + workspace DB) via the fixture seed bin. */
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-readonly-config-'));
   const seeded = spawnSync(
@@ -44,7 +43,6 @@ function seedHome() {
   return home;
 }
 
-/** Replace the provisioned `config.toml` with the legacy two-field snapshot. */
 function legacyHome() {
   const home = seedHome();
   const nexusHome = join(home, '.nexus42');

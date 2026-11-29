@@ -41,7 +41,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..', '..', '..');
 const IS_WIN = process.platform === 'win32';
 
-/** The frozen target map (architecture-contracts §9). */
 const TARGETS = {
   'aarch64-apple-darwin': { suffix: 'darwin-arm64', os: 'darwin', cpu: 'arm64' },
   'x86_64-apple-darwin': { suffix: 'darwin-x64', os: 'darwin', cpu: 'x64' },
@@ -55,9 +54,7 @@ const TARGETS = {
 };
 
 const REQUIRED_NAPI_MINIMUM = 8;
-/** Files a target package directory may contain besides `native/`. */
 const PLATFORM_DIR_ALLOWLIST = new Set(['package.json', 'AGENTS.md', '.gitignore']);
-/** Exact payload of a target package tarball (paths inside the archive). */
 const PLATFORM_ARCHIVE_ENTRIES = [
   'package/package.json',
   'package/AGENTS.md',
@@ -196,7 +193,6 @@ function readJson(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-/** Key-order independent comparison of packed and on-disk manifests. */
 function canonicalJson(text) {
   const value = typeof text === 'string' ? JSON.parse(text) : text;
   return JSON.stringify(value, (_key, item) => {
@@ -205,7 +201,6 @@ function canonicalJson(text) {
   });
 }
 
-/** The exact command envelope every P3-T1 evidence file carries. */
 function evidenceHeader(startedAt, target) {
   return {
     script: SCRIPT,
@@ -278,14 +273,6 @@ function adhocSign(path) {
   return { identity: '-', was_invalid: before.status !== 0 };
 }
 
-/**
- *
- * `require()` only registers a loader for the `.node` extension; the Rust
- * cdylib that `cargo build` produces is `libnexus_core_node.{dylib,so,dll}`
- * and Node would otherwise parse it as JavaScript. Stage the real bytes under
- * a `.node` name (the ad-hoc Mach-O signature travels with the copy) so the
- * executed bytes are the built artifact, not a rebuilt or synthesised binary.
- */
 function readCompatibility(artifact) {
   const loadPath = artifact.endsWith('.node') ? artifact : join(stageNodeCopy(artifact), 'nexus_core_node.node');
   const script =

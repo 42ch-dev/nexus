@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-/**
- *
- * Every measurement is either parsed from the file itself or taken from the
- * platform's own tooling. A missing measurement tool or a missing symbol is
- * reported as `unavailable` and fails the run — never silently skipped.
- *
- * ELF/Mach-O structures are read with the host tools (`readelf`, `otool`)
- * because they are the authoritative parsers for their platform; the PE import
- * table has no guaranteed host tool on the Windows runner, so it is parsed
- * directly from the file.
- */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -35,7 +24,6 @@ const TARGETS = {
   },
 };
 
-/** SQLite rodata markers that only the statically linked engine carries. */
 const SQLITE_MARKERS = [
   'unable to open database file',
   'no such table: ',
@@ -66,8 +54,6 @@ function archiveEvidenceFile(path, tag) {
   }
 }
 
-/**
- */
 function writeFailEvidence(message, detail) {
   if (!state.evidencePath) return;
   try {
@@ -183,7 +169,6 @@ function detectContainer(buffer, target) {
   return { container: 'unknown', machine: 'unknown', matches_target: false };
 }
 
-/** Direct PE parse: subsystem + OS version + import table (no host tool needed). */
 function parsePe(buffer) {
   const peOffset = buffer.readUInt32LE(0x3c);
   const coff = peOffset + 4;
@@ -374,7 +359,6 @@ function inspectWindows(buffer, spec, findings) {
   ];
 }
 
-/** Optional second opinion on Windows when a dumpbin-compatible tool exists. */
 function windowsHostImports(artifact) {
   const res = run('objdump', ['-p', artifact], { forceNoShell: true });
   if (!res.available || res.status !== 0) return { tool: null, imports: [] };

@@ -38,17 +38,10 @@ function isCoreErrorCode(code: string): code is CoreError['code'] {
   return Object.hasOwn(CORE_ERROR_CODES, code);
 }
 
-/** An error reply only carries a client-error or server-error status. */
 function isValidHttpStatus(status: unknown): status is number {
   return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599;
 }
 
-/**
- * Validate a provider-controlled envelope. Requires an allowlisted code and a
- * string message; an invalid http_status (outside 400-599, non-integer, or
- * non-numeric) is stripped so the mapper falls back to the code's mapped
- * status instead of emitting a bogus or success status.
- */
 function validateEnvelope(candidate: unknown): CoreError | null {
   if (candidate === null || typeof candidate !== 'object') return null;
   const envelope = candidate as CoreError;
@@ -62,8 +55,6 @@ function validateEnvelope(candidate: unknown): CoreError | null {
   if (envelope.http_status === undefined || isValidHttpStatus(envelope.http_status)) {
     return envelope;
   }
-  // Rebuild explicitly: object rest copies only own enumerable properties, so
-  // an Error-shaped rejection would lose its non-enumerable `message`.
   const sanitized: CoreError = { code: envelope.code, message: envelope.message };
   if (envelope.details !== undefined) sanitized.details = envelope.details;
   return sanitized;
@@ -71,7 +62,6 @@ function validateEnvelope(candidate: unknown): CoreError | null {
 
 /** Parse a native rejection reason into the generated wire `CoreError` envelope. */
 export function parseNativeCoreError(error: unknown): CoreError | null {
-  // Typed rejections arrive as the envelope object itself, not a JSON string.
   const fromObject = validateEnvelope(error);
   if (fromObject) return fromObject;
   const message = error instanceof Error ? error.message : String(error);
