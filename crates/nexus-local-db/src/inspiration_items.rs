@@ -516,13 +516,7 @@ pub fn title_to_slug(title: &str) -> String {
     let slug: String = title
         .to_lowercase()
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c
-            } else {
-                '-'
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
 
     let mut result = String::with_capacity(slug.len());
