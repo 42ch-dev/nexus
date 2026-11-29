@@ -111,7 +111,8 @@ pub use identity::{
 };
 
 pub use creators::{
-    delete_creator, ensure_creator_row, ensure_creator_row_in_tx, require_creator_holder,
+    creator_is_active, delete_creator, ensure_creator_row, ensure_creator_row_in_tx,
+    require_creator_holder,
 };
 
 pub use holders::{
