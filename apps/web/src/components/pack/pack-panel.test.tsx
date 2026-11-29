@@ -32,7 +32,6 @@ import type { PackExportResponse, PackImportResponse } from '@42ch/nexus-contrac
 
 type ImportVars = { worldId: string; file: File; conflict: PackConflictPolicy };
 
-/** Per-test import behavior — read by the mocked `useImportPack` mutationFn. */
 const packMock = vi.hoisted(() => ({
   importCalls: [] as ImportVars[],
   importMutationFn: null as null | ((vars: ImportVars) => Promise<PackImportResponse>),
@@ -96,7 +95,6 @@ function renderPanel() {
   return renderInApp(<PackPanel worldId={WORLD_ID} />, { client: new BrowserClient() });
 }
 
-/** Pick the pack file, optionally switch the conflict policy, then submit. */
 async function uploadAndSubmit(user: UserEvent, policy?: PackConflictPolicy) {
   await user.upload(screen.getByTestId('pack-file-input'), PACK_FILE);
   if (policy && policy !== 'skip') {
