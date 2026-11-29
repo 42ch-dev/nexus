@@ -1,12 +1,3 @@
-/**
- *
- * Windows process identity and tree termination need OS queries (`Get-CimInstance`
- * for CreationDate/parent, `taskkill /T /F` for the owned tree) that cannot run on
- * the Darwin/Linux test hosts. The platform and the command runner are therefore
- * injectable, so the Windows code path is exercised for real in tests rather than
- * asserted away.
- */
-
 import { execFileSync, execFile } from 'node:child_process';
 
 /** Synchronous command runner (identity queries run on sync paths). */

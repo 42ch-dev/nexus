@@ -10,12 +10,6 @@ import {
   setPlatformOverride,
 } from '../dist/index.js';
 
-/**
- *
- * The point of these tests is that the Windows path performs a REAL identity
- * query and a REAL tree kill by command, and that the identity re-check gates the
- * kill — so a recycled PID is never signalled.
- */
 function fakeChild(pid) {
   return {
     pid,
@@ -156,7 +150,6 @@ describe('win32 owned-tree termination', () => {
     ));
 });
 
-/** `observeProcessIdentity` needs a child-like object; this keeps the case local. */
 function observeProcessIdentityFor(pid) {
   try {
     return observeProcessIdentity(fakeChild(pid));
