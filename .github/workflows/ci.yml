@@ -72,6 +72,11 @@ jobs:
               - 'tooling/design-tokens/**'
               - 'DESIGN.md'
               - 'DESIGN.dark.md'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
             rust:
               - '**/*.rs'
               - '**/Cargo.toml'
@@ -570,11 +575,12 @@ jobs:
         run: pnpm --filter web test
       - name: Test design studio
         run: pnpm --filter design-studio test
-      # Guard suites for the scripts this repo runs by hand. Two stay out
-      # because they are not hermetic on a runner: worktree-sweep shares state
-      # with the real checkout, and init-worktree-submodules asserts on git's
-      # own error text and worktree/submodule behaviour, which differs on the
-      # runner's git (9 failures at git 2.56, tracked as test-audit issues).
+      # Guard suites for the scripts this repo runs by hand. Two stay out:
+      # worktree-sweep shares state with the real checkout, and
+      # init-worktree-submodules asserts on git's own error text and on
+      # worktree/submodule behaviour, which differs on the runner's git (9
+      # failures at git 2.56 while the same suite passes locally). Both need
+      # their own isolated fixture before they can join this list.
       # Explicit files keep the excluded ones out.
       - name: Test repository scripts
         run: |
