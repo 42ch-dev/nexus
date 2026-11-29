@@ -519,8 +519,6 @@ pub fn title_to_slug(title: &str) -> String {
         .map(|c| {
             if c.is_ascii_alphanumeric() {
                 c
-            } else if c == ' ' || c == '-' || c == '_' {
-                '-'
             } else {
                 '-'
             }
