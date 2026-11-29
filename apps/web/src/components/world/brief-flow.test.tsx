@@ -101,7 +101,6 @@ function patchSummary(request: {
   );
 }
 
-/** A patch-entity mock that succeeds and makes the next graph read see the era. */
 function patchSucceeding(graphRef: { current: WorldKbGraphResponse }) {
   return vi.fn(
     (
