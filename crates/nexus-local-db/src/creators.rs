@@ -130,10 +130,10 @@ pub async fn require_creator_holder(
 ///
 /// Returns [`LocalDbError::Sqlx`] on database failure.
 pub async fn creator_is_active(pool: &SqlitePool, creator_id: &str) -> Result<bool, LocalDbError> {
-    let exists: i64 = sqlx::query_scalar(
+    let exists: i64 = sqlx::query_scalar!(
         "SELECT EXISTS(SELECT 1 FROM creators WHERE creator_id = ? AND status = 'active')",
+        creator_id
     )
-    .bind(creator_id)
     .fetch_one(pool)
     .await?;
     Ok(exists != 0)
