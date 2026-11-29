@@ -950,6 +950,20 @@ jobs:
               -p nexus-narrative
               -p nexus-moment-context-assembly
               -p nexus-wasm-host
+          # These three carry test modules that no job ever ran, and the
+          # green was local-only. nexus-capability's wasm-gated half needs the
+          # feature explicitly: default features compile roughly 22 of those
+          # tests out, and clippy runs without --all-features, so nothing else
+          # would even compile-check them. Keep them in one row so a failure
+          # names a small package set.
+          - group: capability-ir
+            # Qualified by package: only nexus-capability declares `wasm`; the
+            # other two packages in this row do not.
+            features: --features nexus-capability/wasm
+            packages: >-
+              -p nexus-capability
+              -p nexus-workflow-ir
+              -p nexus-execution
           # Split out of one cli-hosts group: the group's warm Run tests step
           # measured 8m06s and nexus42's own test targets dominate it, so the
           # combined row cannot fit the 5 min budget. Each row keeps its exact
@@ -1020,7 +1034,9 @@ jobs:
           cargo test -p nexus-orchestration --lib preset_runtime::tests::parity
           cargo test -p nexus-orchestration --test embedded_preset_trajectory --test sample_trajectory
       - name: Run tests
-        run: cargo test ${{ matrix.packages }}
+        # A row may carry `features` (e.g. --features wasm); rows without it
+        # expand to an empty string.
+        run: cargo test ${{ matrix.packages }} ${{ matrix.features }}
 
   # R-V1193-P1T7-CI-CONNECT-HOST-TESTS (v1.193 P2-T14). The retirement left
   # exactly two shipped app cohorts: the ordinary `cli` default (covered by
