@@ -70,6 +70,10 @@
 
     - id: compaction-basic
       name: '@deepseek-ai/dsh-compaction-basic'
+      # compaction owns its own overflow retry (default 1) independently of
+      # llm-retry, so the zero-retry guarantee needs this pin too.
+      config:
+        maxOverflowRetries: 0
 
     - id: image-offload
       name: '@deepseek-ai/dsh-compaction-image-offload'
