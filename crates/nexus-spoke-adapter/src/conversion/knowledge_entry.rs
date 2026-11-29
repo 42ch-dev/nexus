@@ -96,7 +96,6 @@ pub fn knowledge_record_to_spoke(entry: &KnowledgeEntryRecord) -> SpokeKnowledge
             _ => None,
         })
         .unwrap_or_default();
-    // Some(true) → marker {"_computable": true}; None/Some(false) → empty.
     let computable_map = match body.and_then(|b| b.computable) {
         Some(true) => {
             let mut m = Map::new();

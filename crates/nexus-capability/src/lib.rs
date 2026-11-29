@@ -5,10 +5,6 @@ use async_trait::async_trait;
 use serde_json::Value;
 use thiserror::Error;
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
 /// Errors produced by capability execution.
 #[derive(Error, Debug)]
 pub enum CapabilityError {
@@ -63,9 +59,7 @@ pub fn resolve_session_cancellation(
     })
 }
 
-// ---------------------------------------------------------------------------
 // PromptExecutor — injected production prompt seam (A1)
-// ---------------------------------------------------------------------------
 
 /// Tool permission policy for a prompt operation (A1).
 ///
@@ -311,10 +305,6 @@ pub trait WorkspaceStateProvider: Send + Sync {
     async fn workspace_state(&self) -> Option<serde_json::Value>;
 }
 
-// ---------------------------------------------------------------------------
-// Capability trait
-// ---------------------------------------------------------------------------
-
 /// Provenance of a capability (AR-40).
 ///
 /// Marker-only: `Builtin` is the default (zero edits to the ~34 builtin
@@ -371,10 +361,8 @@ pub trait Capability: Send + Sync {
     async fn run(&self, input: Value) -> Result<Value, CapabilityError>;
 }
 
-// ===========================================================================
 // Registry + admission/scan/watch + builtins (moved from
 // `nexus-orchestration/src/capability/` in v249 C2)
-// ===========================================================================
 
 pub mod admission;
 pub mod builtins;
@@ -394,10 +382,6 @@ pub mod watch;
 
 use std::path::Path;
 use std::sync::Arc;
-
-// ---------------------------------------------------------------------------
-// PromptExecutor — injected production prompt seam (A1)
-// ---------------------------------------------------------------------------
 
 /// Whether `path` names an already occupied filesystem entry, without
 /// following a symlink.
@@ -436,10 +420,6 @@ pub struct CapabilityRuntimeDeps {
     /// Production workspace executor for `workspace.open` / `workspace.commit`.
     pub workspace_executor: Option<std::sync::Arc<dyn WorkspaceExecutor>>,
 }
-
-// ---------------------------------------------------------------------------
-// CapabilityRegistry
-// ---------------------------------------------------------------------------
 
 /// Registry of available capabilities.
 ///
@@ -1168,9 +1148,7 @@ impl nexus_preset::capability_catalog::CapabilityCatalog for CapabilityRegistry 
     }
 }
 
-// ---------------------------------------------------------------------------
 // CapabilityRegistryHolder — hot-reload swap seam (V1.176 P1, AR-92)
-// ---------------------------------------------------------------------------
 
 /// Shared holder for the live capability registry (AR-92).
 ///

@@ -64,7 +64,6 @@ impl ToolRiskClassifier for StaticToolRiskClassifier {
 }
 
 // Compiled regex patterns for auto-classification
-// ---------------------------------------------------------------------------
 
 /// Destructive patterns — irreversible / highly dangerous operations.
 static DESTRUCTIVE_RE: LazyLock<Regex> = LazyLock::new(|| {

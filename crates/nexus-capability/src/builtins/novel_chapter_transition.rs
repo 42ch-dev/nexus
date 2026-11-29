@@ -465,13 +465,11 @@ Body text here.";
         assert!(executor.commits().is_empty(), "no byte may be committed");
     }
 
-    // =======================================================================
     // §4.5.7 #2 (V1.47 P2): current_chapter finalize-only advance
     // novel-workflow-profile §4.5.2 invariant:
     //   "works.current_chapter is updated only on transition to finalized.
     //    Its value is the chapter number of the latest finalized row, not the
     //    chapter currently being outlined or drafted."
-    // =======================================================================
 
     /// Insert a minimal work row with `current_chapter = 0`.
     async fn insert_test_work(pool: &sqlx::SqlitePool, work_id: &str) {

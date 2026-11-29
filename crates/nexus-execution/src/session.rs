@@ -16,8 +16,6 @@ use sqlx::SqlitePool;
 use crate::authority::WorkspaceAuthorityLease;
 use tracing;
 
-// ── OCC metrics (V1.58 P0 T6 — R-V156P0-M006) ──────────────────────────────
-//
 // Lightweight process-wide counter for OCC conflicts surfaced at the
 // workspace-session layer. Operators can read it via the monitoring endpoint
 // or `tracing` spans. No external metrics pipeline is required (pre-1.0
@@ -37,8 +35,6 @@ fn incr_occ_conflict() {
 pub fn occ_conflict_total() -> u64 {
     OCC_CONFLICT_TOTAL.load(Ordering::Relaxed)
 }
-
-// ── Public types ────────────────────────────────────────────────────────────
 
 /// A workspace session identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -224,8 +220,6 @@ pub fn parse_snapshot_hashes(
     Ok(map)
 }
 
-// ── Content hashing ─────────────────────────────────────────────────────────
-
 /// Canonicalize a workspace root path (V1.58 P0 T2 — R-V156P0-M002).
 ///
 /// Resolves symlinks and relative components via `std::fs::canonicalize` so
@@ -329,7 +323,6 @@ async fn compute_content_hashes_inner(
         }
 
         if meta.is_dir() {
-            // Recurse into subdirectories.
             Box::pin(compute_content_hashes_inner(&path, root, hashes)).await?;
         } else if meta.is_file() {
             let mut file = tokio::fs::File::open(&path)
@@ -354,8 +347,6 @@ async fn compute_content_hashes_inner(
 
     Ok(())
 }
-
-// ── Workspace session manager (DB-backed) ───────────────────────────────────
 
 /// The atomic close/admission boundary for one authority's recoverable
 /// mutations (durable commits AND recovery passes — both apply or roll back
@@ -614,7 +605,6 @@ impl WorkspaceSessionManager {
         relative_path: &str,
         existed: bool,
     ) -> Result<SessionId, SessionError> {
-        // Cleanup expired sessions first
         let _ = db::cleanup_expired_sessions(&self.pool).await;
 
         // V1.58 P0 T2 (R-V156P0-M002): canonicalize the workspace root so the
@@ -829,7 +819,6 @@ impl WorkspaceSessionManager {
     ) -> Result<(), SessionError> {
         let row = self.validate_session(session_id).await?;
 
-        // Parse stored file hashes
         let stored_hashes = parse_snapshot_hashes(&row.file_hashes_json)?;
 
         // V1.58 P0 T2 (QC3 F-003 fix): canonicalize the workspace root ONCE
@@ -866,7 +855,6 @@ impl WorkspaceSessionManager {
 
             match change.op {
                 ChangeOp::Modify => {
-                    // File must exist in the snapshot
                     let stored_hash = stored_hashes.get(&change.path).ok_or_else(|| {
                         SessionError::HashConflict {
                             session_id: session_id.clone(),
@@ -876,7 +864,6 @@ impl WorkspaceSessionManager {
                         }
                     })?;
 
-                    // Verify the current file hash matches the stored hash
                     if !file_path.exists() {
                         return Err(SessionError::HashConflict {
                             session_id: session_id.clone(),
@@ -926,7 +913,6 @@ impl WorkspaceSessionManager {
                     }
                 }
                 ChangeOp::Create => {
-                    // File must NOT exist in the snapshot
                     if stored_hashes.contains_key(&change.path) {
                         return Err(SessionError::HashConflict {
                             session_id: session_id.clone(),
@@ -937,7 +923,6 @@ impl WorkspaceSessionManager {
                     }
                 }
                 ChangeOp::Delete => {
-                    // File must exist in the snapshot
                     if !stored_hashes.contains_key(&change.path) {
                         return Err(SessionError::HashConflict {
                             session_id: session_id.clone(),
@@ -1231,8 +1216,6 @@ pub(crate) async fn compute_single_file_hash(path: &Path) -> Result<String, Sess
     Ok(hex::encode(sha.finalize()))
 }
 
-// ── Tests ───────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1262,7 +1245,6 @@ mod tests {
         assert_eq!(result.hashes.len(), 1);
         assert!(result.hashes.contains_key("test.txt"));
 
-        // Verify SHA-256: "hello world" → b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9
         let expected = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
         assert_eq!(result.hashes.get("test.txt").unwrap(), expected);
     }
@@ -1286,7 +1268,6 @@ mod tests {
         std::fs::write(dir.path().join("a.txt"), b"content A").expect("write");
         let result_a = compute_content_hashes(dir.path()).await.expect("compute");
 
-        // Rewrite with different content
         std::fs::write(dir.path().join("a.txt"), b"content B").expect("write");
         let result_b = compute_content_hashes(dir.path()).await.expect("compute");
 
@@ -1297,15 +1278,12 @@ mod tests {
         );
     }
 
-    // ── V1.58 P0 T2 (R-V156P0-M002): symlink rejection + boundary ─────────
-
     #[tokio::test]
     #[cfg(unix)]
     async fn compute_content_hashes_skips_symlinks() {
         use std::os::unix::fs::symlink;
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("real.txt"), b"real").expect("write");
-        // Create a symlink inside the workspace that points to an outside file.
         let outside = tempfile::tempdir().expect("tempdir");
         std::fs::write(outside.path().join("secret.txt"), b"secret").expect("write");
         symlink(
@@ -1315,7 +1293,6 @@ mod tests {
         .expect("symlink");
 
         let result = compute_content_hashes(dir.path()).await.expect("compute");
-        // real.txt is hashed; escape.txt (symlink) is skipped.
         assert!(result.hashes.contains_key("real.txt"));
         assert!(
             !result.hashes.contains_key("escape.txt"),

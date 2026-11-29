@@ -899,7 +899,6 @@ fn evaluate_entry(
         return (true, format!("constant seed ({seed_source})"));
     }
 
-    // "activation with empty keys and no constant").
     if cfg.keys.is_empty() {
         return (true, "no activation keys (neutral)".to_string());
     }

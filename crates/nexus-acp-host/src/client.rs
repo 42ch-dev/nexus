@@ -49,7 +49,6 @@
 //! `!Send` futures. The bridge serializes all operations through a single
 //! `mpsc` channel, guaranteeing exclusive access to [`SdkConnection`] state
 //! (including `ActiveSession` handles) without additional synchronization.
-// trait signatures use nexus_contracts DTOs; SDK types stay inside AcpSdkAdapter.
 // see docs/specs/agents/acp-client-tech-spec.md.
 
 use std::collections::HashMap;
@@ -1768,10 +1767,6 @@ mod tests {
 
     #[test]
     fn auth_method_from_sdk_unknown_variant_fallback() {
-        // We test this by using an Agent variant with an empty id and name,
-        // then checking the conversion doesn't panic (the match arm is hit).
-        // Since only the Agent variant is available without feature flags,
-        // we verify the Agent path works correctly.
         let sdk_method = AuthMethod::Agent(
             agent_client_protocol::v1::schema::AuthMethodAgent::new("test-id", "Test"),
         );
