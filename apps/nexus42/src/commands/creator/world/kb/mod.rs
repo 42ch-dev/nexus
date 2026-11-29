@@ -442,7 +442,9 @@ pub enum WorldKbCommand {
 pub async fn run(cmd: WorldKbCommand, config: &CliConfig) -> Result<()> {
     match cmd {
         WorldKbCommand::Entity { command } => run_entity(command, config).await,
-        WorldKbCommand::Graph { args } => run_graph(args, config).await,
+        WorldKbCommand::Graph { args } => {
+            service::run_graph(config, args.world_id, args.include_suggested, args.json).await
+        }
         WorldKbCommand::Pack { command } => pack::run(command, config).await,
         WorldKbCommand::QueueExtract {
             work_entry_id,
@@ -1949,9 +1951,4 @@ async fn resolve_work_ref_for_log(
         ))),
         Some(Some(story_ref)) => Ok(Some(story_ref)),
     }
-}
-
-/// Run `creator world kb graph` (direct core read).
-pub(crate) async fn run_graph(args: GraphArgs, config: &CliConfig) -> Result<()> {
-    service::run_graph(config, args.world_id, args.include_suggested, args.json).await
 }
