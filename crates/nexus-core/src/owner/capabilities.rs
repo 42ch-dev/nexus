@@ -585,13 +585,6 @@ fn check_fs_tool_permission(
     })
 }
 
-//
-// V1.53 P0 Sub-phase 3: Old `dispatch_tool()` match table removed.
-// All dispatch now routes through `CapabilityRegistry` (see
-// `HostToolExecutor::registry_dispatch()` and `capability_registry.rs`).
-// The handler functions below remain as they are referenced by the
-// `pub(crate)` registry wrapper functions.
-
 /// `nexus.context.whoami` — return active `creator_id` and workspace slug.
 fn execute_context_whoami(
     _req: &ToolsApi,
@@ -2393,11 +2386,6 @@ pub(crate) fn registry_pool_entry_manage<'a>(
 ) -> Pin<Box<dyn Future<Output = Result<serde_json::Value, NexusApiError>> + Send + 'a>> {
     Box::pin(execute_pool_entry_manage(req, context, creator_id))
 }
-
-//
-// 9 catalog-only → shipped host tools (Track A). Each handler follows the
-// existing execute_* + registry_* wrapper pattern. See
-// the v1.59 DF-47 manuscript-and-misc capability batch (local plan record).
 
 /// Maximum body size for a single `nexus.manuscript.write` call (1 MiB).
 const MANUSCRIPT_WRITE_MAX_BYTES: usize = 1024 * 1024;

@@ -352,10 +352,6 @@ async fn try_fire_role(
             );
         }
         Ok(false) => {
-            //
-            // Ok(None) → workspace dir missing (test env), skip lock.
-            // Err(())  → lock held, skip fire.
-            // Ok(Some) → acquired, proceed to enqueue.
             // V1.51 T-B P0: acquire file lock before enqueuing (spec §3.1).
             // Ok(None) → workspace dir missing (test env), skip lock but proceed.
             // Err(())  → lock held, skip fire.

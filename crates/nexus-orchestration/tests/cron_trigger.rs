@@ -18,9 +18,6 @@ use nexus_orchestration::schedule::supervisor::ScheduleSupervisor;
 
 mod common;
 
-// Test helpers
-// ============================================================================
-
 fn make_schedule(id: &str, creator: &str, scheduled_at: Option<i64>) -> Schedule {
     Schedule {
         id: ScheduleId(id.to_string()),
@@ -39,9 +36,6 @@ fn make_schedule(id: &str, creator: &str, scheduled_at: Option<i64>) -> Schedule
         terminated_at: None,
     }
 }
-
-// TDD Test 1: Clock poller triggers Pending Schedule at scheduled_at
-// ============================================================================
 
 #[tokio::test]
 async fn r21_clocked_tick_triggers_at_scheduled_at() {
@@ -72,9 +66,6 @@ async fn r21_clocked_tick_triggers_at_scheduled_at() {
     );
 }
 
-// TDD Test 2: Duplicate-fire prevention
-// ============================================================================
-
 #[tokio::test]
 async fn duplicate_fire_prevention_same_schedule_admitted_once() {
     let (_dir, pool) = common::arc_pool_dir_first().await;
@@ -97,9 +88,6 @@ async fn duplicate_fire_prevention_same_schedule_admitted_once() {
         "schedule should remain Running after second tick (no double admission)"
     );
 }
-
-// TDD Test 3: Mixed batch — admit due, keep future Pending
-// ============================================================================
 
 #[tokio::test]
 async fn mixed_batch_admits_due_and_keeps_future_pending() {
@@ -125,9 +113,6 @@ async fn mixed_batch_admits_due_and_keeps_future_pending() {
     );
 }
 
-// TDD Test 4: DST / clock-jump safety
-// ============================================================================
-
 #[tokio::test]
 async fn dst_clock_jump_recomputes_next_run() {
     let (_dir, pool) = common::arc_pool_dir_first().await;
@@ -143,7 +128,6 @@ async fn dst_clock_jump_recomputes_next_run() {
         "schedule should remain Pending before DST jump"
     );
 
-    // scheduled_at=9000 is now in the past, so the schedule is due.
     supervisor.tick_clocked(10800).await.unwrap();
     assert_eq!(
         supervisor.status_of("S05").await.unwrap(),
@@ -151,9 +135,6 @@ async fn dst_clock_jump_recomputes_next_run() {
         "schedule should trigger after DST jump (scheduled_at became past)"
     );
 }
-
-// Existing supervisor behavior: scheduled_at is ignored in current tick()
-// ============================================================================
 
 #[tokio::test]
 async fn current_tick_ignores_scheduled_at_field() {

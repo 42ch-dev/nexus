@@ -564,7 +564,6 @@ async fn force_gates_reason_rejects_oversize_and_control_characters() {
 // SAME three collaborators from the owner's own runtime deps and require the
 // caller's principal to belong to this service before any effect. It has no
 // `CoreService::run_compute` alias.
-// ---------------------------------------------------------------------------
 #[cfg(feature = "compute")]
 mod compute_seam {
     use super::*;

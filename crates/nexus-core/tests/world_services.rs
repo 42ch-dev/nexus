@@ -718,7 +718,6 @@ async fn key_block_state_read_guards() {
 // keeps its library owner in `nexus-spoke-adapter` (`finding_port.rs`).
 //
 // Each migrated case is labelled with the retired selector it came from.
-// ═══════════════════════════════════════════════════════════════════════════
 
 fn fork_request(
     parent_branch_id: &str,

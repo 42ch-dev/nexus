@@ -17,8 +17,6 @@ fn write_file(dir: &Path, name: &str, content: &str) {
     fs::write(dir.join(name), content).expect("write file");
 }
 
-// 1. discover_works empty when no Works/
-// ---------------------------------------------------------------------------
 #[test]
 fn test_discover_works_empty_no_works_dir() {
     let workspace = tempfile::tempdir().expect("tempdir");
@@ -26,8 +24,6 @@ fn test_discover_works_empty_no_works_dir() {
     assert!(result.is_empty());
 }
 
-// 2. N work_ref subdirs → N entries
-// ---------------------------------------------------------------------------
 #[test]
 fn test_discover_works_multiple_entries() {
     let workspace = tempfile::tempdir().expect("tempdir");
@@ -42,8 +38,6 @@ fn test_discover_works_multiple_entries() {
     assert_eq!(result[2].work_ref, "novel-c");
 }
 
-// 3. Per-work chapter scan: only Stories/*.md
-// ---------------------------------------------------------------------------
 #[test]
 fn test_discover_works_only_scans_stories_md() {
     let workspace = tempfile::tempdir().expect("tempdir");
@@ -56,8 +50,6 @@ fn test_discover_works_only_scans_stories_md() {
     assert_eq!(result[0].chapters, vec!["ch01-intro.md", "ch02-body.md"]);
 }
 
-// 4. Exclude README.md, Outlines/**, Logs/**
-// ---------------------------------------------------------------------------
 #[test]
 fn test_discover_works_excludes_readme_outlines_logs() {
     let workspace = tempfile::tempdir().expect("tempdir");
@@ -82,8 +74,6 @@ fn test_discover_works_excludes_readme_outlines_logs() {
     assert_eq!(result[0].chapters, vec!["ch01-intro.md"]);
 }
 
-// 5. Hidden files skipped
-// ---------------------------------------------------------------------------
 #[test]
 fn test_discover_works_skips_hidden_files() {
     let workspace = tempfile::tempdir().expect("tempdir");
@@ -96,8 +86,6 @@ fn test_discover_works_skips_hidden_files() {
     assert_eq!(result[0].chapters, vec!["ch01-visible.md"]);
 }
 
-// 6. Alphabetical chapter ordering
-// ---------------------------------------------------------------------------
 #[test]
 fn test_discover_works_chapters_alphabetical() {
     let workspace = tempfile::tempdir().expect("tempdir");
@@ -113,8 +101,6 @@ fn test_discover_works_chapters_alphabetical() {
     );
 }
 
-// 7. No runtime fallback to workspace-root Stories/
-// ---------------------------------------------------------------------------
 #[test]
 fn test_no_workspace_root_stories_fallback() {
     let workspace = tempfile::tempdir().expect("tempdir");
@@ -130,8 +116,6 @@ fn test_no_workspace_root_stories_fallback() {
     );
 }
 
-// 8. build_story_bundle round-trip with content hash
-// ---------------------------------------------------------------------------
 #[test]
 fn test_build_story_bundle_round_trip() {
     let workspace = tempfile::tempdir().expect("tempdir");
@@ -159,8 +143,6 @@ fn test_build_story_bundle_round_trip() {
     assert_eq!(bundle.chapters[1].content_hash.len(), 64);
 }
 
-// 9. Path helpers produce correct paths
-// ---------------------------------------------------------------------------
 #[test]
 fn test_path_helpers() {
     use nexus_orchestration::sync_module::{chapter_body_path, works_dir};

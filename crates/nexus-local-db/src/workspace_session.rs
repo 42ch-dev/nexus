@@ -156,7 +156,6 @@ pub async fn consume_session(
     .await?;
 
     if result.rows_affected() == 0 {
-        // Re-read to determine the reason.
         let Some(session) = get_session(pool, session_id).await? else {
             return Ok(ConsumeResult::NotFound);
         };

@@ -386,7 +386,6 @@ mod tests {
 
     #[test]
     fn reject_same_stage() {
-        // A same-stage advance is refused from both an active and a completed stage.
         for status in ["active", "complete"] {
             let work = work_state("research", status, "complete");
             let err = check_stage_advance(&work, "research", false).unwrap_err();
@@ -397,7 +396,6 @@ mod tests {
 
     #[test]
     fn reject_backwards() {
-        // Backwards covers any earlier stage, not just the immediately previous one.
         for (from, to) in [
             ("research", "intake"),
             ("produce", "research"),
@@ -421,7 +419,6 @@ mod tests {
 
     #[test]
     fn allow_skip_with_force() {
-        // --force bypasses the adjacency gate for any later stage.
         for target in ["produce", "persist"] {
             let work = work_state("intake", "pending", "pending");
             assert!(
@@ -829,8 +826,6 @@ mod tests {
         assert_eq!(chapter_label(99), "99");
         assert_eq!(chapter_label(100), "100");
     }
-
-    // (V1.40 P0.5 migrated rules from embedded-presets/ to embedded_rules.rs)
 
     #[test]
     fn read_rules_layers_returns_layer1_from_embedded() {

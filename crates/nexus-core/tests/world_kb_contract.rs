@@ -1222,7 +1222,6 @@ async fn v1191_world_sheet_governance_canvas_create_authors_the_audience() {
 // assertions (already owned by `kb_owner_scope_migration.rs`,
 // `nexus-spoke-adapter`'s owner-conversion tests and this file's
 // `v1191_world_sheet_governance_*` cases) did not move.
-// ═══════════════════════════════════════════════════════════════════════════
 
 #[allow(clippy::too_many_arguments)]
 async fn seed_kb_row(

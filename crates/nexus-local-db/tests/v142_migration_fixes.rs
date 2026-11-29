@@ -32,7 +32,6 @@ async fn w01_v142_migration_idempotent() {
     .await
     .unwrap();
 
-    // Insert chapter rows with the new composite PK.
     // SAFETY: test-only — DML for chapter seeding.
     sqlx::query(
         "INSERT INTO work_chapters

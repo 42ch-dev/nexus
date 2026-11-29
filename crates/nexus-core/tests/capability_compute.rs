@@ -1196,8 +1196,6 @@ async fn compute_without_an_engine_reports_a_real_error() {
     assert_eq!(timeline_event_count(f.core.pool()).await, 0);
 }
 
-// ---------------------------------------------------------------------------
-
 /// C1: a principal from ANOTHER core must be refused before any dispatch
 /// effect.
 ///
@@ -1343,7 +1341,6 @@ async fn reference_refresh_is_not_admitted() {
 // read/write policy and the audit row actually live. These cases therefore
 // drive the core entry the daemon wrapped; the adapter's own HTTP
 // composition retires with the host.
-// ---------------------------------------------------------------------------
 
 /// A `nexus.*` dispatch request with no session/request identity.
 fn tool_request(tool_name: &str, parameters: serde_json::Value) -> ToolsApi {
@@ -1728,7 +1725,6 @@ async fn tool_dispatch_audits_success_and_every_refusal() {
 // The daemon's compute routes were HTTP envelopes over this crate's compute
 // lane; the lane itself (ownership gate, sandbox taxonomy, atomic accept,
 // discard, list/detail) is what these cases keep.
-// ---------------------------------------------------------------------------
 
 /// A run request against `world_id`/`module_id` with the fixture combatants.
 fn run_request(world_id: &str, module_id: &str) -> RunRequest {
@@ -2823,8 +2819,6 @@ async fn compute_module_registry_lists_embedded_modules() {
     );
 }
 
-// ---------------------------------------------------------------------------
-
 /// Whether a direct-lane run row is still durable.
 ///
 /// Clear DELETES rows, so an absence claim is read back through the
@@ -3001,8 +2995,6 @@ async fn clear_owned_terminal_history_preserves_effects_and_pending() {
     );
     assert!(run_row_survives(f.core.pool(), &foreign).await);
 }
-
-// ---------------------------------------------------------------------------
 
 /// Establish the real execution owner over the fixture's core, with compute
 /// wired from the SAME engine, cache and serializer the free authority uses —
@@ -3301,8 +3293,6 @@ async fn compute_facade_is_fenced_once_the_owner_closes() {
         "discard must be fenced after close, got {discard:?}"
     );
 }
-
-// ---------------------------------------------------------------------------
 
 /// The receipt shadowing a stuck run row is reachable from the run row alone
 /// (spec §B.2 `subject_id`), which is the handle boot recovery asks with.
@@ -4180,8 +4170,6 @@ async fn failed_request_replay_restores_the_structured_refusal() {
         "the refused retry never re-ran the module"
     );
 }
-
-// ---------------------------------------------------------------------------
 
 /// A deterministic fault at the receipt store's settlement boundary: a
 /// test-installed `BEFORE UPDATE` trigger over `operation_receipts` that aborts

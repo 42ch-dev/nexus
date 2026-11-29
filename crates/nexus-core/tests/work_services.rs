@@ -949,7 +949,6 @@ async fn work_lifecycle_mutators_reject_read_only_core() {
 // domain behavior is preserved: authorization, transitions/CAS, durable state
 // and real failure/cleanup. HTTP status envelopes, router registration and
 // boot-only expectations retire with the host and are not reproduced here.
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// Open a direct-writer core over a fresh guarded workspace for `creator`.
 async fn open_work_core(home: &std::path::Path, creator: &str) -> CoreService {

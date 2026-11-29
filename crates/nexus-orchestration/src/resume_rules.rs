@@ -111,8 +111,6 @@ pub const fn classify_recovery(
     state: Option<&RunStateV1>,
     gate_park_live: bool,
 ) -> RecoveryClass {
-    //    Terminal lookup stays authoritative even when the durable state
-    //    blob is absent/corrupt (A7 rule 1).
     match status {
         SessionStatus::Completed | SessionStatus::Failed | SessionStatus::Cancelled => {
             return RecoveryClass::Terminal;

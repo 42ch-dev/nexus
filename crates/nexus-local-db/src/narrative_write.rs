@@ -99,7 +99,6 @@ pub async fn create_world_tx(
     visibility: &str,
     time_policy: &str,
 ) -> Result<CreateWorldResult, NarrativeWriteError> {
-    // Validate creator FK
     // SAFETY: simple EXISTS query against known table schema
     let creator_exists: i64 =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM creators WHERE creator_id = ?)")
@@ -208,7 +207,6 @@ pub async fn create_world(
     visibility: &str,
     time_policy: &str,
 ) -> Result<CreateWorldResult, NarrativeWriteError> {
-    // Validate creator FK
     // SAFETY: simple EXISTS query against known table schema
     let creator_exists: i64 =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM creators WHERE creator_id = ?)")

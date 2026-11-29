@@ -20,9 +20,6 @@ mod common;
 
 use common::{test_pool, DirectWriteExecutor};
 
-// Helpers
-// ---------------------------------------------------------------------------
-
 /// Scaffold over `<workspace_root>/Works` with the test executor attached.
 fn scaffold_at(
     pool: &sqlx::SqlitePool,
@@ -69,9 +66,6 @@ fn scaffold_input(
         "title": title,
     })
 }
-
-// T10 e2e tests
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn bootstrap_game_bible_creates_design_tree() {
@@ -174,7 +168,6 @@ async fn bootstrap_game_bible_creates_design_tree() {
     let logs_review = work_dir.join("Logs").join("review");
     assert!(logs_review.exists(), "Logs/review should exist");
 
-    // Verify works row updated: work_profile = 'game_bible'
     // SAFETY: runtime query for e2e assertion
     let row = sqlx::query("SELECT work_profile, work_ref FROM works WHERE work_id = ?")
         .bind(work_id)
@@ -273,7 +266,6 @@ async fn game_bible_work_status_json() {
         "dirs_created should be array"
     );
 
-    // Verify works row: work_profile set, work_ref set
     // SAFETY: runtime query for e2e assertion
     let row = sqlx::query("SELECT work_profile, work_ref FROM works WHERE work_id = ?")
         .bind(work_id)

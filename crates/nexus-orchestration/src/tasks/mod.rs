@@ -26,10 +26,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use thiserror::Error;
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
 /// Errors from Task execution.
 #[derive(Error, Debug)]
 pub enum TaskExecError {
@@ -42,10 +38,6 @@ pub enum TaskExecError {
     #[error("invalid input for task: {0}")]
     InvalidInput(String),
 }
-
-// ---------------------------------------------------------------------------
-// CapabilityTask
-// ---------------------------------------------------------------------------
 
 /// Resolves a capability by name, runs it, and stores the result.
 ///
@@ -118,10 +110,6 @@ impl Task for CapabilityTask {
     }
 }
 
-// ---------------------------------------------------------------------------
-// RuleCheckTask
-// ---------------------------------------------------------------------------
-
 /// Pure function evaluation over Context.
 ///
 /// Reads `_rule` from context, evaluates a simple condition, and returns
@@ -166,10 +154,6 @@ impl Task for RuleCheckTask {
     }
 }
 
-// ---------------------------------------------------------------------------
-// ManualWaitTask
-// ---------------------------------------------------------------------------
-
 /// Returns `NextAction::WaitForInput`. CLI `advance` resumes.
 pub struct ManualWaitTask;
 
@@ -189,10 +173,6 @@ impl Task for ManualWaitTask {
         ))
     }
 }
-
-// ---------------------------------------------------------------------------
-// InnerGraphTask
-// ---------------------------------------------------------------------------
 
 /// Launches a child Session over a named inner graph (§3.4 graph-of-graphs).
 ///
@@ -257,7 +237,6 @@ impl Task for InnerGraphTask {
         context.set("_child_wait_session", Value::Null)?;
         context.set("_child_wait_task", Value::Null)?;
 
-        // 1. Read the parent session ID from context.
         let parent_session_id: String =
             context.get(&self.parent_session_id_key).unwrap_or_default();
 
@@ -436,7 +415,6 @@ impl Task for InnerGraphTask {
             ));
         }
 
-        // 5. Read output_binding from child final context.
         let output_value = if let Some(ref binding) = self.output_binding {
             let child_ctx = self.engine.get_context(&child_sid).await.map_err(|e| {
                 graph_flow::GraphError::TaskExecutionFailed(format!(
@@ -453,7 +431,6 @@ impl Task for InnerGraphTask {
             String::new()
         };
 
-        // 6. Write into parent context: state.<parent_state>.output
         let output_key = format!("state.{}.output", self.parent_state_id);
         context.set(&output_key, output_value.clone())?;
 
@@ -477,10 +454,6 @@ impl Task for InnerGraphTask {
         ))
     }
 }
-
-// ---------------------------------------------------------------------------
-// LlmJudgeTask — invokes judge.llm (or judge.rule) via capability registry
-// ---------------------------------------------------------------------------
 
 /// Evaluates an LLM judge exit condition by invoking the `judge.llm`
 /// capability through the [`CapabilityRegistry`].
@@ -525,7 +498,6 @@ impl LlmJudgeTask {
         &self,
         context: &graph_flow::Context,
     ) -> Result<(bool, String), graph_flow::GraphError> {
-        // 1. Render the prompt template.
         let payload = build_nested_payload(context);
         let prompt = render_core_context_template(&self.template, &payload).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "judge template render failed, using raw template");
@@ -572,7 +544,6 @@ impl LlmJudgeTask {
             }
         };
 
-        // 4. Invoke the capability.
         match cap.run(input).await {
             Ok(output) => {
                 let result = output
@@ -614,9 +585,7 @@ impl LlmJudgeTask {
     }
 }
 
-// ---------------------------------------------------------------------------
 // LlmExtractTask — invokes nexus.llm.extract via capability registry (V1.51 T-A P0)
-// ---------------------------------------------------------------------------
 
 /// Extract World KB candidates by invoking the `nexus.llm.extract` capability
 /// through the [`CapabilityRegistry`].
@@ -703,14 +672,12 @@ impl LlmExtractTask {
         &self,
         context: &graph_flow::Context,
     ) -> Result<crate::quality_loop::LlmExtractOutcome, graph_flow::GraphError> {
-        // 1. Render the extraction template.
         let payload = build_nested_payload(context);
         let prompt = render_core_context_template(&self.template, &payload).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "extract template render failed, using raw template");
             self.template.clone()
         });
 
-        // 2. Read chapter prose, identity, and work_profile from the context.
         let chapter_prose: String = context.get("chapter_prose").unwrap_or_default();
         let creator_id: String = context.get("_creator_id").unwrap_or_default();
         let session_id: String = context.get("_session_id").unwrap_or_default();
@@ -756,10 +723,6 @@ impl LlmExtractTask {
         .await)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Join clock (DR-06, v1.179 — bounded join deadlines)
-// ---------------------------------------------------------------------------
 
 /// Millisecond clock source for bounded-join deadlines (DR-06).
 ///
@@ -814,9 +777,7 @@ impl JoinClock for DeterministicClock {
         self.now_ms.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
-// ---------------------------------------------------------------------------
 // StateCompositeTask (outer graph — per §8.2)
-// ---------------------------------------------------------------------------
 
 /// Composite task for an outer-graph state node.
 ///
@@ -1663,7 +1624,6 @@ fn build_context_json(context: &graph_flow::Context) -> serde_json::Value {
 
     let mut map = serde_json::Map::new();
 
-    // Include known orchestration keys.
     for key in &known_keys {
         if let Some(val) = context.get::<serde_json::Value>(key) {
             map.insert(key.to_string(), val);
@@ -1929,7 +1889,6 @@ impl Task for StateCompositeTask {
             context.set(format!("_join_wait_start_{}", self.id), Value::Null)?;
         }
 
-        // 1. Process enter actions.
         for action in &self.enter_actions {
             match action {
                 EnterAction::Capability { name, args } => {
@@ -1998,7 +1957,6 @@ impl Task for StateCompositeTask {
                     }
                 }
                 EnterAction::InnerGraph { name } => {
-                    // Spawn a child session for the inner graph.
                     let inner_graph = self.inner_graphs.get(name.as_str());
                     let output_binding = self.output_bindings.get(name.as_str()).cloned();
 
@@ -2048,7 +2006,6 @@ impl Task for StateCompositeTask {
             }
         }
 
-        // 2. Evaluate exit_when.
         let next_action = match &self.exit_when {
             None => {
                 // No exit condition — terminal state or just ends.
@@ -2136,7 +2093,6 @@ impl Task for StateCompositeTask {
                                             interval = %interval_str,
                                             "llm_judge: min_interval not elapsed, keeping previous result"
                                         );
-                                        // Return the previous judge result.
                                         let prev_result: bool =
                                             context.get("_judge_result").unwrap_or(false);
                                         let prev_reason: String =
@@ -2250,10 +2206,6 @@ impl Task for StateCompositeTask {
         Ok(TaskResult::new(response, final_action))
     }
 }
-
-// ---------------------------------------------------------------------------
-// InnerGraphNodeTask (inner graph nodes — per §8.2, WS-E T5)
-// ---------------------------------------------------------------------------
 
 /// A task for a node within an inner graph.
 ///
@@ -2399,7 +2351,6 @@ impl Task for InnerGraphNodeTask {
         // trusted identity refuses the node execution.
         let session_id = self.resolve_session_id(&context)?;
 
-        // If we have a prompt executor, delegate to AcpPromptTask.
         if let Some(executor) = &self.executor {
             let mut acp_task = AcpPromptTask::new(
                 Some(executor.clone()),
@@ -2444,10 +2395,6 @@ impl Task for InnerGraphNodeTask {
         )))
     }
 }
-
-// ---------------------------------------------------------------------------
-// AcpPromptTask (dispatches prompt through the Host plane)
-// ---------------------------------------------------------------------------
 
 /// A task that sends a prompt to an ACP agent through the Host plane (A1).
 ///
@@ -2596,10 +2543,8 @@ impl Task for AcpPromptTask {
         &self,
         context: graph_flow::Context,
     ) -> Result<TaskResult, graph_flow::GraphError> {
-        // 1. Render the template.
         let prompt = self.render_template(&context);
 
-        // 2. If we have a prompt executor, dispatch through the Host plane.
         let full_text = if let Some(ref executor) = self.executor {
             // Resolve the coordinator cancellation token for this run (A1).
             // FAIL-CLOSED: an unregistered run refuses with the typed
@@ -2647,21 +2592,16 @@ impl Task for AcpPromptTask {
             ));
         };
 
-        // 3. Add to chat history.
         context.add_assistant_message(full_text.clone());
 
-        // 4. Store output at state.<state_id>.output.
         let output_key = format!("state.{}.output", self.state_id);
         context.set(&output_key, full_text.clone())?;
 
-        // 5. Return TaskResult.
         Ok(TaskResult::new(Some(full_text), NextAction::Continue))
     }
 }
 
-// ---------------------------------------------------------------------------
 // CoreContext template rendering (DF-11)
-// ---------------------------------------------------------------------------
 
 /// Static Handlebars registry — avoids per-call allocation overhead.
 ///
@@ -2822,9 +2762,7 @@ fn insert_nested(
     current.insert(leaf.to_string(), value);
 }
 
-// ---------------------------------------------------------------------------
 // HostToolCallTask — invoke a nexus.* tool from a schedule tick (DF-47, V1.42 P3)
-// ---------------------------------------------------------------------------
 
 /// Type alias for the dispatch slot used by `HostToolCallTask`.
 /// Wraps an `Arc<Mutex<Option<Arc<dyn DaemonToolDispatch>>>>` for interior
@@ -3013,10 +2951,6 @@ impl Task for HostToolCallTask {
         ))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 /// Parse an ISO-8601 duration string (e.g. `"PT6H"`, `"PT1H30M"`) into a
 /// `chrono::Duration`.

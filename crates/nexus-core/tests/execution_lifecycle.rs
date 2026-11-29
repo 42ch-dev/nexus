@@ -419,12 +419,10 @@ async fn daemon_restart_safe_boundary_is_reconstructed_and_redriven() {
     owner.close().await.unwrap();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
 // Applied identity across a restart (`.mstar/plans/p4a-applied-identity.md`
 // Task 2). The descriptor bundle and the applied document share the entry node
 // and reach DIFFERENT nodes from it, so the recovered position — a node id —
 // tells which graph the reconstructed runner holds.
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// The user preset whose applied document the restart test installs.
 const RESTART_PRESET: &str = "restart-applied-identity";
@@ -1917,12 +1915,10 @@ async fn a_restart_of_an_admitted_applied_run_recovers_the_applied_document() {
     owner.close().await.unwrap();
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
 // Embedded execution: the run input is the document (compass D10).
 // `.mstar/plans/embedded-ir-execution.md` Tasks 3–5. An embedded bundle resolves
 // an applied document from its own compiled-in bytes, admission freezes that
 // identity, and a restart re-enters through the ONE resolution route.
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// An embedded preset with NO roles and a manual-wait ENTRY: a run admitted for
 /// it parks immediately, so neither admission nor recovery performs a provider

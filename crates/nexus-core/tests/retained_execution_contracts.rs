@@ -756,7 +756,6 @@ async fn wait_for_run_status(pool: &sqlx::SqlitePool, run_id: &str, status: &str
 }
 
 // Schedule admission
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// MIGRATED from `apps/nexus42/tests/workflow_execution_cli.rs`
 /// `admission_distinct_serial_rows_race_one_owned`.
@@ -859,7 +858,6 @@ async fn admission_distinct_serial_rows_race_one_owned() {
 }
 
 // Workflow recovery
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// Converge-join reroute preset (MIGRATED from
 /// `apps/nexus42/tests/ops_e2e_converge_timeout.rs::TIMEOUT_REROUTE_YAML`):
@@ -1240,7 +1238,6 @@ async fn restart_mid_chain_resumes_without_re_executing_completed_edges() {
 }
 
 // Cron / chronology background ticks
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// An engine-admitted pool over a fresh temp DB plus a seeded Work.
 async fn work_pool() -> (TempDir, Arc<sqlx::SqlitePool>) {
@@ -1600,7 +1597,6 @@ fn auto_chronology_interval_parsing_is_total() {
 }
 
 // Master-decision timeout sweep
-// ─────────────────────────────────────────────────────────────────────────────
 
 fn finding(finding_id: &str, work_id: &str, age_seconds: i64) -> Finding {
     let now = chrono::Utc::now().timestamp();
@@ -1814,7 +1810,6 @@ async fn stale_finding_sweep_repeats_without_panicking() {
 }
 
 // Writer-lock window (reconcile)
-// ─────────────────────────────────────────────────────────────────────────────
 
 fn select_creator(home: &Path) {
     std::fs::write(
@@ -2125,7 +2120,6 @@ async fn reconcile_dry_run_mutates_nothing_and_takes_no_lock() {
 }
 
 // Production prompt executor over the Host plane
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// Seed an authoritative v1 run over `store` for the production prompt
 /// executor, with the real content-addressed source identity of an embedded
@@ -2515,7 +2509,6 @@ async fn graph_prompt_context_serializes_output_without_host_handles() {
 }
 
 // Hosted production composition (v1.195 P0-T2)
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// The payload the driven run commits through `workspace.commit`, base64 (the
 /// capability's wire shape) with the plaintext kept beside it for the
@@ -2931,7 +2924,6 @@ async fn non_owned_running_schedule_is_refused_without_minting_a_run() {
 }
 
 // Public durable reads and core-context append (v1.195 P0-T3)
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// The public durable read/context surface (S0-2/S0-3/S0-5).
 ///
@@ -3543,7 +3535,6 @@ async fn public_schedule_reads_and_context_are_owned() {
 }
 
 // Public cancel/resume closure (v1.195 P0-T4)
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// The commit-last fixtures: prompt, workspace open, then the declared commit
 /// LAST.
@@ -4156,7 +4147,6 @@ async fn public_cancel_fences_late_workspace_commit() {
 }
 
 // Paused-row reconciliation on a successful same-run resume (v1.195 P0-T4 C1)
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// The C1 fixture: an unreachable second branch parks the converge join at
 /// 1/2 arrivals with NO deadline, so the run settles durably `paused`
@@ -4486,7 +4476,6 @@ async fn public_resume_reconciles_the_paused_schedule_row() {
 }
 
 // Close vs. admitted durable commit (v1.195 P0-T5 close findings)
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// The file the close-vs-commit regressions commit into the selected root.
 ///
@@ -4748,7 +4737,6 @@ async fn an_interrupted_close_is_retried_honestly() {
 }
 
 // Close vs. the manager's OWN recoverable entrances (v1.195 P0-T5)
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// One create entry in the manager's own manifest shape.
 #[cfg(feature = "test-hooks")]
@@ -5382,7 +5370,6 @@ async fn every_direct_recoverable_entrance_refuses_after_a_confirmed_close() {
 }
 
 // Authorized bounded workflow event subscription (v1.195 P1-T1)
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// Root runs the subscription cases use. The authorization source is the
 /// durable `orchestration_sessions` row, so each case stages exactly the
@@ -6147,7 +6134,6 @@ async fn assert_direct_entrances_refused(
 
 // Hosted factory restart: recovery truth + the §4 `workspace_commit`
 // projection (v1.195 P1-T2)
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// A declared `workspace.commit` that CANNOT be applied: `workspace.open`
 /// succeeds, the commit names a session that does not exist, so the capability
@@ -7161,14 +7147,12 @@ async fn hosted_workspace_commit_projection_is_authorized_and_survives_restart()
     core_b.close().await.expect("core close");
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
 // Applied-identity intake (`.mstar/plans/v241-p35-intake-branch.md` T5)
 //
 // Every schedule admission asks whether its strategy has a current apply.
 // This case pins the answer from the OUTSIDE: what the run executed, never how
 // the branch was written. The no-apply answer is the `yaml_intake_disabled`
 // refusal, pinned at both coordinator and trait entries.
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// The user preset T5 applies over. Capability-only: a user document has no
 /// bundle root, so an applied document that names an instruction template is
@@ -7466,10 +7450,8 @@ async fn a_user_bundle_shadowing_an_embedded_id_keeps_its_apply() {
     fixture.core.close().await.expect("core close");
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
 // Applied identity — the role set comes from the document that runs
 // (`.mstar/plans/p4a-applied-identity.md` Task 1)
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// The user preset whose YAML descriptor declares NO role and whose graph issues
 /// one prompt through an inline `acp.prompt` capability (an applied document

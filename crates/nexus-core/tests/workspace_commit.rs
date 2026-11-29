@@ -516,7 +516,6 @@ async fn malformed_manifest_base64_bodies_are_refused() {
 }
 
 // Concurrent session consumption
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// MIGRATED from `crates/nexus-daemon-runtime/tests/workspace_occ_concurrent.rs`
 /// `concurrent_consume_single_winner` and `consume_after_commit_is_stale`.
@@ -636,7 +635,6 @@ async fn concurrent_commit_session_has_one_winner() {
 }
 
 // Manifest validation
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// MIGRATED from `crates/nexus-daemon-runtime/tests/workspace_occ_concurrent.rs`
 /// `validate_changes_manifest_rejects_symlink_in_modify_path`.
@@ -778,7 +776,6 @@ async fn recoverable_create_modify_delete_and_idempotent_retry() {
 }
 
 // Preset workflow over live workspace state
-// ─────────────────────────────────────────────────────────────────────────────
 
 /// A preset whose `check` state branches on live workspace state
 /// (MIGRATED from
