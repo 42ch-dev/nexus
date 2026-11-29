@@ -957,7 +957,9 @@ jobs:
           # would even compile-check them. Keep them in one row so a failure
           # names a small package set.
           - group: capability-ir
-            features: --features wasm
+            # Qualified by package: only nexus-capability declares `wasm`; the
+            # other two packages in this row do not.
+            features: --features nexus-capability/wasm
             packages: >-
               -p nexus-capability
               -p nexus-workflow-ir
