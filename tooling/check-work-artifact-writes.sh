@@ -13,7 +13,8 @@
 # there in v249 C2; the old orchestration paths no longer exist). Every globbed
 # file is scanned by default, so a new builtin writer is covered without an
 # inventory edit. A file can only be skipped by an explicit opt-out row
-# (`path<TAB>-<TAB>0<TAB>disposition`) in the allowlist.
+# (`path<TAB>-<TAB>0<TAB>disposition`) in the allowlist, and an opt-out row
+# whose path matches no file the scan considers fails the guard (I-000411).
 #
 # Classification (F-002): only predicates that require `test` compilation are
 # gates: `#[cfg(test)]` and `#[cfg(all(…, test))]` (a trailing comma in the
@@ -39,6 +40,9 @@
 # `path<TAB>symbol<TAB>expected_count<TAB>disposition` — exact path+symbol and
 # an exact observed hit count. No module, line-number or comment waiver. A
 # stale row, a duplicate row or a count mismatch fails the guard.
+# A stale opt-out row — one whose path matches no file the glob-scan considers —
+# fails the guard with the allowlist line number (I-000411); the check runs in
+# inventory mode, where a full pass decides whether the opt-out matched.
 #
 # shortcut: only `fs::write` spellings are scanned; `File::create(..).write_all(..)`
 # and `fs::copy` are out of scope until a writer is observed using them.
@@ -48,6 +52,8 @@
 #   bash tooling/check-work-artifact-writes.sh <path|file.rs>  # scan a fixture
 # Fixture targets resolve allowlist paths against the target directory, so a
 # fixture tree can mirror an inventoried module.
+# WORK_ARTIFACT_WRITE_ALLOWLIST overrides the allowlist path (the test harness
+# scans a modified copy).
 #
 # Exit codes: 0 — no unexempted direct Work write; 1 — violation / bad input.
 # ---------------------------------------------------------------------------
@@ -64,7 +70,10 @@ import re
 import sys
 
 root = os.environ["ROOT"]
-allowlist_path = os.path.join(root, "tooling", "work-artifact-write-allowlist.tsv")
+allowlist_path = os.environ.get(
+    "WORK_ARTIFACT_WRITE_ALLOWLIST",
+    os.path.join(root, "tooling", "work-artifact-write-allowlist.tsv"),
+)
 
 # Named top-level inventoried modules (rules_history.rs was removed in P2).
 NAMED = [
@@ -120,9 +129,9 @@ def fail(msg):
 
 
 def load_allowlist():
-    """path -> {symbol: (expected_count, disposition)} plus the opt-out set."""
+    """path -> {symbol: (expected_count, disposition)} plus the opt-out line map."""
     rows = {}
-    opt_outs = set()
+    opt_outs = {}
     with open(allowlist_path, encoding="utf-8") as fh:
         for num, line in enumerate(fh, 1):
             line = line.rstrip("\n")
@@ -146,7 +155,7 @@ def load_allowlist():
                 if expected != 0:
                     fail(f"{allowlist_path}:{num}: opt-out row must use count 0")
                     continue
-                opt_outs.add(path)
+                opt_outs[path] = num
             rows.setdefault(path, {})[symbol] = (expected, disposition)
     return rows, opt_outs
 
@@ -485,10 +494,12 @@ def collect_targets(argv, opt_outs):
         return targets
 
     targets = []
+    consumed = set()
     for path in NAMED:
         if not os.path.isfile(path):
             fail(f"inventoried module missing: {path}")
         elif path in opt_outs:
+            consumed.add(path)
             fail(f"named inventoried module cannot be opted out: {path}")
         else:
             targets.append((path, root))
@@ -499,9 +510,15 @@ def collect_targets(argv, opt_outs):
     for path in globbed:
         rel = os.path.relpath(os.path.realpath(path), os.path.realpath(root))
         if rel in opt_outs:
+            consumed.add(rel)
             print(f"opt-out (allowlist): {rel}")
             continue
         targets.append((path, root))
+    # A pre-added opt-out row for a file that does not exist yet would silently
+    # exempt it the moment it appears; fail while the row matches nothing.
+    for rel, num in opt_outs.items():
+        if rel not in consumed:
+            fail(f"{allowlist_path}:{num}: opt-out row matches no inventoried file: {rel}")
     return targets
 
 

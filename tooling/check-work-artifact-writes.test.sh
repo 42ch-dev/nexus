@@ -13,7 +13,9 @@
 # bodies included, braces inside multi-line strings/comments ignored — and an
 # unbalanced body fails closed with a named diagnostic. Every classification
 # (gate, item kind, write count, symbol) reads the mask, so a gate or a
-# `std::fs::write` inside a string or comment is not code.
+# `std::fs::write` inside a string or comment is not code. An opt-out row whose
+# path matches no inventoried file fails the inventory scan with its allowlist
+# line number (I-000411).
 #
 # Usage (from repository root): bash tooling/check-work-artifact-writes.test.sh
 # Exit codes: 0 — every fixture matched its expected result; 1 — mismatch.
@@ -79,6 +81,103 @@ expect gate_in_raw_string.rs 1 "direct write: gate_in_raw_string.rs production"
 expect gate_in_raw_string.rs 1 "FAILED: 1 unexempted direct write(s)"
 expect opaque_macro_attr.rs 1 "$OPAQUE_MSG"
 expect opaque_block_attr.rs 1 "$OPAQUE_MSG"
+
+# I-000411: an opt-out row whose path matches no inventoried file must fail the
+# inventory scan, naming its allowlist line and path. The scan reads a copied
+# allowlist through WORK_ARTIFACT_WRITE_ALLOWLIST so the tracked file is untouched.
+ALLOWLIST="$ROOT/tooling/work-artifact-write-allowlist.tsv"
+STALE_PATH="crates/nexus-capability/src/builtins/nonexistent_fixture.rs"
+tmp_allowlist="$(mktemp "${TMPDIR:-/tmp}/work-artifact-allowlist.XXXXXX")"
+trap 'rm -f "$tmp_allowlist"' EXIT
+stale_line=$(($(wc -l < "$ALLOWLIST") + 1))
+
+# Positive control: the unmodified copy still scans clean.
+cp "$ALLOWLIST" "$tmp_allowlist"
+out="$(WORK_ARTIFACT_WRITE_ALLOWLIST="$tmp_allowlist" bash "$GUARD" 2>&1)"
+case "$out" in
+    *"Work artifact write guard OK"*) printf 'ok   stale opt-out: unmodified copy passes\n' ;;
+    *)
+        printf 'FAIL stale opt-out: unmodified copy\n%s\n' "$out"
+        failures=$((failures + 1))
+        ;;
+esac
+
+# Negative control: the stale row must fail with the row number and path.
+{
+    cat "$ALLOWLIST"
+    printf '%s\t-\t0\tstale opt-out test row (I-000411)\n' "$STALE_PATH"
+} > "$tmp_allowlist"
+out="$(WORK_ARTIFACT_WRITE_ALLOWLIST="$tmp_allowlist" bash "$GUARD" 2>&1)"
+got=$?
+case "$out" in
+    *"$tmp_allowlist:$stale_line: opt-out row matches no inventoried file: $STALE_PATH"*)
+        if [ "$got" -eq 1 ]; then
+            printf 'ok   stale opt-out: row %s %s fails the scan\n' "$stale_line" "$STALE_PATH"
+        else
+            printf 'FAIL stale opt-out: exit %s, want 1\n%s\n' "$got" "$out"
+            failures=$((failures + 1))
+        fi
+        ;;
+    *)
+        printf 'FAIL stale opt-out: missing diagnostic for row %s %s\n%s\n' \
+            "$stale_line" "$STALE_PATH" "$out"
+        failures=$((failures + 1))
+        ;;
+esac
+
+# Valid opt-out: a builtin that HAS a direct write, whose single exemption row
+# is removed from the copy, still passes only because the file is skipped. If
+# the opt-out were printed but the file still scanned, that write would be an
+# unexempted violation, so exit 0 pins the skip rather than the message.
+VALID_OPT_OUT="crates/nexus-capability/src/builtins/essay_scaffold.rs"
+row_count="$(awk -F'\t' -v path="$VALID_OPT_OUT" '$1 == path' "$ALLOWLIST" | wc -l | tr -d ' ')"
+if [ "$row_count" -ne 1 ]; then
+    printf 'FAIL valid opt-out: %s has %s allowlist row(s), want exactly 1\n' \
+        "$VALID_OPT_OUT" "$row_count"
+    failures=$((failures + 1))
+else
+    # Control: with that row stripped and no opt-out, the write must violate.
+    awk -F'\t' -v skip="$VALID_OPT_OUT" '$1 != skip' "$ALLOWLIST" > "$tmp_allowlist"
+    out="$(WORK_ARTIFACT_WRITE_ALLOWLIST="$tmp_allowlist" bash "$GUARD" 2>&1)"
+    got=$?
+    case "$out" in
+        *"direct write: $VALID_OPT_OUT"*)
+            if [ "$got" -eq 1 ]; then
+                printf 'ok   valid opt-out: without the row %s is a violation\n' "$VALID_OPT_OUT"
+            else
+                printf 'FAIL valid opt-out: control exit %s, want 1\n%s\n' "$got" "$out"
+                failures=$((failures + 1))
+            fi
+            ;;
+        *)
+            printf 'FAIL valid opt-out: control missing direct-write diagnostic for %s\n%s\n' \
+                "$VALID_OPT_OUT" "$out"
+            failures=$((failures + 1))
+            ;;
+    esac
+
+    # The opt-out then skips that file, so the scan passes.
+    {
+        awk -F'\t' -v skip="$VALID_OPT_OUT" '$1 != skip' "$ALLOWLIST"
+        printf '%s\t-\t0\tvalid opt-out test row (I-000411)\n' "$VALID_OPT_OUT"
+    } > "$tmp_allowlist"
+    out="$(WORK_ARTIFACT_WRITE_ALLOWLIST="$tmp_allowlist" bash "$GUARD" 2>&1)"
+    got=$?
+    case "$out" in
+        *"opt-out (allowlist): $VALID_OPT_OUT"*)
+            if [ "$got" -eq 0 ]; then
+                printf 'ok   valid opt-out: %s is skipped and the scan passes\n' "$VALID_OPT_OUT"
+            else
+                printf 'FAIL valid opt-out: exit %s, want 0\n%s\n' "$got" "$out"
+                failures=$((failures + 1))
+            fi
+            ;;
+        *)
+            printf 'FAIL valid opt-out: missing opt-out line for %s\n%s\n' "$VALID_OPT_OUT" "$out"
+            failures=$((failures + 1))
+            ;;
+    esac
+fi
 
 if [ "$failures" -ne 0 ]; then
     echo "cfg fixture checks FAILED: $failures fixture(s) mismatched"
