@@ -1116,6 +1116,8 @@ pub fn block_type_to_game_bible_category(block_type: &str) -> &'static str {
 /// Unknown `block_types` default to `dialogue` — the most generic script
 /// category — and emit a `tracing::debug!` so operators can see unclassified
 /// candidates.
+// Direct-mapping arms and cross-domain fallback arms may produce the same
+// string value, but the semantics differ (identity mapping vs. best-guess).
 #[allow(clippy::match_same_arms)]
 #[must_use]
 pub fn block_type_to_script_category(block_type: &str) -> &'static str {
