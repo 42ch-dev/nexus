@@ -74,7 +74,6 @@ function bodyHandler(content = 'Body prose.', frontmatter?: Record<string, unkno
   );
 }
 
-/** Work detail carrying a world_id so the KB density hook resolves a World. */
 function workDetailHandler(worldId = 'world-1') {
   return http.get('/v1/daemon/works/:workId', ({ params }) =>
     HttpResponse.json({
@@ -100,7 +99,6 @@ function workDetailHandler(worldId = 'world-1') {
   );
 }
 
-/** Chapter list for neighbor resolution (3 chapters → prev/next on chapter 2). */
 function chaptersListHandler() {
   return http.get('/v1/daemon/works/:workId/chapters', () =>
     HttpResponse.json({
@@ -114,7 +112,6 @@ function chaptersListHandler() {
   );
 }
 
-/** Open (non-terminal) findings for a chapter — 2 rows for the count assertion. */
 function openFindingsHandler(chapter = 1, count = 2) {
   return http.get('/v1/daemon/works/:workId/findings', ({ request }) => {
     const url = new URL(request.url);
@@ -138,7 +135,6 @@ function openFindingsHandler(chapter = 1, count = 2) {
   });
 }
 
-/** World KB graph with N entities for the density count assertion. */
 function worldKbGraphHandler(worldId = 'world-1', entityCount = 5) {
   return http.get('/v1/daemon/worlds/:worldId/kb/graph', ({ params }) => {
     if (params.worldId !== worldId) {
@@ -316,7 +312,6 @@ function paginatedChaptersHandler(totalChapters: number, pageSize: number) {
   });
 }
 
-/** Open-findings page that signals truncation (`has_more: true`). */
 function truncatedOpenFindingsHandler(chapter: number, count: number) {
   return http.get('/v1/daemon/works/:workId/findings', ({ request }) => {
     const url = new URL(request.url);

@@ -43,8 +43,6 @@ function listHandler() {
   return http.get('/v1/daemon/presets', () => HttpResponse.json(LIST));
 }
 
-/** Rich profile exercising every PL-13 field: states (enter/exit-when/next),
- * roles + recommended skills, required capabilities, declared signals. */
 const RICH_PROFILE: PresetProfileResponse = {
   id: 'game-narrative',
   version: 3,
@@ -98,7 +96,6 @@ const RICH_PROFILE: PresetProfileResponse = {
   ],
 };
 
-/** Minimal profile exercising the empty/absent-field states. */
 const MINIMAL_PROFILE: PresetProfileResponse = {
   id: 'user/foo',
   version: 1,

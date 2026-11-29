@@ -18,7 +18,6 @@ import { useHandlers } from '@/test/msw-server';
 
 const CREATOR = 'creator-active';
 
-/** Wire the SOUL section handlers so MemoryPage fully renders (V1.82). */
 function soulHandlers(creatorId = CREATOR) {
   return [
     http.get('/v1/daemon/narrative/worlds', () => HttpResponse.json({ worlds: [] })),

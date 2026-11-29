@@ -1,5 +1,3 @@
-/**
- */
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within, act } from '@testing-library/react';
@@ -36,7 +34,6 @@ function mockMatchMedia(prefersDark = false) {
   vi.spyOn(window, 'matchMedia').mockReturnValue(media as unknown as MediaQueryList);
 }
 
-/** App-shaped shell: product routes + single Settings modal host. */
 function ModalAppRoutes() {
   const location = useLocation();
   const { open, backgroundLocation } = useSettingsModal();
@@ -68,7 +65,6 @@ function ModalAppShell() {
   );
 }
 
-/** Test-only settings trigger (the product opens the modal from shell nav/URL). */
 function SettingsOpenControl() {
   const { openSettings } = useSettingsModal();
   return (
