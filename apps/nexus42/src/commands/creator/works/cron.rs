@@ -23,6 +23,8 @@ use clap::Subcommand;
 use crate::config::CliConfig;
 use crate::errors::{CliError, Result};
 
+use super::resolve_work_id;
+
 // The per-Work cron model, defaults, normalizer, validators, and stable error
 // code constants now live in `nexus-orchestration::schedule::work_schedule`
 // (`nexus-orchestration` cannot depend on the CLI crate; the retained runtime
@@ -670,24 +672,6 @@ async fn handle_list(
         print!("{}", render_list(&rows));
     }
     Ok(())
-}
-
-/// Resolve `<work_ref>` / `<work_id>` to a concrete `work_id`, with a clear
-/// error when no Work matches in the active workspace.
-async fn resolve_work_id(
-    pool: &sqlx::SqlitePool,
-    creator_id: &str,
-    workspace_slug: &str,
-    ref_or_id: &str,
-) -> Result<String> {
-    nexus_local_db::works::resolve_work_id_by_ref_or_id(pool, creator_id, workspace_slug, ref_or_id)
-        .await?
-        .ok_or_else(|| {
-            CliError::Config(format!(
-                "No Work matches '{ref_or_id}' in workspace '{workspace_slug}'. \
-                 Use `nexus42 creator works list` to see available Works."
-            ))
-        })
 }
 
 #[cfg(test)]

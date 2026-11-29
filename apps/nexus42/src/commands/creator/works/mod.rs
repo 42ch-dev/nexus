@@ -9,7 +9,7 @@
 //! the hard-reject `works start` / `works create` stubs — together with the
 //! incomplete Creator runner; every arm below is a retained atomic operation.
 
-use crate::errors::Result;
+use crate::errors::{CliError, Result};
 use clap::Subcommand;
 
 use crate::config::CliConfig;
@@ -570,6 +570,24 @@ async fn handle_list(config: &CliConfig, status: Option<String>, json: bool) -> 
     }
 
     Ok(())
+}
+
+/// Resolve `<work_ref>` / `<work_id>` to a concrete `work_id`, with a clear
+/// error when no Work matches in the active workspace.
+pub(crate) async fn resolve_work_id(
+    pool: &sqlx::SqlitePool,
+    creator_id: &str,
+    workspace_slug: &str,
+    ref_or_id: &str,
+) -> Result<String> {
+    nexus_local_db::works::resolve_work_id_by_ref_or_id(pool, creator_id, workspace_slug, ref_or_id)
+        .await?
+        .ok_or_else(|| {
+            CliError::Config(format!(
+                "No Work matches '{ref_or_id}' in workspace '{workspace_slug}'. \
+                 Use `nexus42 creator works list` to see available Works."
+            ))
+        })
 }
 
 /// Resolve the omitted Work through a two-step selection over the core.
