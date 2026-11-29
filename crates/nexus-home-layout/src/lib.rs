@@ -1098,9 +1098,6 @@ mod tests {
         );
     }
 
-    //   $HOME/.nexus42/creators/<owner_creator_id>/characters/<character_id>/SOUL.md
-    //   $HOME/.nexus42/creators/<owner_creator_id>/characters/<character_id>/memory/long-term/<slug>.md
-
     #[test]
     fn character_root_layout() {
         let home = PathBuf::from("/h");
