@@ -9,6 +9,23 @@ use crate::errors::{CliError, Result};
 use libp2p::identity::Keypair;
 use std::path::Path;
 
+/// Which Connect trust role a key file serves; it selects the label used in
+/// the retained error strings, nothing else.
+#[derive(Clone, Copy)]
+pub(crate) enum KeyRole {
+    Identity,
+    Issuer,
+}
+
+impl KeyRole {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Identity => "identity",
+            Self::Issuer => "issuer",
+        }
+    }
+}
+
 /// Load the persisted Connect identity key, or generate + persist a fresh
 /// Ed25519 keypair on first use (create-once, 0600 on Unix).
 ///
@@ -25,9 +42,19 @@ use std::path::Path;
 /// Returns [`CliError::Io`] on filesystem failure, or [`CliError::Config`]
 /// when an existing key file is corrupt or unreadable.
 pub fn load_or_create_identity(home: &Path) -> Result<Keypair> {
+    let path = nexus_home_layout::connect_identity_key_path(home);
+    load_or_create_keypair(&path, KeyRole::Identity)
+}
+
+/// Load-or-create an Ed25519 keypair file shared by the Connect trust roles
+/// (create-once, 0600 on Unix). `role` only selects the error-string label.
+///
+/// # Errors
+/// [`CliError::Io`] on filesystem failure, [`CliError::Config`] when an
+/// existing key file is corrupt or (for [`KeyRole::Issuer`]) missing.
+pub(crate) fn load_or_create_keypair(path: &Path, role: KeyRole) -> Result<Keypair> {
     use std::io::Write;
 
-    let path = nexus_home_layout::connect_identity_key_path(home);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -35,7 +62,7 @@ pub fn load_or_create_identity(home: &Path) -> Result<Keypair> {
     let keypair = Keypair::generate_ed25519();
     let encoded = keypair
         .to_protobuf_encoding()
-        .map_err(|e| CliError::Config(format!("identity key serialization failed: {e}")))?;
+        .map_err(|e| CliError::Config(format!("{} key serialization failed: {e}", role.label())))?;
 
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -44,37 +71,56 @@ pub fn load_or_create_identity(home: &Path) -> Result<Keypair> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    match options.open(&path) {
+    match options.open(path) {
         Ok(mut file) => {
             if let Err(e) = file.write_all(&encoded) {
-                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_file(path);
                 return Err(CliError::Io(e));
             }
             Ok(keypair)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let bytes = std::fs::read(&path)?;
-            #[cfg(unix)]
-            harden_identity_key_permissions(&path)?;
-            Keypair::from_protobuf_encoding(&bytes).map_err(|e| {
-                CliError::Config(format!(
-                    "invalid Connect identity key at {}: {e}",
-                    path.display()
-                ))
-            })
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read_keypair_at(path, role),
         Err(e) => Err(CliError::Io(e)),
     }
 }
 
-/// Ensure the identity key file is owner-only (0600) on the reload path.
+/// Read and decode an existing keypair file, hardening its mode on Unix.
+///
+/// A missing issuer key is a fail-closed boot error with the CLI hint (the
+/// CLI is the issuer-key creation path); a missing identity key is a plain
+/// [`CliError::Io`].
+///
+/// # Errors
+/// [`CliError::Config`] when the file is missing (issuer) or not a valid
+/// keypair, or [`CliError::Io`] on filesystem failure.
+pub(crate) fn read_keypair_at(path: &Path, role: KeyRole) -> Result<Keypair> {
+    let bytes = std::fs::read(path).map_err(|e| match (role, e.kind()) {
+        (KeyRole::Issuer, std::io::ErrorKind::NotFound) => CliError::Config(format!(
+            "issuer key not found at {}: run `nexus42 connect token issue` once \
+                 to create it (the CLI is the issuer-key creation path)",
+            path.display()
+        )),
+        _ => CliError::Io(e),
+    })?;
+    #[cfg(unix)]
+    harden_key_permissions(path)?;
+    Keypair::from_protobuf_encoding(&bytes).map_err(|e| {
+        CliError::Config(format!(
+            "invalid Connect {} key at {}: {e}",
+            role.label(),
+            path.display()
+        ))
+    })
+}
+
+/// Ensure a key file is owner-only (0600) on the reload path.
 ///
 /// Files created before the atomic `mode(0o600)` fix (open-then-chmod) may
 /// still sit at a permissive mode if a previous process crashed between the
 /// two calls. Hardening is preferred over erroring: it self-heals existing
 /// installations instead of refusing to start over a permissions issue.
 #[cfg(unix)]
-fn harden_identity_key_permissions(path: &Path) -> Result<()> {
+fn harden_key_permissions(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let mode = std::fs::metadata(path)?.permissions().mode();

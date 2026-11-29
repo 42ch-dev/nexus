@@ -53,11 +53,11 @@ pub enum TokenCommand {
 /// Load the persisted capability-token issuer key, or generate + persist a
 /// fresh Ed25519 keypair on first use (create-once, 0600 on Unix).
 ///
-/// Mirrors [`super::identity::load_or_create_identity`]: same libp2p
-/// protobuf file format, same atomic create-with-mode (0600), same
-/// self-healing reload hardening, same corrupt-file rejection. The file is
-/// DISTINCT from `identity.key` (V1.155 P1 architect lock #4): the node
-/// identity and the token issuer are different trust roles.
+/// The file mechanics live in [`super::identity::load_or_create_keypair`]:
+/// same libp2p protobuf file format, same atomic create-with-mode (0600),
+/// same self-healing reload hardening, same corrupt-file rejection. The
+/// file is DISTINCT from `identity.key` (V1.155 P1 architect lock #4): the
+/// node identity and the token issuer are different trust roles.
 ///
 /// # Parameters
 /// `home` is the **raw user home** (`$HOME`); this fn joins `.nexus42`
@@ -68,52 +68,8 @@ pub enum TokenCommand {
 /// Returns [`CliError::Io`] on filesystem failure, or [`CliError::Config`]
 /// when an existing key file is corrupt or unreadable.
 pub fn load_or_create_issuer_key(home: &Path) -> Result<Keypair> {
-    use std::io::Write;
-
     let path = nexus_home_layout::connect_issuer_key_path(home);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-
-    let keypair = Keypair::generate_ed25519();
-    let encoded = keypair
-        .to_protobuf_encoding()
-        .map_err(|e| CliError::Config(format!("issuer key serialization failed: {e}")))?;
-
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    match options.open(&path) {
-        Ok(mut file) => {
-            if let Err(e) = file.write_all(&encoded) {
-                let _ = std::fs::remove_file(&path);
-                return Err(CliError::Io(e));
-            }
-            Ok(keypair)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => load_issuer_key_at(&path),
-        Err(e) => Err(CliError::Io(e)),
-    }
-}
-
-/// Ensure the issuer key file is owner-only (0600) on the reload path.
-///
-/// Same hardening rationale as the identity key: files created before the
-/// atomic `mode(0o600)` fix may sit at a permissive mode; self-heal instead
-/// of refusing to issue.
-#[cfg(unix)]
-fn harden_issuer_key_permissions(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let mode = std::fs::metadata(path)?.permissions().mode();
-    if (mode & 0o777) > 0o600 {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
+    super::identity::load_or_create_keypair(&path, super::identity::KeyRole::Issuer)
 }
 
 /// Derive the issuer `peer_id` for a keypair (spoke normative mapping:
@@ -153,22 +109,7 @@ pub(crate) fn issuer_secret_bytes(keypair: &Keypair) -> Result<[u8; 32]> {
 /// [`CliError::Config`] when the file is missing or not a valid Ed25519
 /// key, or [`CliError::Io`] on filesystem failure.
 pub(crate) fn load_issuer_key_at(path: &Path) -> Result<Keypair> {
-    let bytes = std::fs::read(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => CliError::Config(format!(
-            "issuer key not found at {}: run `nexus42 connect token issue` once \
-             to create it (the CLI is the issuer-key creation path)",
-            path.display()
-        )),
-        _ => CliError::Io(e),
-    })?;
-    #[cfg(unix)]
-    harden_issuer_key_permissions(path)?;
-    Keypair::from_protobuf_encoding(&bytes).map_err(|e| {
-        CliError::Config(format!(
-            "invalid Connect issuer key at {}: {e}",
-            path.display()
-        ))
-    })
+    super::identity::read_keypair_at(path, super::identity::KeyRole::Issuer)
 }
 
 /// TTL for provider-minted proofs (seconds, V1.155 P1): proofs are minted
