@@ -30,7 +30,6 @@ function world(id: string, title: string) {
   };
 }
 
-/** Default narrative response used when a test does not override the handler. */
 function defaultNarrativeResponse(body: { world_id?: string }) {
   return HttpResponse.json({
     creator_id: CREATOR,
@@ -46,7 +45,6 @@ function defaultNarrativeResponse(body: { world_id?: string }) {
   });
 }
 
-/** Worlds + fragments handlers; narrative handler is provided per-test. */
 function baselineHandlers(overrides: {
   worlds?: unknown[];
   fragments?: unknown[];
