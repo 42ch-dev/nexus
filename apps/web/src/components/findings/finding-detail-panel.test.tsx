@@ -33,7 +33,6 @@ function makeFinding(over: Partial<FindingDetailResponse> = {}): FindingDetailRe
   };
 }
 
-/** A client that records updateFinding calls and resolves the patched finding. */
 function recordingClient(finding: FindingDetailResponse): {
   client: NexusClient;
   calls: { workId: string; findingId: string; patch: UpdateFindingRequest }[];
@@ -48,7 +47,6 @@ function recordingClient(finding: FindingDetailResponse): {
   return { client, calls };
 }
 
-/** A client that rejects updateFinding with a NexusClient-shaped error. */
 function rejectingClient(): NexusClient {
   return {
     updateFinding: vi.fn(() =>
