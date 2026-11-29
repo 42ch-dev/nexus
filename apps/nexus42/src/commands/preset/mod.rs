@@ -753,7 +753,9 @@ fn validate_preset_local(path: &str) -> Result<serde_json::Value> {
 /// the same structural defect, but the IR entry is not a promise of exact YAML parity: a document
 /// the exporter refuses stays structurally valid, and that refusal is reported as a warning that
 /// names the export step — it covers whatever else the exporter refuses (IR-only node kinds, edges
-/// or gates with no preset payload, inner-graph shapes), not one class. An IR file carries no
+/// or gates with no preset payload, inner-graph shapes), not one class. Because those checks need
+/// the projected manifest, a refused export also emits an explicit `preset.manifest_compat:
+/// skipped` warning instead of silently reporting a verdict without them. An IR file carries no
 /// bundle root, so asset checks are skipped exactly as for a standalone YAML file.
 fn validate_workflow_ir_file(file_path: &std::path::Path) -> Result<serde_json::Value> {
     use nexus_capability::CapabilityRegistry;
@@ -805,6 +807,13 @@ fn validate_workflow_ir_file(file_path: &std::path::Path) -> Result<serde_json::
             warnings.push(format!(
                 "preset.export: {error}; the document cannot be exported to a preset"
             ));
+            // C2 compatibility needs the projected manifest, so name the skipped check instead
+            // of letting a `valid: true` verdict imply it ran (I-000394).
+            warnings.push(
+                "preset.manifest_compat: skipped; the document could not be projected to a \
+                 preset manifest, so manifest compatibility (C2) was not checked"
+                    .to_string(),
+            );
             // No projection exists to count, so fall back to the nodes it would have projected.
             outer_state_count(&document)
         }
@@ -1218,6 +1227,14 @@ inner_graphs:
             }),
             "{response}"
         );
+        assert!(
+            warnings.iter().any(|warning| {
+                let text = warning.as_str().unwrap_or_default();
+                text.contains("preset.manifest_compat: skipped")
+                    && text.contains("manifest compatibility (C2) was not checked")
+            }),
+            "a refused export must name the skipped compatibility check: {response}"
+        );
         assert_eq!(
             response["state_count"],
             serde_json::json!(2),
@@ -1243,6 +1260,15 @@ inner_graphs:
 
         let response = validate_workflow_ir_file(&file).expect("validates");
         let reported = &response["state_count"];
+
+        assert!(
+            response["warnings"]
+                .as_array()
+                .is_none_or(|warnings| warnings.iter().all(|warning| warning
+                    .as_str()
+                    .is_none_or(|text| !text.contains("preset.manifest_compat: skipped")))),
+            "an exported document runs the compatibility checks, so no skip notice: {response}"
+        );
 
         assert_eq!(
             reported,
