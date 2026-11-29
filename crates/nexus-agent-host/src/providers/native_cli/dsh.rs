@@ -142,10 +142,10 @@ const SEALED_PROFILE_MANIFEST: &str =
 const EMPTY_PATCH_LAYER: &str = "[]\n";
 
 /// The embedded, reviewed closed no-tool Cordis asset (architecture §3.4):
-/// upstream sdk-minimal's complete service tree minus its three
-/// tool-producing entries, with tools native, empty agents and provider
-/// retry maxRetries 0. Copied into the owned sealed child home and passed
-/// as the single absolute `--patch` overlay.
+/// upstream 0.2.2-rc.1 sdk-minimal's complete service tree minus its six
+/// tool-producing entries, with the native tool executor, empty agents and
+/// compaction overflow retries 0. Copied into the owned sealed child home
+/// and passed as the single absolute `--patch` overlay.
 const DENY_ALL_PATCH: &str = include_str!("deny_all.cordis.patch.yml");
 
 /// File name of the copied no-tools patch inside the sealed child home.
