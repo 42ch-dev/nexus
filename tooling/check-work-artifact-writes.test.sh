@@ -125,31 +125,59 @@ case "$out" in
         ;;
 esac
 
-# Valid opt-out: a builtin that HAS a direct write, whose exemption row is
-# removed from the copy, still passes only because the file is skipped. If the
-# opt-out were printed but the file still scanned, that write would be an
+# Valid opt-out: a builtin that HAS a direct write, whose single exemption row
+# is removed from the copy, still passes only because the file is skipped. If
+# the opt-out were printed but the file still scanned, that write would be an
 # unexempted violation, so exit 0 pins the skip rather than the message.
 VALID_OPT_OUT="crates/nexus-capability/src/builtins/essay_scaffold.rs"
-{
-    awk -F'\t' -v skip="$VALID_OPT_OUT" '$1 != skip' "$ALLOWLIST"
-    printf '%s\t-\t0\tvalid opt-out test row (I-000411)\n' "$VALID_OPT_OUT"
-} > "$tmp_allowlist"
-out="$(WORK_ARTIFACT_WRITE_ALLOWLIST="$tmp_allowlist" bash "$GUARD" 2>&1)"
-got=$?
-case "$out" in
-    *"opt-out (allowlist): $VALID_OPT_OUT"*)
-        if [ "$got" -eq 0 ]; then
-            printf 'ok   valid opt-out: %s is skipped and the scan passes\n' "$VALID_OPT_OUT"
-        else
-            printf 'FAIL valid opt-out: exit %s, want 0\n%s\n' "$got" "$out"
+row_count="$(awk -F'\t' -v path="$VALID_OPT_OUT" '$1 == path' "$ALLOWLIST" | wc -l | tr -d ' ')"
+if [ "$row_count" -ne 1 ]; then
+    printf 'FAIL valid opt-out: %s has %s allowlist row(s), want exactly 1\n' \
+        "$VALID_OPT_OUT" "$row_count"
+    failures=$((failures + 1))
+else
+    # Control: with that row stripped and no opt-out, the write must violate.
+    awk -F'\t' -v skip="$VALID_OPT_OUT" '$1 != skip' "$ALLOWLIST" > "$tmp_allowlist"
+    out="$(WORK_ARTIFACT_WRITE_ALLOWLIST="$tmp_allowlist" bash "$GUARD" 2>&1)"
+    got=$?
+    case "$out" in
+        *"direct write: $VALID_OPT_OUT"*)
+            if [ "$got" -eq 1 ]; then
+                printf 'ok   valid opt-out: without the row %s is a violation\n' "$VALID_OPT_OUT"
+            else
+                printf 'FAIL valid opt-out: control exit %s, want 1\n%s\n' "$got" "$out"
+                failures=$((failures + 1))
+            fi
+            ;;
+        *)
+            printf 'FAIL valid opt-out: control missing direct-write diagnostic for %s\n%s\n' \
+                "$VALID_OPT_OUT" "$out"
             failures=$((failures + 1))
-        fi
-        ;;
-    *)
-        printf 'FAIL valid opt-out: missing opt-out line for %s\n%s\n' "$VALID_OPT_OUT" "$out"
-        failures=$((failures + 1))
-        ;;
-esac
+            ;;
+    esac
+
+    # The opt-out then skips that file, so the scan passes.
+    {
+        awk -F'\t' -v skip="$VALID_OPT_OUT" '$1 != skip' "$ALLOWLIST"
+        printf '%s\t-\t0\tvalid opt-out test row (I-000411)\n' "$VALID_OPT_OUT"
+    } > "$tmp_allowlist"
+    out="$(WORK_ARTIFACT_WRITE_ALLOWLIST="$tmp_allowlist" bash "$GUARD" 2>&1)"
+    got=$?
+    case "$out" in
+        *"opt-out (allowlist): $VALID_OPT_OUT"*)
+            if [ "$got" -eq 0 ]; then
+                printf 'ok   valid opt-out: %s is skipped and the scan passes\n' "$VALID_OPT_OUT"
+            else
+                printf 'FAIL valid opt-out: exit %s, want 0\n%s\n' "$got" "$out"
+                failures=$((failures + 1))
+            fi
+            ;;
+        *)
+            printf 'FAIL valid opt-out: missing opt-out line for %s\n%s\n' "$VALID_OPT_OUT" "$out"
+            failures=$((failures + 1))
+            ;;
+    esac
+fi
 
 if [ "$failures" -ne 0 ]; then
     echo "cfg fixture checks FAILED: $failures fixture(s) mismatched"
