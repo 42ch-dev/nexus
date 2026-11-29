@@ -982,7 +982,7 @@ mod tests {
     #[test]
     fn accepts_three_levels_combined_across_patterns_and_workflows() {
         let first = slot_document("p", &json!([nest("n2", "slot", &pattern("q", "1.0.0"))]));
-        let second = slot_document("q", &json!([])); // a leaf pattern body
+        let second = slot_document("q", &json!([]));
         let wf = group_document("wf", &json!([nest("n1", "group", &pattern("p", "1.0.0"))]));
         let root = group_document("root", &json!([nest("n0", "group", &workflow("wf"))]));
 

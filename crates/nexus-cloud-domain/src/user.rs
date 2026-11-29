@@ -114,8 +114,6 @@ impl User {
     }
     ///
     /// # Errors
-    ///
-    /// # Errors
     /// Returns `Err(CloudDomainError::...)` if validation fails.
     /// Change subscription tier (blocked when deleted).
     pub fn set_subscription_tier(
