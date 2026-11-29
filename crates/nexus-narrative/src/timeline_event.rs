@@ -345,8 +345,6 @@ impl From<TimelineEvent> for nexus_contracts::TimelineEvent {
     }
 }
 
-// ── Conversion: nexus-narrative TimelineEvent ↔ spoke TimelineEvent ──────
-//
 // V1.143 P0 T1: the spoke standard `spoke_schemas::TimelineEvent` is the
 // wire/standard boundary type for the L5 temporal axis (spec
 // `docs/specs/architecture/spoke-adapter-architecture.md` §7.1). `TimelineEvent` (this aggregate) is
