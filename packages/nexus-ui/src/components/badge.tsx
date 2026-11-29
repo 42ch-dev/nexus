@@ -3,6 +3,22 @@ import { type HTMLAttributes, type Ref } from 'react';
 
 import { cn } from '../lib/cn';
 
+/**
+ *
+ * Height 24px, px-2 (8px), radius-pill, label-12. Soft tone keeps tinted fills
+ * with strengthened borders (raised to 16% alpha in FB-V1106-001 so each hue
+ * reads distinctly) — the per-variant fill/text/border triple is projected as
+ * `nexus-ui-badge-soft-*` tokens (v1.183 P0 R-V1121P1QC1-S001), resolving via
+ * color-mix so the same class stays correct in both light and dark. Solid
+ * tone uses semantic fills + high-contrast text; light solid fills sit one
+ * step darker (`-800`) so white text clears AA, with `dark:bg-*-700` pins
+ * keeping the bright dark fills (v1.183 P0 R-V1121P1T3-S001, AR-3). Dark
+ * solid text follows the Button Contrast Invariant (bright fills →
+ * `brand-deep-blue`, not white). State changes (variant/tone or theme swap)
+ * ease over duration-state per the v0.4 motion scale.
+ *
+ * see packages/nexus-ui/AGENTS.md
+ */
 const badgeVariants = cva(
   'inline-flex items-center gap-1 rounded-pill border px-2 h-6 text-label-12 font-semibold whitespace-nowrap transition-colors duration-state ease-standard',
   {
