@@ -22,9 +22,9 @@
 //! - a poisoned ordinary home/profile (marker plugin package + persona
 //!   override) observably enters the ORDINARY runtime but never the sealed
 //!   runtime;
-//! - a missing required plugin package fails launch closed (typed error,
-//!   zero model calls) — every incompatible/failed denial is a STOP, never
-//!   an ordinary fallback;
+//! - a missing plugin package no longer stops the launch: runtime 0.2.2-rc.1
+//!   warns and boots, and the SDK exposes no activation warning, so the
+//!   suite pins that observed behaviour instead of a launch-time gate;
 //! - v1.188 P1: message-level streaming timing on the installed runtime
 //!   (first `MessageDelta` observed before the terminal on a loopback LLM
 //!   proxy turn; non-secret monotonic Instant evidence is logged);
@@ -536,6 +536,7 @@ fn sse_usage_chunk() -> String {
 
 /// One Anthropic Messages SSE event (`data: <json>\n\n`). The runtime's
 /// adapter reads the event type from the JSON payload.
+#[cfg(unix)]
 fn anthropic_event(payload: serde_json::Value) -> String {
     format!("data: {payload}\n\n")
 }
@@ -543,6 +544,7 @@ fn anthropic_event(payload: serde_json::Value) -> String {
 /// The scripted Anthropic Messages stream for one turn: a tool_use block for
 /// each hostile round, the final text afterwards. The runtime's deepseek
 /// adapter speaks this protocol, not Chat Completions.
+#[cfg(unix)]
 fn anthropic_stream(index: usize, hostile_rounds: usize, markers: &HostileMarkers) -> String {
     let mut out = String::new();
     out += &anthropic_event(serde_json::json!({

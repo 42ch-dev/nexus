@@ -159,8 +159,8 @@ jobs:
           pnpm --filter @42ch/nexus-contracts run build
           pnpm --filter @42ch/nexus-provider-acp build
 
-      # General suite first: it must not see a dsh on PATH, so that
-      # dsh_real_runtime skips here instead of running a second time.
+      # General suite first: with no dsh installed yet, the proof file skips
+      # here, so it runs exactly once below instead of twice.
       - name: Run macOS integration tests
         if: runner.os == 'macOS'
         run: cargo test -p nexus-agent-host --tests

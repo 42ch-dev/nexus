@@ -14,11 +14,11 @@
 # Nexus pins on top of the upstream tree:
 # - sdk-app-startup profile is `sdk` (the recipe boots under `--profile sdk`).
 # - agent-loop keeps `agents: []` (no child-agent producers).
+# - compaction-basic keeps `maxOverflowRetries: 0`: the plugin owns an
+#   overflow retry apart from llm-retry, so this pin is what holds the
+#   zero-retry guarantee.
 # Every other row preserves upstream platform conditions and
 # injection/config dependencies verbatim.
-# Standalone minimal SDK application. Unlike the ordinary SDK profile, this
-# bundle does not layer over dsh-base: this insert is the complete Cordis tree.
-# User profile, home, and invocation patches still apply above it.
 
 - insert:
     - id: sdk-app-startup
@@ -51,8 +51,8 @@
     - id: sandbox
       name: '@deepseek-ai/dsh-sandbox-local'
 
-    # Shared projection registry: sandbox-policy and terminal-bash fold
-    # sandbox-mode state through its units and require it as a hard injection.
+    # Shared projection registry: sandbox-policy folds sandbox-mode state
+    # through its units and requires it as a hard injection.
     - id: filesystem
       name: '@deepseek-ai/dsh-fs-local'
 
