@@ -30,6 +30,7 @@
 //! `--dry-run` computes the candidate preview + `kb_key_blocks` diff without
 //! writing.
 
+use crate::commands::creator::world::{active_creator_id, open_workspace_pool};
 use crate::config::CliConfig;
 use crate::errors::{CliError, Result};
 use nexus_knowledge::world_kb::knowledge_entry::{KnowledgeEntryBody, KnowledgeEntryRecord};
@@ -191,14 +192,8 @@ pub async fn run(
 // CLI entry-point runs on a single-threaded tokio runtime — Send not required.
 #[allow(clippy::future_not_send)]
 pub async fn kb_rescan(config: &CliConfig, target: &str, dry_run: bool, json: bool) -> Result<()> {
-    let creator_id = config
-        .active_creator_id
-        .as_deref()
-        .ok_or(CliError::CreatorNotSelected)?
-        .to_string();
-    crate::core::require_materialized_workspace(config)?;
-    let db_path = crate::config::resolve_state_db_path(config)?;
-    let pool = crate::db::Schema::init(&db_path).await?;
+    let creator_id = active_creator_id(config)?;
+    let pool = open_workspace_pool(config).await?;
     let workspace_dir = crate::config::find_workspace_root();
     let report = kb_rescan_hermetic(
         &pool,
@@ -332,14 +327,8 @@ pub async fn kb_rescan_work(
     dry_run: bool,
     json: bool,
 ) -> Result<()> {
-    let creator_id = config
-        .active_creator_id
-        .as_deref()
-        .ok_or(CliError::CreatorNotSelected)?
-        .to_string();
-    crate::core::require_materialized_workspace(config)?;
-    let db_path = crate::config::resolve_state_db_path(config)?;
-    let pool = crate::db::Schema::init(&db_path).await?;
+    let creator_id = active_creator_id(config)?;
+    let pool = open_workspace_pool(config).await?;
     let workspace_dir = crate::config::find_workspace_root();
     let report = kb_rescan_work_hermetic(
         &pool,
