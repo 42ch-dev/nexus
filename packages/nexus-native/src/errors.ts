@@ -1,5 +1,7 @@
 import type { CoreError } from '@42ch/nexus-contracts';
 
+// Compile-time coupled to the generated union: a new CoreError['code'] fails
+// typecheck here until it is added.
 const CORE_ERROR_CODES: Record<CoreError['code'], true> = {
   uninitialized: true,
   auth_required: true,
@@ -31,6 +33,8 @@ const CORE_ERROR_CODES: Record<CoreError['code'], true> = {
 };
 
 function isCoreErrorCode(code: string): code is CoreError['code'] {
+  // Own-property check: inherited names (toString, constructor, __proto__, …)
+  // must not pass the whitelist.
   return Object.hasOwn(CORE_ERROR_CODES, code);
 }
 

@@ -1,3 +1,9 @@
+//
+// The Rust integration test (`crates/nexus-local-db/tests/desktop_reset.rs`)
+// proves the fence/busy and denial semantics against real files; this test
+// proves the built `.node` payload loads and that the JS contract deletes
+// exactly the product's state files and surfaces a structured refusal.
+
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';

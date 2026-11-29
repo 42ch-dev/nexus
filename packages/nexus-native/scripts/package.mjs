@@ -1,4 +1,23 @@
 #!/usr/bin/env node
+/**
+ * Contract (frozen by P2, consumed unchanged here):
+ *   - artifact path inside a target package: `native/nexus_core_node.node`
+ *   - adjacent manifest:                     `native/compatibility.json`
+ *     (loader.ts `loadNodePath` / `readBundledCompatibility` and the platform
+ *      manifests' `files: ["native/"]` own these paths; this script never
+ *      invents a second layout)
+ *   - one N-API 8 artifact is shared by Node and by the Electron utility
+ *     process; there is no rebuild per Electron ABI.
+ *
+ * This script produces LOCAL tarballs only. Publishing, signing and
+ * notarization are not authorized in P3-T1 (see plan P3-T3).
+ *
+ * The artifact is built for an explicit target triple, staged, and then
+ * actually executed (`compatibility()` through `require`) on the same host so
+ * the shipped manifest is derived from the real binary — never fabricated.
+ * Cross-arch packaging is therefore refused: a runner can only package the
+ * target it can execute.
+ */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -242,6 +261,10 @@ function targetDir() {
   return configured ? resolve(configured) : join(ROOT, 'target');
 }
 
+/**
+ * This is a development signature for the local proof artifact, NOT the
+ * signed/notarized distribution that SEC-1 requires (plan P3-T3).
+ */
 function adhocSign(path) {
   const before = run('codesign', ['--verify', '--verbose=4', path], { allowFailure: true });
   run('codesign', ['--force', '--sign', '-', path]);
@@ -340,6 +363,11 @@ function assertNoHostPaths(text, label, checks) {
   }
 }
 
+/**
+ * `pnpm pack` overwrites a same-named tarball in place, so packing straight
+ * into an existing `--out` directory silently reuses the previous file name and
+ * looks like it produced nothing on a re-run.
+ */
 function packPackage(packageRoot, packDir, label) {
   const staging = mkdtempSync(join(tmpdir(), `nexus-pack-${label}-`));
   const res = run('pnpm', ['pack', '--pack-destination', staging], { cwd: packageRoot, allowFailure: true });

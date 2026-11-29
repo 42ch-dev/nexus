@@ -163,6 +163,13 @@ function packedManifest(tarball) {
   return JSON.parse(tar(['-xzOf', tarball, 'package/package.json']).stdout);
 }
 
+/**
+ *
+ * Packing into a fresh directory is required: `pnpm pack` overwrites a
+ * same-named tarball in place, so a "which new file appeared" diff against an
+ * existing `packDir` sees nothing on a re-run and the driver fails before it
+ * ever reaches the install step.
+ */
 function packInto(dir, packDir) {
   const staging = mkdtempSync(join(tmpdir(), 'nexus-install-pack-'));
   const res = run('pnpm', ['pack', '--pack-destination', staging], { cwd: dir });

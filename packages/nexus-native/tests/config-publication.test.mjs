@@ -1,3 +1,10 @@
+//
+// The Rust publisher proves probe/policy/staging semantics in
+// `crates/nexus-home-layout/src/config_lock.rs`; this suite proves the built
+// `.node` payload exposes the same publication to JavaScript: an arbitrary
+// absolute target, a write-denied target that keeps its bytes, a preserved
+// `0640` policy, and the refusal envelope (`invalid_input` / `forbidden`).
+
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

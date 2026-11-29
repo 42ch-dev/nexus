@@ -52,7 +52,7 @@ function resolveAdmittedPython() {
     try {
       const resolved = execFileSync('which', [candidate], { encoding: 'utf8' }).trim();
       if (resolved.startsWith('/')) return realpathSync(resolved);
-    } catch { }
+    } catch { /* next */ }
   }
   throw new Error('no_absolute_python_executable');
 }
@@ -203,6 +203,12 @@ function rssSnapshot() {
   return { rss: mem.rss, heap_used: mem.heapUsed, external: mem.external };
 }
 
+/**
+ * Q3-S8: bounded growth across 100 open/close cycles. A leak of even 1 MiB per
+ * cycle would show up here long before it matters in production. The threshold is
+ * deliberately generous relative to noise but far below a per-cycle leak:
+ * 50 MiB total growth over 100 cycles (about 512 KiB per cycle).
+ */
 const OPEN_CLOSE_RSS_GROWTH_LIMIT_BYTES = 50 * 1024 * 1024;
 
 function pass(key, detail = {}) {
@@ -333,7 +339,7 @@ function isOversizedOutcome(batchOrReply) {
 
 function cleanupFixtureChildren() {
   for (const pid of findFixtureChildPids()) {
-    try { process.kill(pid, 'SIGKILL'); } catch {}
+    try { process.kill(pid, 'SIGKILL'); } catch { /* already dead */ }
   }
 }
 
@@ -904,6 +910,8 @@ async function runWorkerTermination() {
   const launchedPids = findFixtureChildPids().filter((pid) => !beforePids.includes(pid));
   const victim = launchedPids[0];
   if (!victim) return fail('worker_termination', 'no fixture child pid observed', { executed_steps: steps });
+  // Observe the owned process identity (pid + real OS birth + group) BEFORE the
+  // kill: after the action there is nothing left to identify.
   const process_guard = observeProcessGuard(victim);
   if (!process_guard || process_guard.birth_ms === null) {
     return fail('worker_termination', `process guard missing OS birth identity: ${JSON.stringify(process_guard)}`, { executed_steps: steps });
@@ -919,7 +927,7 @@ async function runWorkerTermination() {
   steps.push('pull_op_started');
   await core.nextProviderEvents(execResult.operation_id, 1, 256 * 1024);
   steps.push('kill_child');
-  try { process.kill(victim, 'SIGKILL'); } catch {}
+  try { process.kill(victim, 'SIGKILL'); } catch { /* already dead */ }
   steps.push('await_pull_after_kill');
   let transportObserved = false;
   let inFlightTerminalFailed = false;
