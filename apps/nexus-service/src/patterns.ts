@@ -17,7 +17,6 @@ import type { DomainRoute } from './routes.js';
 import { HttpError } from './errors.js';
 import { parseOptionalInteger, refuseUnknownQueryKeys, withPrincipal } from './world-kb.js';
 
-/** Page size when the query names none. */
 const DEFAULT_LIMIT = 100;
 
 /** Largest page one request may ask for: what a UI can render as one listing page. */

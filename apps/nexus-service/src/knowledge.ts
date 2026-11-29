@@ -423,7 +423,6 @@ export const KNOWLEDGE_ROUTES: readonly DomainRoute[] = [
 ];
 
 
-/** Bounded `limit` (1..100) for the offset/cursor pages this family serves. */
 function boundedLimit(searchParams: URLSearchParams): { limit?: number } {
   const raw = searchParams.get('limit');
   if (raw === null) return {};
@@ -438,7 +437,6 @@ function boundedLimit(searchParams: URLSearchParams): { limit?: number } {
   return { limit: parsed };
 }
 
-/** Required non-negative integer query parameter. */
 function requireInteger(raw: string, field: string): number {
   if (!/^\d+$/.test(raw)) {
     throw new HttpError(400, 'invalid_input', `${field} must be an integer`);
@@ -454,7 +452,6 @@ function requireInteger(raw: string, field: string): number {
   return parsed;
 }
 
-/** Required integer query parameter that must be at least 1. */
 function requirePositiveInteger(raw: string, field: string): number {
   const parsed = requireInteger(raw, field);
   if (parsed < 1) {

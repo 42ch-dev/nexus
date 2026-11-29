@@ -23,13 +23,11 @@ import type { DomainRoute } from './routes.js';
 import { HttpError } from './errors.js';
 import { parseOptionalInteger, refuseUnknownQueryKeys, wirePayload } from './world-kb.js';
 
-/** Retained page default/cap applied to the core-discovered list. */
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 250;
 
 type WorkspaceSummary = ListWorkspacesResponse['items'][number];
 
-/** The retained opaque cursor: `<creator_id>/<workspace_slug>`. */
 function cursorOf(item: WorkspaceSummary): string {
   return `${item.creator_id}/${item.workspace_slug}`;
 }
@@ -119,9 +117,6 @@ export function setActiveWorkspace(
   });
 }
 
-/**
- * Promote the status-only shell and publish the runtime readiness facts.
- */
 async function promoteShell(service: ServiceCore): Promise<void> {
   await service.core.promoteCore();
   if (service.domainOnly) {

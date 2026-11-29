@@ -193,7 +193,6 @@ function psTable() {
   return rows;
 }
 
-/** Every descendant of `rootPid` that is still alive: main, helpers, utility, provider children. */
 /**
  *
  * Anchored on the bundle path rather than on a pid tree: a LaunchServices launch
@@ -217,7 +216,6 @@ function isNativeOwnerProcess(command) {
   return command.includes('--type=utility') && command.includes('node.mojom.NodeService');
 }
 
-/** The app's native utility owner, or null when none is alive. */
 function utilityOf(appPath) {
   return bundleProcesses(appPath).find((row) => isNativeOwnerProcess(row.command)) ?? null;
 }
@@ -271,7 +269,6 @@ function killTree(rootPid) {
   }
 }
 
-/** Wait for every descendant of `rootPid` to disappear. */
 async function waitForExit(rootPid, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -281,7 +278,6 @@ async function waitForExit(rootPid, timeoutMs) {
   return false;
 }
 
-/** True when `pid` and every process under it is gone. */
 function trackedGone(pid) {
   return !isAlive(pid) && ownedProcesses(pid).length === 0;
 }
@@ -602,7 +598,6 @@ class AppUnderProof {
     return !isAlive(this.pid);
   }
 
-  /** The Electron utility process serving native work, if one is alive. */
   utilityProcess() {
     return utilityOf(this.appPath);
   }
@@ -699,7 +694,6 @@ class AppUnderProof {
     return { exited: treeExited && postClose.bundle_empty, survivors: postClose.survivors };
   }
 
-  /** Close the owner, quit the app, and report whether the tree exited. */
   async closeCleanly() {
     await this.closeOwner();
     return this.quitAndWait();
@@ -802,12 +796,10 @@ function providerPayload(kind, extra = {}) {
 }
 
 
-/** True once the run has passed its top-level deadline. */
 function deadlineExceeded(ctx) {
   return typeof ctx.deadlineAt === 'number' && Date.now() > ctx.deadlineAt;
 }
 
-/** Run one launch cohort, aborting the cohort as soon as the owner is unavailable. */
 /**
  *
  * A LaunchServices launch is not our child, so a run killed by its deadline can

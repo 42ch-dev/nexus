@@ -29,7 +29,6 @@ export type { ProviderOperationRecord, ProviderSessionRecord } from './provider-
 
 const DSH_PROVIDER_ID = 'dsh-native';
 
-/** Reject any key not permitted by the generated request schema. */
 function rejectUnknownKeys(value: Record<string, unknown>, allowed: readonly string[], label: string): void {
   for (const key of Object.keys(value)) {
     if (!allowed.includes(key)) {
@@ -86,7 +85,6 @@ function validateActorRef(value: unknown): ActorRef {
   throw new HttpError(400, 'invalid_input', 'actor_ref.actor_kind must be creator or character', { field: 'actor_ref.actor_kind' });
 }
 
-/** Validate a `viewpoint` shape and return the admitted generated value. */
 function validateViewpoint(value: unknown): SessionViewpoint {
   const vp = requirePlainObject(value, 'viewpoint');
   rejectUnknownKeys(vp, ['world_id', 'binding_id', 'branch_id', 'event_id'], 'viewpoint');
@@ -241,7 +239,6 @@ async function resolveSessionPlacement(
   });
 }
 
-/** The generic provider-only / recovered-journal operation row. */
 type ProviderOperationRow = { operation_id: string; session_id: string; status: string };
 
 /**

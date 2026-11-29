@@ -39,7 +39,6 @@ import { COMPUTE_ROUTES } from './compute.js';
 import { WORKFLOW_OBSERVATION_ROUTES } from './workflow-observation.js';
 import { CAPABILITY_ROUTES } from './capabilities.js';
 
-/** Read the `version` field of `apps/nexus-service/package.json`. */
 function readServiceVersion(): string {
   const manifest: unknown = JSON.parse(
     readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -135,7 +134,6 @@ export interface RouteMatch {
   params?: string[];
   /** Retained non-200 success status (201/204) for the family handler. */
   status?: number;
-  /** Provider-stream dispatch (SSE/session control) handled by the family entry. */
   providerStream?: boolean;
 }
 

@@ -169,7 +169,6 @@ fn print_session_details(session: &SessionEntry) {
     );
 }
 
-/// Format a datetime for display.
 fn format_datetime(dt: DateTime<Utc>) -> String {
     dt.format("%Y-%m-%d %H:%M:%S UTC").to_string()
 }

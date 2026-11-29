@@ -79,9 +79,7 @@ if (proof.totalBytes > proof.ceilingBytes) {
   );
 }
 
-/** Node-owned serialized data frames retained by operation hubs. */
 let frameBytes = 0;
-/** Control-frame slot bytes (terminal+gap), a pool entirely separate from data. */
 let controlBytes = 0;
 /** Per-socket reservations held for the lifetime of an SSE subscriber. */
 let socketReservations = 0;

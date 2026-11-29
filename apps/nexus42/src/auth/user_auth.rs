@@ -428,9 +428,6 @@ mod tests {
     }
 
     /// Clear the isolated auth store through the single path the no-token test uses.
-    ///
-    /// A failed write must fail the test loudly; returning early here would make
-    /// the test body green-but-unrun (I-000608).
     fn clear_token(store: &mut AuthStore) {
         store
             .clear_user_token()

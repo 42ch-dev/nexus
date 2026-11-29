@@ -399,7 +399,6 @@ export const WORK_ROUTES: readonly DomainRoute[] = [
   },
 ];
 
-/** `ListWorksQuery` from query-string parameters (status/sort are opaque). */
 function worksListQuery(search: URLSearchParams): ListWorksQuery {
   const status = search.get('status');
   const intake_status = search.get('intake_status');

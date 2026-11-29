@@ -35,7 +35,6 @@ import type { DomainRoute } from './routes.js';
 import { HttpError } from './errors.js';
 import { parseOptionalInteger, withPrincipal, wirePayload } from './world-kb.js';
 
-/** Family list clamp (1..=100; absent → native default 50). */
 function boundedLimit(searchParams: URLSearchParams): number | undefined {
   return parseOptionalInteger(searchParams, 'limit', { min: 1, max: 100 });
 }

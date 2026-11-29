@@ -1,9 +1,5 @@
 //! Context Assembly — request/response types for the platform context assembly contract.
 //!
-//! Types are generated from `schemas/platform/context-assembly-v1.schema.json`
-//! via `pnpm run codegen` into `nexus-contracts`. This module re-exports them
-//! for use by CLI crates.
-//!
 //! Note (KCA-002 B2): These are wire types for the platform API contract.
 //! The daemon `POST /v1/daemon/context/assemble` route is retired; context
 //! assembly runs CLI in-process via `nexus-moment-context-assembly`.

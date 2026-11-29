@@ -62,7 +62,6 @@ const EXPIRY_BUFFER_SECS: i64 = 10;
 /// Maximum number of auto-retry attempts for wrong answers (D4).
 const MAX_VERIFY_ATTEMPTS: u32 = 2;
 
-/// Init subcommands (formerly in `commands::init`).
 #[derive(Debug, Subcommand)]
 pub enum InitCommand {
     /// Initialize creative workspace + operational registration under ~/.nexus42/creators/...
@@ -192,7 +191,6 @@ async fn select_workspace_via_core(
     Ok(())
 }
 
-/// Run `init workspace` subcommand.
 async fn run_init(cmd: InitCommand) -> Result<()> {
     match cmd {
         InitCommand::Workspace {
@@ -572,7 +570,6 @@ async fn run_demo_seed(config: &CliConfig, force: bool) -> Result<()> {
     let demo_title = "Demo World";
     let demo_slug = "demo-world";
 
-    // Check if demo world already exists
     // SAFETY: SELECT against known narrative_worlds table schema
     let existing_id: Option<String> = sqlx::query_scalar(
         "SELECT world_id FROM narrative_worlds WHERE slug = ? AND owner_creator_id = ? LIMIT 1",
@@ -1424,7 +1421,6 @@ fn logout_creator(config: &CliConfig) -> Result<()> {
     Ok(())
 }
 
-/// Rotate Creator credentials
 async fn rotate_credentials(config: &CliConfig, creator_id: Option<String>) -> Result<()> {
     let id = creator_id.unwrap_or_else(|| {
         config
@@ -1479,7 +1475,6 @@ mod tests {
         classify_platform_error, StagedPlatformError, VerifyStatus,
     };
 
-    /// Helper: create an `AuthStore` with a known access token.
     fn store_with_token(creator_id: &str, token: &str) -> AuthStore {
         let mut store = AuthStore::default();
         let mut m = std::collections::BTreeMap::new();

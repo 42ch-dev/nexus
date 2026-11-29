@@ -42,7 +42,6 @@ fn seed_registry_cache(home: &Path) {
         .expect("write cache_meta.json");
 }
 
-/// Test `nexus42 acp registry list --format json` produces valid JSON.
 #[test]
 fn acp_registry_list_json_format() {
     let tmp = TempDir::new().expect("Failed to create temp dir");
@@ -81,7 +80,6 @@ fn acp_registry_list_json_format() {
     assert_eq!(agent["version"], CACHED_AGENT_VERSION);
 }
 
-/// Test `nexus42 acp registry inspect --help` shows usage.
 #[test]
 fn acp_registry_inspect_shows_help() {
     Command::cargo_bin("nexus42")
@@ -96,7 +94,6 @@ fn acp_registry_inspect_shows_help() {
         .stdout(predicate::str::contains("<AGENT_REF>"));
 }
 
-/// Test `nexus42 acp registry inspect` with unknown agent.
 #[test]
 fn acp_registry_inspect_unknown_agent() {
     let tmp = TempDir::new().expect("Failed to create temp dir");
@@ -113,7 +110,6 @@ fn acp_registry_inspect_unknown_agent() {
         .stderr(predicate::str::contains("not found").or(predicate::str::contains("error")));
 }
 
-/// Test `nexus42 acp probe --help` shows usage.
 #[test]
 fn acp_probe_shows_help() {
     Command::cargo_bin("nexus42")
@@ -128,8 +124,6 @@ fn acp_probe_shows_help() {
         .stdout(predicate::str::contains("--agent"));
 }
 
-/// Test `nexus42 acp` command group shows the retained subcommands.
-///
 /// v1.193 P1-T4: the daemon-health leaves `status` and `doctor` are removed
 /// from the group; the local ACP parser groups survive.
 #[test]
@@ -149,7 +143,6 @@ fn acp_command_group_shows_subcommands() {
         .stdout(predicate::str::contains("run"));
 }
 
-/// Test invalid format argument produces error.
 #[test]
 fn acp_registry_list_invalid_format() {
     Command::cargo_bin("nexus42")
@@ -164,7 +157,6 @@ fn acp_registry_list_invalid_format() {
         .stderr(predicate::str::contains("invalid").or(predicate::str::contains("error")));
 }
 
-/// Test `nexus42 acp registry list --format text` works.
 #[test]
 fn acp_registry_list_explicit_text_format() {
     let tmp = TempDir::new().expect("Failed to create temp dir");
@@ -206,7 +198,6 @@ fn acp_registry_list_explicit_text_format() {
     );
 }
 
-/// Test `nexus42 acp agent use` with a valid agent ref succeeds.
 #[test]
 fn acp_agent_use_success() {
     let tmp = TempDir::new().expect("Failed to create temp dir");
@@ -245,7 +236,6 @@ ctr_test = "default"
     assert!(content.contains("default_agent_ref = \"claude-acp\""));
 }
 
-/// Test `nexus42 acp agent use` requires an agent ref argument.
 #[test]
 fn acp_agent_use_requires_arg() {
     Command::cargo_bin("nexus42")
@@ -257,7 +247,6 @@ fn acp_agent_use_requires_arg() {
         .failure();
 }
 
-/// Test `nexus42 acp agent use` persistence: set then read on new invocation.
 #[test]
 fn acp_agent_use_persistence() {
     let tmp = TempDir::new().expect("Failed to create temp dir");
@@ -375,7 +364,6 @@ fn help_no_longer_shows_old_top_level_commands() {
     );
 }
 
-/// Test `nexus42 --help` shows acp as a top-level command.
 #[test]
 fn help_shows_acp_top_level() {
     Command::cargo_bin("nexus42")

@@ -51,7 +51,6 @@ fn works_use_requires_work_id() {
         .stderr(predicates::str::contains("WORK_ID"));
 }
 
-/// `creator works completion-lock --help` shows subcommands.
 #[test]
 fn works_completion_lock_help_shows_subcommands() {
     let output = Command::cargo_bin("nexus42")
@@ -71,7 +70,6 @@ fn works_completion_lock_help_shows_subcommands() {
     );
 }
 
-/// `creator works completion-lock release --help` documents flags.
 #[test]
 fn works_completion_lock_release_help_shows_expected_text() {
     let output = Command::cargo_bin("nexus42")
@@ -95,7 +93,6 @@ fn works_completion_lock_release_help_shows_expected_text() {
     );
 }
 
-/// `creator works completion-lock release` requires a `work_id` argument.
 #[test]
 fn works_completion_lock_release_requires_work_id() {
     Command::cargo_bin("nexus42")

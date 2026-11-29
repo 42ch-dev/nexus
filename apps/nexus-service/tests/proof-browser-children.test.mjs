@@ -59,7 +59,6 @@ const gateModuleSource = [
 writeFileSync(gateModulePath, gateModuleSource);
 const gate = await import(gateModulePath);
 
-/** Wait (bounded) until a spawned child's captured output contains `text`. */
 function waitForChildOutput(child, text, timeoutMs = 5_000) {
   return new Promise((resolve, reject) => {
     const deadline = Date.now() + timeoutMs;

@@ -637,7 +637,6 @@ pub(crate) async fn active_work_id_core(
         })
 }
 
-//
 // v1.193 P0-T7: the Work *and* its findings/stale enrichment come from the
 // typed core (`get_work` plus the findings family, with the active-Work
 // selection resolved by `active_work_id_core`). Every read happens inside the
@@ -736,7 +735,6 @@ async fn handle_status(config: &CliConfig, work_id: Option<String>, json: bool) 
             .unwrap_or(0);
         let chapters = resp.get("chapters").and_then(|v| v.as_array());
 
-        // For novel profile works, show chapter-centric output.
         if let (Some("novel"), Some(ch_list)) = (work_profile, chapters) {
             let finalized_count = ch_list
                 .iter()
@@ -803,7 +801,6 @@ async fn handle_status(config: &CliConfig, work_id: Option<String>, json: bool) 
 
                 print_findings_summary(&open_findings);
 
-                // Per-chapter table
                 // V1.46 P2 (Grill #9): pass work_id so on-disk path hints can
                 // render a `works reconcile-chapters` remediation command.
                 print_chapter_table(ch_list, &resolved_id);
@@ -2241,7 +2238,6 @@ fn sanitize_for_terminal(s: &str) -> String {
                 return true;
             }
             let code = c as u32;
-            // Below 0x20 are control chars — filter them out.
             code >= 0x20 && code != 0x7F
         })
         .collect()

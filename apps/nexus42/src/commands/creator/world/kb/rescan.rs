@@ -466,7 +466,6 @@ pub async fn kb_rescan_work_hermetic(
     )
     .await?;
 
-    // Non-dry path applies via diff_and_apply; dry path computes only.
     sync_work_kb_rows(
         &mut report,
         &store,

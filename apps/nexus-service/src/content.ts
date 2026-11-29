@@ -24,7 +24,6 @@ export function chapterQuery(searchParams: URLSearchParams): ChapterContentQuery
   return volume === undefined ? {} : { volume };
 }
 
-/** The wire chapter-status vocabulary (`ChapterStatus`). */
 const CHAPTER_STATUSES: readonly ChapterStatus[] = [
   'not_started',
   'outlined',
@@ -33,7 +32,6 @@ const CHAPTER_STATUSES: readonly ChapterStatus[] = [
   'published',
 ];
 
-/** Validate `?status=` against the wire union (400 on anything else). */
 function chapterStatus(raw: string): ChapterStatus {
   if ((CHAPTER_STATUSES as readonly string[]).includes(raw)) {
     return raw as ChapterStatus;

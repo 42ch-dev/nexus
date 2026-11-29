@@ -114,13 +114,11 @@ function admission({ retained = [], characterOf = () => ABSENT, rowOf = () => AB
   };
 }
 
-/** The Character a live run answers with. */
 const running = (operationId) => ({
   operation_id: operationId,
   session_id: randomUUID(),
   run_status: 'running',
 });
-/** The Character an authority-settled run answers with. */
 const settled = (operationId) => ({
   operation_id: operationId,
   session_id: randomUUID(),

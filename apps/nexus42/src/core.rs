@@ -290,10 +290,6 @@ pub fn map_core_error(err: CoreError) -> CliError {
         CoreError::WriterFenced | CoreError::SchemaMismatch => CliError::Config(
             "workspace writer protocol mismatch — upgrade or restart host".to_string(),
         ),
-        // Each mirrors the daemon adapter's status and envelope
-        // (`api/errors.rs`): a reason-carrying 403, the truthful 503, the
-        // narrative-quality 422, the plain 409, and the coded actor
-        // conflict/invalid-input families.
         CoreError::ForbiddenReason { resource, reason } => CliError::Api {
             status: 403,
             message: format!("{resource}: {reason}"),
@@ -439,11 +435,6 @@ fn map_already_approved(conflict: &nexus_core::StrategyAlreadyApprovedError) -> 
 }
 
 /// The HTTP status the daemon adapter assigns to a coded refusal.
-///
-/// Mirrors the daemon's own tables (`api/errors.rs`): `conflict` is a 409;
-/// the semantic-validation and compute-budget codes are 422; everything else
-/// falls back to 400. Keeps one coded refusal reading the same on either
-/// transport.
 fn coded_status(code: &str) -> u16 {
     match code {
         "conflict" | "operation_id_conflict" | "uncertain" | "operation_in_progress" => 409,
@@ -676,7 +667,6 @@ mod tests {
         }
     }
 
-    /// A close report that settled.
     fn confirmed_report() -> CoreCloseReport {
         CoreCloseReport {
             state: CoreCloseReportState::Closed,

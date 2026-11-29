@@ -503,7 +503,6 @@ const FOREIGN_CREATOR = 'other_creator';
 const FOREIGN_SCHEDULE_ID = 'SCH_foreign_control';
 const FOREIGN_SESSION_ID = 'sess_foreign_control';
 
-/** Resolve after `ms` milliseconds. */
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

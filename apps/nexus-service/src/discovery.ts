@@ -58,7 +58,6 @@ export interface DiscoveryLockToken {
   token: string;
 }
 
-/** lstat `path` as a real (non-symlink) directory; refuse anything else. */
 function assertRealDirectory(path: string): void {
   let stats;
   try {

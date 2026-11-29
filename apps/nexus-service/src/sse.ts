@@ -175,7 +175,6 @@ export class OperationEventHub {
     return { kind: 'frames', frames: this.framesAfter(parsed.sequence) };
   }
 
-  /** Data, gap, and terminal merged and strictly ordered by epoch sequence. */
   private collectFrames(): StoredFrame[] {
     const frames = [...this.dataFrames];
     if (this.gapSlot) frames.push(this.gapSlot);
@@ -204,7 +203,6 @@ export class OperationEventHub {
     this.closed = true;
   }
 
-  /** The operation's stream has ended: a terminal was retained or rejected. */
   isClosed(): boolean {
     return this.closed;
   }
@@ -213,7 +211,6 @@ export class OperationEventHub {
     return this.terminalSlot !== null;
   }
 
-  /** A resync gap is retained — the stream's closing frame when no terminal is. */
   hasGap(): boolean {
     return this.gapSlot !== null;
   }
@@ -231,7 +228,6 @@ export class OperationEventHub {
     this.closed = true;
   }
 
-  /** Data bytes this hub holds against the global data pool. */
   chargedBytes(): number {
     return this.dataFrameBytes;
   }

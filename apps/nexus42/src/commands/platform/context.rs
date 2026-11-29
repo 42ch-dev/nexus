@@ -1133,7 +1133,6 @@ mod tests {
         assert!(full.contains("## World Knowledge Base"));
     }
 
-    /// Helper: create a minimal `Stage0Assembly` for routing tests.
     fn make_test_stage0() -> Stage0Assembly {
         Stage0Assembly {
             personality: "Creative and bold.".to_string(),
@@ -1146,7 +1145,6 @@ mod tests {
         }
     }
 
-    /// Helper: create a platform `AssembleResponse` for routing tests.
     fn make_platform_response() -> AssembleResponse {
         AssembleResponse {
             memory_items: vec![MemoryItemRef {
@@ -1261,7 +1259,6 @@ mod tests {
         );
     }
 
-    /// Degradation triggers after threshold failures.
     #[tokio::test]
     async fn context_assemble_degradation_triggers_after_threshold() {
         let mode = DomainRuntimeMode::new(RuntimeMode::CloudEnhanced);
@@ -1579,7 +1576,6 @@ mod tests {
         assert!(kb_text.contains("Anvil"));
     }
 
-    /// Build a `MomentContext` with a mock activation trace.
     fn mock_ctx_with_trace(trace: Vec<ActivationTraceEntry>) -> MomentContext {
         MomentContext {
             stage0_context: "Test".to_string(),

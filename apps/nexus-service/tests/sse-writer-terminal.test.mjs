@@ -425,7 +425,6 @@ describe('combined control reserve (terminal + active + Actor + stream-pinned hu
 });
 
 describe('provider lane admission (execute registration)', () => {
-  /** A response the SSE writer can write to, recording every byte it emits. */
   const recordingResponse = () => {
     const chunks = [];
     const res = new EventEmitter();

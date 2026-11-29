@@ -97,7 +97,6 @@ function listSchedulesQuery(search: URLSearchParams): ListSchedulesQuery {
   };
 }
 
-/** `ListSessionsQuery` from query-string parameters (same forwarding rules). */
 function listSessionsQuery(search: URLSearchParams): ListSessionsQuery {
   refuseUnknownQueryKeys(search, ['creator_id', 'sort', 'cursor', 'limit']);
   const creator_id = search.get('creator_id');

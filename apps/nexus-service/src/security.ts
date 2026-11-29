@@ -96,7 +96,6 @@ export function checkOrigin(
   };
 }
 
-/** Whether `origin` is exactly the served document's own origin (`protocol://Host`). */
 function isSameOrigin(origin: string, host: string | undefined, protocol: string): boolean {
   if (!host) return false;
   let parsed: URL;

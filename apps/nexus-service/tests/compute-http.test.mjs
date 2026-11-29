@@ -59,7 +59,6 @@ async function startComputeService(home, port) {
   return startService({ home, host: '127.0.0.1', port, allowRemote: false });
 }
 
-/** One owned World, created through the retained World route. */
 async function createWorld(baseUrl, title) {
   const created = await jsonFetch(`${baseUrl}/v1/daemon/worlds`, {
     method: 'POST',

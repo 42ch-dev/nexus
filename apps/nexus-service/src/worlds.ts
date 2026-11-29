@@ -168,12 +168,10 @@ export function timelineOverview(
     service.core.timelineOverview(principal, cursor === null ? {} : { cursor }),
   );
 }
-/** The wire timeline-event status vocabulary (`CoreTimelineEventsQuery.status`). */
 const TIMELINE_EVENT_STATUSES: readonly NonNullable<
   CoreTimelineEventsQuery['status']
 >[] = ['canon', 'provisional', 'rejected'];
 
-/** Validate `?status=` against the wire union (400 on anything else). */
 function timelineEventStatus(raw: string): NonNullable<CoreTimelineEventsQuery['status']> {
   if ((TIMELINE_EVENT_STATUSES as readonly string[]).includes(raw)) {
     return raw as NonNullable<CoreTimelineEventsQuery['status']>;

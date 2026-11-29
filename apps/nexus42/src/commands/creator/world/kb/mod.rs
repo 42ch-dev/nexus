@@ -600,7 +600,6 @@ async fn run_entity(command: KbEntityCommand, config: &CliConfig) -> Result<()> 
     }
 }
 
-//
 // These take an explicit `&SqlitePool` (+ `creator_id` where an owner gate is
 // needed) so integration tests can drive them against a fresh temp DB without
 // touching `$HOME`-resolved paths. They are `pub` specifically to enable the
@@ -1084,7 +1083,6 @@ pub async fn kb_adopt(
 
     require_world_owner(pool, world_id, creator_id).await?;
 
-    // Resolve work_ref from the candidate's work_id, then acquire the lock.
     #[cfg(unix)]
     let _file_lock =
         if let (Some(ws_dir), Some(ref wid)) = (workspace_dir, candidate.work_id.as_deref()) {
@@ -1144,7 +1142,6 @@ pub async fn kb_adopt(
     kb.status = "confirmed".to_string();
     kb.created_at = chrono::Utc::now().to_rfc3339();
 
-    // Populate source_work_id and source_chapter from the extract job context.
     // provenance_kind is inferred: LLM extraction → review_time_extract,
     // heuristic/no LLM → manual.
     //
@@ -1366,7 +1363,6 @@ pub async fn kb_adopt_auto(
         kb.status = "confirmed".to_string();
         kb.created_at = chrono::Utc::now().to_rfc3339();
 
-        // Auto-adopt sets author_explicit provenance; source from extract job.
         kb.source_work_id = candidate.work_id.clone();
         kb.source_chapter = candidate.source_chapter_id;
         kb.source_provenance_kind = Some("author_explicit".to_string());

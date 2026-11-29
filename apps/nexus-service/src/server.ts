@@ -70,13 +70,11 @@ function boundPort(server: Server, config: ResolvedServiceConfig): number {
   return address && typeof address === 'object' ? address.port : config.port;
 }
 
-/** Base URL for a bound HTTP listener on this config's host. */
 function httpUrlFor(config: ResolvedServiceConfig, port: number): string {
   const protocol = config.tlsCert && config.tlsKey ? 'https' : 'http';
   return `${protocol}://${formatHttpAuthority(config.host, port)}`;
 }
 
-/** Tagged wire endpoint of the running listener (the value the record publishes). */
 function boundEndpoint(server: Server, config: ResolvedServiceConfig): CoreServiceDiscovery['endpoint'] {
   if (config.transport === 'unix') {
     if (!config.socketPath) {
@@ -148,7 +146,6 @@ async function clearStaleUnixSocket(path: string): Promise<void> {
   rmSync(path, { force: true });
 }
 
-/** The socket file itself is locked down to owner-only after a successful bind. */
 const SOCKET_MODE = 0o600;
 
 function assertPrivateSocketParent(socketPath: string): void {

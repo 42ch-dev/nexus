@@ -170,7 +170,6 @@ async fn cron_set_no_flags_resets_to_defaults() {
 
 // CLI binary surface (AC #5: invalid cron/TZ → ValidationError exit)
 
-/// `creator works cron` is registered as a subcommand of `creator works`.
 #[test]
 fn works_help_lists_cron_subcommand() {
     use assert_cmd::Command;
@@ -189,7 +188,6 @@ fn works_help_lists_cron_subcommand() {
     );
 }
 
-/// `creator works cron --help` lists set/show/list.
 #[test]
 fn cron_help_lists_set_show_list() {
     use assert_cmd::Command;

@@ -387,7 +387,6 @@ fn r3_context_assemble_moment_worldless_refuses() {
         ));
 }
 
-/// Regression R3: SOUL validation works
 #[test]
 fn r3_soul_validation() {
     let tmp = TempDir::new().unwrap();
@@ -531,7 +530,6 @@ fn r5_platform_guard_sync_status_works() {
         .stdout(predicate::str::contains("Sync Status"));
 }
 
-/// Regression R5: `local_only` mode persists across sessions
 #[test]
 fn r5_local_only_mode_persists() {
     let tmp = TempDir::new().unwrap();
