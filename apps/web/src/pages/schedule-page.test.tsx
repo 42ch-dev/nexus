@@ -12,8 +12,6 @@ import userEvent from '@testing-library/user-event';
 const client = () => new BrowserClient();
 
 
-/**
- */
 function renderSchedule() {
   return renderInApp(<SchedulePage />, { client: client() });
 }

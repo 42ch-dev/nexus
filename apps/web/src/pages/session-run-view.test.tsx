@@ -33,7 +33,6 @@ interface SubscribeOptions {
 
 type Script = (options: SubscribeOptions) => AsyncIterable<WorkflowObservationFrame>;
 
-/** A `BrowserClient` (so msw keeps serving the list) with a scripted stream. */
 function stubClientFor(scripts: Script[]): { client: NexusClient; calls: SubscribeOptions[] } {
   const calls: SubscribeOptions[] = [];
   const client = Object.assign(new BrowserClient(), {
@@ -49,7 +48,6 @@ function stubClientFor(scripts: Script[]): { client: NexusClient; calls: Subscri
 const GAP: WorkflowObservationFrame = { kind: 'gap' };
 const HISTORY_UNAVAILABLE: WorkflowObservationFrame = { kind: 'history_unavailable' };
 
-/** A `run_state` frame carrying the durable status projection. */
 function runState(id: string, status = 'running'): WorkflowObservationFrame {
   const sequence = Number(id.slice(id.indexOf(':') + 1));
   return {
@@ -59,7 +57,6 @@ function runState(id: string, status = 'running'): WorkflowObservationFrame {
   };
 }
 
-/** A `host_event` frame carrying the run/step/attempt identity. */
 function hostEvent(id: string): WorkflowObservationFrame {
   const sequence = Number(id.slice(id.indexOf(':') + 1));
   return {
@@ -76,12 +73,10 @@ function hostEvent(id: string): WorkflowObservationFrame {
   };
 }
 
-/** A stream that yields `seed`, then ends (a closed batch). */
 async function* frames(...seed: WorkflowObservationFrame[]) {
   for (const frame of seed) yield frame;
 }
 
-/** A stream that yields `seed`, then stays open until its signal aborts. */
 async function* openStream(options: SubscribeOptions, ...seed: WorkflowObservationFrame[]) {
   for (const frame of seed) yield frame;
   if (options.signal.aborted) return;
@@ -95,7 +90,6 @@ interface Pushable {
   push: (frame: WorkflowObservationFrame) => void;
 }
 
-/** A subscription the test feeds frame by frame — arrival order, no timers. */
 function pushable(): Pushable {
   const pending: WorkflowObservationFrame[] = [];
   let wake: (() => void) | null = null;
@@ -134,7 +128,6 @@ async function wait(ms: number): Promise<void> {
   });
 }
 
-/** Minimal route tree mirroring the `App.tsx` `sessions` nesting. */
 function SessionsRouteTree() {
   return (
     <Routes>
@@ -146,7 +139,6 @@ function SessionsRouteTree() {
   );
 }
 
-/** Mount the run view at its own route, as the row affordance reaches it. */
 function renderRunView(client: NexusClient, sessionId: string) {
   return renderInApp(
     <Routes>
