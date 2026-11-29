@@ -247,7 +247,6 @@ pub async fn create_inspiration_with_scaffold(
         "inspiration mutation"
     );
 
-    // Step 1: Write MD file (tmp + rename)
     let frontmatter = format!("---\ntitle: {title}\nstatus: idea\ncreated_at: {created_at}\n---\n");
 
     let abs_path_clone = abs_path.clone();
@@ -268,7 +267,6 @@ pub async fn create_inspiration_with_scaffold(
     .await
     .map_err(|e| LocalDbError::Io(e.to_string()))??;
 
-    // Step 2: Insert DB row
     match create_inspiration_row(pool, item_id, creator_id, &rel_path, title, created_at).await {
         Ok(item) => Ok(item),
         Err(e) => {
@@ -346,7 +344,6 @@ pub async fn inspiration_promote_atomic(
     let mut conn = pool.acquire().await?;
     let mut tx = conn.begin().await?;
 
-    // Step 1: Insert Work
     // SAFETY: dynamic SQL — compile-time macro not applicable.
     sqlx::query(
         "INSERT INTO works (work_id, creator_id, workspace_slug, status, title, long_term_goal,
@@ -390,7 +387,6 @@ pub async fn inspiration_promote_atomic(
     .execute(&mut *tx)
     .await?;
 
-    // Step 2: Demote prior active pool entry → queued, upsert target → active
     let entry_id = format!("npe_{}", uuid::Uuid::new_v4());
     let work_title: Option<String> =
         sqlx::query_scalar("SELECT title FROM works WHERE work_id = ? AND creator_id = ?")
@@ -401,7 +397,6 @@ pub async fn inspiration_promote_atomic(
             .flatten();
     let title = work_title.unwrap_or_default();
 
-    // Demote prior active
     sqlx::query(
         "UPDATE novel_pool_entries SET status = 'queued', updated_at = ? \
          WHERE creator_id = ? AND status = 'active'",
@@ -411,7 +406,6 @@ pub async fn inspiration_promote_atomic(
     .execute(&mut *tx)
     .await?;
 
-    // Upsert target
     sqlx::query(
         "INSERT INTO novel_pool_entries (entry_id, creator_id, work_id, status, promoted_at, note, title, updated_at) \
          VALUES (?, ?, ?, 'active', ?, NULL, ?, ?) \
@@ -428,7 +422,6 @@ pub async fn inspiration_promote_atomic(
     .execute(&mut *tx)
     .await?;
 
-    // Step 3: Update inspiration item to promoted
     sqlx::query(
         "UPDATE inspiration_items SET status = 'promoted', promoted_work_id = ?, promoted_at = ? \
          WHERE item_id = ?",
@@ -441,7 +434,6 @@ pub async fn inspiration_promote_atomic(
 
     tx.commit().await?;
 
-    // Fetch the upserted pool entry
     crate::novel_pool_entries::get_pool_entry_by_work(pool, creator_id, work_id)
         .await?
         .ok_or_else(|| LocalDbError::MissingVersionKey {
@@ -524,19 +516,9 @@ pub fn title_to_slug(title: &str) -> String {
     let slug: String = title
         .to_lowercase()
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c
-            } else if c == ' ' || c == '-' || c == '_' {
-                '-'
-            } else {
-                // Non-ASCII → hyphen
-                '-'
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
 
-    // Collapse consecutive hyphens
     let mut result = String::with_capacity(slug.len());
     let mut prev_hyphen = false;
     for c in slug.chars() {
@@ -551,19 +533,15 @@ pub fn title_to_slug(title: &str) -> String {
         }
     }
 
-    // Strip leading/trailing hyphens
     let trimmed = result.trim_matches('-');
 
-    // Truncate to 64 chars
     let truncated: String = trimmed.chars().take(64).collect();
     let final_slug = truncated.trim_matches('-').to_string();
 
-    // Reject empty
     if final_slug.is_empty() {
         return generate_fallback_slug();
     }
 
-    // Reject reserved names
     if final_slug == "." || final_slug == ".." {
         return generate_fallback_slug();
     }
@@ -806,7 +784,6 @@ mod tests {
 
         let (_dir, pool) = fresh_pool().await;
         let now = chrono::Utc::now().to_rfc3339();
-        // Seed the inspiration row the atomic path updates in step 3.
         create_inspiration_row(
             &pool,
             "npi_4",

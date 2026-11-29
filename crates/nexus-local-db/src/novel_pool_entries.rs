@@ -167,7 +167,6 @@ pub async fn promote_to_active(
 
     let mut tx: Transaction<'_, Sqlite> = pool.begin().await?;
 
-    // Step 1: Demote prior active → queued
     // SAFETY: dynamic SQL — compile-time macro not applicable.
     sqlx::query(
         "UPDATE novel_pool_entries SET status = 'queued', updated_at = ? \
@@ -178,7 +177,6 @@ pub async fn promote_to_active(
     .execute(&mut *tx)
     .await?;
 
-    // Step 2: Upsert target → active
     // SAFETY: dynamic SQL for upsert — compile-time macro not applicable.
     let entry_id = format!("npe_{}", uuid::Uuid::new_v4());
 

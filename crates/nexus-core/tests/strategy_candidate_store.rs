@@ -195,7 +195,6 @@ async fn a_second_writer_at_the_pre_bump_revision_is_refused_not_merged() {
 }
 
 // Legacy rows: a negative count on a non-quorum merge
-// ---------------------------------------------------------------------------
 
 /// Rewrite the stored document's first node merge as raw JSON — the bytes an
 /// older writer could leave behind, which no fresh write can express.
@@ -285,7 +284,6 @@ async fn a_workflow_document_with_a_negative_count_does_not_deserialize() {
 }
 
 // Import: an external partner bundle becomes a revision-1 candidate
-// ---------------------------------------------------------------------------
 
 /// The strategy id every import fixture declares.
 const PARTNER: &str = "partner-fixture";

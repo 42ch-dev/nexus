@@ -45,10 +45,6 @@ use anyhow::{Context, Result};
 use nexus_capability::builtins::work_commit::{commit_work_bytes, require_executor};
 use nexus_capability::WorkspaceExecutor;
 
-// ---------------------------------------------------------------------------
-// Canonical table geometry
-// ---------------------------------------------------------------------------
-
 /// Canonical header row for `foreshadowing.md` (matches the scaffolded template).
 const FORESHADOWING_HEADER: &str = "| ID | Description | Planted | Paid off | Status |";
 /// Canonical separator row for `foreshadowing.md`.
@@ -61,10 +57,6 @@ const EVENT_SEPARATOR: &str = "| --- | --- | --- | --- | --- |";
 
 /// Expected number of columns in a foreshadowing data row.
 const FORESHADOWING_COL_COUNT: usize = 5;
-
-// ---------------------------------------------------------------------------
-// Foreshadowing status (typed closed vocabulary — overlay §3)
-// ---------------------------------------------------------------------------
 
 /// Closed status vocabulary for a foreshadowing row (overlay §3).
 ///
@@ -173,10 +165,6 @@ impl std::fmt::Display for IndexParseError {
 
 impl std::error::Error for IndexParseError {}
 
-// ---------------------------------------------------------------------------
-// Foreshadowing row
-// ---------------------------------------------------------------------------
-
 /// A single `F###` row in `Outlines/foreshadowing.md`.
 ///
 /// Field order matches the canonical table header
@@ -221,10 +209,6 @@ pub struct EventRow {
     /// Downstream consequences.
     pub impact: String,
 }
-
-// ---------------------------------------------------------------------------
-// Parser
-// ---------------------------------------------------------------------------
 
 /// Parse the `foreshadowing.md` markdown table into rows.
 ///
@@ -377,10 +361,6 @@ fn cell(cells: &[String], idx: usize) -> String {
     cells.get(idx).cloned().unwrap_or_default()
 }
 
-// ---------------------------------------------------------------------------
-// Serializer
-// ---------------------------------------------------------------------------
-
 /// Serialize rows back into the canonical `foreshadowing.md` table.
 ///
 /// Emits the canonical header + separator (byte-identical to the scaffolded
@@ -431,10 +411,6 @@ pub fn serialize_event_index(rows: &[EventRow]) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-// ---------------------------------------------------------------------------
-// Id allocation
-// ---------------------------------------------------------------------------
-
 /// Return the next sequential `F###` id (`max(existing numeric suffix) + 1`,
 /// per overlay §3.1). With no rows, returns `F001`.
 #[must_use]
@@ -473,10 +449,6 @@ where
         .expect("foreshadowing id suffix overflow");
     format!("{prefix}{next:03}")
 }
-
-// ---------------------------------------------------------------------------
-// Outline section extraction + inline declarations
-// ---------------------------------------------------------------------------
 
 /// One inline foreshadowing declaration authored in a chapter outline's
 /// `## Foreshadowing Touched (F###)` section.
@@ -604,10 +576,6 @@ fn parse_declaration_line(line: &str) -> Option<FDeclaration> {
     None
 }
 
-// ---------------------------------------------------------------------------
-// Promotion (read-modify-write `foreshadowing.md`)
-// ---------------------------------------------------------------------------
-
 /// Path to a Work's `foreshadowing.md` index under its Work directory.
 fn foreshadowing_index_path(work_dir: &Path) -> PathBuf {
     work_dir.join("Outlines").join("foreshadowing.md")
@@ -707,10 +675,6 @@ pub async fn promote_outline_to_index(
     Ok(allocated)
 }
 
-// ---------------------------------------------------------------------------
-// Summary for prompt injection
-// ---------------------------------------------------------------------------
-
 /// Read `Works/<work_ref>/Outlines/foreshadowing.md` and return a compact
 /// one-line-per-row Markdown summary for outline/draft prompt injection.
 ///
@@ -747,16 +711,11 @@ pub fn read_foreshadowing_summary(work_dir: &Path) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-// ===========================================================================
-// Tests
-// ===========================================================================
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
-
-    // ── parse_foreshadowing_index ──────────────────────────────────────────
 
     #[test]
     fn parse_foreshadowing_index_handles_empty_file() {
@@ -814,8 +773,6 @@ mod tests {
         assert!(rows.is_empty(), "empty scaffold must parse to zero rows");
     }
 
-    // ── serialize round-trip ───────────────────────────────────────────────
-
     #[test]
     fn serialize_then_parse_roundtrip_is_stable() {
         let rows = vec![
@@ -852,8 +809,6 @@ mod tests {
         );
     }
 
-    // ── next_f_id ──────────────────────────────────────────────────────────
-
     #[test]
     fn next_f_id_allocates_sequentially() {
         assert_eq!(next_f_id(&[]), "F001");
@@ -873,8 +828,6 @@ mod tests {
             status: ForeshadowingStatus::Planned,
         }
     }
-
-    // ── event-index read stub ──────────────────────────────────────────────
 
     #[test]
     fn parse_event_index_reads_populated_table() {
@@ -896,8 +849,6 @@ mod tests {
             [] as [crate::narrative_index::EventRow; 0]
         );
     }
-
-    // ── extract_inline_f_declarations ──────────────────────────────────────
 
     #[test]
     fn extract_inline_f_declarations_handles_dash_form() {
@@ -971,8 +922,6 @@ mod tests {
         assert_eq!(decls[0].description, "already planted");
     }
 
-    // ── extract_foreshadowing_section ──────────────────────────────────────
-
     #[test]
     fn extract_foreshadowing_section_finds_body() {
         let outline = "\
@@ -990,8 +939,6 @@ mod tests {
     fn extract_foreshadowing_section_absent_returns_none() {
         assert!(extract_foreshadowing_section("# Chapter 1\n\nno section\n").is_none());
     }
-
-    // ── promote_outline_to_index ───────────────────────────────────────────
 
     const TEST_WORK_REF: &str = "test-novel";
 
@@ -1040,7 +987,6 @@ mod tests {
     async fn promote_outline_to_index_does_not_duplicate_existing_f_id() {
         let (tmp, work) = work_dir();
         let exec = executor();
-        // First promotion.
         promote_outline_to_index(tmp.path(), TEST_WORK_REF, "- F001: the locket", Some(&exec))
             .await
             .unwrap();
@@ -1156,8 +1102,6 @@ mod tests {
         let mtime_after = fs::metadata(&path).unwrap().modified().unwrap();
         assert_eq!(mtime_before, mtime_after, "no-op must not rewrite the file");
     }
-
-    // ── read_foreshadowing_summary ─────────────────────────────────────────
 
     #[test]
     fn read_foreshadowing_summary_returns_none_for_empty() {

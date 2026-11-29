@@ -5780,8 +5780,6 @@ async fn character_mind_projection_fails_closed_when_the_provider_refuses() {
     );
 }
 
-// ═══ PR #469 fix round 1: Greptile review threads ═════════════════════════
-
 /// Greptile `legacy.rs:318`: a Character capture that arrives after the
 /// one-shot migration must still be served. The capture adopts its own retained
 /// queue row on the provider, so list/count/dismissal/review all keep seeing it
@@ -6175,8 +6173,6 @@ async fn damaged_fragment_does_not_block_unrelated_memory_reads() {
         other => panic!("expected the corrupt-read internal error, got {other:?}"),
     }
 }
-
-// ═══ PR #469 fix round 5: final-review blockers ═════════════════════════════
 
 /// B1 (`memory.rs:1856`): the Character capture is one authoritative provider
 /// write. It never inserts a legacy queue row (so there is no window in which a

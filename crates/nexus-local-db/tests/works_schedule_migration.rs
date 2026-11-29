@@ -78,7 +78,6 @@ async fn seed_work(pool: &sqlx::SqlitePool, work_id: &str, work_ref: &str) {
 async fn forward_migration_adds_schedule_json_column_nullable() {
     let (pool, _dir) = fresh_pool().await;
 
-    // Column exists and is nullable.
     // SAFETY: test-only PRAGMA inspection of the works table schema.
     let row = sqlx::query("PRAGMA table_info(works)")
         .fetch_all(&pool)

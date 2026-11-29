@@ -696,7 +696,7 @@ fn evaluate_after_persist(work: &WorkRecord) -> ChainAction {
         ChainAction::NextChapter {
             work_id: work.work_id.clone(),
             next_chapter,
-            next_volume: 1, // V1.42: single-volume path defaults to 1
+            next_volume: 1,
         }
     } else {
         ChainAction::WorkComplete {

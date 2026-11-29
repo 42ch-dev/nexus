@@ -876,12 +876,10 @@ pub async fn compute_reconcile_diff(
             continue;
         }
 
-        // Parse chapter number from filename
         let Some(ch_num) = parse_chapter_from_filename(&fname) else {
             continue;
         };
 
-        // Parse frontmatter for status, word_count, and volume.
         let Ok(content) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -1867,7 +1865,6 @@ pub async fn is_essay_complete(
         return Ok(false);
     };
 
-    // Read Drafts/draft.md and check frontmatter status.
     let draft_path = workspace_dir
         .join("Works")
         .join(work_ref)
@@ -2092,9 +2089,6 @@ mod tests {
         assert_eq!(count, 0);
     }
 
-    // -----------------------------------------------------------------------
-    // CRUD: insert_chapter + get_chapter round-trip
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_insert_and_get_chapter() {
         let (_dir, pool) = fresh_pool().await;
@@ -2128,9 +2122,6 @@ mod tests {
         assert!(row.actual_word_count.is_none());
     }
 
-    // -----------------------------------------------------------------------
-    // CRUD: update_status flips state
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_update_status() {
         let (_dir, pool) = fresh_pool().await;
@@ -2159,7 +2150,6 @@ mod tests {
         assert_eq!(row.status, "draft");
         assert!(row.actual_word_count.is_none());
 
-        // Update to finalized with word count
         update_status(
             &pool,
             "wrk_crud_002",
@@ -2180,9 +2170,6 @@ mod tests {
         assert_eq!(row.actual_word_count, Some(4200));
     }
 
-    // -----------------------------------------------------------------------
-    // is_work_completed: true when all chapters finalized, current_chapter >= total, intake complete
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_is_work_completed_all_finalized() {
         let (_dir, pool) = fresh_pool().await;
@@ -2204,7 +2191,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Finalize all 3 chapters
         for ch in 1..=3 {
             update_status(
                 &pool,
@@ -2225,9 +2211,6 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
-    // is_work_completed: false when 1 chapter still draft
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_is_work_completed_one_draft() {
         let (_dir, pool) = fresh_pool().await;
@@ -2276,12 +2259,10 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
     // V1.39 P5 (R-V138P0-05): is_work_completed must return false when
     // total_planned_chapters is NULL (Works that never seeded a plan, e.g.
     // intake_status='pending'). Explicit defense-in-depth test — previously
     // covered only by §6.1 control flow, not by a dedicated assertion.
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_is_work_completed_false_when_total_planned_chapters_null() {
         let (_dir, pool) = fresh_pool().await;
@@ -2313,10 +2294,8 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
     // V1.39 P5 (R-V138P0-05 companion): total_planned_chapters = 0 must also
     // gate to false (degenerate value — no chapter plan).
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_is_work_completed_false_when_total_planned_chapters_zero() {
         let (_dir, pool) = fresh_pool().await;
@@ -2338,15 +2317,11 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
-    // Reconcile: 3-chapter workspace
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_reconcile_creates_rows_from_filesystem() {
         let (dir, pool) = fresh_pool().await;
         insert_test_work(&pool, "wrk_recon_001").await;
 
-        // Create 3-chapter workspace
         let stories_dir = dir.path().join("Works").join("my-novel").join("Stories");
         std::fs::create_dir_all(&stories_dir).unwrap();
 
@@ -2380,7 +2355,6 @@ mod tests {
         assert_eq!(report.updated, 0);
         assert_eq!(report.preserved, 0);
 
-        // Verify rows
         let chapters = list_chapters(&pool, "wrk_recon_001").await.unwrap();
         assert_eq!(chapters.len(), 3);
         assert_eq!(chapters[0].chapter, 1);
@@ -2388,11 +2362,9 @@ mod tests {
         assert_eq!(chapters[2].chapter, 3);
     }
 
-    // -----------------------------------------------------------------------
     // V1.49 P3 (R-V148P4-W3): compute phase is read-only; apply is the only
     // phase that mutates. This is the DAO-layer evidence that the runtime-lock
     // window can safely exclude the slow filesystem walk.
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_compute_is_read_only_then_apply_writes() {
         let (dir, pool) = fresh_pool().await;
@@ -2442,15 +2414,11 @@ mod tests {
         assert_eq!(rows[0].actual_word_count, Some(1500));
     }
 
-    // -----------------------------------------------------------------------
-    // Reconcile: existing row + file status conflict — DB status wins (§4.5.3)
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_reconcile_update_and_idempotent() {
         let (dir, pool) = fresh_pool().await;
         insert_test_work(&pool, "wrk_recon_002").await;
 
-        // Pre-seed 3 chapters
         seed_chapters(
             &pool,
             "wrk_recon_002",
@@ -2507,7 +2475,6 @@ mod tests {
         assert_eq!(report.preserved, 2, "ch02 and ch03 are unchanged");
         assert_eq!(report.created, 0);
 
-        // Verify ch01 DB status is preserved
         let ch1 = get_chapter(&pool, "wrk_recon_002", 1, 1)
             .await
             .unwrap()
@@ -2522,7 +2489,6 @@ mod tests {
             "word_count should be mirrored"
         );
 
-        // Verify file frontmatter was re-synced to DB status.
         let ch1_file = std::fs::read_to_string(&ch1_path).unwrap();
         assert!(
             ch1_file.contains("status: not_started"),
@@ -2548,11 +2514,9 @@ mod tests {
         assert_eq!(report2.preserved, 3);
     }
 
-    // -----------------------------------------------------------------------
     // I-000405: a chapter whose frontmatter status cannot be rendered is
     // reported as skipped (path + reason), and no resync op is emitted for it,
     // so the counters match what was actually written.
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_reconcile_reports_unrenderable_frontmatter_as_skipped() {
         let (dir, pool) = fresh_pool().await;
@@ -2623,11 +2587,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&broken_path).unwrap(), broken);
     }
 
-    // -----------------------------------------------------------------------
     // I-000405 (review): `skipped` names a skipped status write-back, not an
     // untouched chapter — word-count mirroring for the same chapter still
     // applies.
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_reconcile_skips_status_write_back_but_mirrors_word_count() {
         let (dir, pool) = fresh_pool().await;
@@ -2694,11 +2656,9 @@ mod tests {
         );
     }
 
-    // -----------------------------------------------------------------------
     // Frontmatter re-sync rendering is pure (V1.48 P4-fix1 W-1 qc2). The atomic
     // byte write itself is the Work port's `fsync_write_atomic`, covered by
     // nexus-core's `work_artifact` tests.
-    // -----------------------------------------------------------------------
     #[test]
     fn test_render_frontmatter_status_resyncs_and_preserves_body() {
         let rendered = render_frontmatter_status(
@@ -2722,15 +2682,12 @@ mod tests {
         assert!(render_frontmatter_status("---\nstatus: draft\nBody only\n", "draft").is_none());
     }
 
-    // -----------------------------------------------------------------------
     // R-V142P1-F-003: Volume-aware reconcile
-    // -----------------------------------------------------------------------
     #[tokio::test]
     async fn test_reconcile_volume_aware_from_frontmatter() {
         let (dir, pool) = fresh_pool().await;
         insert_test_work(&pool, "wrk_recon_vol").await;
 
-        // Create workspace with multi-volume chapter files.
         let stories_dir = dir.path().join("Works").join("my-novel").join("Stories");
         std::fs::create_dir_all(&stories_dir).unwrap();
 
@@ -2760,7 +2717,6 @@ mod tests {
 
         assert_eq!(report.created, 2);
 
-        // Verify volume 1 chapter 1
         let ch_v1 = get_chapter(&pool, "wrk_recon_vol", 1, 1)
             .await
             .unwrap()
@@ -2768,7 +2724,6 @@ mod tests {
         assert_eq!(ch_v1.status, "draft");
         assert_eq!(ch_v1.volume, Some(1));
 
-        // Verify volume 2 chapter 1
         let ch_v2 = get_chapter(&pool, "wrk_recon_vol", 1, 2)
             .await
             .unwrap()
@@ -2777,9 +2732,7 @@ mod tests {
         assert_eq!(ch_v2.volume, Some(2));
     }
 
-    // =======================================================================
     // V1.38 P0 (T10): Multi-chapter selection and completion hermetic tests
-    // =======================================================================
 
     /// Helper: set up a work with `total_planned_chapters` and `intake_status`.
     async fn setup_work_for_selection(pool: &SqlitePool, work_id: &str, total: i32) {
@@ -3145,7 +3098,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Finalize all chapters
         for ch in 1..=2 {
             update_status(
                 &pool,
@@ -3230,7 +3182,6 @@ mod tests {
         let next = next_chapter(&pool, "wrk_compat_001").await.unwrap();
         assert_eq!(next, Some(1), "single-chapter Work should select ch1");
 
-        // Finalize ch1 with current_chapter=1
         update_status(
             &pool,
             "wrk_compat_001",
@@ -3684,9 +3635,7 @@ mod tests {
         );
     }
 
-    // =======================================================================
     // V1.44 P2 (F-002): Multi-volume completion regression tests
-    // =======================================================================
 
     /// AC1: 2-volume Work (2×3 = 6 chapters) completes only when ALL volume
     /// rows are finalized. Previously, the flat `current_chapter >= total`
@@ -3696,7 +3645,6 @@ mod tests {
         let (_dir, pool) = fresh_pool().await;
         insert_test_work(&pool, "wrk_mv_comp_001").await;
 
-        // Set up as a 2-volume novel with 6 total chapters
         // SAFETY: UPDATE against works — runtime query.
         sqlx::query(
             "UPDATE works SET total_planned_chapters = 6, intake_status = 'complete' \
@@ -3707,7 +3655,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Seed 2 volumes × 3 chapters using multi-volume seeder
         seed_chapters_multi_volume(
             &pool,
             "wrk_mv_comp_001",
@@ -3719,7 +3666,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Finalize ALL 6 chapters across both volumes
         for vol in 1..=2 {
             for ch in 1..=3 {
                 update_status(
@@ -3770,7 +3716,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Finalize all vol 1 chapters
         for ch in 1..=3 {
             update_status(
                 &pool,
@@ -3845,7 +3790,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Finalize all vol 1 chapters
         for ch in 1..=3 {
             update_status(
                 &pool,
@@ -3866,12 +3810,10 @@ mod tests {
         );
     }
 
-    // =======================================================================
     // §4.5.7 acceptance tests #1–#3 (V1.47 P2)
     // novel-workflow-profile §4.5.7: canonical acceptance tests for the
     // multi-chapter roadmap. Tests #4 (reconcile) and #5 (resume) are
     // deferred to V1.48.
-    // =======================================================================
 
     /// §4.5.7 #1 — Chapter selection: a 3-chapter Work with rows at varied
     /// statuses; assert `next_chapter(work_id)` returns the lowest eligible row
@@ -4007,7 +3949,6 @@ mod tests {
             "§6.1: not all finalized → NOT complete"
         );
 
-        // Finalize ch1 only
         update_status(
             &pool,
             "wrk_457_002",
@@ -4024,7 +3965,6 @@ mod tests {
             "§6.1: ch2 still not_started → NOT complete"
         );
 
-        // Finalize ch2 — now all rows finalized
         update_status(
             &pool,
             "wrk_457_002",

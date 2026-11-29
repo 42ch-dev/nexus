@@ -306,7 +306,6 @@ impl CoreContextManager {
 
         let new_payload = apply_step(previous_payload.as_ref(), &step, &author)?;
 
-        // Serialize payload and derivation for storage
         let payload_kind = match &new_payload {
             CoreContextPayload::Text { .. } => "text",
             CoreContextPayload::Struct { .. } => "struct",
@@ -418,7 +417,6 @@ impl CoreContextManager {
 
         // We need to apply the edit op but record it as a PresetHook derivation.
         // Let's do a direct implementation:
-        // R6: Per-schedule lock to prevent version chain corruption.
         let guard = self.schedule_guard(schedule_id).await;
         let _lock = guard.lock().await;
         let now = chrono::Utc::now().timestamp();
@@ -447,7 +445,6 @@ impl CoreContextManager {
         });
         let derivation_json = serde_json::to_string(&detail_json)?;
 
-        // Pre-own all bind params (borrow lifetime rules for sqlx macros).
         let schedule_id_owned = schedule_id.0.clone();
         let version_i64 = i64::from(new_version.0);
 
@@ -468,7 +465,6 @@ impl CoreContextManager {
         .execute(&*self.pool)
         .await?;
 
-        // Bump the schedule's current_core_context_version
         sqlx::query!(
             "UPDATE creator_schedules
              SET current_core_context_version = ?, updated_at = ?
@@ -511,7 +507,6 @@ impl CoreContextManager {
         prompt_hash: [u8; 32],
         capability_name: &str,
     ) -> Result<CoreContextRecord, CoreContextError> {
-        // R6: Per-schedule lock to prevent version chain corruption.
         let guard = self.schedule_guard(schedule_id).await;
         let _lock = guard.lock().await;
         let now = chrono::Utc::now().timestamp();
@@ -529,7 +524,6 @@ impl CoreContextManager {
         let step = DerivationStep::llm_summarize(capability_name.to_string(), prompt_hash);
         let derivation_json = serde_json::to_string(&step)?;
 
-        // Pre-own all bind params (borrow lifetime rules for sqlx macros).
         let schedule_id_owned = schedule_id.0.clone();
         let version_i64 = i64::from(new_version.0);
 
@@ -550,7 +544,6 @@ impl CoreContextManager {
         .execute(&*self.pool)
         .await?;
 
-        // Bump the schedule's current_core_context_version
         sqlx::query!(
             "UPDATE creator_schedules
              SET current_core_context_version = ?, updated_at = ?
@@ -632,7 +625,6 @@ impl CoreContextManager {
         schedule_id: &ScheduleId,
         version: CoreContextVersion,
     ) -> Result<CoreContextRecord, CoreContextError> {
-        // Pre-own all bind params (borrow lifetime rules for sqlx macros).
         let schedule_id_owned = schedule_id.0.clone();
         let version_i64 = i64::from(version.0);
         let row = sqlx::query_as!(
@@ -1027,7 +1019,6 @@ mod tests {
         let sid = ScheduleId("01A".to_string());
         insert_test_schedule(&mgr.pool, &sid.0).await;
 
-        // v0 from seed:
         let record0 = mgr
             .apply_seed(
                 &sid,
@@ -1044,7 +1035,6 @@ mod tests {
             CoreContextVersion(0)
         );
 
-        // v1 from user edit:
         let record1 = mgr
             .apply_user_edit(
                 &sid,
@@ -1061,7 +1051,6 @@ mod tests {
             CoreContextVersion(1)
         );
 
-        // Read v1 content — should contain both parts
         let content = mgr.read(&sid, CoreContextVersion(1)).await.unwrap();
         match &content.content {
             CoreContextPayload::Text { body } => {
@@ -1079,7 +1068,6 @@ mod tests {
         let sid = ScheduleId("01A".to_string());
         insert_test_schedule(&mgr.pool, &sid.0).await;
 
-        // Seed v0
         mgr.apply_seed(&sid, "v0", CoreContextAuthor::System)
             .await
             .unwrap();
@@ -1106,12 +1094,10 @@ mod tests {
         let sid = ScheduleId("01A".to_string());
         insert_test_schedule(&mgr.pool, &sid.0).await;
 
-        // Seed v0
         mgr.apply_seed(&sid, "initial", CoreContextAuthor::System)
             .await
             .unwrap();
 
-        // PresetHook with Append should succeed
         let record = mgr
             .apply_preset_hook(
                 &sid,
@@ -1125,7 +1111,6 @@ mod tests {
             .unwrap();
         assert_eq!(record.version, CoreContextVersion(1));
 
-        // Content should be concatenated
         let snapshot = mgr.current_snapshot(&sid).await.unwrap();
         match &snapshot.content {
             CoreContextPayload::Text { body } => {
@@ -1142,12 +1127,10 @@ mod tests {
         let sid = ScheduleId("01A".to_string());
         insert_test_schedule(&mgr.pool, &sid.0).await;
 
-        // Seed v0
         mgr.apply_seed(&sid, "first", CoreContextAuthor::System)
             .await
             .unwrap();
 
-        // Append v1
         mgr.apply_user_edit(
             &sid,
             EditOp::Append {
@@ -1158,7 +1141,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Append v2 (using Append instead of Replace, which is now rejected for user edits)
         mgr.apply_user_edit(
             &sid,
             EditOp::Append {
@@ -1186,12 +1168,10 @@ mod tests {
         let sid = ScheduleId("01A".to_string());
         insert_test_schedule(&mgr.pool, &sid.0).await;
 
-        // Seed v0
         mgr.apply_seed(&sid, "initial seed", CoreContextAuthor::System)
             .await
             .unwrap();
 
-        // User edit with Replace should be rejected
         let err = mgr
             .apply_user_edit(
                 &sid,
@@ -1205,7 +1185,6 @@ mod tests {
         assert!(err.to_string().contains("Replace"));
         assert!(err.to_string().contains("not allowed"));
 
-        // Version should still be 0
         assert_eq!(
             mgr.current_version(&sid).await.unwrap(),
             CoreContextVersion(0),
@@ -1220,12 +1199,10 @@ mod tests {
         let sid = ScheduleId("01A".to_string());
         insert_test_schedule(&mgr.pool, &sid.0).await;
 
-        // Seed v0 with struct
         mgr.apply_seed(&sid, "{}", CoreContextAuthor::System)
             .await
             .unwrap();
 
-        // User edit with StructMerge should succeed
         let record = mgr
             .apply_user_edit(
                 &sid,
@@ -1451,7 +1428,6 @@ mod tests {
         insert_test_schedule(&mgr.pool, &sid_a.0).await;
         insert_test_schedule(&mgr.pool, &sid_b_id.0).await;
 
-        // Seed both
         mgr.apply_seed(&sid_a, "A-initial", CoreContextAuthor::System)
             .await
             .unwrap();
@@ -1459,7 +1435,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Concurrently apply to both schedules
         let mgr_clone = Arc::clone(&mgr);
         let sid_a_clone = sid_a.clone();
         let sid_b_id_clone = sid_b_id.clone();
@@ -1496,7 +1471,6 @@ mod tests {
         let v_a = h1.await.unwrap();
         let v_b = h2.await.unwrap();
 
-        // Both should succeed with version 1
         assert_eq!(v_a, CoreContextVersion(1));
         assert_eq!(v_b, CoreContextVersion(1));
     }
@@ -1510,7 +1484,6 @@ mod tests {
         let sid = ScheduleId("LLM-SUM1".to_string());
         insert_test_schedule(&mgr.pool, &sid.0).await;
 
-        // Seed v0
         mgr.apply_seed(
             &sid,
             "initial context about bees",
@@ -1519,7 +1492,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Apply LLM summarize
         let prompt_hash = [0xABu8; 32];
         let record = mgr
             .apply_llm_summarize(
@@ -1531,10 +1503,8 @@ mod tests {
             .await
             .unwrap();
 
-        // Should be version 1
         assert_eq!(record.version, CoreContextVersion(1));
 
-        // Content should be the summary
         match &record.content {
             CoreContextPayload::Text { body } => {
                 assert_eq!(body, "Summarized: a story about bees and honey.");
@@ -1542,7 +1512,6 @@ mod tests {
             CoreContextPayload::Struct { .. } => panic!("expected text payload"),
         }
 
-        // Derivation should be LlmSummarize
         match &record.derivation {
             DerivationStep::LlmSummarize {
                 capability,
@@ -1555,7 +1524,6 @@ mod tests {
             other => panic!("expected LlmSummarize derivation, got: {other:?}"),
         }
 
-        // Verify current version bumped to 1
         assert_eq!(
             mgr.current_version(&sid).await.unwrap(),
             CoreContextVersion(1)
@@ -1569,18 +1537,15 @@ mod tests {
         let sid = ScheduleId("LLM-RT1".to_string());
         insert_test_schedule(&mgr.pool, &sid.0).await;
 
-        // Seed v0
         mgr.apply_seed(&sid, "seed data", CoreContextAuthor::System)
             .await
             .unwrap();
 
-        // Apply LLM summarize
         let prompt_hash = [0x42u8; 32];
         mgr.apply_llm_summarize(&sid, "LLM summary v1", prompt_hash, "context.summarize")
             .await
             .unwrap();
 
-        // Read back v1 and verify derivation_kind is 'llm_summarize'
         let record = mgr.read(&sid, CoreContextVersion(1)).await.unwrap();
         match &record.derivation {
             DerivationStep::LlmSummarize { capability, .. } => {
@@ -1597,12 +1562,10 @@ mod tests {
         let sid = ScheduleId("LLM-MIX1".to_string());
         insert_test_schedule(&mgr.pool, &sid.0).await;
 
-        // Seed v0
         mgr.apply_seed(&sid, "initial", CoreContextAuthor::System)
             .await
             .unwrap();
 
-        // v1: user edit
         mgr.apply_user_edit(
             &sid,
             EditOp::Append {
@@ -1613,7 +1576,6 @@ mod tests {
         .await
         .unwrap();
 
-        // v2: preset hook
         mgr.apply_preset_hook(
             &sid,
             "st1",
@@ -1625,7 +1587,6 @@ mod tests {
         .await
         .unwrap();
 
-        // v3: LLM summarize
         let record = mgr
             .apply_llm_summarize(&sid, "Final summary", [0u8; 32], "context.summarize")
             .await
@@ -1639,7 +1600,6 @@ mod tests {
             CoreContextPayload::Struct { .. } => panic!("expected text payload"),
         }
 
-        // Verify current snapshot is the LLM summary
         let snapshot = mgr.current_snapshot(&sid).await.unwrap();
         assert_eq!(snapshot.version, CoreContextVersion(3));
     }
@@ -1653,7 +1613,6 @@ mod tests {
         let sid = ScheduleId("R7-CLEANUP1".to_string());
         insert_test_schedule(&mgr.pool, &sid.0).await;
 
-        // Seed v0 — this creates the per-schedule guard
         mgr.apply_seed(&sid, "initial", CoreContextAuthor::System)
             .await
             .unwrap();
@@ -1683,7 +1642,6 @@ mod tests {
             "new guard should be created after cleanup"
         );
 
-        // Verify the content
         match &record.content {
             CoreContextPayload::Text { body } => {
                 assert_eq!(body, "initial after cleanup");
@@ -1698,7 +1656,6 @@ mod tests {
         let mgr = CoreContextManager::new(pool);
         let sid = ScheduleId("R7-NONEXISTENT".to_string());
 
-        // Cleanup on a schedule that was never used — should not panic
         mgr.cleanup_guard(&sid).await;
     }
 }

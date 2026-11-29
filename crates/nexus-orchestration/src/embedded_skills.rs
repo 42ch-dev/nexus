@@ -20,10 +20,6 @@ use include_dir::include_dir;
 use include_dir::Dir;
 use serde::Deserialize;
 
-// ---------------------------------------------------------------------------
-// Embedded directory
-// ---------------------------------------------------------------------------
-
 /// Embedded skills directory, compiled into the binary at build time.
 ///
 /// Location: `crates/nexus-orchestration/embedded-skills/`
@@ -34,10 +30,6 @@ static EMBEDDED_SKILLS: Dir = include_dir!("$CARGO_MANIFEST_DIR/embedded-skills"
 pub fn embedded_skill_dir() -> &'static Dir<'static> {
     &EMBEDDED_SKILLS
 }
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 /// A single entry from the embedded skill manifest, enriched with the full
 /// markdown content of the skill document.
@@ -71,10 +63,6 @@ struct SkillManifestEntry {
     description: String,
     source: String,
 }
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 /// Parse `SKILL_MANIFEST.json` from the embedded directory and return
 /// structured entries, each including the full content of its SKILL.md file.
@@ -130,9 +118,6 @@ pub fn get_embedded_skill(id: &str) -> Option<EmbeddedSkillEntry> {
     list_embedded_skills().into_iter().find(|s| s.id == id)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,11 +130,9 @@ mod tests {
             .contents_utf8()
             .expect("must be valid UTF-8");
 
-        // If this parses, the manifest is valid JSON.
         let parsed: serde_json::Value =
             serde_json::from_str(raw).expect("SKILL_MANIFEST.json must be valid JSON");
 
-        // Sanity check top-level structure.
         assert!(parsed.get("schema_version").is_some());
         assert!(parsed.get("skills").is_some());
     }
@@ -182,7 +165,6 @@ mod tests {
             !skill.content.is_empty(),
             "SKILL.md content must not be empty"
         );
-        // Content should be a markdown file with a heading.
         assert!(
             skill.content.contains("# "),
             "SKILL.md should contain at least one markdown heading"

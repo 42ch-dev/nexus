@@ -409,8 +409,6 @@ fn not_found(resource: &str, id: &str) -> CoreError {
     }
 }
 
-// ── Admitted knowledge context (v1.191 P1 T5, durable §§4.1/4.3) ────────
-
 /// Stored World/Character knowledge revision pair (durable §4.3), read under
 /// the knowledge leases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

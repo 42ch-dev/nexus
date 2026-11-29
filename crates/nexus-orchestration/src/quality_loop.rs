@@ -126,8 +126,6 @@ pub struct KbRelationshipCandidate {
     pub source_quote: Option<String>,
 }
 
-// ── Heuristic ─────────────────────────────────────────────────────────
-
 /// Compile-on-first-use regex for capitalized noun phrases (1–4 words).
 ///
 /// Matches `Lin Xia`, `The Crimson Order`, `Mount Azure`, etc. Does NOT match
@@ -441,10 +439,6 @@ fn inject_source_chapters(base_payload: &str, chapters: &[i32]) -> String {
     }
     serde_json::to_string(&value).unwrap_or_else(|_| base_payload.to_string())
 }
-
-// ── Trusted extraction target (v1.191 P1 T13) ─────────────────────────
-
-// ── Hook entry point ──────────────────────────────────────────────────
 
 /// Review-time KB extraction hook (V1.50 T-B P1; V1.51 T-A P0 LLM swap).
 ///
@@ -1695,9 +1689,7 @@ struct MissingLogFrontmatter {
     candidates: Vec<MissingLogCandidate>,
 }
 
-// ═══════════════════════════════════════════════════════════════════════
 // V1.52 T-A P0 — Outline 五问 quality gate
-// ═══════════════════════════════════════════════════════════════════════
 
 /// Per-dimension results of the outline 五问 heuristic check.
 ///
@@ -1876,9 +1868,7 @@ pub fn outline_five_q_check(outline: &str) -> FiveQVerdict {
     })
 }
 
-// ═══════════════════════════════════════════════════════════════════════
 // V1.55 P2 — Game-bible design 五问 quality rubric
-// ═══════════════════════════════════════════════════════════════════════
 
 /// Per-dimension results of the game-bible design 五问 rubric.
 ///
@@ -2044,9 +2034,7 @@ pub fn design_five_q_check(section_body: &str) -> DesignFiveQVerdict {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════
 // V1.63 P2 — Essay 4-dimension quality rubric
-// ═══════════════════════════════════════════════════════════════════════
 
 /// Per-dimension results of the essay 4-dimension quality rubric.
 ///
@@ -3064,9 +3052,7 @@ mod tests {
         assert_eq!(gb_payload["attributes"]["game_bible_category"], "level");
     }
 
-    // ═══════════════════════════════════════════════════════════════════════
     // V1.55 P2 — Game-bible design 五问 rubric + category mapping tests
-    // ═══════════════════════════════════════════════════════════════════════
 
     #[test]
     fn design_five_q_passes_on_good_design_section() {
@@ -3154,9 +3140,7 @@ mod tests {
         assert_eq!(block_type_to_game_bible_category("nonsense"), "species");
     }
 
-    // ═══════════════════════════════════════════════════════════════════════
     // V1.63 P2 — Essay 4-dimension rubric tests
-    // ═══════════════════════════════════════════════════════════════════════
 
     #[test]
     fn essay_four_dim_passes_on_good_essay() {

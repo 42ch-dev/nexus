@@ -66,7 +66,6 @@ async fn promotion_status_defaults_to_pending_with_check_constraint() {
         .await
         .unwrap();
 
-    // Read promotion_status directly.
     // SAFETY: test-only SELECT by PK.
     let promo: String =
         sqlx::query_scalar("SELECT promotion_status FROM kb_extract_jobs WHERE job_id = ?")
@@ -359,7 +358,6 @@ async fn v151_legacy_rows_default_llm_columns_to_null() {
     .await
     .unwrap();
 
-    // Read the raw columns back.
     // SAFETY: test-only SELECT by PK.
     let (confidence, quote): (Option<f64>, Option<String>) = sqlx::query_as(
         "SELECT llm_confidence, llm_source_quote FROM kb_extract_jobs WHERE job_id = ?",

@@ -432,18 +432,15 @@ pub async fn create_work_atomic(
     let mut tx = pool.begin().await?;
 
     if let Some(crid) = client_request_id {
-        // Check idempotency table inside tx
         if let Some(existing_wid) =
             find_idempotency_key_tx(&mut tx, &record.creator_id, crid).await?
         {
-            // Idempotent replay — fetch the existing work and return it
             let existing = get_work(pool, &record.creator_id, &existing_wid).await?;
             // We don't need the tx anymore (read-only path found existing)
             tx.rollback().await?;
             return Ok(Ok(existing.unwrap_or_else(|| record.clone())));
         }
 
-        // Not found — create + record atomically
         insert_work_tx(&mut tx, record).await?;
         record_idempotency_tx(
             &mut tx,
@@ -454,7 +451,6 @@ pub async fn create_work_atomic(
         )
         .await?;
     } else {
-        // No idempotency key — just create
         insert_work_tx(&mut tx, record).await?;
     }
     tx.commit().await?;
@@ -1161,7 +1157,6 @@ pub async fn append_inspiration(
 ) -> Result<WorkRecord, LocalDbError> {
     let mut tx = pool.begin().await?;
 
-    // Read current inspiration_log inside tx
     // SAFETY: Dynamic SQL required for JSON manipulation via transaction.
     // All values are bound parameters.
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -1179,7 +1174,6 @@ pub async fn append_inspiration(
                 key: format!("works/{work_id}"),
             })?;
 
-    // Append new entry in Rust
     let mut log: Vec<serde_json::Value> =
         serde_json::from_str(&current.inspiration_log).unwrap_or_default();
     let entry: serde_json::Value =
@@ -1187,7 +1181,6 @@ pub async fn append_inspiration(
     log.push(entry);
     let new_log = serde_json::to_string(&log).unwrap_or_default();
 
-    // Write back
     // SAFETY: UPDATE with bounded column list — runtime query.
     sqlx::query(
         "UPDATE works SET inspiration_log = ?, updated_at = ? WHERE work_id = ? AND creator_id = ?",
@@ -1201,7 +1194,6 @@ pub async fn append_inspiration(
 
     tx.commit().await?;
 
-    // Return updated record (derive from current + new log)
     let mut updated = current;
     updated.inspiration_log = new_log;
     updated.updated_at = now.to_string();
@@ -1321,7 +1313,6 @@ pub async fn advance_work_stage_atomic(
 ) -> Result<WorkRecord, LocalDbError> {
     let mut tx: Transaction<'_, Sqlite> = pool.begin().await?;
 
-    // Step 1: SELECT current state inside transaction
     // SAFETY: SELECT against works table — runtime query.
     let current: Option<WorkRecord> = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {WORKS_COLUMNS} FROM works WHERE work_id = ? AND creator_id = ?"
@@ -1349,7 +1340,6 @@ pub async fn advance_work_stage_atomic(
         });
     }
 
-    // Step 3: UPDATE within the same transaction
     // SAFETY: UPDATE against works table — runtime query.
     sqlx::query(
         "UPDATE works SET current_stage = ?, stage_status = ?, updated_at = ?
@@ -1363,10 +1353,8 @@ pub async fn advance_work_stage_atomic(
     .execute(&mut *tx)
     .await?;
 
-    // Step 4: COMMIT
     tx.commit().await?;
 
-    // Fetch the updated record for return
     get_work(pool, creator_id, work_id)
         .await?
         .ok_or_else(|| LocalDbError::MissingVersionKey {
@@ -1887,7 +1875,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(list.len(), 2);
-        // Ordered by updated_at DESC
         assert_eq!(list[0].work_id, "wrk_003");
         assert_eq!(list[1].work_id, "wrk_001");
     }
@@ -2175,7 +2162,6 @@ mod tests {
         let record = sample_work("wrk_active_002");
         create_work(&pool, &record).await.unwrap();
 
-        // Simulate advance: set stage_status='active'
         update_work_stage(
             &pool,
             "ctr_test",
@@ -2205,7 +2191,6 @@ mod tests {
         let record = sample_work("wrk_active_003");
         create_work(&pool, &record).await.unwrap();
 
-        // Advance to research (active)
         update_work_stage(
             &pool,
             "ctr_test",
@@ -2224,7 +2209,6 @@ mod tests {
             .unwrap();
         assert!(has_active, "should detect existing active schedule");
 
-        // Complete the stage
         update_work_stage(
             &pool,
             "ctr_test",
@@ -2277,7 +2261,6 @@ mod tests {
     async fn test_auto_chain_resume_index_exists() {
         let (_dir, pool) = fresh_engine_pool().await;
 
-        // Query sqlite_master to verify the index was created by the migration.
         let index_sql: Option<String> = sqlx::query_scalar(
             "SELECT sql FROM sqlite_master \
              WHERE type = 'index' AND name = 'works_auto_chain_resume'",

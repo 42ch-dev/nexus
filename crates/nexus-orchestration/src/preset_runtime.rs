@@ -68,7 +68,6 @@ pub fn build_outer_graph(
 
     let incoming_labeled = incoming_labeled_edge_counts(manifest);
 
-    // Count which states can route to each converge-annotated state.
     let mut converge_predecessors: HashMap<&str, std::collections::HashSet<&str>> = HashMap::new();
     for state in &manifest.states {
         let pred_id = state.id.as_str();
@@ -129,7 +128,6 @@ pub fn build_outer_graph(
                 builder = builder.add_edge(&state.id, next_id);
             }
             Some(NextTarget::GoNogo(ref go_nogo)) => {
-                // `go` branch when true; `nogo` branch when false or absent.
                 builder = builder.add_conditional_edge(
                     &state.id,
                     |ctx| ctx.get::<bool>("_judge_result").unwrap_or(false),

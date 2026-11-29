@@ -208,9 +208,6 @@ fn dotted_preset_input_key_is_unreachable_in_expressions() {
     );
 }
 
-// `preset.yaml` <-> `WorkflowDocument` round trip (IR-primary authoring gate)
-// ---------------------------------------------------------------------------
-
 /// One difference between a committed `preset.yaml` and its re-export. Both lists are the
 /// exporter's contract and are published for sample authors in `strategy-samples/README.md` §6.
 #[derive(Debug)]

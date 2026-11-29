@@ -40,7 +40,6 @@ pub fn ensure_skill_link(
     let link_path = project_skills_dir.join(skill_slug);
     let target_path = home_skills_dir.join(skill_slug);
 
-    // Verify the target exists
     if !target_path.is_dir() {
         tracing::warn!(
             skill = skill_slug,
@@ -50,10 +49,8 @@ pub fn ensure_skill_link(
         return Ok(false);
     }
 
-    // Create parent directories if needed
     std::fs::create_dir_all(&project_skills_dir)?;
 
-    // Check if symlink already exists and is correct
     if link_path.exists() || link_path.is_symlink() {
         if let Ok(current_target) = std::fs::read_link(&link_path) {
             if current_target == target_path {
@@ -72,7 +69,6 @@ pub fn ensure_skill_link(
         }
     }
 
-    // Create symlink (platform-dependent)
     symlink_dir(&target_path, &link_path, skill_slug)?;
 
     tracing::info!(
@@ -107,10 +103,6 @@ pub fn ensure_role_skills(
     Ok(count)
 }
 
-// ---------------------------------------------------------------------------
-// Platform-specific symlink helper
-// ---------------------------------------------------------------------------
-
 /// Create a directory symlink, platform-dependent.
 ///
 /// On failure, logs a warning and returns `Err` — callers decide whether
@@ -140,9 +132,6 @@ fn symlink_dir(target: &Path, link: &Path, skill_slug: &str) -> std::io::Result<
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,7 +144,6 @@ mod tests {
         let workspace = temp.path().join("workspace");
         let home_skills = temp.path().join("home").join("skills");
 
-        // Create the target skill directory with content
         let skill_dir = home_skills.join("my-skill");
         fs::create_dir_all(&skill_dir).expect("create skill dir");
         fs::write(skill_dir.join("SKILL.md"), "skill content").expect("write SKILL.md");
@@ -165,14 +153,12 @@ mod tests {
 
         assert!(result, "should report link was created");
 
-        // Verify symlink exists and points correctly
         let link_path = workspace.join(".agents").join("skills").join("my-skill");
         assert!(
             link_path.is_symlink() || link_path.is_dir(),
             "link should exist"
         );
 
-        // Verify content is readable through the symlink
         let content = fs::read_to_string(link_path.join("SKILL.md")).expect("read through symlink");
         assert_eq!(content, "skill content");
     }
@@ -220,7 +206,6 @@ mod tests {
         let workspace = temp.path().join("workspace");
         let home_skills = temp.path().join("home").join("skills");
 
-        // Create three skill directories
         for slug in &["skill-a", "skill-b", "skill-c"] {
             let dir = home_skills.join(slug);
             fs::create_dir_all(&dir).expect("create skill dir");
@@ -235,7 +220,6 @@ mod tests {
         let count = ensure_role_skills(&workspace, &home_skills, &skills).expect("should succeed");
         assert_eq!(count, 3, "should have created 3 links");
 
-        // Verify all three are readable
         for slug in &["skill-a", "skill-b", "skill-c"] {
             let link = workspace.join(".agents").join("skills").join(slug);
             assert!(link.exists(), "link for {slug} should exist");
@@ -249,7 +233,6 @@ mod tests {
         let workspace = temp.path().join("workspace");
         let home_skills = temp.path().join("home").join("skills");
 
-        // Set up a link pointing at a different skill than the requested target.
         let wrong_dir = home_skills.join("wrong-skill");
         fs::create_dir_all(&wrong_dir).expect("create wrong dir");
         fs::write(wrong_dir.join("SKILL.md"), "wrong content").expect("write");
@@ -276,7 +259,6 @@ mod tests {
             "wrong content"
         );
 
-        // Should detect the mismatch and recreate the link.
         let result =
             ensure_skill_link(&workspace, &home_skills, "target-skill").expect("should succeed");
         assert!(result, "should report link was recreated");

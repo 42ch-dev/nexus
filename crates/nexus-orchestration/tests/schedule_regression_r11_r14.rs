@@ -13,9 +13,6 @@ use nexus_orchestration::schedule::derivation::CoreContextManager;
 use nexus_orchestration::schedule::supervisor::ScheduleSupervisor;
 use std::sync::Arc;
 
-// Helpers
-// ---------------------------------------------------------------------------
-
 mod common;
 
 fn make_schedule(
@@ -46,9 +43,6 @@ fn make_schedule(
         terminated_at: None,
     }
 }
-
-// R11: add → inspect roundtrip (v0 equals seed)
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn r11_schedule_add_inspect_roundtrip() {
@@ -95,9 +89,6 @@ async fn r11_schedule_add_inspect_roundtrip() {
 
     assert_eq!(sup.status_of(sid).await.unwrap(), ScheduleStatus::Pending);
 }
-
-// R12: mid-execution edit stability
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn r12_mid_execution_edit_does_not_disturb_running_state() {
@@ -182,9 +173,6 @@ async fn r12_mid_execution_edit_does_not_disturb_running_state() {
     }
 }
 
-// R13: preset context_update hook regression
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn r13_preset_hook_writes_preset_hook_derivation() {
     let (_dir, pool) = common::arc_pool_dir_first().await;
@@ -249,9 +237,6 @@ async fn r13_preset_hook_writes_preset_hook_derivation() {
         CoreContextPayload::Struct { .. } => panic!("expected text payload"),
     }
 }
-
-// R14: dependency chain auto-advance
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn r14_dependency_chain_auto_advances() {

@@ -587,7 +587,6 @@ impl ScheduleSupervisor {
         }
 
         // The holder format is `daemon:schedule:<schedule_id>`.
-        // Look up the Work that was driven by this schedule and release its lock.
         if let Some(row) = &schedule_row {
             self.release_schedule_lock(schedule_id, &row.creator_id)
                 .await;
@@ -1602,7 +1601,6 @@ impl ScheduleSupervisor {
         }
 
         if count > 0 {
-            // After boot recovery, no schedules should be in the running set.
             self.inner.lock().await.running_by_creator.clear();
             tracing::info!("paused {} running schedule(s) (reason: {})", count, reason);
         }
@@ -1708,7 +1706,6 @@ impl ScheduleSupervisor {
     pub async fn pause_schedule(&self, schedule_id: &str) -> Result<bool, SupervisorError> {
         let now = chrono::Utc::now().timestamp();
 
-        // Check current status and get creator_id atomically.
         // SAFETY: dynamic SQL — compile-time macro not applicable for FromRow struct.
         let row = sqlx::query_as::<_, StatusCreatorRow>(
             "SELECT status, creator_id FROM creator_schedules WHERE schedule_id = ?",
@@ -1725,7 +1722,6 @@ impl ScheduleSupervisor {
             return Ok(false);
         }
 
-        // Update DB
         // SAFETY: runtime `sqlx::query` — new UPDATE for pause_schedule.
         sqlx::query(
             "UPDATE creator_schedules SET status = 'paused', updated_at = ?
@@ -1832,7 +1828,6 @@ impl ScheduleSupervisor {
     pub async fn resume_schedule(&self, schedule_id: &str) -> Result<String, SupervisorError> {
         let now = chrono::Utc::now().timestamp();
 
-        // Verify current status is paused
         // SAFETY: dynamic SQL — compile-time macro not applicable for FromRow struct.
         let row = sqlx::query_as::<_, StatusCreatorRow>(
             "SELECT status, creator_id FROM creator_schedules WHERE schedule_id = ?",
@@ -1874,7 +1869,6 @@ impl ScheduleSupervisor {
 
         let mut should_run = false;
 
-        // Build the current running set and completed set from DB.
         // SAFETY: dynamic SQL — runtime query for ScheduleRow (FromRow struct);
         // the WHERE filter is constant, not user-controlled.
         let active_rows = sqlx::query_as::<_, ScheduleRow>(
@@ -2239,7 +2233,6 @@ mod tests_t9 {
         insert_schedule(&sup, "DEP-A", "pending").await;
         insert_schedule(&sup, "DEP-B", "pending").await;
 
-        // Insert dependency: B depends on A
         // SAFETY: test-only — DML helper for dependency setup.
         sqlx::query("INSERT INTO schedule_dependencies (schedule_id, depends_on) VALUES (?, ?)")
             .bind("DEP-B")
@@ -2644,7 +2637,6 @@ mod tests_t9 {
 
     #[tokio::test]
     async fn r7_resume_single_step_user_experience() {
-        // This test verifies that a single resume call handles the full transition.
         let sup = test_supervisor_with_db().await;
 
         insert_schedule(&sup, "R7-S1", "pending").await;
@@ -2687,7 +2679,6 @@ mod tests_t9 {
         .await
         .unwrap();
 
-        // Link the session to the schedule
         // SAFETY: test-only — DML helper.
         sqlx::query("UPDATE creator_schedules SET current_session_id = ? WHERE schedule_id = ?")
             .bind("R5-SESSION-1")
@@ -2717,7 +2708,6 @@ mod tests_t9 {
         .await
         .unwrap();
 
-        // NULL out current_session_id
         // SAFETY: test-only — DML helper.
         sqlx::query("UPDATE creator_schedules SET current_session_id = NULL WHERE schedule_id = ?")
             .bind("R5-S1")
@@ -2725,7 +2715,6 @@ mod tests_t9 {
             .await
             .unwrap();
 
-        // Cancel the schedule
         // SAFETY: test-only — DML helper.
         sqlx::query(
             "UPDATE creator_schedules SET status = 'cancelled', terminated_at = ?, updated_at = ?
@@ -2738,7 +2727,6 @@ mod tests_t9 {
         .await
         .unwrap();
 
-        // Delete the schedule
         // SAFETY: test-only — DML helper.
         sqlx::query("DELETE FROM creator_schedules WHERE schedule_id = ?")
             .bind("R5-S1")

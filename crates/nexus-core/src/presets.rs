@@ -534,7 +534,6 @@ const PRESET_MAX_YAML_SIZE: usize = 1024 * 1024;
 
 /// Maximum YAML nesting depth for a user preset.
 const PRESET_MAX_YAML_DEPTH: usize = 10;
-// ─── Request helpers ───────────────────────────────────────────────────────
 
 /// Parsed `set` payload for `patch_state`.
 #[derive(Debug, Default)]
@@ -560,8 +559,6 @@ fn parse_state_set(value: &Value) -> Result<StatePatchSet, PresetError> {
     }
     Ok(StatePatchSet { label, description })
 }
-
-// ─── Preset loading / revision read ────────────────────────────────────────
 
 /// Locate a user preset bundle and read its YAML + current revision.
 ///
@@ -683,8 +680,6 @@ fn ensure_id_matches(path: &str, body: &str, field: &str) -> Result<(), PresetEr
     Ok(())
 }
 
-// ─── Conflict builder ──────────────────────────────────────────────────────
-
 fn strategy_conflict(
     current_revision: u64,
     node_id: &str,
@@ -693,8 +688,6 @@ fn strategy_conflict(
 ) -> PresetError {
     PresetError::strategy_conflict(current_revision, node_id, conflicting_path, recovery_hint)
 }
-
-// ─── Patch application ─────────────────────────────────────────────────────
 
 /// Find the index of a state by id inside a YAML sequence.
 fn find_state_index(states: &[serde_yaml::Value], id: &str) -> Option<usize> {
@@ -728,7 +721,6 @@ fn rename_state_references(
 
     let mut side_effects = Vec::new();
 
-    // Update preset.initial / preset.terminal
     if let Some(preset) = root.get_mut("preset") {
         for key in ["initial", "terminal"] {
             if preset
@@ -742,17 +734,14 @@ fn rename_state_references(
         }
     }
 
-    // Update every state's next references.
     if let Some(states) = root.get_mut("states").and_then(|v| v.as_sequence_mut()) {
         for state in states {
-            // Linear next scalar.
             if let Some(next) = state.get_mut("next") {
                 if next.is_string() {
                     if next.as_str().is_some_and(|v| v == old_id) {
                         *next = serde_yaml::Value::String(new_id.to_string());
                     }
                 } else if let Some(next_map) = next.as_mapping_mut() {
-                    // Conditional rules / labeled branches
                     if let Some(rules) = next_map.get_mut("rules").and_then(|v| v.as_sequence_mut())
                     {
                         for rule in rules {
@@ -763,13 +752,11 @@ fn rename_state_references(
                             }
                         }
                     }
-                    // Default target
                     if let Some(default) = next_map.get_mut("default") {
                         if default.as_str().is_some_and(|v| v == old_id) {
                             *default = serde_yaml::Value::String(new_id.to_string());
                         }
                     }
-                    // Go/nogo branches
                     for key in ["go", "nogo"] {
                         if let Some(branch) = next_map.get_mut(key) {
                             if branch.as_str().is_some_and(|v| v == old_id) {
@@ -782,7 +769,6 @@ fn rename_state_references(
         }
     }
 
-    // Update the renamed state's own id.
     if let Some(states) = root.get_mut("states").and_then(|v| v.as_sequence_mut()) {
         if let Some(state) = states.iter_mut().find(|s| {
             s.get("id")
@@ -796,8 +782,6 @@ fn rename_state_references(
     side_effects.push(format!("renamed state '{old_id}' -> '{new_id}'"));
     Ok(side_effects)
 }
-
-// ─── Domain validation ─────────────────────────────────────────────────────
 
 /// Rendered `path: message` diagnostics, each appearing once in first-seen order.
 ///
@@ -859,8 +843,6 @@ fn validate_preset_yaml(
 
     Ok((errors.ordered, warnings.ordered))
 }
-
-// ─── Atomic persistence ────────────────────────────────────────────────────
 
 /// Write the updated YAML back to `preset.yaml`, bumping the revision header.
 ///
@@ -1681,7 +1663,6 @@ fn patch_prompt_template_inner_with_writer(
 
     let canonical_template = confined_path(&bundle_dir, &bundle_dir.join(&req.template_ref))?;
 
-    // Ensure parent directory exists inside the bundle.
     if let Some(parent) = canonical_template.parent() {
         std::fs::create_dir_all(parent).map_err(|e| PresetError::Internal {
             code: "DIR_CREATE_ERROR".to_string(),
@@ -1751,7 +1732,6 @@ const VALIDATE_MAX_YAML_SIZE: usize = 1024 * 1024;
 
 /// Default maximum YAML nesting depth for validation.
 const VALIDATE_MAX_YAML_DEPTH: usize = 10;
-// ─── Template ──────────────────────────────────────────────────────────────
 
 /// The template YAML for a new user preset.
 const PRESET_INIT_TEMPLATE: &str = r#"preset:
@@ -1992,7 +1972,6 @@ fn validate_preset_file(
         )]));
     }
 
-    // Parse + depth check
     let manifest = parse_and_check_manifest(&yaml)?;
 
     // C2: Run loader-equivalent structural validation so the daemon endpoint
