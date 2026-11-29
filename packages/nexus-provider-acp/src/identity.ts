@@ -83,12 +83,6 @@ function queryDarwinIdentity(pid: number): ProcessIdentity | null {
   }
 }
 
-/**
- *
- * `ConvertTo-Json` renders a WMI datetime as `/Date(<epoch-ms>)/`; a raw ISO/date
- * string is also accepted. A value that carries no time information yields
- * `null`, and callers then treat the identity as unavailable — never as a match.
- */
 function normalizeWmiCreationDate(value: unknown): string | null {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   if (typeof value !== 'string') return null;
@@ -98,13 +92,6 @@ function normalizeWmiCreationDate(value: unknown): string | null {
   return Number.isFinite(parsed) ? String(parsed) : null;
 }
 
-/**
- *
- * Creation time is the reuse-safe birth token. The parent PID is recorded as the
- * owned-group analogue (Windows has no process group): comparing it can only make
- * the check stricter, and a mismatch refuses to signal rather than signalling the
- * wrong process.
- */
 function queryWin32Identity(pid: number): ProcessIdentity | null {
   try {
     const out = runSync(WIN32_POWERSHELL, win32IdentityCommand(pid));

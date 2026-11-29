@@ -95,7 +95,6 @@ function string(value: unknown): string {
   return value;
 }
 
-/** Decode the existing Rust HostOperation representation, not a second DTO. */
 function parseOperation(payload: Record<string, unknown>, controlId: string) {
   if (Object.keys(payload).length !== 1) {
     throw new OperationError('invalid_input', 'expected_one_host_operation');
@@ -118,8 +117,6 @@ function parseOperation(payload: Record<string, unknown>, controlId: string) {
         throw new OperationError('invalid_input', 'invalid_permission_scope');
       }
     }
-    // Intersection with any valid narrowing scope remains deny-all; never
-    // turn a scope's true bits into an approval or discard a false bit.
   }
   if (!Array.isArray(prompt.content) || prompt.content.length === 0) {
     throw new OperationError('invalid_input', 'empty_prompt');
@@ -160,35 +157,17 @@ function mapSessionUpdate(
   return null;
 }
 
-/** Default ceiling when a caller supplies no deadline. */
 const DEFAULT_DEADLINE_MS = 5_000;
 
-/**
- * Every phase of the handler — protocol cancel, prompt settlement, forced
- * teardown, TERM/KILL reap — draws from this single instant. No phase may grant
- * itself a fresh default, or the handler would outlive the deadline it was given.
- */
 function handlerDeadlineMs(deadlineMs: number | null | undefined): number {
   const budget = typeof deadlineMs === 'number' && deadlineMs > 0 ? deadlineMs : DEFAULT_DEADLINE_MS;
   return Date.now() + budget;
 }
 
-/**
- *
- * Never negative and never a fresh default: a spent deadline yields `0`, which
- * the reap reads as "cannot confirm" and fences rather than signalling blind.
- */
 function remainingBudgetMs(deadline: number): number {
   return Math.max(0, deadline - Date.now());
 }
 
-/**
- *
- * The caller's `deadline_ms` is authoritative: whatever happens, a cancel or
- * shutdown must reach the owned-process reap inside it rather than awaiting a
- * prompt that never settles. Returns `false` when the work did not finish in
- * time — the caller then proceeds to cleanup rather than hanging.
- */
 async function boundedByDeadline(
   budgetMs: number,
   work: Promise<unknown>,
@@ -390,12 +369,6 @@ export class AcpProviderEngine {
     }
   }
 
-  /**
-   *
-   * `budgetMs` is the caller's REMAINING handler budget — passing `undefined`
-   * means "this is a standalone settlement attempt" (a later retry or an eviction),
-   * which is the only case allowed to use the default reap budget.
-   */
   private async requireConfirmedCleanup(
     owned: OwnedConnection,
     fenceKey: string,

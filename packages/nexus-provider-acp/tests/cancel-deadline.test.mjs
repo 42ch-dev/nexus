@@ -179,7 +179,6 @@ describe('one absolute deadline per handler', () => {
     );
   }
 
-  /** Total handler time is the deadline plus scheduling/timer tolerance. */
   const DEADLINE_TOLERANCE_MS = 600;
 
   test('cancel spends only the supplied deadline, then fences a live owner', async () => {
