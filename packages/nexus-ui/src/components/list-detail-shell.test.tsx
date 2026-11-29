@@ -4,14 +4,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { ListDetailShell } from './list-detail-shell';
 
-/**
- *
- * Pins caller-visible behavior: caller renders both the master list region
- * and the detail region (panel or a "no selection" EmptyState — the shell
- * owns no open/close state), caller content passes through untouched, and
- * the fixed-width responsive split recipe (stack below lg, 360px detail
- * column at lg) is the promoted token recipe.
- */
 describe('ListDetailShell', () => {
   it('renders the caller list and detail regions', () => {
     render(

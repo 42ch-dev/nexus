@@ -11,14 +11,6 @@ const SECTIONS = [
   { id: 'workspace', label: 'Workspace', icon: Globe },
 ] as const;
 
-/**
- *
- * Pins caller-visible behavior: caller-owned section labels + navLabel copy,
- * nav selection reaches the caller via a real click, active section marked
- * with aria-current, hiddenIds filter nav entries, optional page chrome copy
- * appears only when passed, and the rail/outlet token recipe matches the
- * settings frame (light + dark parity).
- */
 describe('SettingsLayout', () => {
   it('renders caller section labels, navLabel, and outlet content', () => {
     render(

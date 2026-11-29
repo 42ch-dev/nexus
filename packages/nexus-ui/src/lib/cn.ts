@@ -1,28 +1,6 @@
 import { clsx, type ClassValue } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
 
-/**
- *
- * DESIGN.md defines custom typography tokens under `fontSize` (e.g.
- * `text-button-14`, `text-heading-32`). tailwind-merge does not know these are
- * font-size classes, so it treats them as text-color classes and will drop a
- * real text-color class like `text-white` when a font-size class appears later.
- * We register all custom `text-*` tokens as font-size class groups so color and
- * size utilities coexist correctly.
- *
- * V1.121 v0.4 adds the display tier (`text-display-*`), the `font-display`
- * family utility, the named box-shadow tokens (`shadow-elevation-*` plus the
- * legacy `shadow-card/popover/modal` aliases), the directional motion pair
- * (`duration-enter/exit`), and the canvas node width family
- * (`min-w-canvas-node-*`) so each merges within its own class group instead of
- * being misparsed (font-size → text-color) or never conflicting (unknown
- * classes are kept forever, so e.g. `duration-enter` + `duration-200` would
- * both survive). Threat model: the V1.94 silent-strip class of bug.
- *
- * V1.121 P1 adds the dialog/sheet sizing tokens (`w-dialog`, `w-sheet`,
- * `max-w-dialog`, `max-h-dialog`) and completes the DESIGN.md motion duration
- * set (`duration-state`, `duration-popover`) against the same groups.
- */
 const customTwMerge = extendTailwindMerge({
   extend: {
     classGroups: {
@@ -56,9 +34,6 @@ const customTwMerge = extendTailwindMerge({
         'shadow-popover',
         'shadow-modal',
       ],
-      // V1.121 P1: `duration-state` / `duration-popover` complete the DESIGN.md
-      // motion token set (state transitions; menus/popovers — card.tsx in this
-      // package consumes `duration-popover` through cn()).
       duration: ['duration-enter', 'duration-exit', 'duration-state', 'duration-popover'],
       'min-w': [
         'min-w-canvas-node-strategy-root',

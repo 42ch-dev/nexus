@@ -2,18 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { cn } from './cn';
 
-/**
- *
- * Threat model: the V1.94 silent-strip class of bug. Custom token-backed
- * utilities that tailwind-merge does not know are either misparsed
- * (`text-display-24` as text-color → a later `text-white` silently drops the
- * font-size) or never conflict (unknown `duration-enter` + `duration-200`
- * both survive → two duration declarations on one element). Every new v0.4
- * class group registered in `cn.ts` gets representative coverage here:
- * font-size (display tier), font-family (`font-display`), shadow
- * (`shadow-elevation-*` + legacy aliases), transition-duration
- * (`duration-enter/exit`), and min-width (`min-w-canvas-node-*`).
- */
 describe('cn — v0.4 display typography tier (font-size group)', () => {
   it('keeps both the display size and a real text color (V1.94 threat)', () => {
     expect(cn('text-display-24', 'text-white')).toBe('text-display-24 text-white');

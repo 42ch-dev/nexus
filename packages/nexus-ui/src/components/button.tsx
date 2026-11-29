@@ -13,6 +13,8 @@ import { cn } from '../lib/cn';
  * Primary uses blue-700/800/900 rest/hover/active per DESIGN.md §Button.
  * Light label is white; dark label uses deep-blue on the lighter cobalt fill
  * (token-resolved blue-700). Secondary/native control borders use gray-500.
+ *
+ * see packages/nexus-ui/AGENTS.md
  */
 const buttonVariants = cva(
   'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-control font-button transition-colors duration-state ease-standard disabled:pointer-events-none disabled:bg-gray-100 disabled:text-gray-700 dark:disabled:bg-gray-100 dark:disabled:text-gray-700 focus-visible:outline-none',

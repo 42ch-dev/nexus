@@ -4,14 +4,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { ListPageLayout } from './list-page-layout';
 
-/**
- *
- * Pins caller-visible behavior: caller-owned copy (title/description) and
- * slot content render, slots appear in page order (relative document order,
- * not wrapper topology), absent slots leave no trace of their content, the
- * actions slot stays interactive for the caller, and the card chrome
- * inherits the promoted Card token recipe (light + dark parity).
- */
 describe('ListPageLayout', () => {
   it('renders caller copy and every slot in page order', () => {
     render(

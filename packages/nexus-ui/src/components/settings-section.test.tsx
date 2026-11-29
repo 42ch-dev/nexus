@@ -4,13 +4,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { SettingRow, SettingsSection } from './settings-section';
 
-/**
- *
- * Pins caller-visible behavior: caller-owned copy (title/description, row
- * label/hint) renders, absent optional copy leaves no trace, SettingRow wires
- * htmlFor to the caller control and keeps it interactive, and the token
- * recipe matches the FormSection voice (light + dark parity).
- */
 describe('SettingsSection', () => {
   it('renders caller copy and children', () => {
     render(

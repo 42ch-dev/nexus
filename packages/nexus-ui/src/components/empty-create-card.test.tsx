@@ -5,12 +5,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { EmptyCreateCard } from './empty-create-card';
 
-/**
- *
- * Pins: caller-owned copy and icon, the dashed-card create affordance recipe
- * (V1.125 P2 AC-V1125-5), disabled gating (non-interactive + optional native
- * tooltip), and the light/dark icon hook (brand-deep-blue / blue-700).
- */
 describe('EmptyCreateCard', () => {
   it('renders caller-owned copy with the dashed card recipe', () => {
     const { container } = render(

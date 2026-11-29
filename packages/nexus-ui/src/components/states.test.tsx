@@ -10,14 +10,6 @@ import {
   UnavailableState,
 } from './states';
 
-/**
- *
- * Pins: caller-owned copy (labels/titles/retry), the v0.4 token recipes
- * (Spinner blue-1000/blue-700 dark hook, ErrorState error-surface tokens,
- * EmptyState content voice), retry callbacks, and default fallback copy
- * matching the app `en` locale. Theme parity comes from `--nexus-*` token
- * projections and explicit `dark:` hooks.
- */
 describe('Spinner', () => {
   it('uses blue-1000 on light and blue-700 on dark at 16px', () => {
     const { container } = render(<Spinner />);

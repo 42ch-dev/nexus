@@ -4,13 +4,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { ListStateContainer } from './list-state-container';
 
-/**
- *
- * Pins: the four-branch status switch (loading/error/empty/ready), retry
- * callback wiring into the promoted ErrorState, caller-owned empty copy vs
- * fallback copy, and composition of the promoted States primitives (theme
- * parity is inherited from Spinner/ErrorState token recipes + dark hooks).
- */
 describe('ListStateContainer', () => {
   it('ready branch renders caller children and no state block', () => {
     render(

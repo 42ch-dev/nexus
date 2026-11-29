@@ -4,13 +4,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { FormSection } from './form-section';
 
-/**
- *
- * Pins: the field-group layout (stacked, space-4 rhythm), native fieldset/
- * legend group semantics, caller-owned description, and the inline error
- * slot (role=alert + error-surface tokens). Field controls, validation, and
- * copy stay caller-owned.
- */
 describe('FormSection', () => {
   it('groups fields under a legend with the heading voice', () => {
     render(

@@ -1,10 +1,3 @@
-/**
- *
- * Renders the same wide timeline geometry as `<NexusMark>` with a left→right
- * gradient from palette props (or `logoVariantPalettes` defaults). No SVG/PNG
- * asset imports and no runtime theme switcher — presentational only.
- */
-
 import { memo, useId } from 'react';
 
 import {

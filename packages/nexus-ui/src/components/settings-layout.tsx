@@ -18,7 +18,6 @@ export interface SettingsLayoutSection {
   icon: LucideIcon;
 }
 
-/** Stable default for `hiddenIds` — avoids a fresh array allocation per render. */
 const NO_HIDDEN_IDS: readonly string[] = [];
 
 export interface SettingsLayoutProps {

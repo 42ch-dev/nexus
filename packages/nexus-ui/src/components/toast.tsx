@@ -1,13 +1,3 @@
-/**
- *
- * Minimal context-driven toast queue (no external dependency): show +
- * auto-dismiss, manual dismiss, and a `<Toaster />` portal that renders the
- * queue. Variants map to the DESIGN.md semantic accents on the leading bar +
- * icon.
- *
- * Promoted to `@42ch/nexus-ui` for V1.106 Studio Surfaces fixtures. Pure
- * presentational: no daemon state, no routing, no app providers.
- */
 import { AlertCircle, AlertTriangle, CheckCircle, Info, X } from 'lucide-react';
 import {
   createContext,
