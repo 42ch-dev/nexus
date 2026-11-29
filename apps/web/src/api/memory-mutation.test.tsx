@@ -38,7 +38,6 @@ function makePending(over: Partial<PendingReviewInfo> = {}): PendingReviewInfo {
   };
 }
 
-/** Harness exposing the first pending row + count + a delete trigger. */
 function DeleteHarness({ onMutate }: { onMutate: () => void }) {
   const reviews = usePendingReviews(CREATOR);
   const count = usePendingReviewCount(CREATOR);

@@ -49,7 +49,6 @@ function makeClient() {
   return { client, list, add, promote, archive };
 }
 
-/** Mounts the list hook plus one trigger per mutation. */
 function Harness() {
   const list = useWorkInspiration();
   const add = useAddWorkInspiration();
