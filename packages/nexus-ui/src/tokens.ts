@@ -1,11 +1,3 @@
-/**
- * Normative cross-application values are defined in root DESIGN.md (P1);
- * this module exposes machine-consumable brand primitives for package consumers.
- *
- * `brandColors` is a generated light/default numeric snapshot produced by
- * @nexus/design-tokens (repo-root DESIGN.md §Brand Colors). Theme-aware UI
- * reads CSS (--nexus-brand-* / --color-brand-*) rather than these constants.
- */
 import { brandColors } from './generated-brand';
 
 export { brandColors };

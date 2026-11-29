@@ -4,14 +4,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { DetailCard, FieldRow } from './detail-parts';
 
-/**
- *
- * Pins caller-visible behavior: FieldRow renders caller label/value copy and
- * hides the row entirely on null/undefined/'' values (shared null-hide
- * behavior); DetailCard renders caller title/description/children over the
- * promoted Card recipe; both merge caller className and keep the family's
- * token recipe.
- */
 describe('FieldRow', () => {
   it('renders caller label and value copy', () => {
     render(<FieldRow label="Status" value="Ready" />);

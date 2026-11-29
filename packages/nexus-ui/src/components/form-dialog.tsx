@@ -49,8 +49,6 @@ export function FormDialog({
   error,
 }: FormDialogProps) {
   return (
-    // Guard dismissal at the Root: while pending, the X control, Escape, and
-    // overlay click all funnel through onOpenChange and must not fire.
     <Dialog
       open={open}
       onOpenChange={(next) => {
@@ -58,9 +56,6 @@ export function FormDialog({
       }}
     >
       <DialogContent title={title} description={description} closeLabel={closeLabel}>
-        {/* Always preventDefault: implicit submit (Enter key, requestSubmit)
-            must never fall through to native navigation/reload, and pending
-            intercepts the event before it reaches the caller's handler. */}
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => {

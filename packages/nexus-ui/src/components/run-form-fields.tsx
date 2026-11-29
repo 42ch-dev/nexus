@@ -67,11 +67,6 @@ function includesType(type: string | string[] | undefined, wanted: string[]): bo
   return list.some((t) => wanted.includes(t));
 }
 
-/**
- * `*_id` + required_key_block_types → entity picker; enum → select;
- * boolean → checkbox; number/integer → number input; string → text input;
- * anything else → unsupported note (Advanced raw-JSON path stays in the app).
- */
 function deriveFieldKind(
   name: string,
   property: InvocationSchemaProperty,

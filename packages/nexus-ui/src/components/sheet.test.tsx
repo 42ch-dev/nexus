@@ -5,13 +5,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { Sheet, SheetClose, SheetContent, SheetTrigger } from './sheet';
 
-/**
- *
- * Pins: caller-owned copy (title/description/closeLabel), the v0.4 drawer
- * token recipe (scrim overlay, shadow-elevation-4, sheet width token), and
- * controlled open/close. Theme parity comes from `--nexus-*` token
- * projections (bg-scrim/background-100/gray-*), not literals.
- */
 describe('Sheet', () => {
   it('renders title, description, and body copy owned by the caller', () => {
     render(

@@ -5,14 +5,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { ConfirmDialog } from './confirm-dialog';
 
-/**
- *
- * Pins: caller-owned copy (title/description/labels), controlled open/close
- * via onOpenChange, confirm/cancel wiring, the destructive variant mapping to
- * the Button destructive recipe, and the pending busy state (actions disabled
- * + spinner). Theme parity is inherited from the Dialog + Button token
- * recipes.
- */
 describe('ConfirmDialog', () => {
   it('renders caller-owned title, description, and action labels', () => {
     render(

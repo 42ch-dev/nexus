@@ -5,13 +5,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from './dialog';
 
-/**
- *
- * Pins: caller-owned copy (title/description/closeLabel), the v0.4 modal token
- * recipe (scrim overlay, shadow-elevation-4, dialog sizing tokens), and
- * controlled open/close via Radix callbacks. Theme parity comes from the
- * `--nexus-*` token projections (bg-scrim/background-100/gray-*), not literals.
- */
 describe('Dialog', () => {
   it('renders title, description, and body copy owned by the caller', () => {
     render(

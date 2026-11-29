@@ -1,20 +1,3 @@
-/**
- *
- * The component is intentionally bundler-agnostic: it does NOT import `.svg`
- * files in its source. Consumers resolve the asset through their own bundler
- * (e.g. Vite) and pass the resulting URL as `src`.
- *
- * Variant groups:
- * - Plain wide marks: `primary`, `whiteBg`, `white`, `mono` (size by height only).
- * - Square plate lockups: import `logoSquareVariants` assets (`*-square.svg`) for gallery
- *   width-fill and desktop icon compose — not the plain `logoVariants` filenames.
- * - Wordmark: `text` — always pair with consumer-resolved `logo-text.svg`.
- *
- * When UI needs the Nexus **logo text** (lowercase wordmark), use `variant="text"`
- * with `logo-text.svg`. Do not typeset "nexus" / "Nexus" with UI fonts as a brand
- * substitute. Apps/web exposes this as `NexusTextLogo`.
- */
-
 import { logoVariants, type LogoVariantName } from '../tokens';
 
 /** Backward-compatible alias for the canonical logo variant name. */

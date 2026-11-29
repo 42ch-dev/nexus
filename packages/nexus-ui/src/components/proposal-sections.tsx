@@ -83,7 +83,6 @@ function Section({
   );
 }
 
-/** Picks a display title for a new-knowledge entry proposal. */
 function newEntryTitle(entry: Record<string, unknown>, fallback: string): string {
   const candidate = entry.title ?? entry.name;
   return typeof candidate === 'string' && candidate.length > 0 ? candidate : fallback;

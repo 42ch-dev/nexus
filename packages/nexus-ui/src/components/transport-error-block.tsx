@@ -3,9 +3,6 @@ import { AlertCircle } from 'lucide-react';
 
 import { cn } from '../lib/cn';
 
-/**
- * Both primary and secondary actions use this recipe — not filled `Button`.
- */
 const CTA_LINK_CLASS =
   'text-label-12 font-normal text-blue-700 transition-colors duration-state ease-standard hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700';
 
@@ -32,23 +29,8 @@ export type TransportErrorKind =
   /** No classifier matched; recovery copy stays generic. */
   | 'unknown';
 
-/**
- *
- * - `retry` → caller-supplied `onRetry`
- * - `openConnectionSettings` → caller-supplied `onOpenSettings`
- * - `useDesktopApp` → informational only (no callback — body copy carries the
- *   instruction). Locked by the P0 dialog table; the primitive honors the
- *   matrix without inventing a new CTA kind.
- */
 type TransportCtaKind = 'retry' | 'openConnectionSettings' | 'useDesktopApp';
 
-/**
- *
- * Every kind surfaces a primary CTA. The secondary is omitted (`undefined`)
- * when the spec table lists only one CTA for that kind. Final visibility also
- * depends on whether the caller supplied the matching callback — see
- * {@link isCtaVisible}.
- */
 const PRIMARY_CTA: Record<TransportErrorKind, TransportCtaKind> = {
   daemon_down: 'retry',
   http_fallback: 'retry',
@@ -65,16 +47,6 @@ const SECONDARY_CTA: Partial<Record<TransportErrorKind, TransportCtaKind>> = {
   unknown: 'openConnectionSettings',
 };
 
-/**
- *
- * Boundary: the primitive does NOT import `react-i18next`. These constants
- * are the **fallback** copy — Studio (English-only) renders them directly.
- * App surfaces pass caller-owned localized copy via the `title?` / `body?` /
- * `primaryCtaLabel?` / `secondaryCtaLabel?` override props so `zh-CN` users
- * see fully localized copy (QC1-F-001). The defaults mirror the
- * `profile.createError.<kind>.*` keys in `apps/web/src/locales/{en,zh-CN}/
- * shell.json` and the `transportCta.*` keys in `common.json`.
- */
 const HEADLINE_COPY: Record<TransportErrorKind, string> = {
   daemon_down: 'Local daemon is not running',
   network: 'Could not connect to the daemon at this address',

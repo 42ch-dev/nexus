@@ -1,6 +1,3 @@
-
-// Consumers (apps/web, apps/design-studio) import or re-export from here;
-// deep imports from @42ch/nexus-ui/src/* are forbidden.
 export { cn } from './lib/cn';
 
 export {
@@ -136,8 +133,6 @@ export {
   type FieldRowProps,
 } from './components/detail-parts';
 
-// Pure presentational: data + caller-owned copy + callbacks in; no daemon,
-// no wire-contract imports (structural mirrors only), no routing.
 export {
   RunStatusBadge,
   type RunStatus,
@@ -170,7 +165,6 @@ export {
   type RunsTableProps,
   type RunTableRow,
 } from './components/runs-table';
-// `timeline-compute.tsx`, Components → Compute Timeline).
 export {
   ComputeResultNodeChrome,
   type ComputeResultNodeChromeProps,

@@ -4,14 +4,6 @@ import '@testing-library/jest-dom/vitest';
 
 import { FormDialog } from './form-dialog';
 
-/**
- *
- * Pins: caller-owned fields render inside a native form, submit/cancel
- * wiring, the inline error slot (role=alert + error-surface tokens), the
- * action bar recipe, and the pending busy state (actions disabled +
- * spinner). Fields, validation, and mutation stay caller-owned — the dialog
- * owns layout, copy slots, and busy/disable behavior only.
- */
 describe('FormDialog', () => {
   it('renders caller-owned fields, title, and action labels inside a form', () => {
     render(

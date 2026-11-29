@@ -1,11 +1,3 @@
-/**
- *
- * `logo-mono.svg` bakes the provenance grayscale gradient (light→black). This
- * component keeps a flat `currentColor` stroke/fill so buttons, badges, and
- * list rows can tint the mark. Wide timeline geometry (viewBox 0 0 284 28);
- * height-driven sizing is `w-auto` friendly.
- */
-
 import { memo, useId } from 'react';
 
 import {

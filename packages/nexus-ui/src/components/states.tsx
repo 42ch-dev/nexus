@@ -3,18 +3,6 @@ import type { ReactNode } from 'react';
 
 import { cn } from '../lib/cn';
 
-/**
- *
- * V1.148 P1 — promoted presentational primitives (from apps/web
- * components/ui/states.tsx). Pure presentational: caller-owned copy via props
- * with English fallbacks matching the app `en` locale; apps/web overrides the
- * fallbacks with its i18n defaults through the wrapper. No app, query, router,
- * or i18n imports. Theme parity comes from `--nexus-*` token projections and
- * explicit `dark:` hooks.
- */
-
-/**
- */
 export function Spinner({ className }: { className?: string }) {
   return (
     <Loader2
