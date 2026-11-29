@@ -338,6 +338,11 @@ async fn w179_dr67_05_reconcile_rebuilds_missing_rows_with_db_status_ssot() {
     let diff = compute_reconcile_diff(&pool, work_id, work_ref, workspace_root)
         .await
         .unwrap();
+    // This block writes the resynced frontmatter itself, so the assertion below
+    // covers the local-db apply layer only. The production resync path
+    // (`FsWorkArtifactPort::apply_reconcile`) is covered by
+    // `crates/nexus-core/src/owner/work_artifact.rs` →
+    // `apply_reconcile_writes_the_db_status_and_counts_the_resync`.
     for op in &diff.ops {
         let ReconcileOp::ResyncFileStatus {
             rel_child,

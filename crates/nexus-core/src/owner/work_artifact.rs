@@ -1199,6 +1199,45 @@ mod tests {
         assert_eq!(holder(&fixture.pool).await, None, "the lock is released");
     }
 
+    /// The write phase alone, handed one explicit `ResyncFileStatus` op: the
+    /// port renders the frontmatter from the DB status, lands those bytes on
+    /// disk and counts exactly the ops that landed.
+    #[tokio::test]
+    async fn apply_reconcile_writes_the_db_status_and_counts_the_resync() {
+        let fixture = fixture(true).await;
+        seed_chapter(&fixture.pool, "draft").await;
+        let path = fixture.workspace.path().join("Works/demo/ch01.md");
+        write_chapter(&path, "finalized", "Body text");
+        let diff = ReconcileDiff {
+            ops: vec![ReconcileOp::ResyncFileStatus {
+                rel_child: PathBuf::from("ch01.md"),
+                db_status: "draft".to_string(),
+            }],
+            ..ReconcileDiff::default()
+        };
+
+        let report = fixture
+            .port
+            .apply_reconcile(&reconcile(&fixture, false), &diff)
+            .await
+            .expect("apply");
+
+        assert_eq!(
+            report.resynced as usize,
+            diff.ops.len(),
+            "the resynced count matches the ops that landed"
+        );
+        assert_eq!(report.created, 0);
+        assert_eq!(report.updated, 0);
+        assert_eq!(report.preserved, 0);
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "---\nchapter: 1\nstatus: draft\n---\nBody text",
+            "the file on disk carries the DB status"
+        );
+    }
+
     #[tokio::test]
     async fn reconcile_dry_run_reports_the_diff_and_writes_nothing() {
         let fixture = fixture(true).await;
