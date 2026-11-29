@@ -19,7 +19,7 @@ tags:
 
 # Pin the directory, prove containment on the descriptor
 
-**Track**: Knowledge (distilled from the preset-bundle asset hardening, I-000388). The shipped implementation is `crates/nexus-preset/src/bundle_root.rs`; the threat model it serves is the local-runtime boundary's "path sandbox" control (`docs/specs/architecture/local-runtime-boundary.md` §6.2), not a bundle-specific spec — no spec states this rule today, which is exactly why it is written down here.
+**Track**: Knowledge (distilled from the preset-bundle asset hardening, I-000388). The shipped implementation is `crates/nexus-preset/src/bundle_root.rs`. The spec governs the *validation* side of this boundary — `validate_path_safety` rejects `..`, absolute paths and symlink escapes from the bundle root (`docs/specs/orchestration/orchestration-engine.md` §7.6.1, and §7.6's "any `template_file` path escapes the bundle root" error list) — while this document covers the *read* side: how a platform can prove the bytes came from the directory that was validated, which no spec states.
 
 ## Context
 
@@ -66,7 +66,7 @@ One test per shape, because each fails differently:
 
 Negative controls that must red when the mechanism is reverted: a path-based check makes the FIFO test time out; a check-then-open read hashes bytes from outside the bundle.
 
-**Windows is narrower than the rest of that set.** Its arm opens the recorded pathname and compares final names, so it covers items 2, 3 and 6 (a replaced path or a foreign target) but not a junction or mount redirection, and a rename timed against its two lookups can still slip through. Treat the Windows row as "rename and path replacement are caught", never as "confinement is proven".
+**Windows is narrower than the rest of that set, and item 6 is not one of its outcomes.** Its arm opens the recorded pathname and compares final names, so a foreign target is refused (item 3) and a replaced bundle path is refused rather than followed — but unlike Linux and macOS it cannot keep reading the *original* bundle after the path is redirected, so it does not satisfy item 6. A junction or mount redirection, and a rename timed against its two lookups, are outside what the name comparison can decide. Treat the Windows row as "a foreign target and a replaced path are refused", never as "confinement is proven".
 
 ## Pitfalls
 
