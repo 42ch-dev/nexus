@@ -27,6 +27,7 @@ jobs:
       module-dx: ${{ steps.filter.outputs['module-dx'] }}
       service-native: ${{ steps.filter.outputs['service-native'] }}
       cohort-fixture: ${{ steps.filter.outputs['cohort-fixture'] }}
+      design-tokens: ${{ steps.filter.outputs['design-tokens'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -55,8 +56,6 @@ jobs:
               - 'packages/**'
               - 'tooling/codegen/**'
               - 'tooling/design-tokens/**'
-              - 'DESIGN.md'
-              - 'DESIGN.dark.md'
               - 'tooling/validation/**'
               - 'strategy-samples/**'
               - 'scripts/**'
@@ -67,6 +66,12 @@ jobs:
               - '**/tsconfig.json'
               - '**/tsconfig.*.json'
               - '!**/*.md'
+            # its own filter: the typescript filter excludes every markdown path,
+            # so a positive there for DESIGN.md could never fire.
+            design-tokens:
+              - 'tooling/design-tokens/**'
+              - 'DESIGN.md'
+              - 'DESIGN.dark.md'
             rust:
               - '**/*.rs'
               - '**/Cargo.toml'
@@ -579,6 +584,17 @@ jobs:
             scripts/dev-backend-manifest.test.mjs \
             scripts/proof-rft-dx.test.mjs \
             scripts/rft-inventory.test.mjs
+
+  design-tokens:
+    name: Design token compiler
+    runs-on: ubuntu-latest
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs['design-tokens'] == 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 24
       - name: Test design token compiler
         run: node --test tooling/design-tokens/scripts/project-tokens.test.mjs
 
