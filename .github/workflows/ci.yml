@@ -55,6 +55,8 @@ jobs:
               - 'packages/**'
               - 'tooling/codegen/**'
               - 'tooling/design-tokens/**'
+              - 'DESIGN.md'
+              - 'DESIGN.dark.md'
               - 'tooling/validation/**'
               - 'strategy-samples/**'
               - 'scripts/**'
