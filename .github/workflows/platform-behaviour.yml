@@ -159,6 +159,12 @@ jobs:
           pnpm --filter @42ch/nexus-contracts run build
           pnpm --filter @42ch/nexus-provider-acp build
 
+      # General suite first: it must not see a dsh on PATH, so that
+      # dsh_real_runtime skips here instead of running a second time.
+      - name: Run macOS integration tests
+        if: runner.os == 'macOS'
+        run: cargo test -p nexus-agent-host --tests
+
       # The sealed-runtime proof is the only evidence of enforcement, so CI
       # installs the upstream runtime and makes its absence a failure
       # (NEXUS_REQUIRE_REAL_DSH). The npm route matches the SDK fork's own CI;
@@ -183,10 +189,6 @@ jobs:
           esac
           echo "DSH_RUNTIME_BIN=$bin" >> "$GITHUB_OUTPUT"
         id: dsh_runtime
-
-      - name: Run macOS integration tests
-        if: runner.os == 'macOS'
-        run: cargo test -p nexus-agent-host --tests
 
       # Separate run for the proof: DSH_RUNTIME_BIN takes precedence over the
       # fixture installed by the readiness and route tests, so it must not be
