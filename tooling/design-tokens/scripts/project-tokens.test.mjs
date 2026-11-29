@@ -11,6 +11,12 @@ import { resolveScalar, projectDesign, loadDesignPair } from './project-tokens.m
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+// DESIGN.md and DESIGN.dark.md live at the repository root, so the real-pair
+// cases must not depend on the working directory (pnpm runs a package script
+// from the package directory).
+const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 
 const lightFixture = {
   version: '0.0.1',
@@ -65,7 +71,7 @@ test('null mapped scalar fails closed (no silent empty omission)', async () => {
   const doc = structuredClone(baseDark);
   doc.colors['brand-white'] = null;
   assert.throws(() => scalarFor(doc.colors['brand-white'], doc), /fail closed|empty value/);
-  const real = await loadDesignPair(process.cwd());
+  const real = await loadDesignPair(REPO_ROOT);
   const light = structuredClone(real.light);
   light.colors['brand-white'] = null;
   assert.throws(() => projectDesign({ light, dark: structuredClone(real.dark) }), /fail closed|empty value/);
@@ -75,14 +81,14 @@ test('empty mapped scalar string fails closed (no silent var drop)', async () =>
   const doc = structuredClone(baseDark);
   doc.colors['blue-700'] = '';
   assert.throws(() => scalarFor(doc.colors['blue-700'], doc), /empty scalar/);
-  const real = await loadDesignPair(process.cwd());
+  const real = await loadDesignPair(REPO_ROOT);
   const light = structuredClone(real.light);
   light.colors['brand-cyan'] = '';
   assert.throws(() => projectDesign({ light, dark: structuredClone(real.dark) }), /fail closed|empty scalar/);
 });
 
 test('missing brand snapshot key fails projectDesign (no empty generated literal)', async () => {
-  const real = await loadDesignPair(process.cwd());
+  const real = await loadDesignPair(REPO_ROOT);
   const light = structuredClone(real.light);
   const dark = structuredClone(real.dark);
   delete light.colors['brand-white'];
@@ -126,7 +132,7 @@ test('differing light/dark leaf paths are rejected', async () => {
 });
 
 test('projection emits known theme-specific, reference, and compound outputs', async () => {
-  const realPair = await loadDesignPair(process.cwd());
+  const realPair = await loadDesignPair(REPO_ROOT);
   const out = projectDesign(realPair);
   assert.ok(out.css.includes(':root {'));
   assert.ok(out.css.includes('.dark {'));

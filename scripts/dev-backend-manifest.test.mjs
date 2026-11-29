@@ -444,7 +444,9 @@ test('assertCompatibleBackend refuses targetTriple mismatch with remediation tex
     const manifest = {
       artifactPath,
       sha256: digest,
-      targetTriple: 'x86_64-unknown-linux-gnu',
+      // A wasm target is never the host triple, so this stays a mismatch on
+      // Linux runners too.
+      targetTriple: 'wasm32-unknown-unknown',
       packageVersion: '0.1.0',
       contractHash,
       nativeApiVersion: null,
