@@ -804,7 +804,7 @@ pub async fn kb_pending(
     missing_only: bool,
     workspace_dir: Option<&std::path::Path>,
 ) -> Result<()> {
-    require_world_owner(pool, world_id, creator_id).await?;
+    require_world_owner(pool, world_id, creator_id, WorldKbDenial::Edits).await?;
 
     if missing_only {
         return kb_pending_missing_only(pool, world_id, limit, json, workspace_dir).await;
@@ -1081,7 +1081,7 @@ pub async fn kb_adopt(
     let candidate_version = candidate.version; // V1.51 T-B P1: CAS preimage version
     let world_id = candidate.world_id.as_str();
 
-    require_world_owner(pool, world_id, creator_id).await?;
+    require_world_owner(pool, world_id, creator_id, WorldKbDenial::Edits).await?;
 
     #[cfg(unix)]
     let _file_lock =
@@ -1302,7 +1302,7 @@ pub async fn kb_adopt_auto(
         reason: String,
     }
 
-    require_world_owner(pool, world_id, creator_id).await?;
+    require_world_owner(pool, world_id, creator_id, WorldKbDenial::Edits).await?;
 
     let pending = list_pending_for_world(pool, world_id, None)
         .await
@@ -1603,7 +1603,7 @@ pub async fn kb_reject(
     let candidate = load_pending_candidate(pool, extract_job_id).await?;
     let world_id = candidate.world_id.as_str();
 
-    require_world_owner(pool, world_id, creator_id).await?;
+    require_world_owner(pool, world_id, creator_id, WorldKbDenial::Edits).await?;
 
     let work_ref =
         resolve_work_ref_for_log(pool, candidate.work_id.as_deref(), workspace_dir).await?;
@@ -1683,7 +1683,15 @@ async fn require_world_or_work_owner(
         }
     }
 
-    require_world_owner(pool, world_id, creator_id).await
+    require_world_owner(pool, world_id, creator_id, WorldKbDenial::Edits).await
+}
+
+/// Which World KB operation an ownership denial names, so both envelopes
+/// stay byte-identical to their per-command text.
+#[derive(Clone, Copy)]
+pub(super) enum WorldKbDenial {
+    Edits,
+    Rescan,
 }
 
 /// Author identity gate. Reads `narrative_worlds.owner_creator_id` and requires
@@ -1692,7 +1700,12 @@ async fn require_world_or_work_owner(
 /// Per entity-scope-model §1.2/§5.1, `KnowledgeEntryRecord`s are World-scoped and the
 /// canonical ownership is the world's `owner_creator_id` (there is no direct
 /// `works.creator_id` linkage on `kb_key_blocks`).
-async fn require_world_owner(pool: &SqlitePool, world_id: &str, creator_id: &str) -> Result<()> {
+async fn require_world_owner(
+    pool: &SqlitePool,
+    world_id: &str,
+    creator_id: &str,
+    denial: WorldKbDenial,
+) -> Result<()> {
     // SAFETY: SELECT against the known narrative_worlds table schema.
     let owner: Option<String> =
         sqlx::query_scalar("SELECT owner_creator_id FROM narrative_worlds WHERE world_id = ?")
@@ -1712,8 +1725,11 @@ async fn require_world_owner(pool: &SqlitePool, world_id: &str, creator_id: &str
             status: 403,
             message: format!(
                 "{WORLD_KB_FORBIDDEN_CODE}: active creator '{creator_id}' does not own \
-                 world '{world_id}' (owner: '{owner_id}'). \
-                 Cross-author World KB edits are not permitted."
+                 world '{world_id}' (owner: '{owner_id}'). {}",
+                match denial {
+                    WorldKbDenial::Edits => "Cross-author World KB edits are not permitted.",
+                    WorldKbDenial::Rescan => "Cross-author KB rescan is not permitted.",
+                }
             ),
         }),
     }

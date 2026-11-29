@@ -45,6 +45,8 @@ use nexus_orchestration::quality_loop::{
 };
 use sqlx::SqlitePool;
 
+use super::{require_world_owner, WorldKbDenial};
+
 /// Re-export the world-KB forbidden code so cross-author attempts share the
 /// stable error string with `creator world kb` (T-B P0/P1).
 pub use crate::commands::creator::world::kb::WORLD_KB_FORBIDDEN_CODE;
@@ -254,7 +256,7 @@ pub async fn kb_rescan_hermetic(
         ))
     })?;
 
-    require_world_owner(pool, &world_id, creator_id).await?;
+    require_world_owner(pool, &world_id, creator_id, WorldKbDenial::Rescan).await?;
 
     let ws_dir = workspace_dir.ok_or_else(|| {
         CliError::Other(
@@ -392,7 +394,7 @@ pub async fn kb_rescan_work_hermetic(
         ))
     })?;
 
-    require_world_owner(pool, &world_id, creator_id).await?;
+    require_world_owner(pool, &world_id, creator_id, WorldKbDenial::Rescan).await?;
 
     let ws_dir = workspace_dir.ok_or_else(|| {
         CliError::Other(
@@ -994,35 +996,6 @@ async fn read_chapter_prose(
             body_path.display()
         ))
     })
-}
-
-/// Author identity gate. Reads `narrative_worlds.owner_creator_id` and
-/// requires it to match `creator_id`. Returns `403 WORLD_KB_FORBIDDEN` on
-/// mismatch — same code path as `creator world kb` (T-B P0/P1).
-async fn require_world_owner(pool: &SqlitePool, world_id: &str, creator_id: &str) -> Result<()> {
-    // SAFETY: SELECT against the known narrative_worlds table schema.
-    let owner: Option<String> =
-        sqlx::query_scalar("SELECT owner_creator_id FROM narrative_worlds WHERE world_id = ?")
-            .bind(world_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| CliError::Other(format!("Failed to query world owner: {e}")))?
-            .flatten();
-    match owner {
-        None => Err(CliError::Other(format!(
-            "World '{world_id}' not found. \
-             List worlds with: nexus42 creator world list"
-        ))),
-        Some(owner_id) if owner_id == creator_id => Ok(()),
-        Some(owner_id) => Err(CliError::Api {
-            status: 403,
-            message: format!(
-                "{WORLD_KB_FORBIDDEN_CODE}: active creator '{creator_id}' does not own \
-                 world '{world_id}' (owner: '{owner_id}'). \
-                 Cross-author KB rescan is not permitted."
-            ),
-        }),
-    }
 }
 
 /// Best-effort fresh `workspace_id` for the upserted candidate rows.
