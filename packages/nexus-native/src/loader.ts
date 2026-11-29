@@ -491,7 +491,6 @@ export function readPackageManifest(pkgName: string): PlatformPackageManifest {
   return parsed;
 }
 
-/** Exact-platform fencing: os/cpu (and Linux libc) are required, not optional. */
 function assertPlatformManifest(
   manifest: PlatformPackageManifest,
   target: PlatformTarget,
