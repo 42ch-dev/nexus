@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-/**
- *
- *   - the local tarballs install into an empty, lockfile-free project with NO
- *     compiler/rustup available and no install-time script execution;
- *   - the installed `@42ch/nexus-native` facade fences the shipped manifest
- *     against the real artifact and then executes real native graph / create /
- *     update / provider / cancel / close work through the installed payload;
- *   - wrong package metadata, wrong target/version/hash and a missing or
- *     corrupted artifact are rejected BEFORE any database or effect, with the
- *     seeded home byte-identical afterwards.
- *
- * The consumer program is generated into the temporary project (it is part of
- * the proof, not of the product). The driver never imports the repo loader:
- * everything under test comes from the installed tarballs.
- */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -119,7 +104,6 @@ function sha256File(path) {
   return sha256(readFileSync(path));
 }
 
-/** Key-order independent comparison of packed and installed manifests. */
 function canonicalJson(text) {
   const value = typeof text === 'string' ? JSON.parse(text) : text;
   return JSON.stringify(value, (_key, item) => {
@@ -179,13 +163,6 @@ function packedManifest(tarball) {
   return JSON.parse(tar(['-xzOf', tarball, 'package/package.json']).stdout);
 }
 
-/**
- *
- * Packing into a fresh directory is required: `pnpm pack` overwrites a
- * same-named tarball in place, so a "which new file appeared" diff against an
- * existing `packDir` sees nothing on a re-run and the driver fails before it
- * ever reaches the install step.
- */
 function packInto(dir, packDir) {
   const staging = mkdtempSync(join(tmpdir(), 'nexus-install-pack-'));
   const res = run('pnpm', ['pack', '--pack-destination', staging], { cwd: dir });
@@ -198,7 +175,6 @@ function packInto(dir, packDir) {
   return tarball;
 }
 
-/** Find a workspace package directory by exact package name. */
 function workspacePackageDir(name) {
   for (const group of ['packages', 'apps', 'tooling']) {
     const groupDir = join(ROOT, group);
@@ -262,11 +238,6 @@ function writeDenyShims(projDir) {
   return denyBin;
 }
 
-/**
- * Only rustup/cargo directories are dropped: `/usr/bin` and `/bin` carry the
- * system compiler *and* the interpreter the ACP fixture needs, so those stay
- * in PATH with the shims shadowing them by precedence.
- */
 function deniedEnv(denyBin, denyLog) {
   const toolchainDirs = ['cargo', 'rustc', 'rustup'];
   const entries = (process.env.PATH ?? '').split(DELIMITER).filter(Boolean);
@@ -677,7 +648,6 @@ state.evidence.install = {
 
 state.phase = 'seed-home';
 const home = join(projDir, 'home');
-// crates/nexus-agent-host/src/config.rs agent_host_config_path().
 const agentHostConfigPath = join(home, '.nexus42', 'agent-host', 'config.toml');
 mkdirSync(dirname(agentHostConfigPath), { recursive: true });
 const fixture = resolve(args.fixture ?? join(ROOT, 'crates', 'nexus-agent-host', 'tests', 'fixtures', 'mock_acp_workflow.py'));

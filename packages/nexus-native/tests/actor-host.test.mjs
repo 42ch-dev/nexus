@@ -38,24 +38,12 @@ const MAIN_PROVIDER = 'mock-acp-main';
 const BLOCK_PROVIDER = 'mock-acp-block';
 const OPEN_OPTIONS = { user_home: '', access: 'engine_owner', allow_uninitialized: false };
 
-/** The literal realpath of a binary, so a symlinked `which python3` still
- * resolves to the interpreter the config must name. */
 function realpathOf(path) {
   return execFileSync('python3', ['-c', `import os,sys;print(os.path.realpath(sys.argv[1]))`, path], {
     encoding: 'utf8',
   }).trim();
 }
 
-/** One ephemeral home, seeded through the crate's own fixture binary, plus the
- * selected-workspace registration and the two provider families.
- *
- * The registration is the same on-disk layout the product's create path writes
- * (`operational_workspace_dir/meta.json` with `local_root`): an engine-owner
- * open pins that root as the Host's workspace boundary and probes the catalog
- * there, which is what makes an ACP family actually launchable — a seed without
- * it leaves every provider `probe_context_unavailable`. Per-family `env` rides
- * in the same `[[providers]]` element, which is how the block family gets its
- * never-answering prompt. */
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-native-actor-host-'));
   const seed = spawnSync(
@@ -102,9 +90,6 @@ function seedHome() {
   return { home, creativeRoot };
 }
 
-/** A real ACP provider engine behind the JS callbacks, counting how many calls
- * actually reach it so a native refusal can be proven to have stopped short of
- * the provider lane. */
 async function actorProviders() {
   const { createAcpProvider } = await import('../../nexus-provider-acp/dist/index.js');
   const engine = createAcpProvider();
@@ -124,7 +109,6 @@ async function actorProviders() {
   };
 }
 
-/** The authoritative Character outcome once the run left `running`. */
 async function waitForOutcome(host, principal, operationId) {
   const deadline = Date.now() + 30_000;
   for (;;) {
@@ -138,7 +122,6 @@ async function waitForOutcome(host, principal, operationId) {
   }
 }
 
-/** Accumulate the lower-level provider lane's batches until its terminal. */
 async function drainRawOperation(host, operationId) {
   const texts = [];
   const deadline = Date.now() + 30_000;

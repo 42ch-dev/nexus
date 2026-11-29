@@ -25,14 +25,6 @@ function seedHome() {
   return home;
 }
 
-/**
- * `escape: false` points the link inside the expected config directory (the
- * config path stays where the host expects it). `escape: true` points it outside
- * that directory: `validate_host_admission` still reads it through the link and
- * admits the open, and only `HostManager::start`'s post-open canonicalization
- * rejects the escaped path — so an `escape: true` failure is the rollback branch
- * (core already open, host start failed), never a pre-open admission rejection.
- */
 function seedHostConfigHome(escape) {
   const home = seedHome();
   const configDir = join(home, '.nexus42', 'agent-host');
@@ -45,7 +37,6 @@ function seedHostConfigHome(escape) {
   return home;
 }
 
-/** Parse the wire envelope an `open` rejection carries; null when it has none. */
 function parseWireFailure(failure) {
   try {
     return JSON.parse(String(failure).replace(/^Error:\s*/, ''));
