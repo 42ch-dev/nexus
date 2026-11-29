@@ -811,7 +811,7 @@ fn validate_workflow_ir_file(file_path: &std::path::Path) -> Result<serde_json::
             // of letting a `valid: true` verdict imply it ran (I-000394).
             warnings.push(
                 "preset.manifest_compat: skipped; the document could not be projected to a \
-                 preset manifest, so manifest compatibility (C2) was not checked"
+                 preset manifest, so manifest compatibility was not checked"
                     .to_string(),
             );
             // No projection exists to count, so fall back to the nodes it would have projected.
@@ -1231,7 +1231,7 @@ inner_graphs:
             warnings.iter().any(|warning| {
                 let text = warning.as_str().unwrap_or_default();
                 text.contains("preset.manifest_compat: skipped")
-                    && text.contains("manifest compatibility (C2) was not checked")
+                    && text.contains("manifest compatibility was not checked")
             }),
             "a refused export must name the skipped compatibility check: {response}"
         );
