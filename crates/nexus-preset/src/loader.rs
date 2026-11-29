@@ -4,7 +4,6 @@
 //! a graph-free `LoadedPreset` for authoring and execution consumers.
 //!
 //! Design: `orchestration-engine.md` §8.1.
-// see docs/specs/orchestration/orchestration-engine.md §8.1.
 
 #[cfg(test)]
 use crate::capability_catalog::BuiltinCapabilityCatalog;
@@ -436,7 +435,6 @@ pub fn preset_source_identity(
 }
 
 // Template path safety check (WS-B: modeled after assert_creator_id_safe)
-// ---------------------------------------------------------------------------
 
 /// Assert that a `template_file` value does not contain path-traversal patterns.
 ///
@@ -523,7 +521,6 @@ fn collect_template_file_entries(manifest: &PresetManifest) -> Vec<(String, &str
 }
 
 // Validation (§7.6)
-// ---------------------------------------------------------------------------
 
 /// Public wrapper around private `validate_manifest`.
 ///
@@ -765,7 +762,6 @@ fn validate_manifest(
             }
         }
 
-        // Reject terminal converge states.
         if let Some(ref _converge_cfg) = state.converge {
             if state.terminal {
                 problems.push(ValidationProblem {
@@ -1010,7 +1006,6 @@ fn validate_skill_slug_format(s: &str) -> bool {
 }
 
 // Graph building per §8.2 mapping table
-// ---------------------------------------------------------------------------
 
 /// Incoming labeled/GoNogo edge counts per target state (W-1, v1.179 QC).
 ///
@@ -2725,7 +2720,6 @@ states:
 
     #[test]
     fn expression_conditional_still_rejected() {
-        // This test verifies the form parses correctly (targets must be valid state IDs).
         let yaml = r#"
 preset:
   id: expr-cond

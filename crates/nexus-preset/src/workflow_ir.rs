@@ -199,7 +199,6 @@ impl AssetSource for EmbeddedAssetSource<'_> {
 }
 
 // Import: PresetManifest -> WorkflowDocument
-// ---------------------------------------------------------------------------
 
 /// Import a preset manifest into a Workflow IR document, hashing every asset the manifest
 /// references from `source`.
@@ -956,7 +955,6 @@ const fn effect_from_rank(rank: u8) -> WorkflowNodeEffectClass {
 }
 
 // Export: WorkflowDocument -> PresetManifest
-// ---------------------------------------------------------------------------
 
 /// Project a Workflow IR document back to a preset manifest.
 ///

@@ -420,7 +420,6 @@ fn is_merge_arrival_edge(edge: &WorkflowEdge, outer_ids: &HashSet<&str>) -> bool
 }
 
 // A2: Logical completeness checks
-// ---------------------------------------------------------------------------
 
 /// Check that the entry node can reach at least one terminal state via outer edges.
 fn check_initial_to_terminal_reachability(
@@ -914,7 +913,6 @@ fn check_merge_node_integrity(document: &WorkflowDocument, result: &mut Validati
 }
 
 // A3: Asset and path safety checks
-// ---------------------------------------------------------------------------
 
 /// Collect all file-backed asset references from a manifest.
 ///
@@ -1197,7 +1195,6 @@ fn check_path_safety_refs(references: &[(String, String)], result: &mut Validati
 }
 
 // A4: Capability compatibility checks
-// ---------------------------------------------------------------------------
 
 /// Check capability argument compatibility.
 ///
@@ -1402,7 +1399,6 @@ fn check_any_of_semantics(
 }
 
 // A5: Run intents checks (V1.33 §5)
-// ---------------------------------------------------------------------------
 
 /// Check run intent declarations (V1.33 §5.1).
 ///
@@ -1482,7 +1478,6 @@ fn check_run_intents(document: &WorkflowDocument, result: &mut ValidationResult)
 }
 
 // A6: CLI args checks (V1.45 §3.3)
-// ---------------------------------------------------------------------------
 
 /// Validate `preset.cli_args` declarations (V1.45 §3.3).
 ///
@@ -2831,7 +2826,6 @@ states:
 }
 
 // A6: FL-E stage→preset allowlist (V1.34 §4)
-// ---------------------------------------------------------------------------
 
 pub use nexus_contracts::local::orchestration::stage_index;
 /// Ordered FL-E stages — re-exported from `nexus_contracts` (single source of truth).

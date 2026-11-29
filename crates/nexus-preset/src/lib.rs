@@ -241,9 +241,6 @@ pub fn required_prompt_roles(
     required
 }
 
-// Composable search order: user → system → embedded
-// ---------------------------------------------------------------------------
-
 /// Resolve a preset by ID using the composable search order.
 ///
 /// Search order (highest priority first):
@@ -1198,8 +1195,6 @@ states:
 
     #[test]
     fn embedded_preset_validation_catches_structurally_invalid_preset() {
-        // We construct a manifest with a known structural issue and verify
-        // the validator detects it.
         let yaml = r"
 preset:
   id: broken-test

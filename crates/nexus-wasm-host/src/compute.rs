@@ -182,9 +182,7 @@ impl WasmEngine {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Manifest schema validation (V1.62)
-// ---------------------------------------------------------------------------
 // Uses a hand-rolled minimal JSON-Schema validator supporting the subset
 // needed for module manifests: type, properties, required, additionalProperties,
 // minimum, items, const. Chosen over the jsonschema crate to keep compile times
@@ -372,7 +370,7 @@ fn validate_against_schema(
         });
     }
     let Some(obj) = schema.as_object() else {
-        return Ok(()); // empty / non-object schema → pass
+        return Ok(());
     };
 
     // Union support (V1.147 P0): spoke attribute values round-trip as floats
@@ -483,7 +481,7 @@ fn check_type(val: &Value, expected: &str) -> bool {
         "boolean" => val.is_boolean(),
         "array" => val.is_array(),
         "number" => val.is_number(),
-        _ => true, // unknown type → pass
+        _ => true,
     }
 }
 
@@ -1240,9 +1238,9 @@ mod tests {
         let engine = WasmEngine::new().unwrap();
         let manifest = make_manifest(
             "over-the-limit",
-            Some(DEFAULT_FUEL * 10),                   // 10× host default
-            Some(DEFAULT_MEMORY_MIB * 4),              // 4× host default
-            Some(wall_time_ms(DEFAULT_WALL_TIME) * 5), // 5× host default
+            Some(DEFAULT_FUEL * 10),
+            Some(DEFAULT_MEMORY_MIB * 4),
+            Some(wall_time_ms(DEFAULT_WALL_TIME) * 5),
         );
         let resolved = engine.resolve_sandbox(&manifest);
         assert_eq!(resolved.fuel, DEFAULT_FUEL);
