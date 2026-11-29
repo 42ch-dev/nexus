@@ -667,6 +667,7 @@ class AppUnderProof {
    * through the proof step and then asking the app to quit exercises both, and
    * the exit wait is what proves no owned child survived.
    */
+  /** Close the native owner and wait for the cleanup to be confirmed. */
   async closeOwner() {
     try {
       await this.cdp.evaluate(`window.nexusProof.runProofStep('close')`, 30_000);
