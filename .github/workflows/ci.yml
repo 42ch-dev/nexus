@@ -950,6 +950,15 @@ jobs:
               -p nexus-narrative
               -p nexus-moment-context-assembly
               -p nexus-wasm-host
+          # These three carry test modules that no job ever ran: clippy
+          # --all-targets compiled them, so they could not rot as compile
+          # errors, and their green was local-only. Keep them in one row so a
+          # failure names a small package set.
+          - group: capability-ir
+            packages: >-
+              -p nexus-capability
+              -p nexus-workflow-ir
+              -p nexus-execution
           # Split out of one cli-hosts group: the group's warm Run tests step
           # measured 8m06s and nexus42's own test targets dominate it, so the
           # combined row cannot fit the 5 min budget. Each row keeps its exact
