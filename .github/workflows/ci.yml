@@ -595,6 +595,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           node-version: 24
+      - uses: ./.github/actions/setup-monorepo
+        with:
+          rust-toolchain: ""
       - name: Test design token compiler
         run: node --test tooling/design-tokens/scripts/project-tokens.test.mjs
 
