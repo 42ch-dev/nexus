@@ -29,7 +29,6 @@ interface StubClient {
   calls: SubscribeOptions[];
 }
 
-/** A client whose Nth subscription runs the Nth script (the last one repeats). */
 function stubClientFor(scripts: Script[]): StubClient {
   const calls: SubscribeOptions[] = [];
   const client = {
@@ -56,7 +55,6 @@ function wrapperFor(client: NexusClient) {
 
 interface Probe {
   result: { current: RunObservationResult };
-  /** Distinct phases in render order — timing-proof view of the transitions. */
   phases: RunObservationPhase[];
   unmount: () => void;
 }
@@ -77,7 +75,6 @@ function observeRun(client: NexusClient, runId: string | null): Probe {
 const GAP: WorkflowObservationFrame = { kind: 'gap' };
 const HISTORY_UNAVAILABLE: WorkflowObservationFrame = { kind: 'history_unavailable' };
 
-/** The durable run statuses the core projects into a `run_state` frame. */
 function runState(id: string, status = 'running'): WorkflowObservationFrame {
   const sequence = Number(id.slice(id.indexOf(':') + 1));
   return {
@@ -103,12 +100,10 @@ function hostEvent(id: string): WorkflowObservationFrame {
   };
 }
 
-/** A stream that yields `seed`, then ends. */
 async function* frames(...seed: WorkflowObservationFrame[]) {
   for (const frame of seed) yield frame;
 }
 
-/** A stream that yields `seed`, then stays open until its signal aborts. */
 async function* openStream(options: SubscribeOptions, ...seed: WorkflowObservationFrame[]) {
   for (const frame of seed) yield frame;
   if (options.signal.aborted) return;
@@ -117,7 +112,6 @@ async function* openStream(options: SubscribeOptions, ...seed: WorkflowObservati
   });
 }
 
-/** Cursor of a frame: its `<epoch>:<sequence>` id, or the control kind. */
 function cursorOf(frame: WorkflowObservationFrame): string {
   return frame.kind === 'run_state' || frame.kind === 'host_event' ? frame.id : frame.kind;
 }

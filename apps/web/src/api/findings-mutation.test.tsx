@@ -34,7 +34,6 @@ function makeFinding(over: Partial<FindingDetailResponse> = {}): FindingDetailRe
   };
 }
 
-/** Harness exposing the first finding's status + a mutate trigger. */
 function Harness({ onMutate }: { onMutate: () => void }) {
   const findings = useFindings('w1');
   const updateFinding = useUpdateFinding();
