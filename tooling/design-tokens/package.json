@@ -15,7 +15,8 @@
   "scripts": {
     "build": "tsc --noEmit -p tsconfig.json && node scripts/check-tokens.mjs",
     "generate": "node scripts/generate-tokens.mjs",
-    "check": "node scripts/check-tokens.mjs"
+    "check": "node scripts/check-tokens.mjs",
+    "test": "node --test scripts/project-tokens.test.mjs"
   },
   "dependencies": {
     "@42ch/nexus-ui": "workspace:*",

@@ -561,6 +561,23 @@ jobs:
         run: node --test scripts/workspace-build.test.mjs
       - name: Test web
         run: pnpm --filter web test
+      - name: Test design studio
+        run: pnpm --filter design-studio test
+      # Guard suites for the scripts this repo runs by hand (worktree sweep
+      # aside: it shares state with the real checkout and needs its own hermetic
+      # fixture first, tracked as a test-audit issue). Explicit files keep the
+      # excluded one out.
+      - name: Test repository scripts
+        run: |
+          node --test \
+            scripts/public-first-workflow.test.mjs \
+            scripts/public-first-workflow-request-guard.test.mjs \
+            scripts/init-worktree-submodules.test.mjs \
+            scripts/dev-backend-manifest.test.mjs \
+            scripts/proof-rft-dx.test.mjs \
+            scripts/rft-inventory.test.mjs
+      - name: Test design token compiler
+        run: node --test tooling/design-tokens/scripts/project-tokens.test.mjs
 
   nexus-ui:
     name: Build & typecheck @42ch/nexus-ui
@@ -579,6 +596,8 @@ jobs:
         run: pnpm --filter @42ch/nexus-ui run build
       - name: Typecheck nexus-ui package
         run: pnpm --filter @42ch/nexus-ui run typecheck
+      - name: Test nexus-ui package
+        run: pnpm --filter @42ch/nexus-ui run test
 
   schema-consistency-check:
     name: Schema Consistency Check
