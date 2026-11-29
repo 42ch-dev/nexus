@@ -3529,7 +3529,6 @@ const STRATEGY_GENERATE_HANDLER: Option<RegistryHandlerFn> = None;
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use nexus_local_db::works::WorkRecord;
     use sqlx::SqlitePool;
     use tempfile::TempDir;
 
@@ -3542,42 +3541,6 @@ mod tests {
         workspace: TempDir,
         pool: SqlitePool,
         context: ToolContext,
-    }
-
-    fn work_record() -> WorkRecord {
-        WorkRecord {
-            work_id: WORK_ID.to_string(),
-            creator_id: CREATOR.to_string(),
-            workspace_slug: "default".to_string(),
-            status: "draft".to_string(),
-            title: "My Novel".to_string(),
-            long_term_goal: "Write a great novel".to_string(),
-            initial_idea: "A sci-fi thriller".to_string(),
-            creative_brief: None,
-            intake_status: "pending".to_string(),
-            world_id: None,
-            story_ref: None,
-            inspiration_log: "[]".to_string(),
-            primary_preset_id: "novel-writing".to_string(),
-            schedule_ids: "[]".to_string(),
-            created_at: "2026-06-04T10:00:00Z".to_string(),
-            updated_at: "2026-06-04T10:00:00Z".to_string(),
-            current_stage: "intake".to_string(),
-            stage_status: "pending".to_string(),
-            work_profile: None,
-            work_ref: Some(WORK_REF.to_string()),
-            total_planned_chapters: None,
-            current_chapter: 0,
-            auto_chain_enabled: true,
-            driver_schedule_id: None,
-            auto_chain_interrupted: false,
-            auto_review_master_on_timeout: false,
-            runtime_lock_holder: None,
-            runtime_lock_acquired_at: None,
-            completion_locked_at: None,
-            novel_completion_status: None,
-            lineage_from_work_id: None,
-        }
     }
 
     async fn fixture(seed_work: bool) -> Fixture {
@@ -3596,9 +3559,19 @@ mod tests {
             .expect("engine pool")
             .clone_pool();
         if seed_work {
-            works::create_work(&pool, &work_record())
-                .await
-                .expect("works row");
+            works::create_work(
+                &pool,
+                &crate::owner::fixtures::work_record(
+                    WORK_ID,
+                    CREATOR,
+                    WORK_REF,
+                    "My Novel",
+                    "Write a great novel",
+                    "A sci-fi thriller",
+                ),
+            )
+            .await
+            .expect("works row");
         }
         let context = ToolContext::new(
             pool.clone(),
