@@ -20,4 +20,4 @@ A native rejection can arrive as an `Error` instance whose `message` is an own b
 
 ## Consequences
 
-The rebuild lists the wire fields it keeps: a new required `CoreError` field fails typecheck at the literal until it is added, while a new optional field stays dropped until the same line is updated. The invalid-status branch has no dedicated test; the rebuild and this record are its only statement.
+The rebuild lists the wire fields it keeps: a new required `CoreError` field fails typecheck at the literal until it is added, while a new optional field stays dropped until the same line is updated. The invalid-status branch is pinned by `apps/nexus-service/tests/provider-operations-http.test.mjs`: an invalid `http_status` falls back to the mapped status, a success status on an error reply is ignored, and an `Error`-shaped rejection keeps its message through the rebuild.
