@@ -19,7 +19,7 @@ tags:
 
 # Pin the directory, prove containment on the descriptor
 
-**Track**: Knowledge (distilled from the preset-bundle asset hardening; the shipped implementation is `crates/nexus-preset/src/bundle_root.rs`, and the spec clause it serves is `docs/specs/architecture/local-runtime-boundary.md` §4.1).
+**Track**: Knowledge (distilled from the preset-bundle asset hardening, I-000388). The shipped implementation is `crates/nexus-preset/src/bundle_root.rs`; the threat model it serves is the local-runtime boundary's "path sandbox" control (`docs/specs/architecture/local-runtime-boundary.md` §6.2), not a bundle-specific spec — no spec states this rule today, which is exactly why it is written down here.
 
 ## Context
 
@@ -65,6 +65,8 @@ One test per shape, because each fails differently:
     7. root removed after open → refused by name
 
 Negative controls that must red when the mechanism is reverted: a path-based check makes the FIFO test time out; a check-then-open read hashes bytes from outside the bundle.
+
+**Windows is narrower than the rest of that set.** Its arm opens the recorded pathname and compares final names, so it covers items 2, 3 and 6 (a replaced path or a foreign target) but not a junction or mount redirection, and a rename timed against its two lookups can still slip through. Treat the Windows row as "rename and path replacement are caught", never as "confinement is proven".
 
 ## Pitfalls
 
