@@ -19,7 +19,7 @@ tags:
 
 # Pin the directory, prove containment on the descriptor
 
-**Track**: Knowledge (distilled from the preset-bundle asset hardening, I-000388). The shipped implementation is `crates/nexus-preset/src/bundle_root.rs`. The spec governs the *validation* side of this boundary — `validate_path_safety` rejects `..`, absolute paths and symlink escapes from the bundle root (`docs/specs/orchestration/orchestration-engine.md` §7.6.1, and §7.6's "any `template_file` path escapes the bundle root" error list) — while this document covers the *read* side: how a platform can prove the bytes came from the directory that was validated, which no spec states.
+**Track**: Knowledge (distilled from the preset-bundle asset hardening, I-000388). The shipped implementation is `crates/nexus-preset/src/bundle_root.rs`. The spec governs the *validation* side of this boundary, and the code splits it across two checks: `validate_assets_in_bundle` performs the existence check **and** the symlink-escape check (`check_symlink_escapes`, `crates/nexus-preset/src/validation.rs:272,280`), while `validate_path_safety` only rejects traversal-shaped paths (no symlink resolution). Read `docs/specs/orchestration/orchestration-engine.md` §7.6.1 with that in mind — its third bullet credits `validate_path_safety` with the symlink case, which the code does not do. This document covers the *read* side: how a platform can prove the bytes came from the directory that was validated, which no spec states.
 
 ## Context
 
