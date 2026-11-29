@@ -159,7 +159,6 @@ export function PackPanel({ worldId }: PackPanelProps) {
         <p className="text-copy-13 text-gray-700">{t('section.description')}</p>
       </div>
 
-      {/* ── Export ───────────────────────────────────────────────────────── */}
       <div className="flex flex-col gap-2" data-testid="pack-export-section">
         <h3 className="text-label-14 font-semibold text-gray-900">{t('export.title')}</h3>
         <p className="text-copy-13 text-gray-700">{t('export.description')}</p>
@@ -195,7 +194,6 @@ export function PackPanel({ worldId }: PackPanelProps) {
         ) : null}
       </div>
 
-      {/* ── Import ───────────────────────────────────────────────────────── */}
       <div className="flex flex-col gap-2" data-testid="pack-import-section">
         <h3 className="text-label-14 font-semibold text-gray-900">{t('import.title')}</h3>
         <p className="text-copy-13 text-gray-700">{t('import.description')}</p>
