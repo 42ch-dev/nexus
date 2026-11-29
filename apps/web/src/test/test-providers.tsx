@@ -27,7 +27,6 @@ export function makeQueryClient(): QueryClient {
   });
 }
 
-/** A no-op client for tests that do not exercise transport; methods reject. */
 export const noopClient = {
   health: () => Promise.reject(new Error('noopClient: no transport wired')),
 } as unknown as NexusClient;
@@ -37,9 +36,7 @@ interface RenderInAppOptions extends Omit<RenderOptions, 'wrapper'> {
   desktop?: DesktopCapabilities | null;
   queryClient?: QueryClient;
   initialRouterEntries?: string[];
-  /** Initial active creator id for the footer profile switcher context. */
   activeCreatorId?: string | null;
-  /** Initial setup-completed value for the setup gate context. */
   setupCompleted?: boolean;
 }
 

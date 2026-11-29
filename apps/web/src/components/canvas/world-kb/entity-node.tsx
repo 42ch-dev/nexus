@@ -44,7 +44,6 @@ const LIFECYCLE_BADGE: Record<EntityLifecycle, { labelKey: string; className: st
 };
 
 interface SourceAnchorNodeData {
-  /** React Flow requires an index signature on node data. */
   [key: string]: unknown;
   relationType: 'source_anchor';
   reference: string;

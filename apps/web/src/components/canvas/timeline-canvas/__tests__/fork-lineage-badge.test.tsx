@@ -68,7 +68,6 @@ const COMPUTE_EVENT = {
   created_at: '2026-08-01T00:00:00Z',
 };
 
-/** P1 carrier B — the fork branch's canon `fork_created` marker. */
 const FORK_MARKER = {
   id: 'evt_fork_marker_1',
   branch_id: FORK_BRANCH_ID,
@@ -110,11 +109,9 @@ function forkChrome(
     } as Record<string, unknown[]>,
     lastEventsUrl: null as string | null,
     branchFetchCount: 0,
-    /** W-2 — remaining failures for the fork_created marker read. */
     lineageFailures: 0,
     lineageFetchCount: 0,
     lineageResponseGate: null as Promise<void> | null,
-    /** qc3 S-1 — artificial latency for the events route. */
     eventsDelayMs: 0,
   };
 
@@ -185,7 +182,6 @@ function renderForkChrome(
     initialEvents?: unknown[];
     kbEntities?: unknown[];
     branch?: string;
-    /** Extra sibling inside the router (e.g. a navigate spy for W-1). */
     extra?: ReactElement;
   } = {},
 ) {

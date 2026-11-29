@@ -165,7 +165,6 @@ function crossSurfaceJourney(
     works?: ReturnType<typeof workSummary>[];
     details?: Record<string, { world_id: string | null }>;
     outlines?: Record<string, WorkOutline>;
-    /** QC3 F-2 (fix wave) — artificial outline latency for the reactive-CTA test. */
     outlineDelayMs?: number;
   } = {},
 ) {
@@ -251,7 +250,6 @@ function renderCrossSurfaceApp(
   return { writes, outlineGets };
 }
 
-/** Select the KB event row via the sortable alt-view (established pattern). */
 async function selectEventRow(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: 'Show list view' }));
   const row = await screen.findByText('Coronation');
@@ -686,7 +684,6 @@ const WORLD_PD5_MATRIX: WorldPd5MatrixState[] = [
   { state: 'surface + event bind (deep-link)', surfaceBind: true, eventBind: true, cta: 'shown', eventId: 'evt-work-1' },
 ];
 
-/** Orchestrator-level journey inputs for the same three states. */
 type WorldPd5MatrixJourney = {
   state: string;
   works: ReturnType<typeof workSummary>[];

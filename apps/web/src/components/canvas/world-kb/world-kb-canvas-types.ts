@@ -30,9 +30,7 @@ export type Selection =
 
 /** Conflict state captured when `patch_entity` returns 409. */
 export interface EntityConflictState {
-  /** Modal draft (KB-flavored copy) — includes entityName. */
   modalDraft: WorldKbEntityConflictDraft;
-  /** Raw form captured at conflict time, used to reapply the user's edit. */
   reapplyForm: EntityEditForm;
   dirtyFields: EntityField[];
   dirtyDialects: ModuleDialect[];

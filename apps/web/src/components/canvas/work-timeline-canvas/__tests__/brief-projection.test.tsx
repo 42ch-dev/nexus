@@ -138,7 +138,6 @@ function parentEraRel(
   };
 }
 
-/** Locate one time band by era id (mirrors the World brief-time-bands tests). */
 function bandOf(container: HTMLElement, eraId: string): HTMLElement {
   const el = container.querySelector(
     `[data-era-id="${eraId}"][data-testid="brief-time-band"]`,

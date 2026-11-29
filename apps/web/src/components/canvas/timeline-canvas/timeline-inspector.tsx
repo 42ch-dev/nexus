@@ -47,7 +47,6 @@ import type {
 import { extractTimelineConflict, mapTimelineValidationEntry } from './timeline-canvas-adapter';
 import type { TimelineNodeData } from './timeline-canvas-adapter';
 
-/** Editable form derived from a selected Timeline node's backing projection. */
 interface TimelineEditForm {
   title: string;
   bodyText: string; // JSON-serialised body (free-form Record<string, unknown>)
@@ -244,7 +243,6 @@ function buildObservationValue(
   return { value, errors };
 }
 
-/** Exact dirty check against the raw stored member (no coercion — C1). */
 function observationDirty(form: TimelineEditForm, data: TimelineNodeData): boolean {
   const { present, value } = storedObservation(data);
   const storedRaw = present ? value : {};
@@ -266,7 +264,6 @@ function observationDirty(form: TimelineEditForm, data: TimelineNodeData): boole
   return JSON.stringify(built.value) !== JSON.stringify(storedRaw);
 }
 
-/** Which form fields differ from the node's canonical projection. */
 function computeDirty(
   form: TimelineEditForm,
   data: TimelineNodeData,

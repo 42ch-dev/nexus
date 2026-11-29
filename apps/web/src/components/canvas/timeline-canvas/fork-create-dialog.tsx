@@ -35,9 +35,7 @@ export interface ForkCreateDialogProps {
   onOpenChange: (open: boolean) => void;
   worldId: string;
   parentBranchId: string | undefined;
-  /** The picked timeline event id (the fork point). */
   forkedFromEventId: string;
-  /** Event title of the fork point, shown as a read-only reference line. */
   forkPointLabel?: string;
   onSuccess?: (response: CreateForkResponse, label?: string) => void;
 }

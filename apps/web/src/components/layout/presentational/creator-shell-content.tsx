@@ -352,7 +352,6 @@ export type CreatorShellContentProps =
       labels: CreatorShellInlineCreateLabels;
       worlds?: ReadonlyArray<{ value: string; label: string }>;
       worldsLoading?: boolean;
-      /** PR #372 (P2): read error with no cached worlds — show retry, not empty. */
       worldsError?: boolean;
       onWorldsRetry?: () => void;
       worldIsPending?: boolean;
@@ -387,7 +386,6 @@ function CreatorShellInlineCreate({
   labels: CreatorShellInlineCreateLabels;
   worlds?: ReadonlyArray<{ value: string; label: string }>;
   worldsLoading?: boolean;
-  /** PR #372 (P2): read error with no cached worlds — show retry, not empty. */
   worldsError?: boolean;
   onWorldsRetry?: () => void;
   worldIsPending?: boolean;

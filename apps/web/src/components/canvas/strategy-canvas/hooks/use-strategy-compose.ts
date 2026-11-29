@@ -54,7 +54,6 @@ export interface UnboundSlot {
 }
 
 export interface NestTarget {
-  /** Existing node the new slot hangs off; the interaction wires the connecting edge. */
   attachNodeId: string;
   package: { id: string; version: string };
 }
@@ -83,7 +82,6 @@ function dropChromeFor(
   };
 }
 
-/** `nest` needs fresh ids; suffix until the id is free in the candidate. */
 function freshId(base: string, taken: (id: string) => boolean): string {
   let id = base;
   let n = 2;
@@ -148,7 +146,6 @@ export function useStrategyCompose(presetId: string, enabled: boolean) {
 
   const committedDocument = committed?.document ?? seedQuery.data ?? null;
 
-  /** The candidate the daemon holds, verbatim: the canvas adds no graph structure. */
   const workingDocument = committedDocument;
 
   const revision = committedDocument?.revision ?? 0;
@@ -311,7 +308,6 @@ export function useStrategyCompose(presetId: string, enabled: boolean) {
     }));
   }, []);
 
-  /** Required slots with no binding — the approve gate names them per pattern. */
   const unboundSlots = useMemo<UnboundSlot[]>(() => {
     if (!workingDocument) return [];
     const summaries = patternsQuery.data?.items ?? [];

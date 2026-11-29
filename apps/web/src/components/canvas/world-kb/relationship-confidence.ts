@@ -49,14 +49,12 @@ export const CONFIDENCE_BAND_LABEL: Record<ConfidenceBand, string> = {
   high: 'High',
 };
 
-/** Edge stroke width (px) per band (PM-locked: 1 / 2 / 3). */
 const CONFIDENCE_BAND_STROKE: Record<ConfidenceBand, number> = {
   low: 1,
   mid: 2,
   high: 3,
 };
 
-/** Edge stroke opacity per band (PM-locked: 0.3 / 0.6 / 1.0). */
 const CONFIDENCE_BAND_OPACITY: Record<ConfidenceBand, number> = {
   low: 0.3,
   mid: 0.6,

@@ -77,9 +77,7 @@ const ACCENT_SPINE_CLASSES: Record<Exclude<NodeAccent, boolean>, string> = {
 };
 
 export interface NodeChromeShellProps {
-  /** Selection state — toggles `canvas-node-border-selected` + two-layer ring. */
   selected?: boolean;
-  /** Optional status overlay ring (strategy surface). */
   status?: NodeStatus;
   accent?: NodeAccent;
   dragging?: boolean;

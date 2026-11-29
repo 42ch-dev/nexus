@@ -34,14 +34,12 @@ function mockMatchMedia(prefersDark: boolean) {
   vi.spyOn(window, 'matchMedia').mockReturnValue(media as unknown as MediaQueryList);
 }
 
-/** Surface the context value from inside the provider for assertions. */
 function ThemeProbe({ onTheme }: { onTheme: (t: Theme) => void }) {
   const { theme } = useTheme();
   onTheme(theme);
   return null;
 }
 
-/** Surface the resolved effective theme from inside the provider. */
 function ThemeResolvedProbe({ onTheme }: { onTheme: (t: 'light' | 'dark') => void }) {
   const { resolvedTheme } = useTheme();
   onTheme(resolvedTheme);

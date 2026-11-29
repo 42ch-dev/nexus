@@ -324,17 +324,14 @@ describe('OutlineAltView sort controls', () => {
   });
 });
 
-/** Chapter-number spans (`#N`) in document order — the sort discriminator. */
 function chapterNumberOrder(): string[] {
   return screen.getAllByText(/^#\d+$/).map((el) => el.textContent ?? '');
 }
 
-/** Volume group header labels in document order. */
 function volumeGroupOrder(): string[] {
   return screen.getAllByText(/^Act (One|Two)$/).map((el) => el.textContent ?? '');
 }
 
-/** First document position of a needle string — used for timeline order checks. */
 function textIndexOf(needle: string): number {
   return (document.body.textContent ?? '').indexOf(needle);
 }

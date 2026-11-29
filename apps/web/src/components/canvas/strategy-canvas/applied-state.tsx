@@ -15,9 +15,7 @@ export type AppliedStateKind = 'never-applied' | 'approved-unapplied' | 'unreada
 
 export interface StrategyAppliedStateProps {
   state: AppliedStateKind;
-  /** (c) only: the refusal's own sentence, naming what no longer verifies. */
   reason?: string;
-  /** (b) only: the refusal the last apply returned, rendered verbatim. */
   refusal?: string | null;
   onOpenCompose?: () => void;
   onApplyLatest?: () => void;

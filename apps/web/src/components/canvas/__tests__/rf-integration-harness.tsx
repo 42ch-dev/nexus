@@ -49,13 +49,9 @@ export interface RFIntegrationHarnessProps {
   edges: Edge[];
   nodeTypes: NodeTypes;
   onNodesChange: OnNodesChange;
-  /** Graph-level SR summary (A8) — rendered in a live region, mirrors CanvasShell. */
   summaryText?: string;
-  /** Accessible label for the canvas region. */
   ariaLabel?: string;
-  /** Overlay children rendered above the graph (EmptyState overlay, etc.). */
   children?: ReactNode;
-  /** Accepted for CanvasShell prop-shape parity; unused by the harness. */
   surfaceKey?: string;
 }
 
@@ -74,7 +70,6 @@ function HarnessInner({
       aria-label={ariaLabel}
       className="relative h-[480px] w-full overflow-hidden"
     >
-      {/* Screen-reader graph summary — live region, matches CanvasShell. */}
       {summaryText ? (
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {summaryText}

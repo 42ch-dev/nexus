@@ -31,9 +31,7 @@ export interface IdeaArtifact {
 export interface IdeaInputProps {
   presetId: string;
   creatorId?: string;
-  /** Active schedule id for Steer/Resume (derived from the live overlay). */
   scheduleId?: string;
-  /** Called when an Idea is submitted so the canvas can show the artifact. */
   onArtifact: (artifact: IdeaArtifact) => void;
 }
 

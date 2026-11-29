@@ -100,7 +100,6 @@ export function formFromEntity(entity: WorldKbEntityProjection): EntityEditForm 
   };
 }
 
-/** Which form fields differ from the canonical entity (drives patch + overlap). */
 function dirtyFields(
   form: EntityEditForm,
   entity: WorldKbEntityProjection,
@@ -175,7 +174,6 @@ const BELIEF_FIELD_LABEL_KEYS: Record<BeliefField, string> = {
   context: 'worldKb.entityInspector.belief.field.context',
 };
 
-/** Closed-label belief fields as a lookup (422 prefix-mapping target check). */
 const BELIEF_CLOSED_FIELDS: Record<string, true> = {
   truth: true,
   access: true,
@@ -199,7 +197,6 @@ function emptyBeliefRow(): BeliefRowForm {
   };
 }
 
-/** Stored `modules.mental` as a plain record ('{}' when absent / null / non-object). */
 function mentalRecord(entity: WorldKbEntityProjection): Record<string, unknown> {
   const mental = entity.modules?.mental;
   return mental !== undefined && mental !== null && typeof mental === 'object' && !Array.isArray(mental)
@@ -207,7 +204,6 @@ function mentalRecord(entity: WorldKbEntityProjection): Record<string, unknown> 
     : {};
 }
 
-/** Stored `modules.belief` object rows verbatim ('[]' when absent / non-array). */
 function beliefRowsRaw(entity: WorldKbEntityProjection): Array<Record<string, unknown>> {
   const belief = entity.modules?.belief;
   if (!Array.isArray(belief)) return [];
@@ -363,7 +359,6 @@ function MentalStateReadOnlySection({ mental }: { mental: Record<string, unknown
   );
 }
 
-/** Editable "Mental State" section (holder kinds, v1.203 P2 O1). */
 function MentalStateSection({
   form,
   fieldErrors,
@@ -470,7 +465,6 @@ function MentalStateSection({
   );
 }
 
-/** Editable "Belief Propositions" section (holder kinds, v1.203 P2 O2). */
 function BeliefSection({
   beliefs,
   rawText,
@@ -481,7 +475,6 @@ function BeliefSection({
   onRawChange,
 }: {
   beliefs: BeliefRowForm[];
-  /** Raw-JSON fallback mode (QC1-F001/QC3-001): non-null when the stored array is nonrepresentable. */
   rawText: string | null;
   fieldErrors: Record<string, string>;
   onRowChange: (index: number, field: BeliefField, value: string) => void;
@@ -615,7 +608,6 @@ function BeliefSection({
   );
 }
 
-/** Read-only "Belief Propositions" section for non-holder kinds (PD-16 parity with O1). */
 function BeliefReadOnlySection({ beliefs }: { beliefs: Array<Record<string, unknown>> }) {
   const { t } = useTranslation('canvas');
   const [open, setOpen] = useState(true);
@@ -664,9 +656,7 @@ function BeliefReadOnlySection({ beliefs }: { beliefs: Array<Record<string, unkn
 
 export interface EntityInspectorProps {
   worldId: string;
-  /** The selected node (for display + version). */
   node: WorldKbNodeData;
-  /** The canonical projection backing the node (for form seed + diff). */
   entity: WorldKbEntityProjection;
   /**
    * Called when a 409 conflict is detected. The canvas renders the
@@ -678,10 +668,8 @@ export interface EntityInspectorProps {
     conflictingPath: string;
     draft: EntityEditForm;
     dirtyFields: WorldKbEntityField[];
-    /** Exact module dialect set this submit intended to write ([] when modules was clean). */
     dirtyDialects: ModuleDialect[];
   }) => void;
-  /** Optional external reseed (e.g. after "Use current" in the conflict modal). */
   reseedSignal?: number;
 }
 

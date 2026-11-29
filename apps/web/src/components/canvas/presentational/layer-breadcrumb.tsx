@@ -14,23 +14,16 @@
  * Studio alias: `@web-canvas/layer-breadcrumb`.
  */
 export interface LayerBreadcrumbSegment<L extends string> {
-  /** Layer discriminator value passed to `onLayerChange`. */
   layer: L;
-  /** Resolved segment label (already translated by the host). */
   label: string;
 }
 
 export interface LayerBreadcrumbProps<L extends string> {
   surfaceKey: string;
-  /** Parent (coarse-zoom) layer — zoom-out target. */
   coarseSegment: LayerBreadcrumbSegment<L>;
-  /** Child (fine-zoom) layer — entered when the user drills in. */
   fineSegment: LayerBreadcrumbSegment<L>;
-  /** Currently active layer — drives which segment is interactive. */
   activeLayer: L;
-  /** Layer swap callback — same callback the layer switcher tabs use. */
   onLayerChange: (layer: L) => void;
-  /** Resolved aria-label for the breadcrumb nav. */
   ariaLabel: string;
 }
 

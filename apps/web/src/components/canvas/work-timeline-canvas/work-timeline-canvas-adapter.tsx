@@ -135,19 +135,12 @@ export type WorkTimelineLayer = 'brief' | 'narrative' | 'moment';
  * `Node<TNodeData extends Record<string, unknown>>` constraint.
  */
 export interface WorkTimelineNodeData {
-  /** React Flow requires an index signature on node data. */
   [key: string]: unknown;
-  /** Work id the node belongs to. */
   workId: string;
-  /** Discriminator for node rendering: 'event' for Narrative; 'scene'/'beat' for Moment. */
   nodeKind: 'event' | 'scene' | 'beat';
-  /** Stable node id source (event_id for Narrative; sceneId/beatId for Moment). */
   nodeId: string;
-  /** Human-readable label (event title / scene title / beat title). */
   label: string;
-  /** Optional description (event description / scene summary / beat summary). */
   description?: string;
-  /** Chapter this node realizes (event realizes_chapter_id; scene chapterId). */
   realizesChapterId?: number;
   /**
    * Present for scene + beat nodes when anchor data exists.
@@ -157,14 +150,10 @@ export interface WorkTimelineNodeData {
     sceneId?: string;
     beatId?: string;
   };
-  /** Event id (Narrative layer only). */
   eventId?: string;
   worldEventId?: string;
-  /** Scene id (Moment layer only). */
   sceneId?: string;
-  /** Beat id (Moment layer only). */
   beatId?: string;
-  /** OutlineSceneStatus (Moment layer only; null/undefined → no status chip). */
   status?: OutlineSceneStatus | null;
 }
 
@@ -177,11 +166,8 @@ export interface WorkTimelineNodeData {
  * edge types.
  */
 export type WorkTimelineEdgeData = {
-  /** React Flow requires an index signature on edge data. */
   [key: string]: unknown;
-  /** Edge relation: 'realizes_event' (chapter → event) or 'foreshadows' (event → event). */
   relation: 'realizes_event' | 'foreshadows';
-  /** Stable edge id source (event_id pair). */
   sourceEventId?: string;
   targetEventId?: string;
 };
@@ -194,7 +180,6 @@ export type WorkTimelineEdgeData = {
  */
 export interface WorkTimelineCanvasAdapterContext {
   workId: string;
-  /** Optional bound World id (for P3 cross-surface navigation to World Timeline). */
   worldId?: string;
   /**
    * The Work Timeline Brief layer projects the bound World's Brief
@@ -243,11 +228,9 @@ export type WorkTimelineCanvasAdapter = CanvasSurfaceAdapter<
  * without breaking the adapter contract.
  */
 export interface WorkTimelineLayerAdapter extends WorkTimelineCanvasAdapter {
-  /** Work Timeline surface kind (architect §7.1). */
   surfaceKind: 'work-timeline';
   /** Default layer on Work Timeline entry. Architect-locked: 'narrative' (§7.3). */
   defaultLayer: 'narrative';
-  /** Project the graph for a specific layer. */
   projectGraphForLayer(
     graph: WorkTimelineGraph,
     layer: WorkTimelineLayer,

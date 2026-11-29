@@ -89,7 +89,6 @@ function forkJourney(over: { initialEvents?: unknown[] } = {}) {
       [FORK_BRANCH_ID]: [] as unknown[],
     } as Record<string, unknown[]>,
     lastEventsUrl: null as string | null,
-    /** Events fetches that carried a `branch_id` query param. */
     branchFetchCount: 0,
     forkCalls: [] as Array<Record<string, unknown>>,
     forkStatus: 200 as number,
@@ -156,7 +155,6 @@ function renderForkApp(over: { initialEvents?: unknown[] } = {}) {
   return { ...result, state };
 }
 
-/** Select the compute node via the alt-view table → compute inspector opens. */
 async function openComputeInspector(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: 'Show list view' }));
   const row = await screen.findByText('Aria strikes Brann');

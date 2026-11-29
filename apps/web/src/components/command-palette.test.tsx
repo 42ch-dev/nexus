@@ -37,7 +37,6 @@ function renderPalette() {
   return result;
 }
 
-/** Factory for a minimal command; overrides only what each test cares about. */
 function makeCommand(
   overrides: Partial<Command> & Pick<Command, 'id'>,
 ): Command {

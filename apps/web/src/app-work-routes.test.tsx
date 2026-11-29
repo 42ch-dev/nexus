@@ -1,5 +1,3 @@
-/**
- */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';

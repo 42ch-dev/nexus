@@ -34,7 +34,6 @@ const node: WorldKbNodeData = {
   computable: false,
 };
 
-/** Character with a populated `modules.mental` bag (mirrors the Task 2 fixture). */
 const entityWithMental: WorldKbEntityProjection = {
   key_block_id: 'kb-bo',
   world_id: 'w-1',
@@ -55,7 +54,6 @@ const entityWithMental: WorldKbEntityProjection = {
   },
 };
 
-/** Character without a `modules` bag at all (mirrors the Task 2 fixture). */
 const entityWithoutMental: WorldKbEntityProjection = {
   key_block_id: 'kb-ana',
   world_id: 'w-1',
@@ -65,7 +63,6 @@ const entityWithoutMental: WorldKbEntityProjection = {
   version: 1,
 };
 
-/** Non-holder kind with a populated bag — PD-16 read-only path. */
 const sceneEntityWithMental: WorldKbEntityProjection = {
   key_block_id: 'kb-dock',
   world_id: 'w-1',
@@ -80,7 +77,6 @@ const sceneEntityWithMental: WorldKbEntityProjection = {
   },
 };
 
-/** Non-holder kind without any stored modules. */
 const sceneEntityWithoutModules: WorldKbEntityProjection = {
   key_block_id: 'kb-empty-scene',
   world_id: 'w-1',
@@ -111,7 +107,6 @@ function renderWith(client: NexusClient, ui: React.ReactElement) {
   );
 }
 
-/** Mock-call capture without coupling to the `vi` helper implementation type. */
 interface EntityPatchRequest {
   entity_id: string;
   expected_version: number;
@@ -524,7 +519,6 @@ describe('EntityInspector — plan QC fix 1 (QC1-F002: legal unknown __proto__ k
  * text-compared so an unrelated save never touches the dialect.
  */
 describe('EntityInspector — modules.mental raw-JSON fallback (Greptile P1)', () => {
-  /** Holder whose stored `modules.mental` is an ARRAY — nonrepresentable for the nine-field form. */
   const entityWithArrayMental: WorldKbEntityProjection = {
     key_block_id: 'kb-bo',
     world_id: 'w-1',

@@ -38,7 +38,6 @@ const PATTERN_ITEMS = [
   },
 ];
 
-/** Seed document plus the slot and connecting edge the nest op commits. */
 function nestedDocument(revision: number, bind: Record<string, unknown> = {}): WorkflowDocument {
   return {
     ...SEED,

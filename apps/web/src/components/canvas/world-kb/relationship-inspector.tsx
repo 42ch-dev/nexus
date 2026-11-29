@@ -40,18 +40,12 @@ export { entityName } from './relationship-inspector-logic';
 
 export interface RelationshipInspectorProps {
   worldId: string;
-  /** Existing relationship → edit mode. Omit → create mode. */
   relationship?: WorldKbRelationshipProjection;
-  /** Pre-filled source/target for quick-create flows (canvas drag, context menu). */
   initialSourceEntityId?: string;
   initialTargetEntityId?: string;
-  /** Confirmed entities for pickers + name resolution. */
   entities: WorldKbEntityProjection[];
-  /** Available source anchors for grounding picker. */
   anchors: WorldKbSourceAnchorProjection[];
-  /** Called on 409 so the canvas can render the conflict modal. */
   onConflict?: (payload: { currentVersion: number; relationshipId: string; draft: RelationshipForm }) => void;
-  /** Called after a successful add/update/remove. */
   onSaved?: () => void;
 }
 

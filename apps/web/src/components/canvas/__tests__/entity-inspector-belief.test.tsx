@@ -36,7 +36,6 @@ const node: WorldKbNodeData = {
   computable: false,
 };
 
-/** Character with two stored belief propositions. */
 const entityWithBeliefs: WorldKbEntityProjection = {
   key_block_id: 'kb-bo',
   world_id: 'w-1',
@@ -68,7 +67,6 @@ const entityWithBeliefs: WorldKbEntityProjection = {
   },
 };
 
-/** Character without any stored modules. */
 const entityWithoutBeliefs: WorldKbEntityProjection = {
   key_block_id: 'kb-ana',
   world_id: 'w-1',
@@ -78,7 +76,6 @@ const entityWithoutBeliefs: WorldKbEntityProjection = {
   version: 1,
 };
 
-/** Non-holder kind with populated beliefs — PD-16 read-only path. */
 const sceneEntityWithBeliefs: WorldKbEntityProjection = {
   key_block_id: 'kb-dock',
   world_id: 'w-1',
@@ -91,7 +88,6 @@ const sceneEntityWithBeliefs: WorldKbEntityProjection = {
   },
 };
 
-/** Non-holder kind without any stored modules. */
 const sceneEntityWithoutModules: WorldKbEntityProjection = {
   key_block_id: 'kb-empty-scene',
   world_id: 'w-1',
@@ -122,7 +118,6 @@ function renderWith(client: NexusClient, ui: React.ReactElement) {
   );
 }
 
-/** Mock-call capture without coupling to the `vi` helper implementation type. */
 interface EntityPatchRequest {
   entity_id: string;
   expected_version: number;
@@ -435,7 +430,6 @@ describe('EntityInspector — modules.belief editing (v1.203 P2 O2)', () => {
 });
 
 describe('EntityInspector — fix round 1 (L2-T2-001/002/003/004)', () => {
-  /** Stored rows with content the flat form cannot represent. */
   const richEntity: WorldKbEntityProjection = {
     key_block_id: 'kb-bo',
     world_id: 'w-1',
@@ -605,7 +599,6 @@ describe('EntityInspector — fix round 1 (L2-T2-001/002/003/004)', () => {
 });
 
 describe('EntityInspector — fix round 2 (L2-T2-002 remainder: stored {} rows)', () => {
-  /** Holder with a degenerate stored `{}` row before a populated row. */
   const emptyRowEntity: WorldKbEntityProjection = {
     key_block_id: 'kb-bo',
     world_id: 'w-1',
@@ -695,7 +688,6 @@ describe('EntityInspector — fix round 2 (L2-T2-002 remainder: stored {} rows)'
 });
 
 describe('EntityInspector — plan QC fix 1 (QC1-F001/QC3-001: belief raw fallback + holder-gated modules)', () => {
-  /** Holder with a legacy stored row the structured editor cannot represent. */
   const holderWithMixedBelief: WorldKbEntityProjection = {
     key_block_id: 'kb-bo',
     world_id: 'w-1',
@@ -708,7 +700,6 @@ describe('EntityInspector — plan QC fix 1 (QC1-F001/QC3-001: belief raw fallba
     },
   };
 
-  /** Non-holder kind carrying the same nonrepresentable stored dialect. */
   const sceneWithMixedBelief: WorldKbEntityProjection = {
     key_block_id: 'kb-dock',
     world_id: 'w-1',

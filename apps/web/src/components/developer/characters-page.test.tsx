@@ -53,7 +53,6 @@ function character(overrides: Partial<CharacterItem> = {}): CharacterItem {
   };
 }
 
-/** Read one string field from a parsed request body, narrowed (not cast). */
 function stringField(body: unknown, key: string): string | undefined {
   if (body && typeof body === 'object' && key in body) {
     const value = (body as Record<string, unknown>)[key];
@@ -212,7 +211,6 @@ describe('CharactersPage', () => {
       min_distinct_keyword_count: 20,
     };
 
-    /** Baseline handlers for every query the artifact panels issue on open. */
     function artifactsBaseline() {
       return [
         http.get(`/v1/daemon/characters/${characterId}/bindings`, () =>

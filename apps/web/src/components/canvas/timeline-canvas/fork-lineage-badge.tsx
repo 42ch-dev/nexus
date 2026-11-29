@@ -24,11 +24,9 @@ import { shortId } from '@/lib/format';
 import type { ForkLineage } from '@/api/queries';
 
 export interface ForkLineageBadgeProps {
-  /** Branch-level marker-derived lineage (T2 hook output). */
   lineage: ForkLineage;
   onOpenParent?: () => void;
   unavailable?: boolean;
-  /** Retry the failed lineage read (wired to the hook's `refetch`). */
   onRetry?: () => void;
 }
 

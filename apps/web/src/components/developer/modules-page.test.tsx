@@ -226,7 +226,6 @@ const WORLD = {
   time_policy: 'manual',
 };
 
-/** basic-combat manifest with an invocation schema (attacker/defender pickers). */
 const BASIC_COMBAT_MANIFEST = {
   module_id: 'basic-combat',
   name: 'Basic Combat',
@@ -306,15 +305,10 @@ function runStudioJourney(
     noSchema?: boolean;
     kbEntities?: typeof CHARACTER_ENTITIES;
     seedRuns?: RunSummary[];
-    /** Two-page cursor stream (Load-more journey). */
     paginatedRuns?: boolean;
-    /** `GET /runs` fails with the canonical error envelope. */
     runsError?: boolean;
-    /** `GET /narrative/worlds` fails with the canonical error envelope. */
     worldsError?: boolean;
-    /** `GET /worlds/:id/kb/graph` fails with the canonical error envelope. */
     kbGraphError?: boolean;
-    /** `DELETE /runs` fails with the canonical error envelope (Clear error). */
     clearError?: boolean;
   } = {},
 ) {
@@ -476,7 +470,6 @@ function runStudioJourney(
   return { state, handlers };
 }
 
-/** Open the module detail and land on the Run Studio. */
 async function openRunStudio(user: ReturnType<typeof userEvent.setup>) {
   renderModules();
   await screen.findByText('Basic Combat');
@@ -489,7 +482,6 @@ async function selectWorld(user: UserEvent) {
   await user.selectOptions(screen.getByTestId('run-studio-world'), 'w1');
 }
 
-/** Fill the guided form: pick a World, then both character pickers. */
 async function fillBasicCombatForm(user: ReturnType<typeof userEvent.setup>) {
   await selectWorld(user);
   await screen.findByRole('combobox', { name: /^Attacker/ });
@@ -706,7 +698,6 @@ describe('ModulesPage Run Studio (V1.147 P1 T3)', () => {
   });
 
 
-  /** Terminal + needs-review seed rows for the Clear journeys. */
   const CLEAR_SEED_RUNS: RunSummary[] = [
     { ...RUN_9, run_id: 'run_clear_applied', status: 'applied', created_at: '2026-07-31T03:00:00Z' },
     { ...RUN_9, run_id: 'run_clear_discarded', status: 'discarded', created_at: '2026-07-30T03:00:00Z' },
@@ -853,7 +844,6 @@ describe('ModulesPage deep-link selection (V1.147 P2 T3)', () => {
 });
 
 describe('ModulesPage deep-link re-sync (V1.147 PR #194)', () => {
-  /** Second installed module for the `?module=` switch journey. */
   const SCOUTING_MANIFEST = {
     module_id: 'scouting-party',
     name: 'Scouting Party',
@@ -876,7 +866,6 @@ describe('ModulesPage deep-link re-sync (V1.147 PR #194)', () => {
     );
   }
 
-  /** Render the body with a nav harness; the URL drives the deep link. */
   function renderWithNav(initialUrl: string, targetUrl: string) {
     return renderInApp(
       <>
@@ -887,7 +876,6 @@ describe('ModulesPage deep-link re-sync (V1.147 PR #194)', () => {
     );
   }
 
-  /** Two-module list + details + the Run Studio's Worlds/Runs queries. */
   function moduleSwitchHandlers() {
     return [
       http.get('/v1/daemon/compute/modules', () =>

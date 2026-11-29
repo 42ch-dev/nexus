@@ -341,10 +341,7 @@ interface ChapterRowProps {
   chapter: ChapterSummary;
   index: number;
   title: string;
-  /**
-   */
   volumeLabel?: string;
-  /** True when a scene/beat fixture is active (gates the empty-under-chapter helper). */
   hasSceneBeatFixture: boolean;
   scenesByChapter: Map<number, SceneBeatFixturePayload['scenes']>;
   beatsByScene: Map<string, SceneBeatFixturePayload['beats']>;

@@ -26,7 +26,6 @@ interface TimelinePanelProps {
   boundWorldId?: string;
 }
 
-/** One selectable World KB `block_type=event` entity of the bound World. */
 interface WorldEventOption {
   id: string;
   name: string;

@@ -313,7 +313,6 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 });
 
-/** Wrap an element in the QueryClientProvider the canvas hooks require. */
 function withProviders(element: ReactElement): ReactElement {
   return (
     <QueryClientProvider client={queryClient}>

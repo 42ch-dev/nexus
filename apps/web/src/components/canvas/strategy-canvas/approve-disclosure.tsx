@@ -76,7 +76,6 @@ export interface ApproveDisclosureProps {
    * which is the happy path after an approve.
    */
   applyTargetId?: string | null;
-  /** Aim Apply at another listed approval (the rollback target). */
   onSelectApplyTarget?: (approvalId: string) => void;
   /** The approvals read failed; its message replaces a silently missing Apply control. */
   approvalsError?: string | null;
@@ -85,7 +84,6 @@ export interface ApproveDisclosureProps {
    * typed code. Absent until the wired handler ran.
    */
   application?: ApplyRenderState | null;
-  /** Re-run the static walk for the current candidate (the stale/failed recovery). */
   onRun?: () => void;
   /**
    * Live apply-state read (compose path): which approval is running and the
@@ -93,7 +91,6 @@ export interface ApproveDisclosureProps {
    * no live block and no badge. The badge compares `approval_id`s only.
    */
   appliedStatus?: StrategyAppliedStatus | null;
-  /** The live read has not returned its first row yet (no `appliedStatus` data). */
   appliedStatusPending?: boolean;
   /** The live read failed; its message names the failure instead of a silent "no apply". */
   appliedStatusError?: string | null;
@@ -494,7 +491,6 @@ export function ApproveDisclosure({
   );
 }
 
-/** A throw of any shape still names its cause instead of rendering an empty message. */
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === 'string') return error;

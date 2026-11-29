@@ -19,7 +19,6 @@ export interface EntityEditForm {
   mental: Record<(typeof MENTAL_FIELD_ORDER)[number], string>;
   mentalRawText?: string | null;
   mentalExtras: Array<{ key: string; text: string }>;
-  /** `modules.belief` rows; '' on a field means "absent" on that row. */
   beliefs: BeliefRowForm[];
   beliefRawText: string | null;
 }

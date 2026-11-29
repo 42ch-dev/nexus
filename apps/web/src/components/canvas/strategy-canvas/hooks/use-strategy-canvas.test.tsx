@@ -12,7 +12,6 @@ vi.mock('@/lib/canvas/use-strategy-data', () => ({
   useDerivedCreatorId: () => 'creator-1',
 }));
 
-/** The document the Canvas hands the hook: two states at revision 1. */
 const DOCUMENT: WorkflowDocument = {
   ir_version: 0,
   id: 'preset-1',

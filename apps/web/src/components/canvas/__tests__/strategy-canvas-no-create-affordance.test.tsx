@@ -77,7 +77,6 @@ const composeHandlers = () => ({
   onUnnest: () => Promise.resolve(),
 });
 
-/** The canvas itself: no graph gesture, header button or palette create route. */
 function expectCanvasOffersNoCreateRoute(container: HTMLElement) {
   const canvas = within(container);
 
@@ -99,7 +98,6 @@ function expectCanvasOffersNoCreateRoute(container: HTMLElement) {
   expect(canvas.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
 }
 
-/** The inspector sections the adapter renders for that shape's selected state. */
 function expectInspectorOffersNoSave(compose: boolean) {
   const parsed = parsedPresetFromIr(DOCUMENT);
   const selectedState = parsed.manifest.states.find((state) => state.id === 'draft');

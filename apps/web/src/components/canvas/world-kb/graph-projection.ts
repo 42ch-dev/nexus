@@ -27,7 +27,6 @@ import type {
   WorldKbSourceAnchorProjection,
 } from '@42ch/nexus-contracts';
 
-/** Lane order for the deterministic grid layout (by BlockType). */
 const LANE_ORDER: readonly BlockType[] = [
   'character',
   'organization',
@@ -101,7 +100,6 @@ export function layoutNodes(
   candidates: WorldKbCandidateProjection[],
   worldId: string,
 ): Node<WorldKbNodeData>[] {
-  /** Per-lane row counter so each lane stacks downward. */
   const rowByLane = new Map<number, number>();
   const nodes: Node<WorldKbNodeData>[] = [];
   let maxEntityLane = -1;
@@ -164,7 +162,6 @@ export function deriveEdges(
  * visible origin. Rendered with the soft `source-anchor-node` fill.
  */
 export function anchorNodes(anchors: WorldKbSourceAnchorProjection[]): Node[] {
-  /** One column per target entity keeps anchors visually adjacent to their entity. */
   const seenEntities = new Set<string>();
   return anchors.map((anchor, i) => {
     const dup = seenEntities.has(anchor.key_block_id);

@@ -171,7 +171,6 @@ function outlineConflictErr(currentRevision: number): NexusClientError {
   });
 }
 
-/** Invoke the latest captured chapter mutate call's onError callback. */
 async function rejectLastChapterAsConflict(currentRevision: number) {
   const chapterMutate = mocks.patchChapterResult.mutate;
   const lastCall = chapterMutate.mock.calls.at(-1);
@@ -452,7 +451,6 @@ const AUTHORING_OUTLINE: WorkOutline = {
   beats: [{ beat_id: 'bet_1', scene_id: 'scn_1', title: 'Hook', status: 'drafted' }],
 };
 
-/** Invoke the latest captured structure mutate call's onError callback. */
 async function rejectLastStructure(error: unknown) {
   const lastCall = mocks.patchStructureResult.mutate.mock.calls.at(-1);
   if (!lastCall) throw new Error('no patchStructure.mutate call captured');

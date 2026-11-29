@@ -51,7 +51,6 @@ function makeDesktop(
   } as DesktopCapabilities;
 }
 
-/** MSW handler returning a scan response with the given agents. */
 function scanHandler(agents: AgentScanEntry[]) {
   return http.post('/v1/daemon/agent-host/scan', () =>
     HttpResponse.json({ agents }),

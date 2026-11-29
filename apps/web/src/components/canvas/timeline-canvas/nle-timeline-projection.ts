@@ -16,7 +16,6 @@ const DEFAULT_CLIP_WIDTH_PX = 160;
 const CONTENT_PADDING_PX = 120;
 const MIN_CONTENT_WIDTH_PX = 800;
 
-/** World Timeline when-axis Y (dated entities). */
 const WORLD_WHEN_AXIS_Y = 0;
 
 type TrackRule = {

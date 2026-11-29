@@ -202,7 +202,6 @@ export function WorkTimelineEventInspector({
 }: {
   node: Node<WorkTimelineNodeData>;
   workId: string;
-  /** Optional bound World id (P3 Task 4 cross-surface navigation). */
   worldId?: string;
   onViewOnWorldTimeline?: (node: Node<WorkTimelineNodeData>) => void;
 }) {
@@ -262,9 +261,7 @@ export function WorkTimelineMomentSceneInspector({
 }: {
   node: Node<WorkTimelineNodeData>;
   workId: string;
-  /** Reserved for forward compatibility (P3 Task 4 — unused on Moment nodes). */
   worldId?: string;
-  /** Reserved for forward compatibility (P3 Task 4 — unused on Moment nodes). */
   onViewOnWorldTimeline?: (node: Node<WorkTimelineNodeData>) => void;
 }) {
   void _worldId;
@@ -364,7 +361,6 @@ export function WorkTimelineBriefEraInspector({
   worldId,
 }: {
   node: Node<WorkTimelineNodeData>;
-  /** Optional bound World id — drives the "View on World Timeline" CTA. */
   worldId?: string;
 }) {
   const { t } = useTranslation('canvas');

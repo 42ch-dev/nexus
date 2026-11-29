@@ -53,7 +53,6 @@ import type { IdeaArtifact } from '@/components/canvas/idea-input';
 export interface StrategyCanvasProps {
   presetId: string;
   candidate?: WorkflowDocument;
-  /** Approval write path for a fresh trajectory. */
   onApproveCandidate?: () => void;
 }
 
@@ -215,7 +214,6 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
             .join(' ')
         : null;
 
-  /** Nest attaches at the selected node, else the candidate entry. */
   const nestAttachNodeId =
     (surface.selectedNode?.data as StrategyNodeData | undefined)?.stateId ??
     compose.workingDocument?.entry;

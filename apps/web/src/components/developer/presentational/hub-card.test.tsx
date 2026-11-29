@@ -1,5 +1,3 @@
-/**
- */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
 

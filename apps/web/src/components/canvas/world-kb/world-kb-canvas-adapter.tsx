@@ -57,7 +57,6 @@ export interface WorldKbCanvasAdapterContext {
   selection: Selection;
   entities: WorldKbEntityProjection[];
   candidates: WorldKbCandidateProjection[];
-  /** Confirmed (non-rejected) entities — PromotionInspector merge targets. */
   confirmedEntities: WorldKbEntityProjection[];
   anchors: WorldKbSourceAnchorProjection[];
   relationships: WorldKbRelationshipProjection[];
@@ -218,7 +217,6 @@ function WorldKbInspectorWrapper({
   return null;
 }
 
-/** Adapter-driven alt view; reads current nodes/context at render time. */
 function WorldKbAltViewWrapper({
   ctxRef,
 }: {

@@ -36,7 +36,6 @@ const EVENT_NODE: Node<TestNodeData> = {
   data: { layoutHint: 'event' },
 };
 
-/** The World Timeline's target rule (its `entity:` ids are shared). */
 const isEventNode = (node: Node<TestNodeData>) => node.data.layoutHint === 'event';
 
 interface HarnessProps {

@@ -26,16 +26,11 @@ export interface CanvasSurfaceAdapter<TGraph, TNodeData extends Record<string, u
   surfaceKind: CanvasSurfaceKind;
   /** Project daemon graph DTO → React Flow nodes + edges. Owns parentId/extent nesting for sub-flows. */
   projectGraph(graph: TGraph): { nodes: Node<TNodeData>[]; edges: Edge<TEdgeData>[] };
-  /** Node types registry for this surface. */
   nodeTypes: NodeTypes;
-  /** Edge types registry (optional). */
   edgeTypes?: EdgeTypes;
   /** Layout options for dagre (T4 integration point — stub for now). */
   layoutOptions?: CanvasSurfaceLayoutOptions;
-  /** Inspector routing: which inspector renders for a selected node. */
   renderInspector?(node: Node<TNodeData>): ReactNode;
-  /** Alt-view companion (table/list). */
   renderAltView?(): ReactNode;
-  /** Graph-level a11y summary (required). */
   summarizeGraph(graph: TGraph): string;
 }

@@ -33,7 +33,6 @@ import { i18n } from '@/lib/i18n/config';
 import { TimelineCanvas } from '../timeline-canvas';
 
 
-/** Bugbot 1 — a forked branch id used for the `?branch=` pre-fill tests. */
 const FORK_BRANCH_ID = 'fbk_fork_1';
 
 const KB_EVENT = {
@@ -150,7 +149,6 @@ function PageAppRoutes() {
   );
 }
 
-/** Way back to the Timeline from the full-page `/modules` surface. */
 function TimelineReturnLink() {
   return (
     <Link to="/worlds/world-7/timeline" data-testid="back-to-timeline">
@@ -168,7 +166,6 @@ function computeTimelineJourney(
     eventsFetchCount: 0,
     runsStore: [] as unknown[],
     acceptCalls: 0,
-    /** Bugbot 1 — captured POST /compute/run request bodies. */
     runBodies: [] as unknown[],
   };
 
