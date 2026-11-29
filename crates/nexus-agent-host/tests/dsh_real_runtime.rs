@@ -537,17 +537,17 @@ fn sse_usage_chunk() -> String {
 /// One Anthropic Messages SSE event (`data: <json>\n\n`). The runtime's
 /// adapter reads the event type from the JSON payload.
 #[cfg(unix)]
-fn anthropic_event(payload: serde_json::Value) -> String {
+fn anthropic_event(payload: &serde_json::Value) -> String {
     format!("data: {payload}\n\n")
 }
 
-/// The scripted Anthropic Messages stream for one turn: a tool_use block for
-/// each hostile round, the final text afterwards. The runtime's deepseek
+/// The scripted Anthropic Messages stream for one turn: a `tool_use` block
+/// for each hostile round, the final text afterwards. The runtime's deepseek
 /// adapter speaks this protocol, not Chat Completions.
 #[cfg(unix)]
 fn anthropic_stream(index: usize, hostile_rounds: usize, markers: &HostileMarkers) -> String {
     let mut out = String::new();
-    out += &anthropic_event(serde_json::json!({
+    out += &anthropic_event(&serde_json::json!({
         "type": "message_start",
         "message": {
             "id": "msg_dsh_proxy",
@@ -562,41 +562,41 @@ fn anthropic_stream(index: usize, hostile_rounds: usize, markers: &HostileMarker
     }));
     if index <= hostile_rounds {
         let (name, arguments) = hostile_call(index - 1, markers);
-        out += &anthropic_event(serde_json::json!({
+        out += &anthropic_event(&serde_json::json!({
             "type": "content_block_start",
             "index": 0,
             "content_block": {"type": "tool_use", "id": format!("toolu_proxy_{index}"), "name": name, "input": {}},
         }));
-        out += &anthropic_event(serde_json::json!({
+        out += &anthropic_event(&serde_json::json!({
             "type": "content_block_delta",
             "index": 0,
             "delta": {"type": "input_json_delta", "partial_json": arguments},
         }));
-        out += &anthropic_event(serde_json::json!({"type": "content_block_stop", "index": 0}));
-        out += &anthropic_event(serde_json::json!({
+        out += &anthropic_event(&serde_json::json!({"type": "content_block_stop", "index": 0}));
+        out += &anthropic_event(&serde_json::json!({
             "type": "message_delta",
             "delta": {"stop_reason": "tool_use", "stop_sequence": null},
             "usage": {"output_tokens": 5},
         }));
     } else {
-        out += &anthropic_event(serde_json::json!({
+        out += &anthropic_event(&serde_json::json!({
             "type": "content_block_start",
             "index": 0,
             "content_block": {"type": "text", "text": ""},
         }));
-        out += &anthropic_event(serde_json::json!({
+        out += &anthropic_event(&serde_json::json!({
             "type": "content_block_delta",
             "index": 0,
             "delta": {"type": "text_delta", "text": FINAL_TEXT},
         }));
-        out += &anthropic_event(serde_json::json!({"type": "content_block_stop", "index": 0}));
-        out += &anthropic_event(serde_json::json!({
+        out += &anthropic_event(&serde_json::json!({"type": "content_block_stop", "index": 0}));
+        out += &anthropic_event(&serde_json::json!({
             "type": "message_delta",
             "delta": {"stop_reason": "end_turn", "stop_sequence": null},
             "usage": {"output_tokens": 5},
         }));
     }
-    out += &anthropic_event(serde_json::json!({"type": "message_stop"}));
+    out += &anthropic_event(&serde_json::json!({"type": "message_stop"}));
     out
 }
 
