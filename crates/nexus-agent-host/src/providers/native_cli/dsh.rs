@@ -144,8 +144,12 @@ const EMPTY_PATCH_LAYER: &str = "[]\n";
 /// The embedded, reviewed closed no-tool Cordis asset (architecture §3.4):
 /// upstream 0.2.2-rc.1 sdk-minimal's complete service tree minus its six
 /// tool-producing entries, with the native tool executor, empty agents and
-/// compaction overflow retries 0. Copied into the owned sealed child home
-/// and passed as the single absolute `--patch` overlay.
+/// zero provider retries. Zero retries takes two pins: `llm-retry` is dropped
+/// and `compaction-basic` carries `maxOverflowRetries: 0`, because that
+/// plugin retries an overflowing request on its own. Keeping `llm-retry`
+/// while regenerating this asset would let a failed model request spend a
+/// second upstream call. Copied into the owned sealed child home and passed
+/// as the single absolute `--patch` overlay.
 const DENY_ALL_PATCH: &str = include_str!("deny_all.cordis.patch.yml");
 
 /// File name of the copied no-tools patch inside the sealed child home.
@@ -2933,6 +2937,9 @@ mod tests {
             "terminal-pwsh",
             "tool-fs",
             "tool-working-directory",
+            // Zero upstream retries requires this row to stay out; the
+            // compaction pin alone would not catch a regenerated asset.
+            "llm-retry",
         ] {
             assert!(
                 !ids.contains(&forbidden),
