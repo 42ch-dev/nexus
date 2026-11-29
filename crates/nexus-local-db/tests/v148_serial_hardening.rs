@@ -3,8 +3,16 @@
 //! Covers novel-workflow-profile §4.5.7 tests #4 (resume draft row) and
 //! #5 (`reconcile-chapters` with DB-as-status-SSOT conflict rules).
 
-/// The reconcile phases the core Work port composes: read-only diff, file
-/// resync through the pure renderer, then the DB index apply.
+/// The reconcile phases the local-db apply layer composes around a diff.
+///
+/// This helper performs the file resync itself (`std::fs::read_to_string` →
+/// `render_frontmatter_status` → `std::fs::write`) and then applies the diff, so
+/// these tests cover the DB-as-status-SSOT rules and the apply bookkeeping — not
+/// the production resync. That path is
+/// `FsWorkArtifactPort::apply_reconcile` (which reads, renders and writes through
+/// `write_locked`), covered by
+/// `crates/nexus-core/src/owner/work_artifact.rs` →
+/// `apply_reconcile_writes_the_db_status_and_counts_the_resync`.
 async fn reconcile_for_test(
     pool: &sqlx::SqlitePool,
     work_id: &str,
