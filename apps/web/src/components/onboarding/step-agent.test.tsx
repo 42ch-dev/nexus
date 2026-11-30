@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 
 import { StepAgent } from './step-agent';
 import { renderInApp } from '@/test/test-providers';
+import { makeDesktop } from '@/test/desktop-fixture';
 import type { NexusClient } from '@/lib/nexus';
 import type { DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
 import type { AgentProfile, AgentProfileResponse, AgentScanEntry } from '@42ch/nexus-contracts';
@@ -44,32 +45,6 @@ function makeClient(
         operational_dir: '/tmp/nexus',
       }),
   } as unknown as NexusClient;
-}
-
-function makeDesktop(overrides: Partial<DesktopCapabilities> = {}): DesktopCapabilities {
-  return {
-    openWith: () => Promise.resolve(),
-    openExternalUrl: () => Promise.resolve(),
-    revealInFinder: () => Promise.resolve(),
-    getDaemonStatus: () => Promise.resolve({ state: 'running', port: 8420 }),
-    onDaemonStatusChanged: () => Promise.resolve(() => {}),
-    startDaemon: () => Promise.resolve(),
-    stopDaemon: () => Promise.resolve(),
-    restartDaemon: () => Promise.resolve(),
-    resetLocalDatabase: () => Promise.resolve({ status: 'confirmed' }),
-    pickDirectory: () => Promise.resolve(null),
-    setWorkspacePath: () => Promise.resolve(),
-    getSetupCompleted: () => Promise.resolve(true),
-    setSetupCompleted: () => Promise.resolve(),
-    getEntrance: () => Promise.resolve('content-creator'),
-    setEntrance: () => Promise.resolve(),
-    setAgentProfile: () => Promise.resolve(),
-    getAgentProfile: () => Promise.resolve(null),
-    switchActiveCreator: () => Promise.resolve('/tmp/nexus'),
-    getWorkspaceRoot: () => Promise.resolve('/tmp/nexus'),
-    toggleMaximizeWindow: () => Promise.resolve(),
-    ...overrides,
-  };
 }
 
 function renderStep(
