@@ -9,36 +9,10 @@ import { renderInApp } from '@/test/test-providers';
 import { useHandlers } from '@/test/msw-server';
 import { BrowserClient, NexusClientError, type TransportErrorKind } from '@/lib/nexus';
 import type { NexusClient } from '@/lib/nexus';
-import type { DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
+import { makeDesktop } from '@/test/desktop-fixture';
 
 function makeClient(): BrowserClient {
   return new BrowserClient();
-}
-
-function makeDesktop(overrides: Partial<DesktopCapabilities> = {}): DesktopCapabilities {
-  return {
-    openWith: vi.fn().mockResolvedValue(undefined),
-    openExternalUrl: vi.fn().mockResolvedValue(undefined),
-    revealInFinder: vi.fn().mockResolvedValue(undefined),
-    getDaemonStatus: vi.fn().mockResolvedValue({ state: 'running', port: 8420 }),
-    onDaemonStatusChanged: vi.fn().mockResolvedValue(() => {}),
-    startDaemon: vi.fn().mockResolvedValue(undefined),
-    stopDaemon: vi.fn().mockResolvedValue(undefined),
-    resetLocalDatabase: vi.fn().mockResolvedValue({ status: 'confirmed' }),
-    getSetupCompleted: vi.fn().mockResolvedValue(true),
-    setSetupCompleted: vi.fn().mockResolvedValue(undefined),
-    getEntrance: vi.fn().mockResolvedValue('content-creator'),
-    setEntrance: vi.fn().mockResolvedValue(undefined),
-    setAgentProfile: vi.fn().mockResolvedValue(undefined),
-    getAgentProfile: vi.fn().mockResolvedValue(null),
-    getWorkspaceRoot: vi.fn().mockResolvedValue('/cached/root'),
-    pickDirectory: vi.fn().mockResolvedValue(null),
-    setWorkspacePath: vi.fn().mockResolvedValue(undefined),
-    switchActiveCreator: vi.fn().mockResolvedValue('/cached/root'),
-    restartDaemon: vi.fn().mockResolvedValue(undefined),
-    toggleMaximizeWindow: vi.fn().mockResolvedValue(undefined),
-    ...overrides,
-  };
 }
 
 const creatorsHandler = http.get('/v1/daemon/creators', () =>

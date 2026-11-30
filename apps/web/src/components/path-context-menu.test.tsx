@@ -14,35 +14,9 @@ import userEvent from '@testing-library/user-event';
 import { PathContextMenu } from '@/components/path-context-menu';
 import { renderInApp } from '@/test/test-providers';
 import '@/lib/i18n/config';
-import type { DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
+import { makeDesktop as makeDesktopFixture } from '@/test/desktop-fixture';
 
 const POS = { x: 10, y: 10 };
-
-function makeDesktop(impl: Partial<DesktopCapabilities> = {}): DesktopCapabilities {
-  return {
-    openWith: vi.fn().mockResolvedValue(undefined),
-    openExternalUrl: vi.fn().mockResolvedValue(undefined),
-    revealInFinder: vi.fn().mockResolvedValue(undefined),
-    getDaemonStatus: vi.fn().mockResolvedValue({ state: 'running' }),
-    onDaemonStatusChanged: vi.fn().mockResolvedValue(() => {}),
-    startDaemon: vi.fn().mockResolvedValue(undefined),
-    stopDaemon: vi.fn().mockResolvedValue(undefined),
-    resetLocalDatabase: vi.fn().mockResolvedValue({ status: 'confirmed' }),
-    getSetupCompleted: vi.fn().mockResolvedValue(true),
-    setSetupCompleted: vi.fn().mockResolvedValue(undefined),
-    getEntrance: vi.fn().mockResolvedValue('content-creator'),
-    setEntrance: vi.fn().mockResolvedValue(undefined),
-    setAgentProfile: vi.fn().mockResolvedValue(undefined),
-    getAgentProfile: vi.fn().mockResolvedValue(null),
-    getWorkspaceRoot: vi.fn().mockResolvedValue('~/Documents/nexus42/default'),
-    pickDirectory: vi.fn().mockResolvedValue(null),
-    setWorkspacePath: vi.fn().mockResolvedValue(undefined),
-    switchActiveCreator: vi.fn().mockResolvedValue('~/Documents/nexus42/default'),
-    restartDaemon: vi.fn().mockResolvedValue(undefined),
-    toggleMaximizeWindow: vi.fn().mockResolvedValue(undefined),
-    ...impl,
-  };
-}
 
 describe('PathContextMenu conditional rendering (§6.4)', () => {
   it('browser mode renders Copy Path only (no native-action teasing)', () => {
@@ -57,7 +31,7 @@ describe('PathContextMenu conditional rendering (§6.4)', () => {
   it('desktop mode renders Copy Path, Open With…, and Reveal in Finder in that order', () => {
     renderInApp(
       <PathContextMenu path="Works/WRK/Stories/ch01.md" pathLabel="Body" position={POS} onClose={() => {}} />,
-      { desktop: makeDesktop() },
+      { desktop: makeDesktopFixture() },
     );
     const items = screen.getAllByRole('menuitem').map((el) => el.textContent ?? '');
     expect(items).toEqual(['Copy Path', 'Open With…', 'Reveal in Finder']);
@@ -68,7 +42,7 @@ describe('PathContextMenu conditional rendering (§6.4)', () => {
     const onClose = vi.fn();
     renderInApp(
       <PathContextMenu path="Works/WRK/Stories/ch01.md" pathLabel="Body" position={POS} onClose={onClose} />,
-      { desktop: makeDesktop({ openWith }) },
+      { desktop: makeDesktopFixture({ openWith }) },
     );
     await userEvent.click(screen.getByRole('menuitem', { name: /Open With/i }));
     expect(openWith).toHaveBeenCalledWith('Works/WRK/Stories/ch01.md');
@@ -79,7 +53,7 @@ describe('PathContextMenu conditional rendering (§6.4)', () => {
     const revealInFinder = vi.fn().mockResolvedValue(undefined);
     renderInApp(
       <PathContextMenu path="x/y.md" pathLabel="Outline" position={POS} onClose={() => {}} />,
-      { desktop: makeDesktop({ revealInFinder }) },
+      { desktop: makeDesktopFixture({ revealInFinder }) },
     );
     await userEvent.click(screen.getByRole('menuitem', { name: /Reveal in Finder/i }));
     expect(revealInFinder).toHaveBeenCalledWith('x/y.md');
@@ -92,7 +66,7 @@ describe('PathContextMenu conditional rendering (§6.4)', () => {
     });
     renderInApp(
       <PathContextMenu path="/etc/passwd" pathLabel="Body" position={POS} onClose={() => {}} />,
-      { desktop: makeDesktop({ openWith }) },
+      { desktop: makeDesktopFixture({ openWith }) },
     );
     await userEvent.click(screen.getByRole('menuitem', { name: /Open With/i }));
     expect(await screen.findByText('Path not opened')).toBeInTheDocument();

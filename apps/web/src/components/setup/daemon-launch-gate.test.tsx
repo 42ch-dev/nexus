@@ -7,38 +7,18 @@ import { DaemonLaunchGate } from './daemon-launch-gate';
 import { renderInApp } from '@/test/test-providers';
 import { useHandlers } from '@/test/msw-server';
 import { BrowserClient } from '@/lib/nexus';
+import { makeDesktop as makeDesktopFixture } from '@/test/desktop-fixture';
 import type { DaemonStatus, DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
 
 function makeClient(): BrowserClient {
   return new BrowserClient();
 }
 
-function makeDesktop(overrides: Partial<DesktopCapabilities> = {}): DesktopCapabilities {
-  return {
-    openWith: () => Promise.resolve(),
-    openExternalUrl: () => Promise.resolve(),
-    revealInFinder: () => Promise.resolve(),
-    getDaemonStatus: () =>
-      Promise.resolve({ state: 'running', port: 8420, version: 'test' }),
-    onDaemonStatusChanged: () => Promise.resolve(() => {}),
-    startDaemon: () => Promise.resolve(),
-    stopDaemon: () => Promise.resolve(),
-    resetLocalDatabase: () => Promise.resolve({ status: 'confirmed' as const }),
-    getSetupCompleted: () => Promise.resolve(true),
-    setSetupCompleted: () => Promise.resolve(),
-    getEntrance: () => Promise.resolve('content-creator'),
-    setEntrance: () => Promise.resolve(),
-    setAgentProfile: () => Promise.resolve(),
-    getAgentProfile: () => Promise.resolve(null),
-    getWorkspaceRoot: () => Promise.resolve('/tmp/nexus'),
-    pickDirectory: () => Promise.resolve(null),
-    setWorkspacePath: () => Promise.resolve(),
-    switchActiveCreator: () => Promise.resolve('/tmp/nexus'),
-    restartDaemon: () => Promise.resolve(),
-    toggleMaximizeWindow: () => Promise.resolve(),
+const makeDesktop = (overrides: Partial<DesktopCapabilities> = {}) =>
+  makeDesktopFixture({
+    getDaemonStatus: vi.fn().mockResolvedValue({ state: 'running', port: 8420, version: 'test' }),
     ...overrides,
-  };
-}
+  });
 
 function healthUnavailable() {
   useHandlers(

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 
 import { SetupCompletedProvider, useSetupCompleted } from './setup-completed-context';
 import { renderInApp } from '@/test/test-providers';
+import { makeDesktop as makeDesktopFixture } from '@/test/desktop-fixture';
 import type { DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
 import { BrowserClient, type NexusClient } from '@/lib/nexus';
 
@@ -31,31 +32,9 @@ function makeClient() {
   return new BrowserClient();
 }
 
-function makeDesktop(overrides: Partial<DesktopCapabilities> = {}): DesktopCapabilities {
-  return {
-    openWith: () => Promise.resolve(),
-    openExternalUrl: () => Promise.resolve(),
-    revealInFinder: () => Promise.resolve(),
-    getDaemonStatus: () => Promise.resolve({ state: 'running', port: 8420 }),
-    onDaemonStatusChanged: () => Promise.resolve(() => {}),
-    startDaemon: () => Promise.resolve(),
-    stopDaemon: () => Promise.resolve(),
-    resetLocalDatabase: () => Promise.resolve({ status: 'confirmed' }),
-    getSetupCompleted: () => Promise.resolve(false),
-    setSetupCompleted: () => Promise.resolve(),
-    getEntrance: () => Promise.resolve('content-creator'),
-    setEntrance: () => Promise.resolve(),
-    setAgentProfile: () => Promise.resolve(),
-    getAgentProfile: () => Promise.resolve(null),
-    getWorkspaceRoot: () => Promise.resolve('/tmp/nexus'),
-    pickDirectory: () => Promise.resolve(null),
-    setWorkspacePath: () => Promise.resolve(),
-    switchActiveCreator: () => Promise.resolve('/tmp/nexus'),
-    restartDaemon: () => Promise.resolve(),
-    toggleMaximizeWindow: () => Promise.resolve(),
-    ...overrides,
-  };
-}
+// This suite exercises the not-yet-completed path, so the factory's `true` default is inverted here.
+const makeDesktop = (overrides: Partial<DesktopCapabilities> = {}) =>
+  makeDesktopFixture({ getSetupCompleted: vi.fn().mockResolvedValue(false), ...overrides });
 
 function statusClient(read: () => Promise<{ workspace_initialized: boolean }>): NexusClient {
   return { runtimeStatus: vi.fn(read) } as unknown as NexusClient;

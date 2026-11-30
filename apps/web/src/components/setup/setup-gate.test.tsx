@@ -1,41 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import { useLocation } from 'react-router';
 
 import { SetupGate } from './setup-gate';
+import { makeDesktop } from '@/test/desktop-fixture';
 import { renderInApp } from '@/test/test-providers';
 import { BrowserClient, type NexusClient } from '@/lib/nexus';
-import type { DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
 
 function makeClient(): BrowserClient {
   return new BrowserClient();
-}
-
-function makeDesktop(overrides: Partial<DesktopCapabilities> = {}): DesktopCapabilities {
-  return {
-    openWith: () => Promise.resolve(),
-    openExternalUrl: () => Promise.resolve(),
-    revealInFinder: () => Promise.resolve(),
-    getDaemonStatus: () =>
-      Promise.resolve({ state: 'running', port: 8420, version: 'test' }),
-    onDaemonStatusChanged: () => Promise.resolve(() => {}),
-    startDaemon: () => Promise.resolve(),
-    stopDaemon: () => Promise.resolve(),
-    resetLocalDatabase: () => Promise.resolve({ status: 'confirmed' }),
-    getSetupCompleted: () => Promise.resolve(true),
-    setSetupCompleted: () => Promise.resolve(),
-    getEntrance: () => Promise.resolve('content-creator'),
-    setEntrance: () => Promise.resolve(),
-    setAgentProfile: () => Promise.resolve(),
-    getAgentProfile: () => Promise.resolve(null),
-    getWorkspaceRoot: () => Promise.resolve('/tmp/nexus'),
-    pickDirectory: () => Promise.resolve(null),
-    setWorkspacePath: () => Promise.resolve(),
-    switchActiveCreator: () => Promise.resolve('/tmp/nexus'),
-    restartDaemon: () => Promise.resolve(),
-    toggleMaximizeWindow: () => Promise.resolve(),
-    ...overrides,
-  };
 }
 
 function LocationDisplay() {
@@ -96,7 +69,9 @@ describe('SetupGate', () => {
 
   it('does not show daemon splash on desktop (outer gate owns wait)', () => {
     renderGate({
-      desktop: makeDesktop(),
+      desktop: makeDesktop({
+        getDaemonStatus: vi.fn().mockResolvedValue({ state: 'running', port: 8420, version: 'test' }),
+      }),
       setupCompleted: true,
       initialRouterEntries: ['/works'],
     });

@@ -9,42 +9,22 @@ import { makeQueryClient, renderInApp } from '@/test/test-providers';
 import { useHandlers } from '@/test/msw-server';
 import { BrowserClient } from '@/lib/nexus';
 import { queryKeys } from '@/lib/nexus/query-keys';
-import type { DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
+import { makeDesktop as makeDesktopFixture } from '@/test/desktop-fixture';
+import type { DaemonStatus, DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
 
 function makeClient() {
   return new BrowserClient();
 }
 
-function makeDesktop(
-  overrides: Partial<DesktopCapabilities> = {},
-): DesktopCapabilities {
-  return {
-    openWith: () => Promise.resolve(),
-    openExternalUrl: () => Promise.resolve(),
-    revealInFinder: () => Promise.resolve(),
-    getDaemonStatus: () => Promise.resolve({ state: 'running', port: 8420 }),
-    onDaemonStatusChanged: (callback) => {
+// The section reads daemon state from the change callback, so this suite pushes it immediately.
+const makeDesktop = (overrides: Partial<DesktopCapabilities> = {}) =>
+  makeDesktopFixture({
+    onDaemonStatusChanged: vi.fn((callback: (status: DaemonStatus) => void) => {
       callback({ state: 'running', port: 8420 });
       return Promise.resolve(() => {});
-    },
-    startDaemon: () => Promise.resolve(),
-    stopDaemon: () => Promise.resolve(),
-    resetLocalDatabase: () => Promise.resolve({ status: 'confirmed' }),
-    getSetupCompleted: () => Promise.resolve(true),
-    setSetupCompleted: () => Promise.resolve(),
-    getEntrance: () => Promise.resolve('content-creator'),
-    setEntrance: () => Promise.resolve(),
-    setAgentProfile: () => Promise.resolve(),
-    getAgentProfile: () => Promise.resolve(null),
-    getWorkspaceRoot: () => Promise.resolve('/tmp/nexus'),
-    pickDirectory: () => Promise.resolve(null),
-    setWorkspacePath: () => Promise.resolve(),
-    switchActiveCreator: () => Promise.resolve('/tmp/nexus'),
-    restartDaemon: () => Promise.resolve(),
-    toggleMaximizeWindow: () => Promise.resolve(),
+    }),
     ...overrides,
-  };
-}
+  });
 
 const MIXED_AGENTS = [
   {
