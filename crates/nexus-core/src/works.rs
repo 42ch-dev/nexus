@@ -316,6 +316,14 @@ pub(crate) enum WorkFault {
     #[error(transparent)]
     Core(#[from] CoreError),
 }
+impl From<nexus_local_db::LocalDbError> for WorkFault {
+    fn from(e: nexus_local_db::LocalDbError) -> Self {
+        Self::Internal {
+            code: "DATABASE_ERROR".to_string(),
+            message: e.to_string(),
+        }
+    }
+}
 impl From<WorkFault> for CoreError {
     fn from(error: WorkFault) -> Self {
         match error {
@@ -1024,12 +1032,7 @@ async fn create_work(
 
     let crid = req.client_request_id.as_deref();
     service.verify_principal(principal)?;
-    let result = works::create_work_atomic(pool, &record, crid)
-        .await
-        .map_err(|e| WorkFault::Internal {
-            code: "DATABASE_ERROR".to_string(),
-            message: e.to_string(),
-        })?;
+    let result = works::create_work_atomic(pool, &record, crid).await?;
 
     match result {
         Ok(existing) => Ok((
@@ -1418,11 +1421,7 @@ async fn append_inspiration(
     let now = chrono::Utc::now().to_rfc3339();
 
     let work = nexus_local_db::works::get_work(&service.inner.pool, &creator_id, &work_id)
-        .await
-        .map_err(|e| WorkFault::Internal {
-            code: "DATABASE_ERROR".to_string(),
-            message: e.to_string(),
-        })?
+        .await?
         .ok_or_else(|| WorkFault::NotFound(format!("work {work_id}")))?;
 
     // If the Work has an active auto-chain driver, reject side input
@@ -1519,12 +1518,7 @@ async fn set_pool_active(
 
     service.resolve_owned_work(principal, &req.work_id).await?;
 
-    let entry = set_pool_active_inner(&service.inner.pool, &creator_id, &req.work_id)
-        .await
-        .map_err(|e| WorkFault::Internal {
-            code: "DATABASE_ERROR".to_string(),
-            message: e.to_string(),
-        })?;
+    let entry = set_pool_active_inner(&service.inner.pool, &creator_id, &req.work_id).await?;
 
     Ok(entry)
 }
@@ -1554,12 +1548,8 @@ async fn release_completion_lock_handler(
     };
     service.verify_principal(principal)?;
 
-    let updated = works::patch_work(&service.inner.pool, &creator_id, &work_id, &patch, &now)
-        .await
-        .map_err(|e| WorkFault::Internal {
-            code: "DATABASE_ERROR".to_string(),
-            message: e.to_string(),
-        })?;
+    let updated =
+        works::patch_work(&service.inner.pool, &creator_id, &work_id, &patch, &now).await?;
 
     if let Some(ref work_ref) = updated.work_ref {
         let workspace_path = service.work_workspace_path(principal)?.unwrap_or_default();
@@ -1756,22 +1746,14 @@ async fn list_pool(
         limit,
         offset,
     )
-    .await
-    .map_err(|e| WorkFault::Internal {
-        code: "DATABASE_ERROR".to_string(),
-        message: e.to_string(),
-    })?;
+    .await?;
 
     let total = nexus_local_db::novel_pool_entries::count_pool_entries(
         &service.inner.pool,
         &creator_id,
         query.status.as_deref(),
     )
-    .await
-    .map_err(|e| WorkFault::Internal {
-        code: "DATABASE_ERROR".to_string(),
-        message: e.to_string(),
-    })?;
+    .await?;
 
     let items: Vec<WorkPoolEntry> = entries.into_iter().map(WorkPoolEntry::from).collect();
 
@@ -1797,11 +1779,7 @@ async fn promote_pool_entry(
         &creator_id,
         &req.work_id,
     )
-    .await
-    .map_err(|e| WorkFault::Internal {
-        code: "DATABASE_ERROR".to_string(),
-        message: e.to_string(),
-    })?;
+    .await?;
 
     Ok(WorkPoolEntry::from(entry))
 }
@@ -1818,11 +1796,7 @@ async fn archive_pool_entry_handler(
         &req.entry_id,
         &creator_id,
     )
-    .await
-    .map_err(|e| WorkFault::Internal {
-        code: "DATABASE_ERROR".to_string(),
-        message: e.to_string(),
-    })?;
+    .await?;
 
     Ok(WorkPoolEntry::from(entry))
 }
@@ -1888,22 +1862,14 @@ async fn list_inspiration(
         limit,
         offset,
     )
-    .await
-    .map_err(|e| WorkFault::Internal {
-        code: "DATABASE_ERROR".to_string(),
-        message: e.to_string(),
-    })?;
+    .await?;
 
     let total = nexus_local_db::inspiration_items::count_inspiration(
         &service.inner.pool,
         &creator_id,
         query.status.as_deref(),
     )
-    .await
-    .map_err(|e| WorkFault::Internal {
-        code: "DATABASE_ERROR".to_string(),
-        message: e.to_string(),
-    })?;
+    .await?;
 
     let dtos: Vec<WorkInspirationItem> = items.into_iter().map(WorkInspirationItem::from).collect();
 
@@ -1924,11 +1890,7 @@ async fn promote_inspiration_handler(
 
     let item =
         nexus_local_db::inspiration_items::get_inspiration(&service.inner.pool, &req.item_id)
-            .await
-            .map_err(|e| WorkFault::Internal {
-                code: "DATABASE_ERROR".to_string(),
-                message: e.to_string(),
-            })?
+            .await?
             .ok_or_else(|| WorkFault::NotFound(format!("inspiration item {}", req.item_id)))?;
 
     if item.creator_id != creator_id {
@@ -1997,11 +1959,7 @@ async fn promote_inspiration_handler(
         &req.item_id,
         &now,
     )
-    .await
-    .map_err(|e| WorkFault::Internal {
-        code: "DATABASE_ERROR".to_string(),
-        message: e.to_string(),
-    })?;
+    .await?;
 
     Ok(PromoteInspirationResponse {
         work_id: work_id.clone(),
@@ -2021,11 +1979,7 @@ async fn archive_inspiration_handler(
         &req.item_id,
         &creator_id,
     )
-    .await
-    .map_err(|e| WorkFault::Internal {
-        code: "DATABASE_ERROR".to_string(),
-        message: e.to_string(),
-    })?;
+    .await?;
 
     Ok(WorkInspirationItem::from(item))
 }
@@ -2149,11 +2103,7 @@ async fn apply_non_stage_fields(
 
     if non_stage_patch.world_id == Some(None) {
         let current = works::get_work(pool, creator_id, work_id)
-            .await
-            .map_err(|e| WorkFault::Internal {
-                code: "DATABASE_ERROR".to_string(),
-                message: e.to_string(),
-            })?
+            .await?
             .ok_or_else(|| WorkFault::NotFound(format!("work {work_id}")))?;
         if current.world_id.is_some() {
             tracing::info!(work_id = %work_id, "patch_work: rejected world_id clear (non-stage path)");
@@ -2219,11 +2169,7 @@ async fn patch_work_stage(
 ) -> Result<WorkRecord, WorkFault> {
     let pool = &service.inner.pool;
     let current = works::get_work(pool, creator_id, work_id)
-        .await
-        .map_err(|e| WorkFault::Internal {
-            code: "DATABASE_ERROR".to_string(),
-            message: e.to_string(),
-        })?
+        .await?
         .ok_or_else(|| WorkFault::NotFound(format!("work {work_id}")))?;
 
     let target_stage = req
@@ -2291,11 +2237,7 @@ async fn patch_work_stage(
     apply_non_stage_fields(pool, creator_id, work_id, req, now).await?;
 
     let final_record = works::get_work(pool, creator_id, work_id)
-        .await
-        .map_err(|e| WorkFault::Internal {
-            code: "DATABASE_ERROR".to_string(),
-            message: e.to_string(),
-        })?
+        .await?
         .ok_or_else(|| WorkFault::NotFound(format!("work {work_id}")))?;
 
     tracing::info!(
