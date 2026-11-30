@@ -23,6 +23,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::FieldError;
 use crate::config::CliConfig;
 use crate::errors::{CliError, Result};
 
@@ -269,7 +270,7 @@ fn cmd_validate(manifest_path: &Path, wasm_path: Option<&Path>, json_output: boo
         Err(e) => {
             return fail_validation(
                 manifest_path,
-                &[field_error(e.to_string())],
+                &[super::field_error(e.to_string(), "manifest")],
                 json_output,
                 exit::VALIDATION,
             );
@@ -278,7 +279,7 @@ fn cmd_validate(manifest_path: &Path, wasm_path: Option<&Path>, json_output: boo
 
     let mut errors: Vec<FieldError> = Vec::new();
     if let Err(errs) = manifest.validate() {
-        errors.extend(errs.into_iter().map(field_error));
+        errors.extend(errs.into_iter().map(|e| super::field_error(e, "manifest")));
     }
 
     if let Err(e) = nexus_home_layout::validate_run_id_safe(&manifest.module_id) {
@@ -379,34 +380,6 @@ fn validation_failure_json(manifest_path: &Path, errors: &[FieldError]) -> Strin
         "errors": errors_json,
     }))
     .expect("json serialization cannot fail")
-}
-
-/// A field-level validation error.
-struct FieldError {
-    field: String,
-    message: String,
-}
-
-/// Derive the field name from a validation message: the backticked serde
-/// field (e.g. `missing field module_id`) or the leading token
-/// (`nexus_abi_version must be 1 …`).
-fn field_error(message: String) -> FieldError {
-    let field = message
-        .find('`')
-        .and_then(|start| {
-            message[start + 1..]
-                .find('`')
-                .map(|end| message[start + 1..start + 1 + end].to_string())
-        })
-        .filter(|f| !f.is_empty())
-        .or_else(|| {
-            message
-                .split_whitespace()
-                .next()
-                .map(|tok| tok.trim_end_matches(':').to_string())
-        })
-        .unwrap_or_else(|| "manifest".to_string());
-    FieldError { field, message }
 }
 
 ///
@@ -603,27 +576,42 @@ mod tests {
 
     #[test]
     fn field_error_extracts_backticked_field() {
-        let e = field_error("missing field `module_id` at line 1 column 8".to_string());
+        let e = super::super::field_error(
+            "missing field `module_id` at line 1 column 8".to_string(),
+            "manifest",
+        );
         assert_eq!(e.field, "module_id");
         assert_eq!(e.message, "missing field `module_id` at line 1 column 8");
     }
 
     #[test]
     fn field_error_falls_back_to_leading_token() {
-        let e = field_error("nexus_abi_version must be 1 (ABI V1), got 2".to_string());
+        let e = super::super::field_error(
+            "nexus_abi_version must be 1 (ABI V1), got 2".to_string(),
+            "manifest",
+        );
         assert_eq!(e.field, "nexus_abi_version");
-        let e = field_error("wasm_sha256 must be 64 lowercase hex characters".to_string());
+        let e = super::super::field_error(
+            "wasm_sha256 must be 64 lowercase hex characters".to_string(),
+            "manifest",
+        );
         assert_eq!(e.field, "wasm_sha256");
     }
 
     #[test]
     fn field_error_empty_message_uses_manifest() {
-        assert_eq!(field_error(String::new()).field, "manifest");
+        assert_eq!(
+            super::super::field_error(String::new(), "manifest").field,
+            "manifest"
+        );
     }
 
     #[test]
     fn field_error_extracts_unknown_field_backtick() {
-        let e = field_error("unknown field `battle_report_kind`, expected one of ...".to_string());
+        let e = super::super::field_error(
+            "unknown field `battle_report_kind`, expected one of ...".to_string(),
+            "manifest",
+        );
         assert_eq!(e.field, "battle_report_kind");
     }
 

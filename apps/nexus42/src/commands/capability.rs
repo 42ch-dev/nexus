@@ -38,6 +38,7 @@ use nexus_module_manifest::ModuleManifest;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+use super::FieldError;
 use crate::config::CliConfig;
 use crate::errors::{CliError, Result};
 
@@ -284,13 +285,6 @@ fn capability_exit(code: i32, message: impl Into<String>) -> CliError {
     }
 }
 
-/// A field-level validation error (mirrors `compute`'s `FieldError` so the
-/// `--json` verdict shape stays consistent across authoring groups).
-struct FieldError {
-    field: String,
-    message: String,
-}
-
 /// Print the failure verdict (text or `--json`) and build the exit-code
 /// error. `--json` output is machine-readable field-level errors:
 /// `{"valid": false, "descriptor": "<path>", "errors": [{"field", "message"}]}`.
@@ -329,27 +323,6 @@ fn validation_failure_json(descriptor_path: &Path, errors: &[FieldError]) -> Str
     .expect("json serialization cannot fail")
 }
 
-/// Derive the field name from a validation message: the backticked serde
-/// field (e.g. `missing field module_id`) or the leading token.
-fn field_error(message: String) -> FieldError {
-    let field = message
-        .find('`')
-        .and_then(|start| {
-            message[start + 1..]
-                .find('`')
-                .map(|end| message[start + 1..start + 1 + end].to_string())
-        })
-        .filter(|f| !f.is_empty())
-        .or_else(|| {
-            message
-                .split_whitespace()
-                .next()
-                .map(|tok| tok.trim_end_matches(':').to_string())
-        })
-        .unwrap_or_else(|| "descriptor".to_string());
-    FieldError { field, message }
-}
-
 /// The AR-34 field a descriptor error names — used to build field-level
 /// `--json` verdicts from the typed error vocabulary.
 const fn descriptor_field(err: &CapabilityDescriptorError) -> &'static str {
@@ -384,7 +357,7 @@ fn read_descriptor(descriptor_path: &Path, json_output: bool) -> Result<UserCapa
         Err(e) => {
             return Err(fail_validation(
                 descriptor_path,
-                &[field_error(e.to_string())],
+                &[super::field_error(e.to_string(), "descriptor")],
                 json_output,
                 exit::VALIDATION,
             ));
@@ -446,14 +419,17 @@ fn verify_pairing(
         Err(e) => {
             return Err(fail_validation(
                 descriptor_path,
-                &[field_error(e.to_string())],
+                &[super::field_error(e.to_string(), "descriptor")],
                 json_output,
                 exit::VALIDATION,
             ));
         }
     };
     if let Err(errs) = manifest.validate() {
-        let errors: Vec<FieldError> = errs.into_iter().map(field_error).collect();
+        let errors: Vec<FieldError> = errs
+            .into_iter()
+            .map(|e| super::field_error(e, "descriptor"))
+            .collect();
         return Err(fail_validation(
             descriptor_path,
             &errors,

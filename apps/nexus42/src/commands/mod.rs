@@ -8,6 +8,41 @@
 //! `cli`; `connect` belongs to `connect-host` (it never implies `cli`).
 
 // Each sub-module inherits this deny via the module-level attribute below.
+// Field-level validation failures shared by the authoring groups.
+// `capability` validates a user descriptor and `compute` a module manifest;
+// both surface a serde field error as `{field, message}` in their `--json`
+// verdict, so the extraction lives here once.
+
+/// A field-level validation error.
+#[cfg(feature = "cli")]
+pub(crate) struct FieldError {
+    pub(crate) field: String,
+    pub(crate) message: String,
+}
+
+/// Derive the field name from a validation message: the backticked serde
+/// field (e.g. `missing field module_id`) or the leading token. `fallback`
+/// names the field when the message carries neither.
+#[cfg(feature = "cli")]
+pub(crate) fn field_error(message: String, fallback: &'static str) -> FieldError {
+    let field = message
+        .find('`')
+        .and_then(|start| {
+            message[start + 1..]
+                .find('`')
+                .map(|end| message[start + 1..start + 1 + end].to_string())
+        })
+        .filter(|f| !f.is_empty())
+        .or_else(|| {
+            message
+                .split_whitespace()
+                .next()
+                .map(|tok| tok.trim_end_matches(':').to_string())
+        })
+        .unwrap_or_else(|| fallback.to_string());
+    FieldError { field, message }
+}
+
 #[cfg(feature = "cli")]
 #[deny(clippy::unwrap_used)]
 #[cfg_attr(
