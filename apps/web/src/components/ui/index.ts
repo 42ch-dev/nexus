@@ -10,6 +10,7 @@ export * from './dialog';
 export * from './sheet';
 export * from './input';
 export * from './label';
+export * from './menu-item';
 export * from './select';
 export * from './states';
 export * from './table';

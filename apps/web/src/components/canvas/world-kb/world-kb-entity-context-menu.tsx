@@ -4,8 +4,9 @@
  * action in this slice is "Connect to…", which opens the relationship inspector
  * in create mode with the source entity pre-filled.
  */
-import type { ReactNode } from 'react';
 import { Link2 } from 'lucide-react';
+
+import { MenuItem } from '@/components/ui';
 
 export interface WorldKbEntityContextMenuProps {
   position: { x: number; y: number };
@@ -37,29 +38,5 @@ export function WorldKbEntityContextMenu({
         Connect to…
       </MenuItem>
     </div>
-  );
-}
-
-function MenuItem({
-  onClick,
-  icon,
-  children,
-}: {
-  onClick: () => void;
-  icon: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      onClick={onClick}
-      className="flex h-9 w-full items-center gap-2 rounded-control px-3 text-copy-14 text-gray-1000 hover:bg-gray-alpha-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-700/40"
-    >
-      <span className="text-gray-900" aria-hidden>
-        {icon}
-      </span>
-      {children}
-    </button>
   );
 }
