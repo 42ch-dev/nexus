@@ -5508,9 +5508,10 @@ mod tests {
     }
 
     /// Boot an `EngineOwner` core over a workspace whose state DB carries the
-    /// creator row; the home, service and principal stay owned by the caller so
-    /// the adapter's writer admission outlives every probe.
-    async fn boot_owner_core() -> (TempDir, CoreService, Principal) {
+    /// creator row, plus any seeded `narrative_worlds`; the home, service and
+    /// principal stay owned by the caller so the adapter's writer admission
+    /// outlives every probe.
+    async fn boot_engine_core(seed_worlds: &[&str]) -> (TempDir, CoreService, Principal) {
         let tmp = TempDir::new().unwrap();
         let user_home = tmp.path().to_path_buf();
         let nexus_home = user_home.join(".nexus42");
@@ -5541,6 +5542,22 @@ mod tests {
             ensure_creator_row(&pool, CREATOR_UNDER_TEST, "Owner")
                 .await
                 .unwrap();
+            for &world in seed_worlds {
+                sqlx::query(
+                    "INSERT INTO narrative_worlds \
+                     (world_id, workspace_id, owner_creator_id, title, slug, status, visibility, \
+                      time_policy, metadata_json, created_at) \
+                     VALUES (?, 'ws', ?, ?, ?, 'active', 'private', 'manual', '{}', \
+                      datetime('now'))",
+                )
+                .bind(world)
+                .bind(CREATOR_UNDER_TEST)
+                .bind(world)
+                .bind(world)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
             pool.close().await;
         }
         let core = CoreService::open(CoreOpenOptions {
@@ -5642,7 +5659,7 @@ mod tests {
     /// refused without mutation, while the matched row still dismisses.
     #[tokio::test]
     async fn opaque_bridge_id_cannot_dismiss_another_bearers_candidate() {
-        let (_home, core, principal) = boot_owner_core().await;
+        let (_home, core, principal) = boot_engine_core(&[]).await;
         core.create_pending_review(
             &principal,
             capture(
@@ -5717,65 +5734,6 @@ mod tests {
         }
     }
 
-    async fn open_d18_core() -> (TempDir, CoreService) {
-        let tmp = TempDir::new().unwrap();
-        let user_home = tmp.path().to_path_buf();
-        let nexus_home = user_home.join(".nexus42");
-        std::fs::create_dir_all(&nexus_home).unwrap();
-        std::fs::create_dir_all(nexus_home_layout::operational_workspace_dir(
-            &user_home,
-            CREATOR_UNDER_TEST,
-            "default",
-        ))
-        .unwrap();
-        std::fs::write(
-            nexus_home.join("config.toml"),
-            format!(
-                "active_creator_id = \"{CREATOR_UNDER_TEST}\"\n\
-                 [active_workspace_slug_by_creator]\n\
-                 \"{CREATOR_UNDER_TEST}\" = \"default\""
-            ),
-        )
-        .unwrap();
-        let db_path =
-            nexus_home_layout::workspace_state_db_path(&user_home, CREATOR_UNDER_TEST, "default");
-        {
-            let guarded =
-                init_engine_pool(&db_path, CREATOR_UNDER_TEST, GuardedPoolOptions::default())
-                    .await
-                    .unwrap();
-            let pool = guarded.clone_pool();
-            ensure_creator_row(&pool, CREATOR_UNDER_TEST, "Owner")
-                .await
-                .unwrap();
-            for world in ["wld_d18A", "wld_d18B"] {
-                sqlx::query(
-                    "INSERT INTO narrative_worlds \
-                     (world_id, workspace_id, owner_creator_id, title, slug, status, visibility, \
-                      time_policy, metadata_json, created_at) \
-                     VALUES (?, 'ws', ?, ?, ?, 'active', 'private', 'manual', '{}', \
-                      datetime('now'))",
-                )
-                .bind(world)
-                .bind(CREATOR_UNDER_TEST)
-                .bind(world)
-                .bind(world)
-                .execute(&pool)
-                .await
-                .unwrap();
-            }
-            pool.close().await;
-        }
-        let core = CoreService::open(CoreOpenOptions {
-            user_home,
-            access: CoreAccess::EngineOwner,
-            memory: None,
-        })
-        .await
-        .unwrap();
-        (tmp, core)
-    }
-
     async fn seed_d18_binding(core: &CoreService) -> (String, String) {
         let pool = core.pool();
         let created = nexus_local_db::create_character_with_initial_binding(
@@ -5839,7 +5797,7 @@ mod tests {
     /// state; only the `terminal` pre-effect refusal releases it.
     #[tokio::test]
     async fn uncertain_capture_reject_keeps_its_durable_admission() {
-        let (_tmp, core) = open_d18_core().await;
+        let (_tmp, core, _) = boot_engine_core(&["wld_d18A", "wld_d18B"]).await;
         let (character_id, binding_id) = seed_d18_binding(&core).await;
         let binding = core.memory_binding().unwrap();
         let (host, generation) = binding.authority();
@@ -5919,7 +5877,7 @@ mod tests {
     /// an outstanding sibling attempt keeps the binding protected.
     #[tokio::test]
     async fn definite_capture_reject_retires_only_its_own_admission() {
-        let (_tmp, core) = open_d18_core().await;
+        let (_tmp, core, _) = boot_engine_core(&["wld_d18A", "wld_d18B"]).await;
         let (character_id, binding_id) = seed_d18_binding(&core).await;
         let binding = core.memory_binding().unwrap();
         let (host, generation) = binding.authority();
