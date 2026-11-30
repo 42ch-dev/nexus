@@ -77,13 +77,12 @@ enum Baseline {
     /// The payload does not depend on the previous content, so the base row is
     /// not read.
     ///
-    /// Skipping the read is `main`'s behaviour for this kind, not a
-    /// regression: on `main`, `read_version_in_tx` had one production caller
-    /// (`apply`) and `apply_llm_summarize` only resolved the pointer through
-    /// `current_version()`. This PR did change that method's persistence path —
-    /// the insert and the pointer advance now run in one transaction with a
-    /// conditional advance — but not whether the base row is read. (The read
-    /// itself now happens in `append_version`, on behalf of `apply`.)
+    /// Skipping the read matches `main`'s behaviour for this kind: there,
+    /// `read_version_in_tx` had one production caller (`apply`) and
+    /// `apply_llm_summarize` only resolved the pointer through
+    /// `current_version()`. The appended row is still written under the
+    /// transaction and the conditional pointer advance owned by
+    /// [`Self::append_version`]; for this kind the base row is not read.
     ///
     /// Whether a pointer that names no row should fail closed for this kind is
     /// a separate decision: it would change the method's fail-open behaviour
