@@ -16,10 +16,11 @@
  * `useContextMenu` extracts the open/close + Escape/click-away handling so both
  * the body view and the outline editor share one menu implementation.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Copy, ExternalLink, FolderSearch } from 'lucide-react';
 
 import { useTranslation } from 'react-i18next';
+import { MenuItem } from '@/components/ui';
 import { useDesktopCapabilities } from '@/lib/client-context';
 import { useToast } from '@/lib/use-toast';
 import { errorMessage } from '@/lib/error-message';
@@ -167,29 +168,5 @@ export function PathContextMenu({
         </div>
       )}
     </div>
-  );
-}
-
-function MenuItem({
-  onClick,
-  icon,
-  children,
-}: {
-  onClick: () => void;
-  icon: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      onClick={onClick}
-      className="flex h-9 w-full items-center gap-2 rounded-control px-3 text-copy-14 text-gray-1000 hover:bg-gray-alpha-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-700/40"
-    >
-      <span className="text-gray-900" aria-hidden>
-        {icon}
-      </span>
-      {children}
-    </button>
   );
 }
