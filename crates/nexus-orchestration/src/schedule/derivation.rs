@@ -67,6 +67,18 @@ pub enum CoreContextError {
     Serde(#[from] serde_json::Error),
 }
 
+/// Whether an append's payload is derived FROM the pointed-at version.
+///
+/// `Required` reads the base row inside the append transaction, so the payload
+/// can never come from a version another writer has since moved away from, and
+/// a pointer that names no row is [`CoreContextError::VersionNotFound`].
+/// `Ignored` writes a payload that does not depend on the previous content, so
+/// the read — and its failure mode — is skipped.
+enum Baseline {
+    Required,
+    Ignored,
+}
+
 /// Manages immutable, versioned `core_context` for a schedule.
 ///
 /// Each `apply()` call appends a new row to `core_context_versions` and
@@ -193,8 +205,15 @@ impl CoreContextManager {
         step: DerivationStep,
         author: CoreContextAuthor,
     ) -> Result<CoreContextRecord, CoreContextError> {
-        self.append_version(schedule_id, step, author, None, apply_step)
-            .await
+        self.append_version(
+            schedule_id,
+            step,
+            author,
+            None,
+            Baseline::Required,
+            apply_step,
+        )
+        .await
     }
 
     /// Append one immutable version and advance the schedule pointer.
@@ -209,23 +228,26 @@ impl CoreContextManager {
     /// transaction back, so a version row is never committed while the pointer
     /// still names an older one.
     ///
-    /// `derive` runs INSIDE the transaction, so a payload can never come from a
-    /// version another writer has since moved away from. `detail` overrides the
-    /// stored `derivation_detail` (a preset hook stores its op beside the step);
+    /// `derive` runs INSIDE the transaction when `baseline` is
+    /// [`Baseline::Required`], so a payload can never come from a version
+    /// another writer has since moved away from. `detail` overrides the stored
+    /// `derivation_detail` (a preset hook stores its op beside the step);
     /// `None` stores the serialized `step`.
     ///
     /// # Errors
     /// As [`Self::apply`]: [`CoreContextError::NotFound`] when the schedule row
     /// is absent, [`CoreContextError::VersionNotFound`] when the pointer names
-    /// no readable version, [`CoreContextError::TerminalSchedule`] for a user
-    /// edit on a terminal schedule, and [`CoreContextError::VersionRace`] when
-    /// the conditional advance loses.
+    /// no readable version and the baseline is [`Baseline::Required`],
+    /// [`CoreContextError::TerminalSchedule`] for a user edit on a terminal
+    /// schedule, and [`CoreContextError::VersionRace`] when the conditional
+    /// advance loses.
     async fn append_version<F>(
         &self,
         schedule_id: &ScheduleId,
         step: DerivationStep,
         author: CoreContextAuthor,
         detail: Option<serde_json::Value>,
+        baseline: Baseline,
         derive: F,
     ) -> Result<CoreContextRecord, CoreContextError>
     where
@@ -282,10 +304,18 @@ impl CoreContextManager {
         let current_version = CoreContextVersion(u32::try_from(current).unwrap_or_default());
         let new_version = CoreContextVersion(current_version.0 + 1);
 
-        // The previous (pointed-at) content is read through this transaction,
-        // so the payload derived from it cannot be stale.
-        let previous = read_version_in_tx(&mut tx, &schedule_id_owned, current_version).await?;
-        let new_payload = derive(Some(&previous.content), &step, &author)?;
+        // A `Required` baseline is read through this transaction, so the
+        // payload derived from it cannot be stale. An `Ignored` payload does
+        // not depend on the previous content, so the read — and its
+        // `VersionNotFound` failure mode — is skipped.
+        let new_payload = match baseline {
+            Baseline::Required => {
+                let previous =
+                    read_version_in_tx(&mut tx, &schedule_id_owned, current_version).await?;
+                derive(Some(&previous.content), &step, &author)?
+            }
+            Baseline::Ignored => derive(None, &step, &author)?,
+        };
 
         let payload_kind = match &new_payload {
             CoreContextPayload::Text { .. } => "text",
@@ -491,6 +521,7 @@ impl CoreContextManager {
             },
             CoreContextAuthor::System,
             Some(detail),
+            Baseline::Required,
             |previous, _, _| apply_edit_op(previous, &op),
         )
         .await
@@ -517,6 +548,7 @@ impl CoreContextManager {
             DerivationStep::llm_summarize(capability_name.to_string(), prompt_hash),
             CoreContextAuthor::System,
             None,
+            Baseline::Ignored,
             |_, _, _| {
                 Ok(CoreContextPayload::Text {
                     body: summary.to_string(),
