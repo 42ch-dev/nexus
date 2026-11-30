@@ -51,6 +51,7 @@ import type {
 
 import type { NexusClient } from '@/lib/nexus';
 import { renderInApp } from '@/test/test-providers';
+import { eraEntity } from '../../__tests__/canvas-entity-fixtures';
 import type { SceneBeatFixturePayload } from '../../outline-canvas/graph-projection';
 import { WorkTimelineCanvas } from '../work-timeline-canvas';
 import {
@@ -86,27 +87,6 @@ function entity(
     version: 1,
     ...overrides,
   } as WorldKbEntityProjection;
-}
-
-function eraEntity(
-  overrides: Partial<WorldKbEntityProjection> &
-    Pick<WorldKbEntityProjection, 'key_block_id' | 'canonical_name'>,
-): WorldKbEntityProjection {
-  const { key_block_id, canonical_name, body, ...rest } = overrides;
-  return entity({
-    key_block_id,
-    block_type: 'era',
-    canonical_name,
-    body: body ?? {
-      attributes: {
-        era_id: 'era-1',
-        start_hint: '1000-01-01T00:00:00Z',
-        end_hint: '1100-01-01T00:00:00Z',
-        world_summary: 'The First Age',
-      },
-    },
-    ...rest,
-  });
 }
 
 function worldGraph(
