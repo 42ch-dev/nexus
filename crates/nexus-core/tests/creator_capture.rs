@@ -17,11 +17,13 @@ use nexus_contracts::generated::daemon_api::memory::review_request::ReviewReques
 use nexus_core::{CoreAccess, CoreError, CoreOpenOptions, CoreService, Principal};
 use nexus_local_db::ensure_creator_row;
 use serde_json::{json, Value};
-use spoke_operations::{spoke_schemas, MemoryPort, SpokeResult};
+use spoke_operations::{spoke_schemas, MemoryPort};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
 mod common;
+
+use common::wire;
 
 const CREATOR: &str = "ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PENDING: &str = "pend_capture_1";
@@ -87,15 +89,6 @@ async fn open_core(env: &Env) -> (CoreService, Principal) {
 
 fn spoke_principal() -> spoke_schemas::Principal {
     dto(json!({ "principal_id": CREATOR, "extensions": {} }))
-}
-
-fn wire<T: serde::Serialize>(result: &SpokeResult<T>) -> Value {
-    match result {
-        SpokeResult::Ok(value) => serde_json::to_value(value).expect("serializable response"),
-        SpokeResult::Reject(reject) => json!({
-            "error": { "code": reject.code.as_str(), "message": reject.message },
-        }),
-    }
 }
 
 /// The single pending candidate the capture wrote, as the provider serves it.

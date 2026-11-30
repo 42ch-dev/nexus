@@ -4,6 +4,10 @@ use nexus_contracts::{CreateWorkRequest, CreateWorldRequest, ListWorksQuery};
 use nexus_core::{CoreAccess, CoreError, CoreOpenOptions, CoreService, WorkPatchRequest};
 use nexus_local_db::writer_protocol::init_guarded_pool;
 
+mod common;
+
+use common::assert_lock_conflict;
+
 fn select_creator(home: &std::path::Path, creator: &str, workspace: &str) {
     std::fs::write(home.join(".nexus42/config.toml"), format!("active_creator_id = \"{creator}\"\n[active_workspace_slug_by_creator]\n\"{creator}\" = \"{workspace}\"\n")).unwrap();
 }
@@ -649,24 +653,6 @@ async fn internal_database_fault_carries_legacy_code() {
         "legacy classification must ride the carrier, got: {category}"
     );
     core.close().await.unwrap();
-}
-
-/// Wording-independent lock-conflict assertion (fix-round 1, finding 1): a
-/// refused mutation must report the `work_locked` class for this Work and name
-/// the holder that actually holds it. No holder spelling is a contract.
-fn assert_lock_conflict(resource: &str, work_id: &str, holder: &str) {
-    assert!(
-        resource.starts_with("work_locked:"),
-        "lock conflict class: {resource}"
-    );
-    assert!(
-        resource.contains(work_id),
-        "lock conflict must name the Work: {resource}"
-    );
-    assert!(
-        resource.contains(holder),
-        "lock conflict must name the current holder: {resource}"
-    );
 }
 
 /// Fix-round regression (fix 1, finding 1): a Work held by a runtime lock

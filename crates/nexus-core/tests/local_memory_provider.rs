@@ -29,7 +29,7 @@ use tempfile::TempDir;
 
 mod common;
 
-use common::{error_code, error_details, receipt, retry_class};
+use common::{error_code, error_details, receipt, retry_class, wire};
 
 const CREATOR: &str = "ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "ctr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -88,26 +88,6 @@ fn principal(id: &str) -> schemas::Principal {
 
 fn dto<T: DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).expect("wire-valid payload")
-}
-
-/// Project a port result onto ONE assertion shape: the success payload, or the
-/// refusal as the wire carries it. Refusals must arrive as `SpokeResult::Reject`
-/// (§14.1), so both channels are readable here without encoding either as a
-/// success.
-fn wire<T: serde::Serialize>(result: &SpokeResult<T>) -> Value {
-    match result {
-        SpokeResult::Ok(value) => serde_json::to_value(value).expect("serializable response"),
-        SpokeResult::Reject(reject) => json!({
-            "error": {
-                "code": reject.code.as_str(),
-                "details": reject
-                    .details
-                    .clone()
-                    .map_or(Value::Null, Value::Object),
-                "message": reject.message,
-            }
-        }),
-    }
 }
 
 /// The success payload of a typed port result; a refusal panics with its code.

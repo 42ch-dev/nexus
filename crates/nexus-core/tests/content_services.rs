@@ -17,6 +17,10 @@ use nexus_core::{
 };
 use nexus_local_db::writer_protocol::init_guarded_pool;
 
+mod common;
+
+use common::assert_lock_conflict;
+
 fn select_creator(home: &std::path::Path, creator: &str, workspace: &str) {
     std::fs::write(
         home.join(".nexus42/config.toml"),
@@ -2738,24 +2742,6 @@ async fn retained_outline_scene_beat_stale_revision_conflicts() {
 
     fx.pool.close().await;
     fx.core.close().await.unwrap();
-}
-
-/// Wording-independent lock-conflict assertion (PM addition): a refused
-/// mutation must report the `work_locked` class for this Work and name the
-/// holder that actually holds it. No holder spelling is a contract.
-fn assert_lock_conflict(resource: &str, work_id: &str, holder: &str) {
-    assert!(
-        resource.starts_with("work_locked:"),
-        "lock conflict class: {resource}"
-    );
-    assert!(
-        resource.contains(work_id),
-        "lock conflict must name the Work: {resource}"
-    );
-    assert!(
-        resource.contains(holder),
-        "lock conflict must name the current holder: {resource}"
-    );
 }
 
 /// A Work held by a runtime lock refuses the content mutation as a lock
