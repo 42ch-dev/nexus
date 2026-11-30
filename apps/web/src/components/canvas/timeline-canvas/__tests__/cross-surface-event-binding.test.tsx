@@ -39,6 +39,7 @@ import { BrowserClient } from '@/lib/nexus';
 import type { WorkOutline } from '@42ch/nexus-contracts';
 import type { WorldKbEntityProjection } from '@42ch/nexus-contracts';
 
+import { workDetail } from '../../__tests__/work-detail-fixture';
 import { TimelineInspector } from '../timeline-inspector';
 import { TimelineCanvas } from '../timeline-canvas';
 import type {
@@ -81,30 +82,6 @@ function workSummary(workId: string, updatedAt: string) {
     intake_status: 'complete',
     primary_preset_id: 'preset-a',
     updated_at: updatedAt,
-  };
-}
-
-function workDetail(workId: string, worldId: string | null) {
-  return {
-    work_id: workId,
-    status: 'active',
-    title: `Work ${workId}`,
-    long_term_goal: '',
-    initial_idea: '',
-    intake_status: 'complete',
-    world_id: worldId ?? undefined,
-    inspiration_log: [],
-    primary_preset_id: 'preset-a',
-    schedule_ids: [],
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    current_stage: 'draft',
-    stage_status: 'active',
-    auto_chain_enabled: false,
-    auto_chain_interrupted: false,
-    auto_review_master_on_timeout: false,
-    total_planned_chapters: 0,
-    current_chapter: 0,
   };
 }
 

@@ -43,6 +43,7 @@ import type { NexusClient } from '@/lib/nexus';
 import { BrowserClient } from '@/lib/nexus';
 import { renderInApp } from '@/test/test-providers';
 import { useHandlers } from '@/test/msw-server';
+import { workDetail } from '../../__tests__/work-detail-fixture';
 import type {
   BeatFixture,
   SceneBeatFixturePayload,
@@ -770,30 +771,6 @@ function workSummary(workId: string, updatedAt: string) {
   };
 }
 
-function workDetail(workId: string) {
-  return {
-    work_id: workId,
-    status: 'active',
-    title: `Work ${workId}`,
-    long_term_goal: '',
-    initial_idea: '',
-    intake_status: 'complete',
-    world_id: 'world-7',
-    inspiration_log: [],
-    primary_preset_id: 'preset-a',
-    schedule_ids: [],
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-01T00:00:00Z',
-    current_stage: 'draft',
-    stage_status: 'active',
-    auto_chain_enabled: false,
-    auto_chain_interrupted: false,
-    auto_review_master_on_timeout: false,
-    total_planned_chapters: 0,
-    current_chapter: 0,
-  };
-}
-
 function workOutline(workId: string, sceneTitle: string, sceneId: string): WorkOutline {
   return {
     work_id: workId,
@@ -833,7 +810,7 @@ describe('TimelineCanvas — bound-Work Moment carrier composition (V1.200 DR-26
         }),
       ),
       http.get('/v1/daemon/works/:workId', ({ params }) =>
-        HttpResponse.json(workDetail(String(params.workId))),
+        HttpResponse.json(workDetail(String(params.workId), 'world-7')),
       ),
       http.get('/v1/daemon/works/:workId/outline', ({ params }) => {
         const workId = String(params.workId);
@@ -893,7 +870,7 @@ describe('TimelineCanvas — bound-Work Moment carrier composition (V1.200 DR-26
       http.get('/v1/daemon/works/:workId', ({ params }) => {
         const workId = String(params.workId);
         return HttpResponse.json({
-          ...workDetail(workId),
+          ...workDetail(workId, 'world-7'),
           world_id: workId === 'work-late' ? 'world-7' : 'world-other',
         });
       }),
@@ -933,7 +910,7 @@ describe('TimelineCanvas — bound-Work Moment carrier composition (V1.200 DR-26
         }),
       ),
       http.get('/v1/daemon/works/:workId', ({ params }) =>
-        HttpResponse.json(workDetail(String(params.workId))),
+        HttpResponse.json(workDetail(String(params.workId), 'world-7')),
       ),
       http.get('/v1/daemon/works/:workId/outline', () =>
         HttpResponse.json(workOutline('work-a', 'A one', 'scn_a1')),
@@ -1086,7 +1063,7 @@ describe('TimelineCanvas — honest Moment bound-Work read states (V1.200 DR-26 
         const workId = String(params.workId);
         const boundWork = workId === 'work-old' || workId === 'work-new';
         return HttpResponse.json({
-          ...workDetail(workId),
+          ...workDetail(workId, 'world-7'),
           world_id: boundWork ? 'world-7' : 'world-other',
         });
       }),
@@ -1145,7 +1122,7 @@ describe('TimelineCanvas — honest Moment bound-Work read states (V1.200 DR-26 
         }),
       ),
       http.get('/v1/daemon/works/:workId', ({ params }) =>
-        HttpResponse.json(workDetail(String(params.workId))),
+        HttpResponse.json(workDetail(String(params.workId), 'world-7')),
       ),
       http.get('/v1/daemon/works/:workId/outline', async ({ params }) => {
         const workId = String(params.workId);
@@ -1216,7 +1193,7 @@ describe('TimelineCanvas — honest Moment bound-Work read states (V1.200 DR-26 
         }),
       ),
       http.get('/v1/daemon/works/:workId', ({ params }) =>
-        HttpResponse.json(workDetail(String(params.workId))),
+        HttpResponse.json(workDetail(String(params.workId), 'world-7')),
       ),
       http.get('/v1/daemon/works/:workId/outline', async ({ params }) => {
         const workId = String(params.workId);
