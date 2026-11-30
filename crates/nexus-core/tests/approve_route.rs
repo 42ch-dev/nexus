@@ -21,6 +21,10 @@ use nexus_workflow_ir::{WorkflowDocument, WorkflowNestBindingExpansion};
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
+mod common;
+
+use common::{seed_home, TestHome};
+
 /// An embedded preset the static walk accepts (the same fixture the compose fence suite uses).
 const STRATEGY: &str = "novel-project-init";
 
@@ -32,18 +36,13 @@ struct Setup {
 }
 
 async fn setup() -> Setup {
-    let tmp = TempDir::new().unwrap();
-    let home = tmp.path().join(".nexus42");
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::create_dir_all(nexus_home_layout::operational_workspace_dir(
-        tmp.path(),
-        "test_creator",
-        "default",
-    ))
-    .unwrap();
-    std::fs::write(home.join("config.toml"), "active_creator_id = \"test_creator\"\n[active_workspace_slug_by_creator]\n\"test_creator\" = \"default\"\n").unwrap();
+    let TestHome {
+        _tmp: tmp,
+        user_home,
+        ..
+    } = seed_home("test_creator", "default");
     let core = CoreService::open(CoreOpenOptions {
-        user_home: tmp.path().to_path_buf(),
+        user_home: user_home.clone(),
         access: CoreAccess::DirectWriter,
         memory: None,
     })
@@ -54,7 +53,7 @@ async fn setup() -> Setup {
         _tmp: tmp,
         core,
         principal,
-        home,
+        home: user_home.join(".nexus42"),
     }
 }
 
