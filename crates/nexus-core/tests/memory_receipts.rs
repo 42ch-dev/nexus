@@ -24,6 +24,10 @@ use spoke_operations::{MemoryPort, SpokeResult};
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
+mod common;
+
+use common::{error_code, error_details, receipt, retry_class};
+
 const CREATOR: &str = "ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "ctr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const STRANGER: &str = "ctr_cccccccccccccccccccccccccccccccc";
@@ -81,31 +85,6 @@ fn wire<T: serde::Serialize>(result: &SpokeResult<T>) -> Value {
             }
         }),
     }
-}
-
-fn error_code(body: &Value) -> &str {
-    body["error"]["code"]
-        .as_str()
-        .unwrap_or_else(|| panic!("expected a memory error, got {body}"))
-}
-
-fn error_details(body: &Value) -> &Value {
-    &body["error"]["details"]
-}
-
-fn retry_class(body: &Value) -> &str {
-    error_details(body)["retry_class"]
-        .as_str()
-        .unwrap_or_else(|| panic!("expected details.retry_class, got {body}"))
-}
-
-/// A committed receipt, as the wire sees it (§6.10).
-fn receipt(body: &Value) -> &Value {
-    assert_eq!(
-        body["status"], "committed",
-        "expected a committed receipt, got {body}"
-    );
-    body
 }
 
 /// The receipt payload of `memory.receipts.get`.

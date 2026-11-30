@@ -24,6 +24,10 @@ use spoke_operations::spoke_schemas as schemas;
 use spoke_operations::{MemoryPort, SpokeRejectCode, SpokeResult};
 use tempfile::TempDir;
 
+mod common;
+
+use common::{error_code, error_details};
+
 const CREATOR: &str = "ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SPACE: &str = "spc_local_default";
 const SUBJECT: &str = "sbj_mira";
@@ -83,16 +87,6 @@ fn ok<T>(result: SpokeResult<T>) -> T {
             )
         }
     }
-}
-
-fn error_code(body: &Value) -> &str {
-    body["error"]["code"]
-        .as_str()
-        .unwrap_or_else(|| panic!("expected a memory error, got {body}"))
-}
-
-fn error_details(body: &Value) -> &Value {
-    &body["error"]["details"]
 }
 
 async fn ensure(provider: &LocalMemoryProvider) {
