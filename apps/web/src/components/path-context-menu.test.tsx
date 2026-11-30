@@ -15,16 +15,8 @@ import { PathContextMenu } from '@/components/path-context-menu';
 import { renderInApp } from '@/test/test-providers';
 import '@/lib/i18n/config';
 import { makeDesktop as makeDesktopFixture } from '@/test/desktop-fixture';
-import type { DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
 
 const POS = { x: 10, y: 10 };
-
-// The menu only needs the state, so this suite omits the daemon port.
-const makeDesktop = (overrides: Partial<DesktopCapabilities> = {}) =>
-  makeDesktopFixture({
-    getDaemonStatus: vi.fn().mockResolvedValue({ state: 'running' }),
-    ...overrides,
-  });
 
 describe('PathContextMenu conditional rendering (§6.4)', () => {
   it('browser mode renders Copy Path only (no native-action teasing)', () => {
@@ -39,7 +31,7 @@ describe('PathContextMenu conditional rendering (§6.4)', () => {
   it('desktop mode renders Copy Path, Open With…, and Reveal in Finder in that order', () => {
     renderInApp(
       <PathContextMenu path="Works/WRK/Stories/ch01.md" pathLabel="Body" position={POS} onClose={() => {}} />,
-      { desktop: makeDesktop() },
+      { desktop: makeDesktopFixture() },
     );
     const items = screen.getAllByRole('menuitem').map((el) => el.textContent ?? '');
     expect(items).toEqual(['Copy Path', 'Open With…', 'Reveal in Finder']);
@@ -50,7 +42,7 @@ describe('PathContextMenu conditional rendering (§6.4)', () => {
     const onClose = vi.fn();
     renderInApp(
       <PathContextMenu path="Works/WRK/Stories/ch01.md" pathLabel="Body" position={POS} onClose={onClose} />,
-      { desktop: makeDesktop({ openWith }) },
+      { desktop: makeDesktopFixture({ openWith }) },
     );
     await userEvent.click(screen.getByRole('menuitem', { name: /Open With/i }));
     expect(openWith).toHaveBeenCalledWith('Works/WRK/Stories/ch01.md');
@@ -61,7 +53,7 @@ describe('PathContextMenu conditional rendering (§6.4)', () => {
     const revealInFinder = vi.fn().mockResolvedValue(undefined);
     renderInApp(
       <PathContextMenu path="x/y.md" pathLabel="Outline" position={POS} onClose={() => {}} />,
-      { desktop: makeDesktop({ revealInFinder }) },
+      { desktop: makeDesktopFixture({ revealInFinder }) },
     );
     await userEvent.click(screen.getByRole('menuitem', { name: /Reveal in Finder/i }));
     expect(revealInFinder).toHaveBeenCalledWith('x/y.md');
@@ -74,7 +66,7 @@ describe('PathContextMenu conditional rendering (§6.4)', () => {
     });
     renderInApp(
       <PathContextMenu path="/etc/passwd" pathLabel="Body" position={POS} onClose={() => {}} />,
-      { desktop: makeDesktop({ openWith }) },
+      { desktop: makeDesktopFixture({ openWith }) },
     );
     await userEvent.click(screen.getByRole('menuitem', { name: /Open With/i }));
     expect(await screen.findByText('Path not opened')).toBeInTheDocument();
