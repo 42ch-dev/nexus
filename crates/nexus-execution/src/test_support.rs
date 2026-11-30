@@ -23,12 +23,24 @@
 //!
 //! # What stays outside
 //!
-//! `workflow.rs` still builds `GraphFlowEngine` inline at the sites whose
-//! store handle differs: `real_store`, a `RaceInjectingStore` wrapper, or a
-//! stack from the other fixture variants. Those wrap the store to inject a
-//! race or a failure, so they cannot share `test_engine_and_cancels` without
-//! hiding the injection behind another parameter. They are a separate batch,
-//! not deferred work inside this one.
+//! `workflow.rs` still spells the capability registry inline at twelve
+//! places. The shapes the builders above do not cover:
+//!
+//! - seven pass a multi-line injected store (`BoundaryFaultStore::new(...)`)
+//!   as the engine's store argument; handing that constructor to a builder
+//!   would move the fault declaration away from the test that reads it;
+//! - two bind the engine as `Arc<dyn OrchestrationEngine>`, so they need a
+//!   trait-object return rather than the concrete engine;
+//! - one builds over a different storage source entirely
+//!   (`MissingRootStorage`), not the suite's own storage handle;
+//! - two call `test_engine` but additionally keep a local capability holder
+//!   for a later `admit_schedule`; those two are migrated as far as they can
+//!   be, the remaining holder is what the registry count still shows.
+//!
+//! Seven plus two plus one plus two is twelve, matching the count.
+//!
+//! The first three shapes are a separate batch: each needs a per-site
+//! decision about what the test is injecting, not a fifth parameter.
 //!
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -96,11 +108,30 @@ pub async fn initialized_home(
     (tmp, nexus_home, db_path)
 }
 
+/// A `GraphFlowEngine` over the given storage, already behind `Arc`.
+///
+/// The callers differ in what they build around it: some start a session and
+/// assert on engine state, others hand it to a `WorkflowRunCoordinator` or a
+/// prompt executor. The store handle stays the caller's argument because
+/// several callers wrap it to inject a boundary fault, a race or a walk.
+pub fn test_engine(
+    storage: Arc<dyn SessionStorage>,
+    store: Arc<dyn WorkflowStateStore>,
+) -> Arc<nexus_orchestration::GraphFlowEngine> {
+    let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+        nexus_capability::CapabilityRegistry::with_builtins(),
+    ));
+    Arc::new(
+        nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
+            storage, store, caps,
+        ),
+    )
+}
+
 /// A temp home with its engine pool and the three storage handles the
 /// coordinator suites hand to the engine, the store and the SQLite reader.
 ///
-/// Replaces the ten-line open in each suite; the `_tmp` field keeps the home
-/// alive for the test's lifetime.
+/// The `_tmp` field keeps the home alive for the test's lifetime.
 pub struct TestStack {
     pub _tmp: tempfile::TempDir,
     pub pool: Arc<sqlx::SqlitePool>,
