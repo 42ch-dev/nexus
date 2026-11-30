@@ -4510,31 +4510,62 @@ impl nexus_capability::PromptExecutor for ScriptedFinalizeExecutor {
     }
 }
 
-/// Store wrapper that makes the FIRST `Interrupted` commit lose its revision
-/// CAS to a competing transition (Finding 2): the competing transition wins
-/// the same revision first, so the engine's bounded retry must reload and
-/// re-commit against the new revision. Every later commit passes through.
+/// One-shot fault injected by [`FaultInjectingStore`].
 #[cfg(test)]
-struct InterruptedCasInjectingStore {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    /// First `Interrupted` commit loses its revision CAS to a competing
+    /// transition (Finding 2): the competing transition wins the same
+    /// revision first, so the engine's bounded retry must reload and
+    /// re-commit against the new revision.
+    InterruptedCas,
+    /// A Continue winner commits between Cancel's initial read and its phase-1
+    /// fence commit (Finding 3, round 4): it writes a NEWER root
+    /// position/context at the SAME revision, so the fence loses the CAS and
+    /// the settlement must reload the authoritative root rather than clobber
+    /// the winner with the stale pre-fence one.
+    ContinueWinsBeforeCancel,
+    /// First child-rollback `settle_cancelled` loses its revision CAS to a
+    /// competing transition (P1, fix round 6): the settle returns
+    /// `RevisionMismatch`, so the rollback retry must reload the child record
+    /// and re-settle against the CURRENT revision.
+    ChildSettleCasLoss,
+}
+
+/// Test-store wrapper that forwards every call to `inner` and injects exactly
+/// one competing write, selected by `fault`. Every later call passes through.
+#[cfg(test)]
+struct FaultInjectingStore {
     inner: Arc<dyn WorkflowStateStore>,
     storage: Arc<dyn SessionStorage>,
+    fault: Fault,
     injected: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(test)]
-impl InterruptedCasInjectingStore {
-    fn new(inner: Arc<dyn WorkflowStateStore>, storage: Arc<dyn SessionStorage>) -> Self {
+impl FaultInjectingStore {
+    fn new(
+        inner: Arc<dyn WorkflowStateStore>,
+        storage: Arc<dyn SessionStorage>,
+        fault: Fault,
+    ) -> Self {
         Self {
             inner,
             storage,
+            fault,
             injected: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Whether the injected competing write actually happened.
+    fn injected(&self) -> bool {
+        self.injected.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
 #[cfg(test)]
 #[async_trait]
-impl WorkflowStateStore for InterruptedCasInjectingStore {
+impl WorkflowStateStore for FaultInjectingStore {
     async fn load_run(
         &self,
         session_id: &SessionId,
@@ -4587,7 +4618,8 @@ impl WorkflowStateStore for InterruptedCasInjectingStore {
         next_status: SessionStatus,
         next_state: &nexus_session_storage::run_state::RunStateV1,
     ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        if next_status == SessionStatus::Interrupted
+        if self.fault == Fault::InterruptedCas
+            && next_status == SessionStatus::Interrupted
             && !self
                 .injected
                 .swap(true, std::sync::atomic::Ordering::SeqCst)
@@ -4618,220 +4650,8 @@ impl WorkflowStateStore for InterruptedCasInjectingStore {
                 )
                 .await
                 .expect("competing transition wins the CAS");
-        }
-        self.inner
-            .commit_transition(
-                session_id,
-                expected_revision,
-                checkpoint,
-                next_status,
-                next_state,
-            )
-            .await
-    }
-
-    async fn commit_transition_with_graph_fence(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        expected_graph_version: Option<u64>,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        next_status: SessionStatus,
-        next_state: &nexus_session_storage::run_state::RunStateV1,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        let _ = expected_graph_version;
-        self.commit_transition(
-            session_id,
-            expected_revision,
-            checkpoint,
-            next_status,
-            next_state,
-        )
-        .await
-    }
-
-    async fn settle_run(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        expected_graph_version: Option<u64>,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        next_state: &nexus_session_storage::run_state::RunStateV1,
-        terminal_target: TerminalSettlementTarget,
-    ) -> Result<SettlementResult, StorageError> {
-        self.inner
-            .settle_run(
-                session_id,
-                expected_revision,
-                expected_graph_version,
-                checkpoint,
-                next_state,
-                terminal_target,
-            )
-            .await
-    }
-
-    async fn restore_pre_step(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        pre_step: &graph_flow::Session,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        self.inner
-            .restore_pre_step(session_id, expected_revision, pre_step)
-            .await
-    }
-
-    async fn mark_step_in_flight(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        expected_graph_version: Option<u64>,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        step_state: &nexus_session_storage::run_state::RunStateV1,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        self.inner
-            .mark_step_in_flight(
-                session_id,
-                expected_revision,
-                expected_graph_version,
-                checkpoint,
-                step_state,
-            )
-            .await
-    }
-
-    async fn persist_prompt_attempt(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        expected_step: Option<&str>,
-        expected_attempt_id: Option<&str>,
-        attempt: &nexus_session_storage::run_state::PromptAttempt,
-    ) -> Result<(), StorageError> {
-        self.inner
-            .persist_prompt_attempt(
-                session_id,
-                expected_revision,
-                expected_step,
-                expected_attempt_id,
-                attempt,
-            )
-            .await
-    }
-
-    async fn clear_prompt_attempt(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        expected_step: Option<&str>,
-        attempt_id: &str,
-    ) -> Result<(), StorageError> {
-        self.inner
-            .clear_prompt_attempt(session_id, expected_revision, expected_step, attempt_id)
-            .await
-    }
-
-    async fn load_children(
-        &self,
-        parent_session_id: &SessionId,
-    ) -> Result<Vec<nexus_session_storage::run_state::RunRecord>, StorageError> {
-        self.inner.load_children(parent_session_id).await
-    }
-}
-
-/// Store wrapper that injects a Continue winner BETWEEN Cancel's initial
-/// read and its phase-1 fence commit (Finding 3, round 4): the FIRST
-/// `commit_transition` carrying the durable cancel intent (the phase-1
-/// fence) is pre-empted by a competing Continue that consumes the wait and
-/// commits a NEWER root position/context at the SAME revision. Cancel's
-/// fence then loses the CAS, reloads the winner row/root, and re-fences
-/// against the new revision. Every later commit passes through.
-///
-/// This is the deterministic Continue-v-cancel interleaving the round-3
-/// regression did not create: the Continue genuinely wins BEFORE the cancel
-/// fence, so the settlement must reload the authoritative root — the stale
-/// pre-fence root would clobber the winner's position/context.
-#[cfg(test)]
-struct ContinueWinsBeforeCancelFenceStore {
-    inner: Arc<dyn WorkflowStateStore>,
-    storage: Arc<dyn SessionStorage>,
-    injected: std::sync::atomic::AtomicBool,
-}
-
-#[cfg(test)]
-impl ContinueWinsBeforeCancelFenceStore {
-    fn new(inner: Arc<dyn WorkflowStateStore>, storage: Arc<dyn SessionStorage>) -> Self {
-        Self {
-            inner,
-            storage,
-            injected: std::sync::atomic::AtomicBool::new(false),
-        }
-    }
-
-    /// Whether the Continue winner was injected (the interleaving actually
-    /// happened — the cancel fence genuinely lost the CAS).
-    fn injected(&self) -> bool {
-        self.injected.load(std::sync::atomic::Ordering::SeqCst)
-    }
-}
-
-#[cfg(test)]
-#[async_trait]
-impl WorkflowStateStore for ContinueWinsBeforeCancelFenceStore {
-    async fn load_run(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<Option<nexus_session_storage::run_state::RunRecord>, StorageError> {
-        self.inner.load_run(session_id).await
-    }
-
-    async fn start_run(
-        &self,
-        session_id: &SessionId,
-        descriptor: &nexus_session_storage::run_state::RunDescriptorV1,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        next_state: &nexus_session_storage::run_state::RunStateV1,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        self.inner
-            .start_run(session_id, descriptor, checkpoint, next_state)
-            .await
-    }
-
-    async fn admit_schedule_run(
-        &self,
-        schedule_id: &str,
-        session_id: &SessionId,
-        descriptor: &nexus_session_storage::run_state::RunDescriptorV1,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        next_state: &nexus_session_storage::run_state::RunStateV1,
-        core_context_version: u32,
-        expected_core_context_version: u32,
-        admission_gate: Option<&nexus_session_storage::run_state::ScheduleAdmissionGate>,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        self.inner
-            .admit_schedule_run(
-                schedule_id,
-                session_id,
-                descriptor,
-                checkpoint,
-                next_state,
-                core_context_version,
-                expected_core_context_version,
-                admission_gate,
-            )
-            .await
-    }
-
-    async fn commit_transition(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        next_status: SessionStatus,
-        next_state: &nexus_session_storage::run_state::RunStateV1,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        if next_state.cancel_requested
+        } else if self.fault == Fault::ContinueWinsBeforeCancel
+            && next_state.cancel_requested
             && next_status != SessionStatus::Interrupted
             && !self
                 .injected
@@ -4907,213 +4727,8 @@ impl WorkflowStateStore for ContinueWinsBeforeCancelFenceStore {
         next_state: &nexus_session_storage::run_state::RunStateV1,
         terminal_target: TerminalSettlementTarget,
     ) -> Result<SettlementResult, StorageError> {
-        self.inner
-            .settle_run(
-                session_id,
-                expected_revision,
-                expected_graph_version,
-                checkpoint,
-                next_state,
-                terminal_target,
-            )
-            .await
-    }
-
-    async fn restore_pre_step(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        pre_step: &graph_flow::Session,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        self.inner
-            .restore_pre_step(session_id, expected_revision, pre_step)
-            .await
-    }
-
-    async fn mark_step_in_flight(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        expected_graph_version: Option<u64>,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        step_state: &nexus_session_storage::run_state::RunStateV1,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        self.inner
-            .mark_step_in_flight(
-                session_id,
-                expected_revision,
-                expected_graph_version,
-                checkpoint,
-                step_state,
-            )
-            .await
-    }
-
-    async fn persist_prompt_attempt(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        expected_step: Option<&str>,
-        expected_attempt_id: Option<&str>,
-        attempt: &nexus_session_storage::run_state::PromptAttempt,
-    ) -> Result<(), StorageError> {
-        self.inner
-            .persist_prompt_attempt(
-                session_id,
-                expected_revision,
-                expected_step,
-                expected_attempt_id,
-                attempt,
-            )
-            .await
-    }
-
-    async fn clear_prompt_attempt(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        expected_step: Option<&str>,
-        attempt_id: &str,
-    ) -> Result<(), StorageError> {
-        self.inner
-            .clear_prompt_attempt(session_id, expected_revision, expected_step, attempt_id)
-            .await
-    }
-
-    async fn load_children(
-        &self,
-        parent_session_id: &SessionId,
-    ) -> Result<Vec<nexus_session_storage::run_state::RunRecord>, StorageError> {
-        self.inner.load_children(parent_session_id).await
-    }
-}
-
-/// Store wrapper that makes the FIRST child-rollback `settle_cancelled`
-/// lose its revision CAS to a competing transition (P1, fix round 6): the
-/// competing transition advances the child row at the SAME revision BEFORE
-/// the rollback settle commits, so the settle returns `RevisionMismatch`
-/// and the engine's rollback retry must reload the child record and
-/// re-settle against the CURRENT revision. Every later call passes through.
-#[cfg(test)]
-struct ChildSettleCasLossStore {
-    inner: Arc<dyn WorkflowStateStore>,
-    storage: Arc<dyn SessionStorage>,
-    injected: std::sync::atomic::AtomicBool,
-}
-
-#[cfg(test)]
-impl ChildSettleCasLossStore {
-    fn new(inner: Arc<dyn WorkflowStateStore>, storage: Arc<dyn SessionStorage>) -> Self {
-        Self {
-            inner,
-            storage,
-            injected: std::sync::atomic::AtomicBool::new(false),
-        }
-    }
-
-    /// Whether the competing transition was injected (the rollback settle
-    /// genuinely lost the CAS).
-    fn injected(&self) -> bool {
-        self.injected.load(std::sync::atomic::Ordering::SeqCst)
-    }
-}
-
-#[cfg(test)]
-#[async_trait]
-impl WorkflowStateStore for ChildSettleCasLossStore {
-    async fn load_run(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<Option<nexus_session_storage::run_state::RunRecord>, StorageError> {
-        self.inner.load_run(session_id).await
-    }
-
-    async fn start_run(
-        &self,
-        session_id: &SessionId,
-        descriptor: &nexus_session_storage::run_state::RunDescriptorV1,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        next_state: &nexus_session_storage::run_state::RunStateV1,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        self.inner
-            .start_run(session_id, descriptor, checkpoint, next_state)
-            .await
-    }
-
-    async fn admit_schedule_run(
-        &self,
-        schedule_id: &str,
-        session_id: &SessionId,
-        descriptor: &nexus_session_storage::run_state::RunDescriptorV1,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        next_state: &nexus_session_storage::run_state::RunStateV1,
-        core_context_version: u32,
-        expected_core_context_version: u32,
-        admission_gate: Option<&nexus_session_storage::run_state::ScheduleAdmissionGate>,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        self.inner
-            .admit_schedule_run(
-                schedule_id,
-                session_id,
-                descriptor,
-                checkpoint,
-                next_state,
-                core_context_version,
-                expected_core_context_version,
-                admission_gate,
-            )
-            .await
-    }
-
-    async fn commit_transition(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        next_status: SessionStatus,
-        next_state: &nexus_session_storage::run_state::RunStateV1,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        self.inner
-            .commit_transition(
-                session_id,
-                expected_revision,
-                checkpoint,
-                next_status,
-                next_state,
-            )
-            .await
-    }
-
-    async fn commit_transition_with_graph_fence(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        expected_graph_version: Option<u64>,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        next_status: SessionStatus,
-        next_state: &nexus_session_storage::run_state::RunStateV1,
-    ) -> Result<nexus_session_storage::run_state::RunRecord, StorageError> {
-        let _ = expected_graph_version;
-        self.commit_transition(
-            session_id,
-            expected_revision,
-            checkpoint,
-            next_status,
-            next_state,
-        )
-        .await
-    }
-
-    async fn settle_run(
-        &self,
-        session_id: &SessionId,
-        expected_revision: u64,
-        expected_graph_version: Option<u64>,
-        checkpoint: nexus_session_storage::run_state::RunCheckpoint<'_>,
-        next_state: &nexus_session_storage::run_state::RunStateV1,
-        terminal_target: TerminalSettlementTarget,
-    ) -> Result<SettlementResult, StorageError> {
-        if terminal_target == TerminalSettlementTarget::Cancelled
+        if self.fault == Fault::ChildSettleCasLoss
+            && terminal_target == TerminalSettlementTarget::Cancelled
             && !self
                 .injected
                 .swap(true, std::sync::atomic::Ordering::SeqCst)
@@ -6513,9 +6128,10 @@ mod tests {
         let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
         let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
         let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let race_store = Arc::new(ContinueWinsBeforeCancelFenceStore::new(
+        let race_store = Arc::new(FaultInjectingStore::new(
             store,
             storage.clone(),
+            Fault::ContinueWinsBeforeCancel,
         ));
         let store: Arc<dyn WorkflowStateStore> = race_store.clone();
 
@@ -7099,7 +6715,11 @@ mod tests {
         let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
         let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
         let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let race_store = Arc::new(ChildSettleCasLossStore::new(store, storage.clone()));
+        let race_store = Arc::new(FaultInjectingStore::new(
+            store,
+            storage.clone(),
+            Fault::ChildSettleCasLoss,
+        ));
         let store: Arc<dyn WorkflowStateStore> = race_store.clone();
 
         let executor = Arc::new(ScriptedFinalizeExecutor::new(vec![Ok(()), Ok(())]));
@@ -7765,9 +7385,10 @@ mod tests {
         let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
         let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
         let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let store: Arc<dyn WorkflowStateStore> = Arc::new(InterruptedCasInjectingStore::new(
+        let store: Arc<dyn WorkflowStateStore> = Arc::new(FaultInjectingStore::new(
             real_store.clone(),
             storage.clone(),
+            Fault::InterruptedCas,
         ));
 
         let executor = Arc::new(ScriptedFinalizeExecutor::new(vec![Err(
