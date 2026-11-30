@@ -19,9 +19,8 @@ use direct::DirectFixture;
 use direct_actor::fixture_creator_id;
 use nexus_contracts::CreateWorkRequest;
 use nexus_core::{CoreAccess, CoreOpenOptions, CoreService};
-use nexus_home_layout::{operational_workspace_dir, workspace_state_db_path};
+use nexus_home_layout::workspace_state_db_path;
 use nexus_local_db::writer_protocol::release_retained_writer_guards;
-use std::path::Path;
 use std::process::Output;
 
 /// Workspace the fixture materializes and selects.
@@ -51,7 +50,7 @@ impl ReadingEnv {
 async fn fresh_env() -> ReadingEnv {
     let fixture = DirectFixture::new().await;
     let creator_id = fixture_creator_id(fixture.home.path());
-    write_workspace_meta(fixture.home.path(), &creator_id);
+    cli_support::write_workspace_meta(fixture.home.path(), &creator_id, WORKSPACE_SLUG);
     let db_path = workspace_state_db_path(fixture.home.path(), &creator_id, WORKSPACE_SLUG);
 
     let core = CoreService::open(CoreOpenOptions {
@@ -97,25 +96,6 @@ async fn fresh_env() -> ReadingEnv {
     release_retained_writer_guards(&db_path);
 
     ReadingEnv { fixture, work_id }
-}
-
-/// The core resolves workspace files against the operational `meta.json`
-/// `local_root` — the same key the CLI's own workspace registration writes.
-fn write_workspace_meta(home: &Path, creator_id: &str) {
-    let creative_root = home.join("creative");
-    std::fs::create_dir_all(&creative_root).expect("materialize creative root");
-    std::fs::write(
-        operational_workspace_dir(home, creator_id, WORKSPACE_SLUG).join("meta.json"),
-        serde_json::to_string(&serde_json::json!({
-            "schema_version": 1,
-            "creator_id": creator_id,
-            "workspace_slug": WORKSPACE_SLUG,
-            "local_root": creative_root,
-            "created_at": "2020-01-01T00:00:00Z"
-        }))
-        .expect("meta json"),
-    )
-    .expect("write meta.json");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
