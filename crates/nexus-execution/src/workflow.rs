@@ -3450,34 +3450,10 @@ mod tests {
     /// `create_test_workspace` fixture (same admission path, so the
     /// writer-protocol guards admit the test's writes). This replaced the
     /// daemon fixture when the driver moved to core.
+    /// The one test-home provision: delegates to `test_support`, which keeps
+    /// the init/close/release-guards semantics this fixture always had.
     async fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let user_home = tmp.path().to_path_buf();
-        let nexus_home = user_home.join(".nexus42");
-        std::fs::create_dir_all(&nexus_home).expect("nexus_home dir");
-        std::fs::write(
-            nexus_home.join("config.toml"),
-            "active_creator_id = \"test_creator\"\n\
-[active_workspace_slug_by_creator]\n\
-\"test_creator\" = \"default\"",
-        )
-        .expect("config.toml");
-        // In production the home-layout init creates it; a test fixture owns the
-        // same responsibility. `init_engine_pool` writes `state.db.migration.lock`
-        // BESIDE `state.db`, so a missing parent aborts with `NotFound` before any
-        // admission runs. The daemon fixture got these directories for free
-        // (it also writes `meta.json` under the operational dir); this one did not.
-        std::fs::create_dir_all(nexus_home_layout::operational_workspace_dir(
-            &user_home, CREATOR, SLUG,
-        ))
-        .expect("operational workspace dir");
-        let db_path = nexus_home_layout::workspace_state_db_path(&user_home, CREATOR, SLUG);
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("engine pool init");
-        guarded.pool().close().await;
-        nexus_local_db::writer_protocol::release_retained_writer_guards(&db_path);
-        (tmp, nexus_home, db_path)
+        crate::test_support::initialized_home(CREATOR, SLUG).await
     }
 
     use nexus_orchestration::engine::{
