@@ -17,7 +17,7 @@ use nexus_contracts::generated::daemon_api::characters::tom::record_character_to
 use nexus_contracts::BlockType;
 use nexus_core::{
     classify_pair, ActorFenceKind, ActorKnowledgePage, ActorKnowledgeViewQuery, ActorViewpoint,
-    AdmittedActor, CoreAccess, CoreActorAdmission, CoreError, CoreOpenOptions, CoreService,
+    AdmittedActor, CoreActorAdmission, CoreError, CoreService,
 };
 use nexus_knowledge::world_kb::knowledge_entry::{
     KnowledgeAudience, KnowledgeEntryRecord, KnowledgeOwnerRef, DISCLOSURE_OWNER_PRIVATE,
@@ -141,15 +141,7 @@ async fn seed_env() -> Env {
 /// Open one engine-owner core against the seeded workspace. Two calls yield
 /// two independently fenced services (the second joins the live engine pool).
 async fn open_core(env: &Env) -> (CoreService, nexus_core::Principal) {
-    let core = CoreService::open(CoreOpenOptions {
-        user_home: env.user_home.clone(),
-        access: CoreAccess::EngineOwner,
-        memory: None,
-    })
-    .await
-    .unwrap();
-    let principal = core.active_principal().await.unwrap();
-    (core, principal)
+    common::open_core(&env.user_home).await
 }
 
 /// A plain pool for admission composition and DB-state assertions.

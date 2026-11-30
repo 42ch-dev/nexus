@@ -7,10 +7,7 @@
 
 use nexus_contracts::daemon_api::inspector::moment_directive_request::MomentDirectiveRequest;
 use nexus_contracts::BlockType;
-use nexus_core::{
-    CoreAccess, CoreError, CoreOpenOptions, CoreService, LocalDirectiveStore,
-    ReadOnlyDirectiveStore,
-};
+use nexus_core::{CoreError, CoreService, LocalDirectiveStore, ReadOnlyDirectiveStore};
 use nexus_local_db::kb_store::seed::{world_with, WorldSeed};
 use nexus_local_db::{
     create_character_with_initial_binding, ensure_creator_row, CreateCharacterParams, WorkRecord,
@@ -162,15 +159,7 @@ async fn chapter_anchor_count(env: &Env) -> i64 {
 }
 
 async fn open_core(env: &Env) -> (CoreService, nexus_core::Principal) {
-    let core = CoreService::open(CoreOpenOptions {
-        user_home: env.user_home.clone(),
-        access: CoreAccess::EngineOwner,
-        memory: None,
-    })
-    .await
-    .unwrap();
-    let principal = core.active_principal().await.unwrap();
-    (core, principal)
+    common::open_core(&env.user_home).await
 }
 
 /// v1.191 P1 T11 fixture: one row per governance class in `WORLD_A`, written

@@ -50,8 +50,7 @@ use nexus_contracts::{
 };
 use nexus_core::{
     ActorSessionKey, ActorSessionRegistry, ActorViewpoint, AdmittedActor, AdmittedKnowledgeContext,
-    CharacterOperationSnapshot, CoreAccess, CoreActorAdmission, CoreError, CoreOpenOptions,
-    CoreService, HostHandle,
+    CharacterOperationSnapshot, CoreActorAdmission, CoreError, CoreService, HostHandle,
 };
 use nexus_local_db::kb_store::seed::{world_with, WorldSeed};
 use nexus_local_db::{ensure_creator_row, CreateCharacterParams};
@@ -118,15 +117,7 @@ async fn seed_env_as(creator: &str) -> Env {
 }
 
 async fn open_core(env: &Env) -> (CoreService, nexus_core::Principal) {
-    let core = CoreService::open(CoreOpenOptions {
-        user_home: env.user_home.clone(),
-        access: CoreAccess::EngineOwner,
-        memory: None,
-    })
-    .await
-    .unwrap();
-    let principal = core.active_principal().await.unwrap();
-    (core, principal)
+    common::open_core(&env.user_home).await
 }
 
 async fn plain_pool(env: &Env) -> sqlx::SqlitePool {
