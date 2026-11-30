@@ -35,28 +35,13 @@ import { renderInApp } from '@/test/test-providers';
 import type {
   WorldKbEntityProjection,
   WorldKbGraphResponse,
-  WorkOutline,
 } from '@42ch/nexus-contracts';
 
 import {
   createWorkTimelineCanvasAdapter,
   type WorkTimelineCanvasAdapterContext,
 } from '../work-timeline-canvas-adapter';
-
-function outline(overrides: Partial<WorkOutline> = {}): WorkOutline {
-  return {
-    work_id: 'work-1',
-    outline_revision: 1,
-    volumes: [],
-    timeline_events: [],
-    foreshadows: [],
-    scenes: [],
-    beats: [],
-    chapter_titles: {},
-    updated_at: '2026-07-18T00:00:00Z',
-    ...overrides,
-  } as WorkOutline;
-}
+import { outline } from './outline-fixtures';
 
 function worldEntity(
   overrides: Partial<WorldKbEntityProjection> &

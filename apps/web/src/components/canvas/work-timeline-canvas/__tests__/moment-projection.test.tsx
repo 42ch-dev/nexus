@@ -49,21 +49,7 @@ import {
   type WorkTimelineNodeData,
 } from '../work-timeline-canvas-adapter';
 import { WorkTimelineCanvas } from '../work-timeline-canvas';
-
-function outline(overrides: Partial<WorkOutline> = {}): WorkOutline {
-  return {
-    work_id: 'work-1',
-    outline_revision: 1,
-    volumes: [],
-    timeline_events: [],
-    foreshadows: [],
-    scenes: [],
-    beats: [],
-    chapter_titles: {},
-    updated_at: '2026-07-18T00:00:00Z',
-    ...overrides,
-  } as WorkOutline;
-}
+import { outline } from './outline-fixtures';
 
 function scene(partial: Partial<SceneFixture> & Pick<SceneFixture, 'sceneId'>): SceneFixture {
   return {

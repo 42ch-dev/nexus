@@ -46,7 +46,6 @@ import type { Node } from '@xyflow/react';
 import type {
   WorldKbEntityProjection,
   WorldKbGraphResponse,
-  WorkOutline,
 } from '@42ch/nexus-contracts';
 
 import type { NexusClient } from '@/lib/nexus';
@@ -61,21 +60,7 @@ import {
   type WorkTimelineLayer,
   type WorkTimelineNodeData,
 } from '../work-timeline-canvas-adapter';
-
-function outline(overrides: Partial<WorkOutline> = {}): WorkOutline {
-  return {
-    work_id: 'work-1',
-    outline_revision: 1,
-    volumes: [],
-    timeline_events: [],
-    foreshadows: [],
-    scenes: [],
-    beats: [],
-    chapter_titles: {},
-    updated_at: '2026-07-18T00:00:00Z',
-    ...overrides,
-  } as WorkOutline;
-}
+import { outline } from './outline-fixtures';
 
 function entity(
   overrides: Partial<WorldKbEntityProjection> &
