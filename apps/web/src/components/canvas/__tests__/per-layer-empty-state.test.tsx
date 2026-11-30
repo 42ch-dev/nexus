@@ -41,26 +41,12 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderInApp } from '@/test/test-providers';
 import { i18n } from '@/lib/i18n/config';
 import type { NexusClient } from '@/lib/nexus';
-import type {
-  WorldKbEntityProjection,
-  WorldKbGraphResponse,
-  WorkOutline,
-} from '@42ch/nexus-contracts';
+import type { WorldKbGraphResponse, WorkOutline } from '@42ch/nexus-contracts';
 
 import { TimelineCanvas } from '../timeline-canvas/timeline-canvas';
 import { WorkTimelineCanvas } from '../work-timeline-canvas/work-timeline-canvas';
 
-function worldEntity(
-  overrides: Partial<WorldKbEntityProjection> &
-    Pick<WorldKbEntityProjection, 'key_block_id' | 'block_type' | 'canonical_name'>,
-): WorldKbEntityProjection {
-  return {
-    world_id: 'world-es',
-    status: 'confirmed',
-    version: 1,
-    ...overrides,
-  } as WorldKbEntityProjection;
-}
+import { worldEntity } from './layer-fixtures';
 
 function makeWorldMockClient(graph: WorldKbGraphResponse): NexusClient {
   return {
@@ -100,7 +86,7 @@ describe('TimelineCanvas — Brief empty-state copy (P4 Task 7)', () => {
   it('renders the honest Brief-empty copy + Switch to Narrative CTA in English', async () => {
     const graph: WorldKbGraphResponse = {
       entities: [
-        worldEntity({
+        worldEntity('world-es', {
           key_block_id: 'kb-event-1',
           block_type: 'event',
           canonical_name: 'Coronation',
@@ -145,7 +131,7 @@ describe('TimelineCanvas — Brief empty-state copy (P4 Task 7)', () => {
 
     const graph: WorldKbGraphResponse = {
       entities: [
-        worldEntity({
+        worldEntity('world-es', {
           key_block_id: 'kb-event-1',
           block_type: 'event',
           canonical_name: '加冕礼',

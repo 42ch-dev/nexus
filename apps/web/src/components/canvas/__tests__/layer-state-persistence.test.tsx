@@ -27,14 +27,12 @@ import { useLocation } from 'react-router';
 
 import { renderInApp } from '@/test/test-providers';
 import type { NexusClient } from '@/lib/nexus';
-import type {
-  WorldKbEntityProjection,
-  WorldKbGraphResponse,
-  WorkOutline,
-} from '@42ch/nexus-contracts';
+import type { WorldKbGraphResponse, WorkOutline } from '@42ch/nexus-contracts';
 
 import { TimelineCanvas } from '../timeline-canvas/timeline-canvas';
 import { WorkTimelineCanvas } from '../work-timeline-canvas/work-timeline-canvas';
+
+import { eraEntity, worldEntity } from './layer-fixtures';
 
 function makeLocationSpy() {
   const captured: { search: string } = { search: '' };
@@ -44,39 +42,6 @@ function makeLocationSpy() {
     return null;
   }
   return { captured, LocationSpy };
-}
-
-function worldEntity(
-  overrides: Partial<WorldKbEntityProjection> &
-    Pick<WorldKbEntityProjection, 'key_block_id' | 'block_type' | 'canonical_name'>,
-): WorldKbEntityProjection {
-  return {
-    world_id: 'world-ps',
-    status: 'confirmed',
-    version: 1,
-    ...overrides,
-  } as WorldKbEntityProjection;
-}
-
-function eraEntity(
-  overrides: Partial<WorldKbEntityProjection> &
-    Pick<WorldKbEntityProjection, 'key_block_id' | 'canonical_name'>,
-): WorldKbEntityProjection {
-  const { key_block_id, canonical_name, body, ...rest } = overrides;
-  return worldEntity({
-    key_block_id,
-    block_type: 'era',
-    canonical_name,
-    body: body ?? {
-      attributes: {
-        era_id: 'era-1',
-        start_hint: '1000-01-01T00:00:00Z',
-        end_hint: '1100-01-01T00:00:00Z',
-        world_summary: 'The First Age',
-      },
-    },
-    ...rest,
-  });
 }
 
 function makeWorldMockClient(graph: WorldKbGraphResponse): NexusClient {
@@ -125,11 +90,11 @@ describe('TimelineCanvas — layer-state persistence via URL ?layer= (P4 Task 6)
   it('restores the Narrative layer from URL ?layer=narrative even when era data exists', async () => {
     const graph: WorldKbGraphResponse = {
       entities: [
-        eraEntity({
+        eraEntity('world-ps', {
           key_block_id: 'kb-era-1',
           canonical_name: 'The First Age',
         }),
-        worldEntity({
+        worldEntity('world-ps', {
           key_block_id: 'kb-event-1',
           block_type: 'event',
           canonical_name: 'Coronation',
@@ -155,7 +120,7 @@ describe('TimelineCanvas — layer-state persistence via URL ?layer= (P4 Task 6)
   it('restores the Moment layer from URL ?layer=moment (V1.156 — World-Moment restriction lifted)', async () => {
     const graph: WorldKbGraphResponse = {
       entities: [
-        eraEntity({
+        eraEntity('world-ps', {
           key_block_id: 'kb-era-1',
           canonical_name: 'The First Age',
         }),
@@ -183,7 +148,7 @@ describe('TimelineCanvas — layer-state persistence via URL ?layer= (P4 Task 6)
   it('ignores invalid layer values (?layer=bogus) and falls back to the era-derived default', async () => {
     const graph: WorldKbGraphResponse = {
       entities: [
-        eraEntity({
+        eraEntity('world-ps', {
           key_block_id: 'kb-era-1',
           canonical_name: 'The First Age',
         }),
@@ -207,11 +172,11 @@ describe('TimelineCanvas — layer-state persistence via URL ?layer= (P4 Task 6)
   it('writes the active layer back to the URL when the user swaps layers', async () => {
     const graph: WorldKbGraphResponse = {
       entities: [
-        eraEntity({
+        eraEntity('world-ps', {
           key_block_id: 'kb-era-1',
           canonical_name: 'The First Age',
         }),
-        worldEntity({
+        worldEntity('world-ps', {
           key_block_id: 'kb-event-1',
           block_type: 'event',
           canonical_name: 'Coronation',
@@ -254,7 +219,7 @@ describe('TimelineCanvas — layer-state persistence via URL ?layer= (P4 Task 6)
   it('writes ?layer=moment back to the URL when the user swaps to the Moment tab (V1.156)', async () => {
     const graph: WorldKbGraphResponse = {
       entities: [
-        eraEntity({
+        eraEntity('world-ps', {
           key_block_id: 'kb-era-1',
           canonical_name: 'The First Age',
         }),
@@ -295,11 +260,11 @@ describe('TimelineCanvas — layer-state persistence via URL ?layer= (P4 Task 6)
   it('clears the URL param when the user swaps back to the default layer', async () => {
     const graph: WorldKbGraphResponse = {
       entities: [
-        eraEntity({
+        eraEntity('world-ps', {
           key_block_id: 'kb-era-1',
           canonical_name: 'The First Age',
         }),
-        worldEntity({
+        worldEntity('world-ps', {
           key_block_id: 'kb-event-1',
           block_type: 'event',
           canonical_name: 'Coronation',
@@ -405,7 +370,7 @@ describe('WorkTimelineCanvas — layer-state persistence via URL ?layer= (P4 Tas
     } as WorkOutline;
     const graph: WorldKbGraphResponse = {
       entities: [
-        eraEntity({
+        eraEntity('world-ps', {
           key_block_id: 'kb-era-1',
           canonical_name: 'The First Age',
         }),
@@ -534,7 +499,7 @@ describe('WorkTimelineCanvas — layer-state persistence via URL ?layer= (P4 Tas
     } as WorkOutline;
     const graph: WorldKbGraphResponse = {
       entities: [
-        eraEntity({
+        eraEntity('world-ps', {
           key_block_id: 'kb-era-1',
           canonical_name: 'The First Age',
         }),

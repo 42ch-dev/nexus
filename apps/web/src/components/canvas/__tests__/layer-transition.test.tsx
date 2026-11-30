@@ -27,47 +27,13 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { renderInApp } from '@/test/test-providers';
 import type { NexusClient } from '@/lib/nexus';
-import type {
-  WorldKbEntityProjection,
-  WorldKbGraphResponse,
-} from '@42ch/nexus-contracts';
+import type { WorldKbGraphResponse } from '@42ch/nexus-contracts';
 import type { WorkOutline } from '@42ch/nexus-contracts';
 
 import { TimelineCanvas } from '../timeline-canvas/timeline-canvas';
 import { WorkTimelineCanvas } from '../work-timeline-canvas/work-timeline-canvas';
 
-function worldEntity(
-  overrides: Partial<WorldKbEntityProjection> &
-    Pick<WorldKbEntityProjection, 'key_block_id' | 'block_type' | 'canonical_name'>,
-): WorldKbEntityProjection {
-  return {
-    world_id: 'world-7',
-    status: 'confirmed',
-    version: 1,
-    ...overrides,
-  } as WorldKbEntityProjection;
-}
-
-function eraEntity(
-  overrides: Partial<WorldKbEntityProjection> &
-    Pick<WorldKbEntityProjection, 'key_block_id' | 'canonical_name'>,
-): WorldKbEntityProjection {
-  const { key_block_id, canonical_name, body, ...rest } = overrides;
-  return worldEntity({
-    key_block_id,
-    block_type: 'era',
-    canonical_name,
-    body: body ?? {
-      attributes: {
-        era_id: 'era-1',
-        start_hint: '1000-01-01T00:00:00Z',
-        end_hint: '1100-01-01T00:00:00Z',
-        world_summary: 'The First Age',
-      },
-    },
-    ...rest,
-  });
-}
+import { eraEntity, worldEntity } from './layer-fixtures';
 
 function makeWorldMockClient(graph: WorldKbGraphResponse): NexusClient {
   return {
@@ -98,7 +64,7 @@ describe('TimelineCanvas — layer transition animation wrapper (P4 Task 4)', ()
   it('renders the layer transition wrapper with nexus-layer-enter class on the Brief layer', async () => {
     const graph: WorldKbGraphResponse = {
       entities: [
-        eraEntity({
+        eraEntity('world-7', {
           key_block_id: 'kb-era-1',
           canonical_name: 'The First Age',
         }),
@@ -128,11 +94,11 @@ describe('TimelineCanvas — layer transition animation wrapper (P4 Task 4)', ()
     // evidence.
     const graph: WorldKbGraphResponse = {
       entities: [
-        eraEntity({
+        eraEntity('world-7', {
           key_block_id: 'kb-era-1',
           canonical_name: 'The First Age',
         }),
-        worldEntity({
+        worldEntity('world-7', {
           key_block_id: 'kb-event-1',
           block_type: 'event',
           canonical_name: 'Coronation',
