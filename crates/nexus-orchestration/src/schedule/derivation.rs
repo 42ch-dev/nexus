@@ -82,7 +82,7 @@ enum Baseline {
     /// `apply_llm_summarize` only resolved the pointer through
     /// `current_version()`. The appended row is still written under the
     /// transaction and the conditional pointer advance owned by
-    /// [`Self::append_version`]; for this kind the base row is not read.
+    /// `append_version`; for this kind the base row is not read.
     ///
     /// Whether a pointer that names no row should fail closed for this kind is
     /// a separate decision: it would change the method's fail-open behaviour
