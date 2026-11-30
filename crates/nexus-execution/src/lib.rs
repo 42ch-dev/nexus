@@ -30,4 +30,6 @@ pub mod soul_narrative_synthesizer;
 pub mod state_provider;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod test_hooks;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod workflow;
