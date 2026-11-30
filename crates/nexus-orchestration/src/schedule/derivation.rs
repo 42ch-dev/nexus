@@ -72,10 +72,20 @@ pub enum CoreContextError {
 /// `Required` reads the base row inside the append transaction, so the payload
 /// can never come from a version another writer has since moved away from, and
 /// a pointer that names no row is [`CoreContextError::VersionNotFound`].
-/// `Ignored` writes a payload that does not depend on the previous content, so
-/// the read — and its failure mode — is skipped.
 enum Baseline {
     Required,
+    /// The payload does not depend on the previous content, so the base row is
+    /// not read.
+    ///
+    /// This is deliberately `main`'s behaviour, not a regression: before this
+    /// change `read_version_in_tx` had exactly one production caller (`apply`),
+    /// and `apply_llm_summarize` only read the pointer through
+    /// `current_version()`. What changed here is the transaction and the
+    /// conditional pointer advance (both tightened), not the baseline check.
+    ///
+    /// Whether a pointer that names no row should fail closed for this kind is
+    /// a separate decision: it would change the method's fail-open behaviour
+    /// and needs its own batch with a corruption-path baseline.
     Ignored,
 }
 
