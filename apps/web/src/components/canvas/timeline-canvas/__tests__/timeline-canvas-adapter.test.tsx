@@ -16,13 +16,13 @@ import type {
   WorldKbSourceAnchorProjection,
 } from '@42ch/nexus-contracts';
 
-import type { NexusClient } from '@/lib/nexus';
 import type { WorldKbEdgeData } from '../../world-kb/types';
 import {
   createTimelineCanvasAdapter,
   type TimelineCanvasAdapterContext,
   type TimelineNodeData,
 } from '../timeline-canvas-adapter';
+import { makeEmptyClient } from './client-fixtures';
 
 function entity(
   overrides: Partial<WorldKbEntityProjection> &
@@ -68,24 +68,12 @@ function anchor(
   } as WorldKbSourceAnchorProjection;
 }
 
-function makeMockClient() {
-  return {
-    getWorldKbGraph: vi.fn(),
-    worldKbPatchEntity: vi.fn(),
-    worldKbPatchRelationship: vi.fn(),
-    worldKbPromoteCandidate: vi.fn(),
-    patchOutlineStructure: vi.fn(),
-    patchOutlineChapter: vi.fn(),
-    patchTimelineEvent: vi.fn(),
-  } as unknown as NexusClient;
-}
-
 function makeContext(
   overrides: Partial<TimelineCanvasAdapterContext> = {},
 ): TimelineCanvasAdapterContext {
   return {
     worldId: 'world-7',
-    client: makeMockClient(),
+    client: makeEmptyClient(),
     ...overrides,
   };
 }

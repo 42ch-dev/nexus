@@ -31,7 +31,6 @@ import type {
   WorldKbGraphResponse,
 } from '@42ch/nexus-contracts';
 
-import type { NexusClient } from '@/lib/nexus';
 import { renderInApp } from '@/test/test-providers';
 
 import {
@@ -39,6 +38,7 @@ import {
   type TimelineCanvasAdapterContext,
   type TimelineNodeData,
 } from '../timeline-canvas-adapter';
+import { makeEmptyClient } from './client-fixtures';
 
 function entity(
   overrides: Partial<WorldKbEntityProjection> &
@@ -51,18 +51,6 @@ function entity(
     updated_at: '2026-01-01T00:00:00Z',
     ...overrides,
   } as WorldKbEntityProjection;
-}
-
-function makeMockClient() {
-  return {
-    getWorldKbGraph: vi.fn(),
-    worldKbPatchEntity: vi.fn(),
-    worldKbPatchRelationship: vi.fn(),
-    worldKbPromoteCandidate: vi.fn(),
-    patchOutlineStructure: vi.fn(),
-    patchOutlineChapter: vi.fn(),
-    patchTimelineEvent: vi.fn(),
-  } as unknown as NexusClient;
 }
 
 const ORDERING_DISCLAIMER =
@@ -104,7 +92,7 @@ describe('TimelineCanvasAdapter.renderAltView — non-spatial sortable table', (
     const ctxRef = {
       current: {
         worldId: 'world-7',
-        client: makeMockClient(),
+        client: makeEmptyClient(),
         nodes: [eventNode, contextNode],
         selectedNodeId: null,
         onSelectNode: vi.fn(),
@@ -159,7 +147,7 @@ describe('TimelineCanvasAdapter.renderAltView — non-spatial sortable table', (
     const ctxRef = {
       current: {
         worldId: 'world-7',
-        client: makeMockClient(),
+        client: makeEmptyClient(),
         nodes: [a, b],
         selectedNodeId: null,
         onSelectNode,
@@ -204,7 +192,7 @@ describe('TimelineCanvasAdapter.renderAltView — non-spatial sortable table', (
     const ctxRef = {
       current: {
         worldId: 'world-7',
-        client: makeMockClient(),
+        client: makeEmptyClient(),
         nodes: [node],
         selectedNodeId: null,
         onSelectNode,
@@ -222,7 +210,7 @@ describe('TimelineCanvasAdapter.renderAltView — non-spatial sortable table', (
   });
 
   it('does NOT wire timeline.patch_event from the alt-view (Work-scoped write boundary)', () => {
-    const client = makeMockClient();
+    const client = makeEmptyClient();
     const node: Node<TimelineNodeData> = {
       id: 'entity:kb-event-1',
       type: 'timeline-event',
@@ -259,7 +247,7 @@ describe('TimelineCanvasAdapter.renderAltView — non-spatial sortable table', (
     const ctxRef = {
       current: {
         worldId: 'world-7',
-        client: makeMockClient(),
+        client: makeEmptyClient(),
         nodes: [],
         selectedNodeId: null,
         onSelectNode: vi.fn(),
