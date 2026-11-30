@@ -434,6 +434,44 @@ pub fn preset_source_identity(
     })
 }
 
+/// Load one preset bundle directory: read `preset.yaml`, parse and validate it,
+/// then record its content-addressed source identity.
+///
+/// Errors are warning-ready messages; the system and user scanners wrap them in
+/// their own warning types without restating the mapping.
+pub(crate) fn load_preset_dir(
+    bundle_dir: &Path,
+    caps: &dyn CapabilityCatalog,
+) -> Result<LoadedPreset, String> {
+    let preset_yaml_path = bundle_dir.join("preset.yaml");
+
+    let yaml = std::fs::read_to_string(&preset_yaml_path)
+        .map_err(|e| format!("failed to read preset.yaml: {e}"))?;
+
+    let mut loaded = load_preset_from_str(&yaml, caps).map_err(|e| match e {
+        PresetLoadError::YamlParse(e) => format!("YAML parse error: {e}"),
+        PresetLoadError::Validation { problems, .. } => format!(
+            "validation failed: {}",
+            problems
+                .iter()
+                .map(|p| format!("{} ({})", p.error, p.path))
+                .collect::<Vec<_>>()
+                .join("; ")
+        ),
+        PresetLoadError::InvalidPresetHookOp(e) => format!("invalid hook operation: {e}"),
+        PresetLoadError::NotFound { preset_id } => format!("preset not found: {preset_id}"),
+        e @ (PresetLoadError::YamlSizeExceeded { .. }
+        | PresetLoadError::YamlDepthExceeded { .. }) => format!("{e}"),
+    })?;
+
+    loaded.source_identity = Some(
+        preset_source_identity(&loaded.manifest, Some(bundle_dir), None)
+            .map_err(|e| format!("failed to compute source identity: {e}"))?,
+    );
+
+    Ok(loaded)
+}
+
 // Template path safety check (WS-B: modeled after assert_creator_id_safe)
 
 /// Assert that a `template_file` value does not contain path-traversal patterns.

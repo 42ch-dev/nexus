@@ -11,7 +11,7 @@
 #[cfg(test)]
 use crate::capability_catalog::BuiltinCapabilityCatalog;
 use crate::capability_catalog::CapabilityCatalog;
-use crate::loader::{load_preset_from_str, LoadedPreset, PresetLoadError};
+use crate::loader::{load_preset_dir, LoadedPreset};
 use std::path::{Path, PathBuf};
 
 const SYSTEM_PRESET_DIR_NAME: &str = "_system";
@@ -134,76 +134,13 @@ pub fn load_system_preset_from_dir(
     dir_name: &str,
     caps: &dyn CapabilityCatalog,
 ) -> Result<SystemPresetEntry, SystemPresetWarning> {
-    let preset_yaml_path = bundle_dir.join("preset.yaml");
-
-    let yaml = match std::fs::read_to_string(&preset_yaml_path) {
-        Ok(content) => content,
-        Err(e) => {
-            return Err(SystemPresetWarning {
-                dir_name: dir_name.to_string(),
-                message: format!("failed to read preset.yaml: {e}"),
-            });
-        }
-    };
-
-    let loaded = match load_preset_from_str(&yaml, caps) {
-        Ok(preset) => preset,
-        Err(PresetLoadError::YamlParse(e)) => {
-            return Err(SystemPresetWarning {
-                dir_name: dir_name.to_string(),
-                message: format!("YAML parse error: {e}"),
-            });
-        }
-        Err(PresetLoadError::Validation { problems, .. }) => {
-            return Err(SystemPresetWarning {
-                dir_name: dir_name.to_string(),
-                message: format!(
-                    "validation failed: {}",
-                    problems
-                        .iter()
-                        .map(|p| format!("{} ({})", p.error, p.path))
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ),
-            });
-        }
-        Err(PresetLoadError::InvalidPresetHookOp(e)) => {
-            return Err(SystemPresetWarning {
-                dir_name: dir_name.to_string(),
-                message: format!("invalid hook operation: {e}"),
-            });
-        }
-        Err(PresetLoadError::NotFound { preset_id }) => {
-            return Err(SystemPresetWarning {
-                dir_name: dir_name.to_string(),
-                message: format!("preset not found: {preset_id}"),
-            });
-        }
-        Err(
-            e @ (PresetLoadError::YamlSizeExceeded { .. }
-            | PresetLoadError::YamlDepthExceeded { .. }),
-        ) => {
-            return Err(SystemPresetWarning {
-                dir_name: dir_name.to_string(),
-                message: format!("{e}"),
-            });
-        }
-    };
-
-    let qualified_id = format!("{SYSTEM_PREFIX}{dir_name}");
-
-    let mut loaded = loaded;
-    loaded.source_identity = Some(
-        crate::loader::preset_source_identity(&loaded.manifest, Some(bundle_dir), None).map_err(
-            |e| SystemPresetWarning {
-                dir_name: dir_name.to_string(),
-                message: format!("failed to compute source identity: {e}"),
-            },
-        )?,
-    );
+    let loaded = load_preset_dir(bundle_dir, caps).map_err(|message| SystemPresetWarning {
+        dir_name: dir_name.to_string(),
+        message,
+    })?;
 
     Ok(SystemPresetEntry {
-        qualified_id,
+        qualified_id: format!("{SYSTEM_PREFIX}{dir_name}"),
         bundle_dir: bundle_dir.to_path_buf(),
         loaded,
     })
@@ -315,6 +252,7 @@ pub fn ensure_maintenance_preset(nexus_home: &Path) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::loader::load_preset_from_str;
     use std::fs;
 
     #[test]
