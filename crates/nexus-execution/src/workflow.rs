@@ -5856,16 +5856,12 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::too_many_lines)] // deterministic race scenario needs full setup + assertions in one flow
     async fn signal_continue_loses_cas_to_cancel_returns_state_conflict() {
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
         let race_store: Arc<dyn WorkflowStateStore> =
             Arc::new(RaceInjectingStore::new(real_store.clone(), storage.clone()));
 
@@ -6058,21 +6054,9 @@ mod tests {
         let storage: Arc<dyn SessionStorage> = sqlite.clone();
         let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                store.clone(),
-                caps,
-            ),
-        );
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
+        let (engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
+        let engine = Arc::new(engine);
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
             storage.clone(),
@@ -6217,21 +6201,9 @@ mod tests {
         let storage: Arc<dyn SessionStorage> = sqlite.clone();
         let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                store.clone(),
-                caps,
-            ),
-        );
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
+        let (engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
+        let engine = Arc::new(engine);
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
             storage.clone(),
@@ -6371,21 +6343,9 @@ mod tests {
         let storage: Arc<dyn SessionStorage> = sqlite.clone();
         let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                store.clone(),
-                caps,
-            ),
-        );
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
+        let (engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
+        let engine = Arc::new(engine);
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
             storage.clone(),
@@ -6499,21 +6459,9 @@ mod tests {
                 .build()
                 .expect("graph"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                store.clone(),
-                caps,
-            ),
-        );
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
+        let (engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
+        let engine = Arc::new(engine);
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
             storage.clone(),
@@ -6593,16 +6541,12 @@ mod tests {
                 ))
             }
         }
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("coord-commit-fault-graph")
@@ -6677,16 +6621,12 @@ mod tests {
                 ))
             }
         }
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("coord-cleanup-fault-graph")
@@ -7013,16 +6953,12 @@ mod tests {
                 ))
             }
         }
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("coord-graph-only-winner-graph")
@@ -7136,16 +7072,12 @@ mod tests {
                 ))
             }
         }
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("recovery-commit-fault-graph")
@@ -7263,16 +7195,12 @@ mod tests {
                 ))
             }
         }
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("coord-pre-marker-winner-graph")
@@ -7382,16 +7310,12 @@ mod tests {
                 ))
             }
         }
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("coord-post-commit-winner-graph")
@@ -7511,16 +7435,12 @@ mod tests {
                 ))
             }
         }
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("coord-corrupt-state-graph")
@@ -7624,21 +7544,9 @@ mod tests {
             .expect("seed v0 context");
         storage.save(session).await.expect("seed v0 row");
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                store.clone(),
-                caps,
-            ),
-        );
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
+        let (engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
+        let engine = Arc::new(engine);
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
             storage.clone(),
@@ -7920,16 +7828,12 @@ mod tests {
                 ))
             }
         }
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("step-and-restore-fault-graph")
@@ -8042,16 +7946,12 @@ mod tests {
             }
         }
 
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let dispatched = Arc::new(AtomicUsize::new(0));
         let graph = Arc::new(
@@ -8173,16 +8073,12 @@ mod tests {
                 ))
             }
         }
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("coord-step-commit-fault-graph")
@@ -8297,16 +8193,12 @@ mod tests {
                 ))
             }
         }
-        let (tmp, _nexus_home, db_path) = fixture().await;
-        let _ = &tmp;
-        let guarded = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let real_store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let crate::test_support::TestStack {
+            _tmp,
+            pool,
+            storage,
+            store: real_store,
+        } = crate::test_support::test_stack().await;
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("coord-phase1-winner-graph")
@@ -8420,21 +8312,9 @@ mod tests {
             .expect("v0 error key");
         storage.save(session).await.expect("seed v0 row");
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                store.clone(),
-                caps,
-            ),
-        );
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
+        let (engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
+        let engine = Arc::new(engine);
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
             storage.clone(),
@@ -9852,21 +9732,9 @@ mod tests {
         let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
         let storage: Arc<dyn SessionStorage> = sqlite.clone();
         let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                store.clone(),
-                caps,
-            ),
-        );
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
+        let (engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
+        let engine = Arc::new(engine);
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
             storage.clone(),
@@ -10001,21 +9869,9 @@ mod tests {
         let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
         let storage: Arc<dyn SessionStorage> = sqlite.clone();
         let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                store.clone(),
-                caps,
-            ),
-        );
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
+        let (engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
+        let engine = Arc::new(engine);
         let port = Arc::new(RecordingPort::default());
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),

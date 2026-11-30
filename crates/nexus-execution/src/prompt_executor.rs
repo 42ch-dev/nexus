@@ -1163,19 +1163,8 @@ mod tests {
         let (executor, sqlite, storage, _pool, _db) = test_executor(host.clone()).await;
         let store: Arc<dyn nexus_session_storage::run_state::WorkflowStateStore> = sqlite.clone();
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
-        let mut engine = nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-            storage.clone(),
-            store.clone(),
-            caps,
-        );
+        let (mut engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
         engine.set_prompt_executor(executor.clone(), session_cancels.clone());
 
         let graph = Arc::new(
@@ -1269,19 +1258,8 @@ mod tests {
         let (executor, sqlite, storage, pool, _db) = test_executor(host.clone()).await;
         let store: Arc<dyn nexus_session_storage::run_state::WorkflowStateStore> = sqlite.clone();
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
-        let mut engine = nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-            storage.clone(),
-            store.clone(),
-            caps,
-        );
+        let (mut engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
         engine.set_prompt_executor(executor.clone(), session_cancels.clone());
 
         let graph = Arc::new(
@@ -1451,19 +1429,8 @@ mod tests {
         let (executor, sqlite, storage, pool, _db) = test_executor(host.clone()).await;
         let store: Arc<dyn nexus_session_storage::run_state::WorkflowStateStore> = sqlite.clone();
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
-        let mut engine = nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-            storage.clone(),
-            store.clone(),
-            caps,
-        );
+        let (mut engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
         engine.set_prompt_executor(executor.clone(), session_cancels.clone());
 
         let graph = Arc::new(
@@ -1646,19 +1613,8 @@ mod tests {
         let (executor, sqlite, storage, _pool, _db) = test_executor(host.clone()).await;
         let store: Arc<dyn nexus_session_storage::run_state::WorkflowStateStore> = sqlite.clone();
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
-        let mut engine = nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-            storage.clone(),
-            store.clone(),
-            caps,
-        );
+        let (mut engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
         engine.set_prompt_executor(executor.clone(), session_cancels.clone());
 
         let graph = Arc::new(
@@ -1746,19 +1702,8 @@ mod tests {
         let (executor, sqlite, storage, _pool, _db) = test_executor(host.clone()).await;
         let store: Arc<dyn nexus_session_storage::run_state::WorkflowStateStore> = sqlite.clone();
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let session_cancels: std::sync::Arc<
-            std::sync::RwLock<
-                std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
-            >,
-        > = std::sync::Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
-        let mut engine = nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-            storage.clone(),
-            store.clone(),
-            caps,
-        );
+        let (mut engine, session_cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
         engine.set_prompt_executor(executor.clone(), session_cancels.clone());
 
         let graph = Arc::new(
