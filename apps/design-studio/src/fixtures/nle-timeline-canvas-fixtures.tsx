@@ -10,7 +10,8 @@
  * no `useTranslation`. Static English product vocabulary only.
  * Pull-off interaction is fixture state only — does not ship in App (T3).
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
+import { FixtureFrame } from './fixture-frame';
 
 import {
   NLE_TIMELINE_DEMO_TRACKS,
@@ -23,29 +24,6 @@ const PULL_OFF_DEMO_CLIP_ID = 'ev-1';
 /* ------------------------------------------------------------------ */
 /*  Shared fixture frame                                                */
 /* ------------------------------------------------------------------ */
-
-function FixtureFrame({
-  title,
-  description,
-  testId,
-  children,
-}: {
-  title: string;
-  description: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="mb-8 rounded-card border border-gray-alpha-200 bg-background-100 p-4"
-      data-testid={testId}
-    >
-      <h4 className="text-heading-16 font-heading text-gray-1000 mb-1">{title}</h4>
-      <p className="text-copy-13 text-gray-700 mb-4">{description}</p>
-      {children}
-    </div>
-  );
-}
 
 /* ------------------------------------------------------------------ */
 /*  NLE Timeline band — multi-track + horizontal scrub                    */

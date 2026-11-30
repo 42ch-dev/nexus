@@ -10,6 +10,7 @@
 import { useState, type ReactNode } from 'react';
 
 import { cn } from '@42ch/nexus-ui';
+import { FixtureFrame } from './fixture-frame';
 
 import {
   AgentPicker,
@@ -100,29 +101,6 @@ function ThemeFollowSpecimen({
       <p className="mb-3 text-label-14 font-medium text-gray-600">
         Theme-aware — toggle light/dark in the chrome
       </p>
-      {children}
-    </div>
-  );
-}
-
-function FixtureFrame({
-  title,
-  description,
-  testId,
-  children,
-}: {
-  title: string;
-  description: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="mb-8 rounded-card border border-gray-alpha-200 bg-background-100 p-4"
-      data-testid={testId}
-    >
-      <h4 className="mb-1 text-heading-16 font-heading text-gray-1000">{title}</h4>
-      <p className="mb-4 text-copy-13 text-gray-700">{description}</p>
       {children}
     </div>
   );

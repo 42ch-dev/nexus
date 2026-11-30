@@ -31,6 +31,7 @@ import {
 } from '@web-layout/shell-sidebar-chrome';
 
 import { FixtureWorkspaceFooter } from '@/fixtures/hub-sidebar-fixture-chrome';
+import { FixtureFrame } from './fixture-frame';
 
 const INLINE_CREATE_LABELS_EN = {
   tabs: { world: 'Worlds', work: 'Works' },
@@ -160,29 +161,6 @@ const VARIANT_STATES: VariantState[] = [
     label: 'Work · populated',
   },
 ];
-
-function FixtureFrame({
-  title,
-  description,
-  testId,
-  children,
-}: {
-  title: string;
-  description: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="mb-8 rounded-card border border-gray-alpha-200 bg-background-100 p-4"
-      data-testid={testId}
-    >
-      <h4 className="mb-1 text-heading-16 font-heading text-gray-1000">{title}</h4>
-      <p className="mb-4 text-copy-13 text-gray-700">{description}</p>
-      {children}
-    </div>
-  );
-}
 
 function ThemePair({
   testId,

@@ -5,10 +5,11 @@
  * Studio-local only — no product pages, no daemon client, no contracts.
  */
 
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { CheckCircle, ChevronLeft } from 'lucide-react';
 
 import { Button, Card, Input, Select } from '@42ch/nexus-ui';
+import { FixtureFrame } from './fixture-frame';
 import {
   AgentPicker,
   type AgentPickerItem,
@@ -94,29 +95,6 @@ const MIXED_AGENTS: AgentPickerItem[] = [
     docsUrl: 'https://ai.google.dev/',
   },
 ];
-
-function FixtureFrame({
-  title,
-  description,
-  testId,
-  children,
-}: {
-  title: string;
-  description: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="mb-8 rounded-card border border-gray-alpha-200 bg-background-100 p-4"
-      data-testid={testId}
-    >
-      <h4 className="text-heading-16 font-heading text-gray-1000 mb-1">{title}</h4>
-      <p className="text-copy-13 text-gray-700 mb-4">{description}</p>
-      {children}
-    </div>
-  );
-}
 
 /** Normative CTA: single horizontal row — icon Back left, Continue/Finish right. */
 function CtaRow({ showBack, primaryLabel }: { showBack: boolean; primaryLabel: string }) {

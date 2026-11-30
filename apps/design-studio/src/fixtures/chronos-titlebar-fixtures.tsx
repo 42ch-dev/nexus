@@ -3,7 +3,6 @@
  *
  * Imports presentational extract only via `@web-layout/chronos-titlebar-chrome`.
  */
-import type { ReactNode } from 'react';
 
 import logoWhite from '@42ch/nexus-ui/assets/logos/logo-white.svg';
 import { NexusLogo, logoCompactMarkHeightPx } from '@42ch/nexus-ui';
@@ -16,6 +15,7 @@ import {
 import { ShellSidebarChrome } from '@web-layout/shell-sidebar-chrome';
 
 import { CREATOR_NAV } from '@/fixtures/shell-nav-data';
+import { FixtureFrame } from './fixture-frame';
 
 function InkLogo() {
   return (
@@ -27,29 +27,6 @@ function InkLogo() {
       draggable={false}
       className="h-3.5 w-auto max-w-full shrink-0"
     />
-  );
-}
-
-function FixtureFrame({
-  title,
-  description,
-  testId,
-  children,
-}: {
-  title: string;
-  description: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="mb-8 rounded-card border border-gray-alpha-200 bg-background-100 p-4"
-      data-testid={testId}
-    >
-      <h4 className="text-heading-16 font-heading text-gray-1000 mb-1">{title}</h4>
-      <p className="text-copy-13 text-gray-700 mb-4">{description}</p>
-      {children}
-    </div>
   );
 }
 

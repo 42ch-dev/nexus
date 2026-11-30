@@ -18,7 +18,8 @@
  * `archived` neutral → error (red). The `Archived` label keeps the read-only
  * row legible once its tint is the red error band.
  */
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
+import { FixtureFrame } from './fixture-frame';
 
 import {
   InspirationPoolChrome,
@@ -30,29 +31,6 @@ import {
 /* ------------------------------------------------------------------ */
 /*  Shared fixture frame                                               */
 /* ------------------------------------------------------------------ */
-
-function FixtureFrame({
-  title,
-  description,
-  testId,
-  children,
-}: {
-  title: string;
-  description: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="mb-8 rounded-card border border-gray-alpha-200 bg-background-100 p-4"
-      data-testid={testId}
-    >
-      <h4 className="mb-1 text-heading-16 font-heading text-gray-1000">{title}</h4>
-      <p className="mb-4 text-copy-13 text-gray-700">{description}</p>
-      {children}
-    </div>
-  );
-}
 
 /* ------------------------------------------------------------------ */
 /*  Caller-owned copy (mirrors locales/en/works.json)                  */
