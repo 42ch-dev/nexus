@@ -140,74 +140,17 @@ impl CoreContextManager {
         raw: &str,
         author: CoreContextAuthor,
     ) -> Result<CoreContextRecord, CoreContextError> {
-        // R6: Per-schedule lock to prevent version chain corruption.
-        let guard = self.schedule_guard(schedule_id).await;
-        let _lock = guard.lock().await;
-
-        let now = chrono::Utc::now().timestamp();
-        let new_version = CoreContextVersion(0);
-
-        let new_payload = CoreContextPayload::Text {
-            body: raw.to_string(),
-        };
-
-        // Serialize payload and derivation for storage
-        let payload_kind = "text";
-        let content_bytes = serde_json::to_vec(&new_payload)?;
-        let step = DerivationStep::Seed {
-            raw: raw.to_string(),
-        };
-        let derivation_json = serde_json::to_string(&step)?;
-
-        let (created_by_kind, created_by_user_id) = match &author {
-            CoreContextAuthor::User { id } => ("user", Some(id.clone())),
-            CoreContextAuthor::System => ("system", None),
-        };
-
-        // Pre-own all bind params (borrow lifetime rules for sqlx macros).
-        let schedule_id_owned = schedule_id.0.clone();
-        let version_i64 = i64::from(new_version.0);
-
-        // Insert version 0 row
-        sqlx::query!(
-            r#"INSERT INTO core_context_versions
-               (schedule_id, version, payload_kind, content,
-                derivation_kind, derivation_detail,
-                created_at, created_by_kind, created_by_user_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-            schedule_id_owned,
-            version_i64,
-            payload_kind,
-            content_bytes,
-            "seed",
-            derivation_json,
-            now,
-            created_by_kind,
-            created_by_user_id
+        self.write_initial_version(
+            schedule_id,
+            DerivationStep::Seed {
+                raw: raw.to_string(),
+            },
+            CoreContextPayload::Text {
+                body: raw.to_string(),
+            },
+            author,
         )
-        .execute(&*self.pool)
-        .await?;
-
-        // Set the schedule's current_core_context_version to 0
-        sqlx::query!(
-            "UPDATE creator_schedules
-             SET current_core_context_version = ?, updated_at = ?
-             WHERE schedule_id = ?",
-            version_i64,
-            now,
-            schedule_id_owned
-        )
-        .execute(&*self.pool)
-        .await?;
-
-        Ok(CoreContextRecord {
-            schedule_id: schedule_id.0.clone(),
-            version: new_version,
-            content: new_payload,
-            derivation: step,
-            created_at: now.to_string(),
-            created_by: author,
-        })
+        .await
     }
 
     /// Apply a derivation step to produce the next version of `core_context`.
@@ -250,6 +193,48 @@ impl CoreContextManager {
         step: DerivationStep,
         author: CoreContextAuthor,
     ) -> Result<CoreContextRecord, CoreContextError> {
+        self.append_version(schedule_id, step, author, None, apply_step)
+            .await
+    }
+
+    /// Append one immutable version and advance the schedule pointer.
+    ///
+    /// ONE `BEGIN IMMEDIATE` transaction: pointer+status read → the USER-edit
+    /// terminal gate → pointed-at payload read → `derive` → insert →
+    /// conditional pointer advance → commit. The pointer is the single version
+    /// authority, so two concurrent appends — this manager's other schedules, a
+    /// second manager, or a second process over the same Creator DB — cannot
+    /// interleave: the winner commits version N *and* pointer N together and
+    /// the next append derives from N. A lost advance rolls the whole
+    /// transaction back, so a version row is never committed while the pointer
+    /// still names an older one.
+    ///
+    /// `derive` runs INSIDE the transaction, so a payload can never come from a
+    /// version another writer has since moved away from. `detail` overrides the
+    /// stored `derivation_detail` (a preset hook stores its op beside the step);
+    /// `None` stores the serialized `step`.
+    ///
+    /// # Errors
+    /// As [`Self::apply`]: [`CoreContextError::NotFound`] when the schedule row
+    /// is absent, [`CoreContextError::VersionNotFound`] when the pointer names
+    /// no readable version, [`CoreContextError::TerminalSchedule`] for a user
+    /// edit on a terminal schedule, and [`CoreContextError::VersionRace`] when
+    /// the conditional advance loses.
+    async fn append_version<F>(
+        &self,
+        schedule_id: &ScheduleId,
+        step: DerivationStep,
+        author: CoreContextAuthor,
+        detail: Option<serde_json::Value>,
+        derive: F,
+    ) -> Result<CoreContextRecord, CoreContextError>
+    where
+        F: FnOnce(
+            Option<&CoreContextPayload>,
+            &DerivationStep,
+            &CoreContextAuthor,
+        ) -> Result<CoreContextPayload, CoreContextError>,
+    {
         // R6: Per-schedule lock. The lock serializes THIS manager's writers on
         // one schedule; the transaction below is what makes the
         // version+pointer pair atomic against every other writer.
@@ -297,21 +282,20 @@ impl CoreContextManager {
         let current_version = CoreContextVersion(u32::try_from(current).unwrap_or_default());
         let new_version = CoreContextVersion(current_version.0 + 1);
 
-        // Compute new payload from the previous (pointed-at) content.
-        let previous_payload = Some(
-            read_version_in_tx(&mut tx, &schedule_id_owned, current_version)
-                .await?
-                .content,
-        );
-
-        let new_payload = apply_step(previous_payload.as_ref(), &step, &author)?;
+        // The previous (pointed-at) content is read through this transaction,
+        // so the payload derived from it cannot be stale.
+        let previous = read_version_in_tx(&mut tx, &schedule_id_owned, current_version).await?;
+        let new_payload = derive(Some(&previous.content), &step, &author)?;
 
         let payload_kind = match &new_payload {
             CoreContextPayload::Text { .. } => "text",
             CoreContextPayload::Struct { .. } => "struct",
         };
         let content_bytes = serde_json::to_vec(&new_payload)?;
-        let derivation_json = serde_json::to_string(&step)?;
+        let derivation_json = match detail {
+            Some(detail) => serde_json::to_string(&detail)?,
+            None => serde_json::to_string(&step)?,
+        };
 
         let (created_by_kind, created_by_user_id) = match &author {
             CoreContextAuthor::User { id } => ("user", Some(id.clone())),
@@ -378,6 +362,92 @@ impl CoreContextManager {
         })
     }
 
+    /// Write version 0 and point the schedule at it.
+    ///
+    /// The seed's transaction: insert the first immutable row, then advance the
+    /// pointer UNCONDITIONALLY (there is no earlier version to race against),
+    /// committed together. Failure classes are the seed's own: a second seed
+    /// hits the `(schedule_id, version)` primary key as
+    /// [`CoreContextError::Database`], and a missing schedule hits the
+    /// `creator_schedules` foreign key.
+    ///
+    /// # Errors
+    /// Returns [`CoreContextError`] on a database or serde failure.
+    async fn write_initial_version(
+        &self,
+        schedule_id: &ScheduleId,
+        step: DerivationStep,
+        payload: CoreContextPayload,
+        author: CoreContextAuthor,
+    ) -> Result<CoreContextRecord, CoreContextError> {
+        // R6: Per-schedule lock to prevent version chain corruption.
+        let guard = self.schedule_guard(schedule_id).await;
+        let _lock = guard.lock().await;
+
+        let now = chrono::Utc::now().timestamp();
+        let version = CoreContextVersion(0);
+
+        let payload_kind = match &payload {
+            CoreContextPayload::Text { .. } => "text",
+            CoreContextPayload::Struct { .. } => "struct",
+        };
+        let content_bytes = serde_json::to_vec(&payload)?;
+        let derivation_json = serde_json::to_string(&step)?;
+
+        let (created_by_kind, created_by_user_id) = match &author {
+            CoreContextAuthor::User { id } => ("user", Some(id.clone())),
+            CoreContextAuthor::System => ("system", None),
+        };
+
+        let schedule_id_owned = schedule_id.0.clone();
+        let version_i64 = i64::from(version.0);
+
+        let mut tx = nexus_local_db::begin_immediate(&self.pool)
+            .await
+            .map_err(|e| CoreContextError::Database(begin_error(e)))?;
+
+        sqlx::query(
+            "INSERT INTO core_context_versions
+               (schedule_id, version, payload_kind, content,
+                derivation_kind, derivation_detail,
+                created_at, created_by_kind, created_by_user_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&schedule_id_owned)
+        .bind(version_i64)
+        .bind(payload_kind)
+        .bind(content_bytes)
+        .bind(derivation_kind_str(&step))
+        .bind(derivation_json)
+        .bind(now)
+        .bind(created_by_kind)
+        .bind(created_by_user_id)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "UPDATE creator_schedules
+             SET current_core_context_version = ?, updated_at = ?
+             WHERE schedule_id = ?",
+        )
+        .bind(version_i64)
+        .bind(now)
+        .bind(&schedule_id_owned)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(CoreContextRecord {
+            schedule_id: schedule_id.0.clone(),
+            version,
+            content: payload,
+            derivation: step,
+            created_at: now.to_string(),
+            created_by: author,
+        })
+    }
+
     /// Apply a preset hook derivation step.
     ///
     /// **Strict subset**: only `EditOp::Append` and `EditOp::StructMerge` are
@@ -405,90 +475,25 @@ impl CoreContextManager {
             }
         }
 
-        // For PresetHook, we need to combine the hook metadata with the op.
-        // The DerivationStep::PresetHook doesn't carry the op directly,
-        // so we use apply_user_edit to actually apply the op, but wrap it.
-        // Actually, looking at the spec more carefully: PresetHook is a derivation
-        // kind, and the op is applied as part of the payload transformation.
-        // Let's handle this by creating a combined step.
-        //
-        // The simplest approach: store the op in the derivation_detail via
-        // a custom wrapper, but for V1.4 let's just apply the op directly.
-
-        // We need to apply the edit op but record it as a PresetHook derivation.
-        // Let's do a direct implementation:
-        let guard = self.schedule_guard(schedule_id).await;
-        let _lock = guard.lock().await;
-        let now = chrono::Utc::now().timestamp();
-
-        let current_version = self.current_version(schedule_id).await?;
-        let new_version = CoreContextVersion(current_version.0 + 1);
-
-        let previous_payload = {
-            let record = self.read(schedule_id, current_version).await?;
-            Some(record.content)
-        };
-
-        let new_payload = apply_edit_op(previous_payload.as_ref(), &op)?;
-
-        let payload_kind = match &new_payload {
-            CoreContextPayload::Text { .. } => "text",
-            CoreContextPayload::Struct { .. } => "struct",
-        };
-        let content_bytes = serde_json::to_vec(&new_payload)?;
-
-        // For PresetHook derivation_detail, store a JSON with op details
-        let detail_json = serde_json::json!({
+        // The step does not carry the op (spec §6.2), so the stored
+        // derivation_detail keeps it beside the hook identity, as before.
+        let detail = serde_json::json!({
             "state_id": state_id,
             "hook_name": hook_name,
-            "op": op,
+            "op": &op,
         });
-        let derivation_json = serde_json::to_string(&detail_json)?;
 
-        let schedule_id_owned = schedule_id.0.clone();
-        let version_i64 = i64::from(new_version.0);
-
-        sqlx::query!(
-            r#"INSERT INTO core_context_versions
-               (schedule_id, version, payload_kind, content,
-                derivation_kind, derivation_detail,
-                created_at, created_by_kind, created_by_user_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'system', NULL)"#,
-            schedule_id_owned,
-            version_i64,
-            payload_kind,
-            content_bytes,
-            "preset_hook",
-            derivation_json,
-            now
+        self.append_version(
+            schedule_id,
+            DerivationStep::PresetHook {
+                state_id: state_id.to_string(),
+                hook_name: hook_name.to_string(),
+            },
+            CoreContextAuthor::System,
+            Some(detail),
+            |previous, _, _| apply_edit_op(previous, &op),
         )
-        .execute(&*self.pool)
-        .await?;
-
-        sqlx::query!(
-            "UPDATE creator_schedules
-             SET current_core_context_version = ?, updated_at = ?
-             WHERE schedule_id = ?",
-            version_i64,
-            now,
-            schedule_id_owned
-        )
-        .execute(&*self.pool)
-        .await?;
-
-        let step = DerivationStep::PresetHook {
-            state_id: state_id.to_string(),
-            hook_name: hook_name.to_string(),
-        };
-
-        Ok(CoreContextRecord {
-            schedule_id: schedule_id.0.clone(),
-            version: new_version,
-            content: new_payload,
-            derivation: step,
-            created_at: now.to_string(),
-            created_by: CoreContextAuthor::System,
-        })
+        .await
     }
 
     /// Apply an LLM summarization derivation step (V1.5).
@@ -507,62 +512,18 @@ impl CoreContextManager {
         prompt_hash: [u8; 32],
         capability_name: &str,
     ) -> Result<CoreContextRecord, CoreContextError> {
-        let guard = self.schedule_guard(schedule_id).await;
-        let _lock = guard.lock().await;
-        let now = chrono::Utc::now().timestamp();
-
-        let current_version = self.current_version(schedule_id).await?;
-        let new_version = CoreContextVersion(current_version.0 + 1);
-
-        let new_payload = CoreContextPayload::Text {
-            body: summary.to_string(),
-        };
-
-        let payload_kind = "text";
-        let content_bytes = serde_json::to_vec(&new_payload)?;
-
-        let step = DerivationStep::llm_summarize(capability_name.to_string(), prompt_hash);
-        let derivation_json = serde_json::to_string(&step)?;
-
-        let schedule_id_owned = schedule_id.0.clone();
-        let version_i64 = i64::from(new_version.0);
-
-        sqlx::query!(
-            r#"INSERT INTO core_context_versions
-               (schedule_id, version, payload_kind, content,
-                derivation_kind, derivation_detail,
-                created_at, created_by_kind, created_by_user_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'system', NULL)"#,
-            schedule_id_owned,
-            version_i64,
-            payload_kind,
-            content_bytes,
-            "llm_summarize",
-            derivation_json,
-            now
+        self.append_version(
+            schedule_id,
+            DerivationStep::llm_summarize(capability_name.to_string(), prompt_hash),
+            CoreContextAuthor::System,
+            None,
+            |_, _, _| {
+                Ok(CoreContextPayload::Text {
+                    body: summary.to_string(),
+                })
+            },
         )
-        .execute(&*self.pool)
-        .await?;
-
-        sqlx::query!(
-            "UPDATE creator_schedules
-             SET current_core_context_version = ?, updated_at = ?
-             WHERE schedule_id = ?",
-            version_i64,
-            now,
-            schedule_id_owned
-        )
-        .execute(&*self.pool)
-        .await?;
-
-        Ok(CoreContextRecord {
-            schedule_id: schedule_id.0.clone(),
-            version: new_version,
-            content: new_payload,
-            derivation: step,
-            created_at: now.to_string(),
-            created_by: CoreContextAuthor::System,
-        })
+        .await
     }
 
     /// Apply a user edit derivation step.
