@@ -39,3 +39,53 @@ pub use lifecycle::{
     RunnerDeps,
 };
 pub use workspace::commit_workspace;
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use nexus_local_db::works::WorkRecord;
+
+    /// A draft `WorkRecord` shared by the owner suites; `WorkRecord` gains
+    /// fields often, so its literal lives here once.
+    pub fn work_record(
+        work_id: &str,
+        creator_id: &str,
+        work_ref: &str,
+        title: &str,
+        long_term_goal: &str,
+        initial_idea: &str,
+    ) -> WorkRecord {
+        WorkRecord {
+            work_id: work_id.to_string(),
+            creator_id: creator_id.to_string(),
+            workspace_slug: "default".to_string(),
+            status: "draft".to_string(),
+            title: title.to_string(),
+            long_term_goal: long_term_goal.to_string(),
+            initial_idea: initial_idea.to_string(),
+            creative_brief: None,
+            intake_status: "pending".to_string(),
+            world_id: None,
+            story_ref: None,
+            inspiration_log: "[]".to_string(),
+            primary_preset_id: "novel-writing".to_string(),
+            schedule_ids: "[]".to_string(),
+            created_at: "2026-06-04T10:00:00Z".to_string(),
+            updated_at: "2026-06-04T10:00:00Z".to_string(),
+            current_stage: "intake".to_string(),
+            stage_status: "pending".to_string(),
+            work_profile: None,
+            work_ref: Some(work_ref.to_string()),
+            total_planned_chapters: None,
+            current_chapter: 0,
+            auto_chain_enabled: true,
+            driver_schedule_id: None,
+            auto_chain_interrupted: false,
+            auto_review_master_on_timeout: false,
+            runtime_lock_holder: None,
+            runtime_lock_acquired_at: None,
+            completion_locked_at: None,
+            novel_completion_status: None,
+            lineage_from_work_id: None,
+        }
+    }
+}
