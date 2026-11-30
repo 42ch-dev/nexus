@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use nexus_local_db::writer_protocol::{
     init_engine_pool, join_live_engine_pool, GuardedPool, GuardedPoolOptions,
 };
+use serde_json::Value;
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
@@ -89,4 +90,36 @@ pub async fn live_write_pool(db_path: &Path) -> (GuardedPool, SqlitePool) {
         .expect("live engine pool");
     let pool = engine.clone_pool();
     (engine, pool)
+}
+
+// The memory wire's two assertion primitives. Every memory suite reads a
+// port result through `wire` (success payload or refusal), so these read the
+// refusal's `code`/`details` and a committed receipt the same way.
+
+/// The refusal code of a wire-shaped memory error.
+pub fn error_code(body: &Value) -> &str {
+    body["error"]["code"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected a memory error, got {body}"))
+}
+
+/// The refusal details of a wire-shaped memory error.
+pub fn error_details(body: &Value) -> &Value {
+    &body["error"]["details"]
+}
+
+/// The `retry_class` inside a memory refusal's details.
+pub fn retry_class(body: &Value) -> &str {
+    error_details(body)["retry_class"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected details.retry_class, got {body}"))
+}
+
+/// A committed receipt, as the wire sees it (§6.10).
+pub fn receipt(body: &Value) -> &Value {
+    assert_eq!(
+        body["status"], "committed",
+        "expected a committed receipt, got {body}"
+    );
+    body
 }
