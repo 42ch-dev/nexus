@@ -14,35 +14,17 @@ import userEvent from '@testing-library/user-event';
 import { PathContextMenu } from '@/components/path-context-menu';
 import { renderInApp } from '@/test/test-providers';
 import '@/lib/i18n/config';
+import { makeDesktop as makeDesktopFixture } from '@/test/desktop-fixture';
 import type { DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
 
 const POS = { x: 10, y: 10 };
 
-function makeDesktop(impl: Partial<DesktopCapabilities> = {}): DesktopCapabilities {
-  return {
-    openWith: vi.fn().mockResolvedValue(undefined),
-    openExternalUrl: vi.fn().mockResolvedValue(undefined),
-    revealInFinder: vi.fn().mockResolvedValue(undefined),
+// The menu only needs the state, so this suite omits the daemon port.
+const makeDesktop = (overrides: Partial<DesktopCapabilities> = {}) =>
+  makeDesktopFixture({
     getDaemonStatus: vi.fn().mockResolvedValue({ state: 'running' }),
-    onDaemonStatusChanged: vi.fn().mockResolvedValue(() => {}),
-    startDaemon: vi.fn().mockResolvedValue(undefined),
-    stopDaemon: vi.fn().mockResolvedValue(undefined),
-    resetLocalDatabase: vi.fn().mockResolvedValue({ status: 'confirmed' }),
-    getSetupCompleted: vi.fn().mockResolvedValue(true),
-    setSetupCompleted: vi.fn().mockResolvedValue(undefined),
-    getEntrance: vi.fn().mockResolvedValue('content-creator'),
-    setEntrance: vi.fn().mockResolvedValue(undefined),
-    setAgentProfile: vi.fn().mockResolvedValue(undefined),
-    getAgentProfile: vi.fn().mockResolvedValue(null),
-    getWorkspaceRoot: vi.fn().mockResolvedValue('~/Documents/nexus42/default'),
-    pickDirectory: vi.fn().mockResolvedValue(null),
-    setWorkspacePath: vi.fn().mockResolvedValue(undefined),
-    switchActiveCreator: vi.fn().mockResolvedValue('~/Documents/nexus42/default'),
-    restartDaemon: vi.fn().mockResolvedValue(undefined),
-    toggleMaximizeWindow: vi.fn().mockResolvedValue(undefined),
-    ...impl,
-  };
-}
+    ...overrides,
+  });
 
 describe('PathContextMenu conditional rendering (§6.4)', () => {
   it('browser mode renders Copy Path only (no native-action teasing)', () => {

@@ -9,6 +9,7 @@ import type { DesktopCapabilities } from '@/lib/nexus/desktop-capabilities';
 const INITIAL_PATH = '/Users/creator/Documents/Nexus';
 const PICKED_PATH = '/Volumes/Studio/Nexus';
 
+// Keeps its own mock: a partial surface with suite-specific paths, not the default fixture.
 function makeDesktopCapabilities(): DesktopCapabilities {
   return {
     getWorkspaceRoot: vi.fn(() => Promise.resolve(INITIAL_PATH)),

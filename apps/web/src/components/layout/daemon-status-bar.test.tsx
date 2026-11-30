@@ -19,6 +19,7 @@ import { BrowserClient } from '@/lib/nexus';
 import type { DesktopCapabilities, DaemonStatus } from '@/lib/nexus/desktop-capabilities';
 import type { AgentScanEntry } from '@42ch/nexus-contracts';
 
+// Keeps its own mock: the suite drives status changes through the listener set and `_triggerStatusChange`.
 function makeDesktop(
   status: { state: string },
   impl: Partial<DesktopCapabilities> = {},
