@@ -12,7 +12,7 @@
 //! workspace DB. Both entry points delegate to it:
 //!
 //! - `workflow.rs`'s `fixture()` returns the home and DB path so a test can
-//!   open its own pool (125 call sites);
+//!   open its own pool (25 call sites);
 //! - `test_stack()` opens the pool itself for the suites that want the
 //!   storage handles directly.
 //!
