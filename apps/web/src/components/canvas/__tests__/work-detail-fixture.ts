@@ -1,4 +1,4 @@
-/** Work detail payload shared by the two cross-surface event-binding suites. */
+/** Work detail payload shared by the canvas suites that render a Work. */
 export function workDetail(workId: string, worldId: string | null) {
   return {
     work_id: workId,
