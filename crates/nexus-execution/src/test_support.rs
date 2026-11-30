@@ -23,8 +23,8 @@
 //!
 //! # What stays outside
 //!
-//! `workflow.rs` still spells the capability registry inline at thirteen
-//! places. The shapes the three builders above do not cover:
+//! `workflow.rs` still spells the capability registry inline at twelve
+//! places. The shapes the builders above do not cover:
 //!
 //! - seven pass a multi-line injected store (`BoundaryFaultStore::new(...)`)
 //!   as the engine's store argument; handing that constructor to a builder
@@ -36,6 +36,8 @@
 //! - two call `test_engine` but additionally keep a local capability holder
 //!   for a later `admit_schedule`; those two are migrated as far as they can
 //!   be, the remaining holder is what the registry count still shows.
+//!
+//! Seven plus two plus one plus two is twelve, matching the count.
 //!
 //! The first three shapes are a separate batch: each needs a per-site
 //! decision about what the test is injecting, not a fifth parameter.

@@ -4150,14 +4150,8 @@ mod tests {
                 .build()
                 .expect("test graph build"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-            storage.clone(),
-            store.clone(),
-            caps,
-        );
+        let (engine, _cancels) =
+            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
         let session_id = engine
             .start_session("novel-writing", graph)
             .await
