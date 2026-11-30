@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+use nexus_core::{CoreAccess, CoreOpenOptions, CoreService, Principal};
 use nexus_local_db::writer_protocol::{
     init_engine_pool, join_live_engine_pool, GuardedPool, GuardedPoolOptions,
 };
@@ -90,6 +91,23 @@ pub async fn live_write_pool(db_path: &Path) -> (GuardedPool, SqlitePool) {
         .expect("live engine pool");
     let pool = engine.clone_pool();
     (engine, pool)
+}
+
+/// Open a core as the engine owner and resolve its active principal.
+///
+/// Every suite that seeds actors or memory opens through this shape; the
+/// `Env` each one keeps differs, but the access class and the principal
+/// handshake do not.
+pub async fn open_core(user_home: &Path) -> (CoreService, Principal) {
+    let core = CoreService::open(CoreOpenOptions {
+        user_home: user_home.to_path_buf(),
+        access: CoreAccess::EngineOwner,
+        memory: None,
+    })
+    .await
+    .unwrap();
+    let principal = core.active_principal().await.unwrap();
+    (core, principal)
 }
 
 // The memory wire's two assertion primitives. Every memory suite reads a

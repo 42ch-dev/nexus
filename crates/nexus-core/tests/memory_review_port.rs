@@ -13,7 +13,7 @@
 use nexus_contracts::daemon_api::characters::create_character_request::CreateCharacterRequest;
 use nexus_contracts::daemon_api::characters::memory::review_character_memory_request::ReviewCharacterMemoryRequest;
 use nexus_contracts::daemon_api::memory::review_request::ReviewRequest;
-use nexus_core::{CoreAccess, CoreError, CoreOpenOptions, CoreService};
+use nexus_core::{CoreError, CoreService};
 use nexus_local_db::kb_store::seed::{world_with, WorldSeed};
 use nexus_local_db::{
     create_character_with_initial_binding, ensure_creator_row, CreateCharacterParams,
@@ -100,15 +100,7 @@ async fn seed_env() -> Env {
 }
 
 async fn open_core(env: &Env) -> (CoreService, nexus_core::Principal) {
-    let core = CoreService::open(CoreOpenOptions {
-        user_home: env.user_home.clone(),
-        access: CoreAccess::EngineOwner,
-        memory: None,
-    })
-    .await
-    .unwrap();
-    let principal = core.active_principal().await.unwrap();
-    (core, principal)
+    common::open_core(&env.user_home).await
 }
 
 async fn db_pool(env: &Env) -> SqlitePool {
