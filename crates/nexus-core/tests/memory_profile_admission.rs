@@ -18,7 +18,6 @@ use std::path::PathBuf;
 use nexus_memory_provider::profile::SOUL_PROFILE_KIND;
 use nexus_memory_provider::LocalMemoryProvider;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
 use serde_json::{json, Value};
 use spoke_operations::spoke_schemas as schemas;
 use spoke_operations::{MemoryPort, SpokeRejectCode, SpokeResult};
@@ -26,7 +25,7 @@ use tempfile::TempDir;
 
 mod common;
 
-use common::{error_code, error_details};
+use common::{error_code, error_details, wire};
 
 const CREATOR: &str = "ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SPACE: &str = "spc_local_default";
@@ -59,21 +58,6 @@ fn admin() -> schemas::Principal {
 
 fn dto<T: DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).expect("wire-valid payload")
-}
-
-/// Project a port result onto one assertion shape: the payload, or the refusal
-/// as the wire carries it (§14.1 — a refusal is never a success value).
-fn wire<T: Serialize>(result: &SpokeResult<T>) -> Value {
-    match result {
-        SpokeResult::Ok(value) => serde_json::to_value(value).expect("serializable response"),
-        SpokeResult::Reject(reject) => json!({
-            "error": {
-                "code": reject.code.as_str(),
-                "details": reject.details.clone().map_or(Value::Null, Value::Object),
-                "message": reject.message,
-            }
-        }),
-    }
 }
 
 fn ok<T>(result: SpokeResult<T>) -> T {

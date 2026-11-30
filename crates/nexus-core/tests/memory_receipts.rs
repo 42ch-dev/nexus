@@ -20,13 +20,13 @@ use nexus_memory_provider::LocalMemoryProvider;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use spoke_operations::spoke_schemas as schemas;
-use spoke_operations::{MemoryPort, SpokeResult};
+use spoke_operations::MemoryPort;
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
 mod common;
 
-use common::{error_code, error_details, receipt, retry_class};
+use common::{error_code, error_details, receipt, retry_class, wire};
 
 const CREATOR: &str = "ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "ctr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -67,24 +67,6 @@ fn principal(id: &str) -> schemas::Principal {
 
 fn dto<T: DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).expect("wire-valid payload")
-}
-
-/// One assertion shape for both port channels: the success payload, or the
-/// refusal as the wire carries it (§14.1).
-fn wire<T: serde::Serialize>(result: &SpokeResult<T>) -> Value {
-    match result {
-        SpokeResult::Ok(value) => serde_json::to_value(value).expect("serializable response"),
-        SpokeResult::Reject(reject) => json!({
-            "error": {
-                "code": reject.code.as_str(),
-                "details": reject
-                    .details
-                    .clone()
-                    .map_or(Value::Null, Value::Object),
-                "message": reject.message,
-            }
-        }),
-    }
 }
 
 /// The receipt payload of `memory.receipts.get`.

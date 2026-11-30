@@ -16,7 +16,9 @@ use nexus_core::{CoreAccess, CoreOpenOptions, CoreService, Principal};
 use nexus_local_db::writer_protocol::{
     init_engine_pool, join_live_engine_pool, GuardedPool, GuardedPoolOptions,
 };
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{json, Value};
+use spoke_operations::SpokeResult;
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
@@ -108,6 +110,45 @@ pub async fn open_core(user_home: &Path) -> (CoreService, Principal) {
     .unwrap();
     let principal = core.active_principal().await.unwrap();
     (core, principal)
+}
+
+/// The `work_locked:<work_id>:<holder>` resource a runtime lock reports.
+///
+/// Content and Work mutations refuse through the same shape, so one assertion
+/// owns it rather than one per owner suite.
+pub fn assert_lock_conflict(resource: &str, work_id: &str, holder: &str) {
+    assert!(
+        resource.starts_with("work_locked:"),
+        "lock conflict class: {resource}"
+    );
+    assert!(
+        resource.contains(work_id),
+        "lock conflict must name the Work: {resource}"
+    );
+    assert!(
+        resource.contains(holder),
+        "lock conflict must name the current holder: {resource}"
+    );
+}
+
+/// Project a port result onto ONE assertion shape: the success payload, or the
+/// refusal as the wire carries it. Refusals must arrive as `SpokeResult::Reject`
+/// (§14.1), so both channels are readable here without encoding either as a
+/// success.
+pub fn wire<T: Serialize>(result: &SpokeResult<T>) -> Value {
+    match result {
+        SpokeResult::Ok(value) => serde_json::to_value(value).expect("serializable response"),
+        SpokeResult::Reject(reject) => json!({
+            "error": {
+                "code": reject.code.as_str(),
+                "details": reject
+                    .details
+                    .clone()
+                    .map_or(Value::Null, Value::Object),
+                "message": reject.message,
+            }
+        }),
+    }
 }
 
 // The memory wire's two assertion primitives. Every memory suite reads a
