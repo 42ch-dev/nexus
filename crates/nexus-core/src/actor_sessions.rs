@@ -119,6 +119,15 @@ enum OperationPhase {
     Terminal,
 }
 
+/// How authoritative a latched cancel intent is: `Confirmed` when the caller
+/// already holds the provider's acceptance, `Provisional` while the provider
+/// call is still in flight.
+#[derive(Clone, Copy)]
+enum CancelIntent {
+    Confirmed,
+    Provisional,
+}
+
 /// Immutable admission snapshot for one Character Host operation.
 ///
 /// Character capture is refused before reservation (technical contract §5), so
@@ -818,18 +827,11 @@ impl ActorSessionRegistry {
         self.maps().character_operations.remove(operation_id);
     }
 
-    /// Latch CONFIRMED cancel intent. The caller vouches that the cancellation
-    /// is authoritative (the test/ seam that drives the drain race directly):
-    /// a drain that finalizes while this intent is latched records `cancelled`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `NotFound` or `interrupted` (`actor_operation_finished`) when
-    /// cancel is invalid.
-    pub fn request_operation_cancel(
+    fn mark_operation_cancel(
         &self,
         owner_creator_id: &str,
         operation_id: &HostOperationId,
+        intent: CancelIntent,
     ) -> CoreResult<()> {
         let mut maps = self.maps();
         let record = maps
@@ -846,11 +848,13 @@ impl ActorSessionRegistry {
         let result = match record.phase {
             OperationPhase::Running => {
                 record.phase = OperationPhase::CancelRequested;
-                record.cancel_confirmed = true;
+                record.cancel_confirmed = matches!(intent, CancelIntent::Confirmed);
                 Ok(())
             }
             OperationPhase::CancelRequested => {
-                record.cancel_confirmed = true;
+                if matches!(intent, CancelIntent::Confirmed) {
+                    record.cancel_confirmed = true;
+                }
                 Ok(())
             }
             OperationPhase::Finalizing | OperationPhase::Terminal => {
@@ -862,6 +866,22 @@ impl ActorSessionRegistry {
         };
         drop(maps);
         result
+    }
+
+    /// Latch CONFIRMED cancel intent. The caller vouches that the cancellation
+    /// is authoritative (the test/ seam that drives the drain race directly):
+    /// a drain that finalizes while this intent is latched records `cancelled`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NotFound` or `interrupted` (`actor_operation_finished`) when
+    /// cancel is invalid.
+    pub fn request_operation_cancel(
+        &self,
+        owner_creator_id: &str,
+        operation_id: &HostOperationId,
+    ) -> CoreResult<()> {
+        self.mark_operation_cancel(owner_creator_id, operation_id, CancelIntent::Confirmed)
     }
 
     /// Latch a PROVISIONAL cancel intent before awaiting the provider's
@@ -884,34 +904,7 @@ impl ActorSessionRegistry {
         owner_creator_id: &str,
         operation_id: &HostOperationId,
     ) -> CoreResult<()> {
-        let mut maps = self.maps();
-        let record = maps
-            .character_operations
-            .get_mut(operation_id)
-            .ok_or_else(|| CoreError::NotFound {
-                resource: format!("operation {operation_id}"),
-            })?;
-        if record.owner_creator_id != owner_creator_id {
-            return Err(CoreError::NotFound {
-                resource: format!("operation {operation_id}"),
-            });
-        }
-        let result = match record.phase {
-            OperationPhase::Running => {
-                record.phase = OperationPhase::CancelRequested;
-                record.cancel_confirmed = false;
-                Ok(())
-            }
-            OperationPhase::CancelRequested => Ok(()),
-            OperationPhase::Finalizing | OperationPhase::Terminal => {
-                Err(CoreError::ActorConflict {
-                    code: "actor_operation_finished".into(),
-                    message: format!("operation {operation_id} already finished"),
-                })
-            }
-        };
-        drop(maps);
-        result
+        self.mark_operation_cancel(owner_creator_id, operation_id, CancelIntent::Provisional)
     }
 
     /// Undo a latched cancel intent after the provider refused it, so a
