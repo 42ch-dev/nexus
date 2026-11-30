@@ -112,6 +112,9 @@ pub async fn fresh_pool_with_block(
 
 /// Write the workspace's `meta.json` as a real install would, with a fixed
 /// `created_at` so assertions compare a stable string.
+///
+/// The `local_root` it records is what the core resolves workspace files
+/// against — the same key the CLI's own workspace registration writes.
 pub fn write_workspace_meta(home: &Path, creator_id: &str, workspace_slug: &str) {
     let creative_root = home.join("creative");
     std::fs::create_dir_all(&creative_root).expect("materialize creative root");

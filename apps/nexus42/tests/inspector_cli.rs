@@ -137,8 +137,6 @@ async fn seed_bound_work(env: &InspectorEnv) -> String {
     work_id
 }
 
-/// The core resolves workspace files against the operational `meta.json`
-/// `local_root` — the same key the CLI's own workspace registration writes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn inspector_moment_prints_human_packet() {
     let env = fresh_env().await;

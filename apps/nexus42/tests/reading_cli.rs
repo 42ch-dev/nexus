@@ -98,8 +98,6 @@ async fn fresh_env() -> ReadingEnv {
     ReadingEnv { fixture, work_id }
 }
 
-/// The core resolves workspace files against the operational `meta.json`
-/// `local_root` — the same key the CLI's own workspace registration writes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn progress_set_get_round_trip() {
     let env = fresh_env().await;
