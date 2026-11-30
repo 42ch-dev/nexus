@@ -11,45 +11,11 @@
 import { describe, expect, it } from 'vitest';
 import type { MutableRefObject } from 'react';
 import type { TFunction } from 'i18next';
-import type { ChapterSummary, WorkOutline } from '@42ch/nexus-contracts';
-
 import { createOutlineCanvasAdapter, type OutlineCanvasAdapterContext } from '../outline-canvas-adapter';
 import type { OutlineSurfaceGraph } from '../outline-canvas-adapter';
 import { projectOutlineGraph, chapterNodeId, sceneNodeId, beatNodeId } from '../rf-projection';
 import type { SceneBeatFixturePayload, SceneFixture, BeatFixture } from '../graph-projection';
-
-function chapter(partial: Partial<ChapterSummary> = {}): ChapterSummary {
-  return {
-    work_id: 'wk_test',
-    chapter: 1,
-    volume: 1,
-    title: undefined,
-    slug: undefined,
-    status: 'not_started',
-    planned_word_count: 0,
-    actual_word_count: undefined,
-    outline_path: undefined,
-    body_path: undefined,
-    created_at: '',
-    updated_at: '',
-    ...partial,
-  } as ChapterSummary;
-}
-
-function outline(partial: Partial<WorkOutline> = {}): WorkOutline {
-  return {
-    work_id: 'wk_test',
-    outline_revision: 0,
-    volumes: [{ volume_id: 1, label: 'Volume 1', chapter_ids: [1, 2] }],
-    timeline_events: [],
-    foreshadows: [],
-    scenes: [],
-    beats: [],
-    chapter_titles: {},
-    updated_at: '',
-    ...partial,
-  };
-}
+import { chapter, outline } from './outline-fixtures';
 
 function sceneFixture(partial: Partial<SceneFixture> = {}): SceneFixture {
   return { sceneId: 's1', chapterId: 1, title: 'Scene One', status: 'drafted', ...partial };
