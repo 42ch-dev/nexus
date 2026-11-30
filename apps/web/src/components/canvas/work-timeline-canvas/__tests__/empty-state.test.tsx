@@ -39,23 +39,7 @@ import type {
 } from '@42ch/nexus-contracts';
 
 import { WorkTimelineCanvas } from '../work-timeline-canvas';
-
-function outline(overrides: Partial<WorkOutline> = {}): WorkOutline {
-  return {
-    work_id: 'work-1',
-    outline_revision: 1,
-    volumes: [],
-    timeline_events: [
-      { event_id: 'evt-1', title: 'Inciting Incident', realizes_chapter_id: 1 },
-    ],
-    foreshadows: [],
-    scenes: [],
-    beats: [],
-    chapter_titles: {},
-    updated_at: '2026-07-18T00:00:00Z',
-    ...overrides,
-  } as WorkOutline;
-}
+import { outlineWithTimelineEvent } from './outline-fixtures';
 
 function worldEntity(
   overrides: Partial<WorldKbEntityProjection> &
@@ -130,7 +114,7 @@ describe('WorkTimelineCanvas — global empty-state preserved (V1.122 family)', 
   });
 
   it('renders the global empty-state when the outline has zero events (Narrative empty)', async () => {
-    const client = makeMockClient(outline({ timeline_events: [] }));
+    const client = makeMockClient(outlineWithTimelineEvent({ timeline_events: [] }));
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     await waitFor(() => {
@@ -150,7 +134,7 @@ describe('WorkTimelineCanvas — Moment-layer honest empty-state (V1.123 P2 Task
   });
 
   it('does NOT render the Moment-empty panel when default layer is Narrative (events present, no fixture)', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     await waitFor(() => {
@@ -161,7 +145,7 @@ describe('WorkTimelineCanvas — Moment-layer honest empty-state (V1.123 P2 Task
   });
 
   it('renders the Moment-empty panel when the user switches to Moment with no fixture', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     await waitFor(() => {
@@ -182,7 +166,7 @@ describe('WorkTimelineCanvas — Moment-layer honest empty-state (V1.123 P2 Task
   });
 
   it('clicking the Moment-empty CTA switches back to Narrative (escape hatch)', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     await waitFor(() => {
@@ -205,7 +189,7 @@ describe('WorkTimelineCanvas — Moment-layer honest empty-state (V1.123 P2 Task
   });
 
   it('does NOT render the Moment-empty panel when a scene/beat fixture provides data', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(
       <WorkTimelineCanvas
         workId="work-1"
@@ -246,7 +230,7 @@ describe('WorkTimelineCanvas — Brief-layer honest empty-state (V1.156 P2 T2)',
   });
 
   it('renders the Brief-empty panel when the user switches to Brief with no bound World', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     await waitFor(() => {
@@ -265,7 +249,7 @@ describe('WorkTimelineCanvas — Brief-layer honest empty-state (V1.156 P2 T2)',
   });
 
   it('renders the Brief-empty panel when the bound World has no era markers', async () => {
-    const client = makeMockClient(outline(), {
+    const client = makeMockClient(outlineWithTimelineEvent(), {
       worldId: 'world-es',
       graph: {
         entities: [
@@ -293,7 +277,7 @@ describe('WorkTimelineCanvas — Brief-layer honest empty-state (V1.156 P2 T2)',
   });
 
   it('clicking the Brief-empty CTA switches back to Narrative (escape hatch)', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     await waitFor(() => {
@@ -316,7 +300,7 @@ describe('WorkTimelineCanvas — Brief-layer honest empty-state (V1.156 P2 T2)',
   });
 
   it('does NOT render the Brief-empty panel when the bound World has era data', async () => {
-    const client = makeMockClient(outline(), {
+    const client = makeMockClient(outlineWithTimelineEvent(), {
       worldId: 'world-es',
       graph: {
         entities: [
@@ -350,7 +334,7 @@ describe('WorkTimelineCanvas — Brief-layer honest empty-state (V1.156 P2 T2)',
   });
 
   it('does NOT render the Brief-empty panel on the global-empty branch', async () => {
-    const client = makeMockClient(outline({ timeline_events: [] }));
+    const client = makeMockClient(outlineWithTimelineEvent({ timeline_events: [] }));
     renderInApp(<WorkTimelineCanvas workId="work-1" />, {
       client,
       initialRouterEntries: ['/works/work-1/timeline?layer=brief'],
@@ -373,7 +357,7 @@ describe('WorkTimelineCanvas — Brief-layer honest empty-state (V1.156 P2 T2)',
     const graphFn = vi.fn(() => graphPromise);
 
     const client = makeMockClient(
-      outline(),
+      outlineWithTimelineEvent(),
       {
         worldId: 'world-es',
         graph: { entities: [], source_anchors: [], relationships: [] },
@@ -413,7 +397,7 @@ describe('WorkTimelineCanvas — Brief-layer honest empty-state (V1.156 P2 T2)',
 
   it('shows an ErrorState with a retry CTA (not the Brief-empty panel) when the bound-World graph fetch fails', async () => {
     const client = makeMockClient(
-      outline(),
+      outlineWithTimelineEvent(),
       {
         worldId: 'world-es',
         graph: { entities: [], source_anchors: [], relationships: [] },

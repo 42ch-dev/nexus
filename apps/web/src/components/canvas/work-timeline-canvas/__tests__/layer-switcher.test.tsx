@@ -47,23 +47,7 @@ import type {
 } from '../../outline-canvas/graph-projection';
 
 import { WorkTimelineCanvas } from '../work-timeline-canvas';
-
-function outline(overrides: Partial<WorkOutline> = {}): WorkOutline {
-  return {
-    work_id: 'work-1',
-    outline_revision: 1,
-    volumes: [],
-    timeline_events: [
-      { event_id: 'evt-1', title: 'Inciting Incident', realizes_chapter_id: 1 },
-    ],
-    foreshadows: [],
-    scenes: [],
-    beats: [],
-    chapter_titles: {},
-    updated_at: '2026-07-18T00:00:00Z',
-    ...overrides,
-  } as WorkOutline;
-}
+import { outlineWithTimelineEvent } from './outline-fixtures';
 
 function scene(partial: Partial<SceneFixture> & Pick<SceneFixture, 'sceneId'>): SceneFixture {
   return {
@@ -100,7 +84,7 @@ describe('WorkTimelineCanvas — layer switcher UI (V1.123 P2 Task 4)', () => {
   });
 
   it('renders Brief + Narrative + Moment layer tabs in the canvas header (V1.156 3-way)', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     await waitFor(() => {
@@ -117,7 +101,7 @@ describe('WorkTimelineCanvas — layer switcher UI (V1.123 P2 Task 4)', () => {
     // active layer swap is observable via `data-active-layer` + the tab's
     // `aria-pressed` (the honest empty-state panel is covered by
     // `empty-state.test.tsx`).
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     const canvas = await screen.findByTestId('work-timeline-canvas');
@@ -146,7 +130,7 @@ describe('WorkTimelineCanvas — layer switcher UI (V1.123 P2 Task 4)', () => {
   });
 
   it('keeps the segmented-control a11y contract on the 3-way switcher (role=group + aria-label + per-tab aria-pressed)', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     await screen.findByTestId('work-timeline-canvas');
@@ -169,7 +153,7 @@ describe('WorkTimelineCanvas — layer switcher UI (V1.123 P2 Task 4)', () => {
   });
 
   it("defaults to 'narrative' layer (architect §7.3 UX-risk override — UNCONDITIONAL in V1.123)", async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     const canvas = await screen.findByTestId('work-timeline-canvas');
@@ -186,7 +170,7 @@ describe('WorkTimelineCanvas — layer switcher UI (V1.123 P2 Task 4)', () => {
   });
 
   it("defaults to 'narrative' even when the canvas injects a scene/beat fixture (override is UNCONDITIONAL)", async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(
       <WorkTimelineCanvas
         workId="work-1"
@@ -212,7 +196,7 @@ describe('WorkTimelineCanvas — layer switcher UI (V1.123 P2 Task 4)', () => {
   });
 
   it('clicking Moment tab switches active layer to Moment (Narrative → Moment)', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     const canvas = await screen.findByTestId('work-timeline-canvas');
@@ -237,7 +221,7 @@ describe('WorkTimelineCanvas — layer switcher UI (V1.123 P2 Task 4)', () => {
   });
 
   it('clicking Narrative tab switches active layer back to Narrative (Moment → Narrative)', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     const canvas = await screen.findByTestId('work-timeline-canvas');
@@ -263,7 +247,7 @@ describe('WorkTimelineCanvas — layer switcher UI (V1.123 P2 Task 4)', () => {
 
   it('hides the layer switcher from the empty-state branch (no events to show)', async () => {
     const client = makeMockClient(
-      outline({ timeline_events: [] }),
+      outlineWithTimelineEvent({ timeline_events: [] }),
     );
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
@@ -276,7 +260,7 @@ describe('WorkTimelineCanvas — layer switcher UI (V1.123 P2 Task 4)', () => {
   });
 
   it('does NOT trigger any forbidden write endpoint during a layer swap (read-only surface)', async () => {
-    const client = makeMockClient(outline());
+    const client = makeMockClient(outlineWithTimelineEvent());
     renderInApp(<WorkTimelineCanvas workId="work-1" />, { client });
 
     await screen.findByTestId('work-timeline-canvas');

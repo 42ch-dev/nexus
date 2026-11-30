@@ -32,7 +32,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderInApp } from '@/test/test-providers';
-import type { WorkOutline } from '@42ch/nexus-contracts';
 import type {
   BeatFixture,
   SceneFixture,
@@ -42,23 +41,7 @@ import {
   createWorkTimelineCanvasAdapter,
   type WorkTimelineCanvasAdapterContext,
 } from '../work-timeline-canvas-adapter';
-
-function outline(overrides: Partial<WorkOutline> = {}): WorkOutline {
-  return {
-    work_id: 'work-1',
-    outline_revision: 1,
-    volumes: [],
-    timeline_events: [
-      { event_id: 'evt-1', title: 'Inciting Incident', realizes_chapter_id: 1 },
-    ],
-    foreshadows: [],
-    scenes: [],
-    beats: [],
-    chapter_titles: {},
-    updated_at: '2026-07-18T00:00:00Z',
-    ...overrides,
-  } as WorkOutline;
-}
+import { outlineWithTimelineEvent } from './outline-fixtures';
 
 function scene(partial: Partial<SceneFixture> & Pick<SceneFixture, 'sceneId'>): SceneFixture {
   return {
@@ -115,7 +98,7 @@ describe('WorkTimelineCanvas — Moment feel differentiation (V1.123 P2 Task 6)'
       },
     } as React.MutableRefObject<WorkTimelineCanvasAdapterContext>;
     const adapter = createWorkTimelineCanvasAdapter(ctxRef, 'moment');
-    const graph = outline();
+    const graph = outlineWithTimelineEvent();
     const { nodes } = adapter.projectGraph(graph);
 
     const sceneNodes = nodes.filter((n) => n.data.nodeKind === 'scene');
@@ -144,7 +127,7 @@ describe('WorkTimelineCanvas — Moment feel differentiation (V1.123 P2 Task 6)'
       },
     } as React.MutableRefObject<WorkTimelineCanvasAdapterContext>;
     const adapter = createWorkTimelineCanvasAdapter(ctxRef, 'moment');
-    const { nodes } = adapter.projectGraph(outline());
+    const { nodes } = adapter.projectGraph(outlineWithTimelineEvent());
 
     const sceneNode = nodes.find((n) => n.data.nodeKind === 'scene')!;
     const beatNodes = nodes.filter((n) => n.data.nodeKind === 'beat');
@@ -195,7 +178,7 @@ describe('WorkTimelineCanvas — Moment feel differentiation (V1.123 P2 Task 6)'
     } as React.MutableRefObject<WorkTimelineCanvasAdapterContext>;
     const adapter = createWorkTimelineCanvasAdapter(ctxRef, 'moment');
     const { nodes } = adapter.projectGraph(
-      outline(),
+      outlineWithTimelineEvent(),
     );
     const fakeSceneNode = {
       id: 'wt-scene:sc-1',
