@@ -196,6 +196,9 @@ pub(crate) enum PersonalityWrap {
 /// `extra_sections`, experience, user prompt.
 ///
 /// The system prefix is pushed by each caller before this call.
+// Eight inputs mirror the section sequence one-to-one and stay borrowed from
+// the caller's assembly struct; a wrapper struct would only move the same
+// fields behind a name each caller has to build.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn push_stage0_sections(
     parts: &mut Vec<String>,
