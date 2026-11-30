@@ -10,9 +10,11 @@
 #![allow(dead_code)]
 
 use nexus_contracts::BlockType;
+use nexus_home_layout::operational_workspace_dir;
 use nexus_knowledge::world_kb::knowledge_entry::{KnowledgeEntryBody, KnowledgeEntryRecord};
 use nexus_knowledge::world_kb::KbStore;
 use nexus_local_db::kb_store::SqliteKbStore;
+use std::path::Path;
 use std::process::Output;
 
 /// Decode a child's stdout as UTF-8. A real binary may emit invalid bytes, so
@@ -106,4 +108,23 @@ pub async fn fresh_pool_with_block(
     });
     let result = store.insert_knowledge_entry(kb).await.unwrap();
     (dir, pool, result.entry_id)
+}
+
+/// Write the workspace's `meta.json` as a real install would, with a fixed
+/// `created_at` so assertions compare a stable string.
+pub fn write_workspace_meta(home: &Path, creator_id: &str, workspace_slug: &str) {
+    let creative_root = home.join("creative");
+    std::fs::create_dir_all(&creative_root).expect("materialize creative root");
+    std::fs::write(
+        operational_workspace_dir(home, creator_id, workspace_slug).join("meta.json"),
+        serde_json::to_string(&serde_json::json!({
+            "schema_version": 1,
+            "creator_id": creator_id,
+            "workspace_slug": workspace_slug,
+            "local_root": creative_root,
+            "created_at": "2020-01-01T00:00:00Z"
+        }))
+        .expect("meta json"),
+    )
+    .expect("write meta.json");
 }
