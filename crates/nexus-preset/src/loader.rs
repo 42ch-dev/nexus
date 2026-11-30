@@ -434,8 +434,6 @@ pub fn preset_source_identity(
     })
 }
 
-// Template path safety check (WS-B: modeled after assert_creator_id_safe)
-
 /// Load one preset bundle directory: read `preset.yaml`, parse and validate it,
 /// then record its content-addressed source identity.
 ///
