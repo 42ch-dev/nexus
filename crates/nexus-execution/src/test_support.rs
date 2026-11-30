@@ -96,11 +96,29 @@ pub async fn initialized_home(
     (tmp, nexus_home, db_path)
 }
 
+/// A `GraphFlowEngine` over the given storage, already behind `Arc`.
+///
+/// The suites that only drive the engine (no coordinator, no executor) build
+/// exactly this; the store handle stays the caller's because several wrap it
+/// to inject a boundary fault, a race or a walk.
+pub fn test_engine(
+    storage: Arc<dyn SessionStorage>,
+    store: Arc<dyn WorkflowStateStore>,
+) -> Arc<nexus_orchestration::GraphFlowEngine> {
+    let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+        nexus_capability::CapabilityRegistry::with_builtins(),
+    ));
+    Arc::new(
+        nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
+            storage, store, caps,
+        ),
+    )
+}
+
 /// A temp home with its engine pool and the three storage handles the
 /// coordinator suites hand to the engine, the store and the SQLite reader.
 ///
-/// Replaces the ten-line open in each suite; the `_tmp` field keeps the home
-/// alive for the test's lifetime.
+/// The `_tmp` field keeps the home alive for the test's lifetime.
 pub struct TestStack {
     pub _tmp: tempfile::TempDir,
     pub pool: Arc<sqlx::SqlitePool>,

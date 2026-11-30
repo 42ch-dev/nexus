@@ -5841,16 +5841,7 @@ mod tests {
         let race_store: Arc<dyn WorkflowStateStore> =
             Arc::new(RaceInjectingStore::new(real_store.clone(), storage.clone()));
 
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                race_store.clone(),
-                caps,
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), race_store.clone());
         let session_cancels: std::sync::Arc<
             std::sync::RwLock<
                 std::collections::HashMap<String, tokio_util::sync::CancellationToken>,
@@ -6530,16 +6521,7 @@ mod tests {
                 .build()
                 .expect("graph"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                real_store.clone(),
-                caps,
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), real_store.clone());
         let fault_store: Arc<dyn WorkflowStateStore> = Arc::new(BoundaryFaultStore::new(
             real_store.clone(),
             storage.clone(),
@@ -6942,16 +6924,7 @@ mod tests {
                 .build()
                 .expect("graph"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                real_store.clone(),
-                caps,
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), real_store.clone());
         let fault_store: Arc<dyn WorkflowStateStore> = Arc::new(BoundaryFaultStore::new(
             real_store.clone(),
             storage.clone(),
@@ -7061,16 +7034,7 @@ mod tests {
                 .build()
                 .expect("graph"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                real_store.clone(),
-                caps,
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), real_store.clone());
         let fault_store: Arc<dyn WorkflowStateStore> = Arc::new(BoundaryFaultStore::new(
             real_store.clone(),
             storage.clone(),
@@ -7299,16 +7263,7 @@ mod tests {
                 .build()
                 .expect("graph"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                real_store.clone(),
-                caps,
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), real_store.clone());
         let fault_store: Arc<dyn WorkflowStateStore> = Arc::new(BoundaryFaultStore::new(
             real_store.clone(),
             storage.clone(),
@@ -8572,16 +8527,7 @@ mod tests {
                 .build()
                 .expect("graph"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                barrier_store.clone(),
-                caps,
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), barrier_store.clone());
         let session_cancels = Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
@@ -8697,16 +8643,7 @@ mod tests {
                 .build()
                 .expect("graph"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                store.clone(),
-                caps,
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), store.clone());
         let session_cancels = Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
@@ -8803,16 +8740,7 @@ mod tests {
                 .build()
                 .expect("graph"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                fault_store.clone(),
-                caps,
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), fault_store.clone());
         let session_cancels = Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
@@ -9080,16 +9008,7 @@ mod tests {
                 .build()
                 .expect("graph"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                barrier_store.clone(),
-                caps,
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), barrier_store.clone());
         let session_cancels = Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
@@ -9475,16 +9394,7 @@ mod tests {
                 .build()
                 .expect("graph"),
         );
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            nexus_capability::CapabilityRegistry::with_builtins(),
-        ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                walk_store.clone(),
-                caps,
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), walk_store.clone());
         let session_cancels = Arc::new(std::sync::RwLock::new(std::collections::HashMap::new()));
         let coordinator = WorkflowRunCoordinator::new(
             engine.clone(),
@@ -10204,13 +10114,7 @@ mod tests {
         let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
             nexus_capability::CapabilityRegistry::with_builtins(),
         ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                sqlite.clone(),
-                caps.clone(),
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), sqlite.clone());
         let coordinator = WorkflowRunCoordinator::new(
             engine,
             storage,
@@ -10260,13 +10164,7 @@ mod tests {
         let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
             nexus_capability::CapabilityRegistry::with_builtins(),
         ));
-        let engine = Arc::new(
-            nexus_orchestration::GraphFlowEngine::new_with_storage_and_workflow_store(
-                storage.clone(),
-                sqlite.clone(),
-                caps.clone(),
-            ),
-        );
+        let engine = crate::test_support::test_engine(storage.clone(), sqlite.clone());
         let coordinator = WorkflowRunCoordinator::new(
             engine,
             storage,
