@@ -812,7 +812,7 @@ async function runEventStream(
         if (op?.terminalEvent) {
           hub.recordEvent(op.terminalEvent);
         } else {
-          await waitForTerminal(service, source, writer, operationId, res, deliveredSequence, pullGate);
+          await pumpOperationEvents(service, source, writer, operationId, res, deliveredSequence, pullGate);
         }
       }
       return;
@@ -823,7 +823,7 @@ async function runEventStream(
       return;
     }
 
-    await liveEventLoop(service, source, writer, operationId, res, deliveredSequence, pullGate);
+    await pumpOperationEvents(service, source, writer, operationId, res, deliveredSequence, pullGate);
   } finally {
     writer.end();
   }
@@ -946,76 +946,7 @@ function canonicalTerminalGap(
   return hub.failClosed();
 }
 
-async function waitForTerminal(
-  service: ServiceCore,
-  source: OperationEventSource,
-  writer: SseWriter,
-  operationId: string,
-  res: ServerResponse,
-  deliveredSequence: number,
-  pullGate: PullGateState,
-): Promise<void> {
-  const hub = source.hub;
-  let sequence = deliveredSequence;
-  while (!hub.isClosed()) {
-    if (clientDisconnected(res)) return;
-
-    const canonicalGap = await source.canonicalGap();
-    if (canonicalGap) {
-      const result = await writer.writeFrame(canonicalGap);
-      if (result === 'overflow' || result === 'disconnect') {
-        await emitInterruptedGap(writer, hub, operationId);
-      }
-      return;
-    }
-
-    const readyToPull = await gatePullUntilDrain(res, pullGate, writer);
-    if (!readyToPull) {
-      await emitInterruptedGap(writer, hub, operationId);
-      return;
-    }
-
-    let batch: ProviderEventBatch;
-    try {
-      sseTestHooks.providerPullCount += 1;
-      batch = await source.pull();
-    } catch {
-      await emitInterruptedGap(writer, hub, operationId);
-      return;
-    }
-
-    ingestEvents(service, operationId, batch.events ?? []);
-
-    if (batch.gap && !hub.isClosed()) {
-
-      const gapFrame = hub.recordGap(batch.gap);
-      if (gapFrame) {
-        const gapResult = await writer.writeFrame(gapFrame);
-        if (gapResult !== 'ok') {
-          await emitInterruptedGap(writer, hub, operationId);
-          return;
-        }
-      }
-    }
-
-    for (const frame of hub.framesAfter(sequence)) {
-      const result = await writer.writeFrame(frame);
-      if (result === 'overflow' || result === 'disconnect') {
-        await emitInterruptedGap(writer, hub, operationId);
-        return;
-      }
-      sequence = frameSequence(frame);
-      if (frame.isTerminal) return;
-    }
-
-    if (!batch.has_more && (batch.events?.length ?? 0) === 0) {
-      await sleep(25);
-    }
-  }
-  await endStreamWithoutEnding(writer, hub, operationId);
-}
-
-async function liveEventLoop(
+async function pumpOperationEvents(
   service: ServiceCore,
   source: OperationEventSource,
   writer: SseWriter,
