@@ -27,7 +27,7 @@
  * layer is a pure frontend filter over the same graph — no new endpoint, no
  * new DTO, no new daemon route (architect §5).
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { Node } from '@xyflow/react';
 
 import type {
@@ -35,7 +35,6 @@ import type {
   WorldKbGraphResponse,
 } from '@42ch/nexus-contracts';
 
-import type { NexusClient } from '@/lib/nexus';
 import { eraEntity } from '../../__tests__/canvas-entity-fixtures';
 import {
   createTimelineCanvasAdapter,
@@ -43,6 +42,7 @@ import {
   type TimelineLayer,
   type TimelineNodeData,
 } from '../timeline-canvas-adapter';
+import { makeEmptyClient } from './client-fixtures';
 
 function entity(
   overrides: Partial<WorldKbEntityProjection> &
@@ -56,24 +56,12 @@ function entity(
   } as WorldKbEntityProjection;
 }
 
-function makeMockClient() {
-  return {
-    getWorldKbGraph: vi.fn(),
-    worldKbPatchEntity: vi.fn(),
-    worldKbPatchRelationship: vi.fn(),
-    worldKbPromoteCandidate: vi.fn(),
-    patchOutlineStructure: vi.fn(),
-    patchOutlineChapter: vi.fn(),
-    patchTimelineEvent: vi.fn(),
-  } as unknown as NexusClient;
-}
-
 function makeContext(
   overrides: Partial<TimelineCanvasAdapterContext> = {},
 ): TimelineCanvasAdapterContext {
   return {
     worldId: 'world-7',
-    client: makeMockClient(),
+    client: makeEmptyClient(),
     ...overrides,
   };
 }

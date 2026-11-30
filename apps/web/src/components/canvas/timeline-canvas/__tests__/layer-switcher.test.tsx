@@ -28,7 +28,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 import { renderInApp } from '@/test/test-providers';
-import type { NexusClient } from '@/lib/nexus';
 import type {
   WorldKbEntityProjection,
   WorldKbGraphResponse,
@@ -36,6 +35,7 @@ import type {
 
 import { eraEntity } from '../../__tests__/canvas-entity-fixtures';
 import { TimelineCanvas } from '../timeline-canvas';
+import { makeGraphClient } from './client-fixtures';
 
 function entity(
   overrides: Partial<WorldKbEntityProjection> &
@@ -47,23 +47,6 @@ function entity(
     version: 1,
     ...overrides,
   } as WorldKbEntityProjection;
-}
-
-function makeMockClient(graph: WorldKbGraphResponse): NexusClient {
-  return {
-    getWorldKbGraph: vi.fn().mockResolvedValue(graph),
-    worldKbPatchEntity: vi.fn(),
-    worldKbPatchRelationship: vi.fn(),
-    worldKbPromoteCandidate: vi.fn(),
-    patchTimelineEvent: vi.fn(),
-    patchOutlineStructure: vi.fn(),
-    patchOutlineChapter: vi.fn(),
-    listWorks: vi.fn().mockResolvedValue({
-      items: [],
-      pagination: { limit: 20, has_more: false },
-    }),
-    health: vi.fn().mockResolvedValue({ status: 'ok', version: 'test' }),
-  } as unknown as NexusClient;
 }
 
 describe('TimelineCanvas — layer switcher UI (V1.123 P1 T3)', () => {
@@ -83,7 +66,7 @@ describe('TimelineCanvas — layer switcher UI (V1.123 P1 T3)', () => {
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     await waitFor(() => {
@@ -111,7 +94,7 @@ describe('TimelineCanvas — layer switcher UI (V1.123 P1 T3)', () => {
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     const canvas = await screen.findByTestId('timeline-canvas');
@@ -139,7 +122,7 @@ describe('TimelineCanvas — layer switcher UI (V1.123 P1 T3)', () => {
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     const canvas = await screen.findByTestId('timeline-canvas');
@@ -171,7 +154,7 @@ describe('TimelineCanvas — layer switcher UI (V1.123 P1 T3)', () => {
       relationships: [],
     };
     const canvas = (await renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     }).findByTestId('timeline-canvas')) as HTMLElement;
 
     await waitFor(() => {
@@ -207,7 +190,7 @@ describe('TimelineCanvas — layer switcher UI (V1.123 P1 T3)', () => {
       relationships: [],
     };
     const canvas = (await renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     }).findByTestId('timeline-canvas')) as HTMLElement;
 
     await waitFor(() => {
@@ -236,7 +219,7 @@ describe('TimelineCanvas — layer switcher UI (V1.123 P1 T3)', () => {
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     await waitFor(() => {
@@ -270,7 +253,7 @@ describe('TimelineCanvas — layer swap does not trigger forbidden writes (T3 ne
       source_anchors: [],
       relationships: [],
     };
-    const client = makeMockClient(graph);
+    const client = makeGraphClient(graph);
 
     renderInApp(<TimelineCanvas worldId="world-7" />, { client });
 
@@ -313,7 +296,7 @@ describe('TimelineCanvas — layer swap does not trigger forbidden writes (T3 ne
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     await waitFor(() => {
@@ -342,7 +325,7 @@ describe('TimelineCanvas — layer swap does not trigger forbidden writes (T3 ne
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     await waitFor(() => {
@@ -379,7 +362,7 @@ describe('TimelineCanvas — 3-way layer switcher Moment tab (V1.156 P1 T2)', ()
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     await waitFor(() => {
@@ -403,7 +386,7 @@ describe('TimelineCanvas — 3-way layer switcher Moment tab (V1.156 P1 T2)', ()
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     const canvas = await screen.findByTestId('timeline-canvas');
@@ -432,7 +415,7 @@ describe('TimelineCanvas — 3-way layer switcher Moment tab (V1.156 P1 T2)', ()
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     const canvas = await screen.findByTestId('timeline-canvas');
@@ -480,7 +463,7 @@ describe('TimelineCanvas — 3-way layer switcher Moment tab (V1.156 P1 T2)', ()
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     await screen.findByTestId('timeline-canvas');
@@ -536,7 +519,7 @@ describe('TimelineCanvas — 3-way layer switcher Moment tab (V1.156 P1 T2)', ()
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     await waitFor(() => {
@@ -564,7 +547,7 @@ describe('TimelineCanvas — 3-way layer switcher Moment tab (V1.156 P1 T2)', ()
       source_anchors: [],
       relationships: [],
     };
-    const client = makeMockClient(graph);
+    const client = makeGraphClient(graph);
 
     renderInApp(<TimelineCanvas worldId="world-7" />, { client });
 
@@ -604,7 +587,7 @@ describe('TimelineCanvas — 3-way layer switcher a11y (V1.156 P1 T2)', () => {
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     await waitFor(() => {
@@ -630,7 +613,7 @@ describe('TimelineCanvas — 3-way layer switcher a11y (V1.156 P1 T2)', () => {
       relationships: [],
     };
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(graph),
+      client: makeGraphClient(graph),
     });
 
     await waitFor(() => {

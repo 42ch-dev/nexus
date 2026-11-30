@@ -35,11 +35,11 @@ import type {
 } from '@42ch/nexus-contracts';
 
 import { renderInApp } from '@/test/test-providers';
-import type { NexusClient } from '@/lib/nexus';
 
 import { buildEraTree, type EraTreeNode } from '../brief-era-tree';
 import { BriefTimeBands } from '../brief-time-bands';
 import { TimelineCanvas } from '../timeline-canvas';
+import { makeGraphClient } from './client-fixtures';
 import { eraEntity, parentEraRel } from './era-fixtures';
 
 function typedEra(
@@ -81,23 +81,6 @@ function entity(
   } as WorldKbEntityProjection;
 }
 
-function makeMockClient(graph: WorldKbGraphResponse): NexusClient {
-  return {
-    getWorldKbGraph: vi.fn().mockResolvedValue(graph),
-    worldKbPatchEntity: vi.fn(),
-    worldKbPatchRelationship: vi.fn(),
-    worldKbPromoteCandidate: vi.fn(),
-    patchTimelineEvent: vi.fn(),
-    patchOutlineStructure: vi.fn(),
-    patchOutlineChapter: vi.fn(),
-    listWorks: vi.fn().mockResolvedValue({
-      items: [],
-      pagination: { limit: 20, has_more: false },
-    }),
-    health: vi.fn().mockResolvedValue({ status: 'ok', version: 'test' }),
-  } as unknown as NexusClient;
-}
-
 function eventsOnlyGraph(): WorldKbGraphResponse {
   return {
     entities: [
@@ -128,7 +111,7 @@ describe('Brief empty-state + backward-compat (V1.159 P1 T4)', () => {
 
   it('empty_era_data_shows_v1_123_empty_state', async () => {
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(eventsOnlyGraph()),
+      client: makeGraphClient(eventsOnlyGraph()),
     });
 
     await waitFor(() => {
@@ -221,7 +204,7 @@ describe('Brief empty-state + backward-compat (V1.159 P1 T4)', () => {
 
   it('create_era_entry_visible_on_brief_empty_state', async () => {
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(eventsOnlyGraph()),
+      client: makeGraphClient(eventsOnlyGraph()),
     });
 
     await waitFor(() => {
@@ -240,7 +223,7 @@ describe('Brief empty-state + backward-compat (V1.159 P1 T4)', () => {
   it('create_era_entry_brief_layer_only', async () => {
     const user = userEvent.setup();
     renderInApp(<TimelineCanvas worldId="world-7" />, {
-      client: makeMockClient(eraGraph()),
+      client: makeGraphClient(eraGraph()),
     });
 
     await waitFor(() => {
