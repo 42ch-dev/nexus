@@ -5,20 +5,11 @@
 //!
 //! Spec: `docs/specs/creator/creator-memory-soul-lifecycle.md` §9
 
-use crate::recall::{memory_body, memory_display_id, memory_kind, memory_updated_at};
+use crate::recall::memory_display_id;
+use crate::stage0::{push_stage0_sections, PersonalityWrap};
 use nexus_contracts::local::domain::RuntimeMode;
 use nexus_spoke_adapter::spoke_schemas::RetainedRecord;
-use std::collections::BTreeSet;
 use std::collections::HashSet;
-
-/// Section heading for personality (matches SOUL.md).
-const PERSONALITY_HEADING: &str = "## Personality";
-
-/// Section heading for experience (matches SOUL.md).
-const EXPERIENCE_HEADING: &str = "## Experience";
-
-/// Section heading for fragment keywords.
-const FRAGMENT_KEYWORDS_HEADING: &str = "### Fragment keywords (deduped)";
 
 /// Section heading for platform memory items.
 const PLATFORM_MEMORY_HEADING: &str = "### Platform Memory Items";
@@ -108,25 +99,8 @@ impl TwoStageAssembly {
             parts.push(self.system_prefix.clone());
         }
 
-        if !self.personality.is_empty() {
-            parts.push(format!("{PERSONALITY_HEADING}\n\n{}\n", self.personality));
-        }
-
-        let sorted = self.sorted_memories();
-        for mem in &sorted {
-            let title = format!("### Memory: {}", memory_display_id(mem));
-            parts.push(format!("{title}\n\n{}\n", memory_body(mem)));
-        }
-
-        let keywords = self.deduped_keywords();
-        if !keywords.is_empty() {
-            parts.push(format!(
-                "{FRAGMENT_KEYWORDS_HEADING}\n\n{}\n",
-                keywords.join(", ")
-            ));
-        }
-
-        if let Some(ref response) = self.stage1_response {
+        let mut platform_sections = Vec::new();
+        if let Some(response) = &self.stage1_response {
             let deduped_items = self.deduped_platform_memories(&response.memory_items);
             if !deduped_items.is_empty() {
                 let mem_lines: Vec<String> = deduped_items
@@ -141,7 +115,7 @@ impl TwoStageAssembly {
                         )
                     })
                     .collect();
-                parts.push(format!(
+                platform_sections.push(format!(
                     "{PLATFORM_MEMORY_HEADING}\n\n{}\n",
                     mem_lines.join("\n")
                 ));
@@ -158,7 +132,7 @@ impl TwoStageAssembly {
                         )
                     })
                     .collect();
-                parts.push(format!("{KB_HEADING}\n\n{}\n", kb_lines.join("\n")));
+                platform_sections.push(format!("{KB_HEADING}\n\n{}\n", kb_lines.join("\n")));
             }
 
             if !response.timeline.is_empty() {
@@ -172,17 +146,20 @@ impl TwoStageAssembly {
                         )
                     })
                     .collect();
-                parts.push(format!("{TIMELINE_HEADING}\n\n{}\n", tl_lines.join("\n")));
+                platform_sections.push(format!("{TIMELINE_HEADING}\n\n{}\n", tl_lines.join("\n")));
             }
         }
 
-        if !self.experience.is_empty() {
-            parts.push(format!("{EXPERIENCE_HEADING}\n\n{}\n", self.experience));
-        }
-
-        if !self.user_prompt.is_empty() {
-            parts.push(self.user_prompt.clone());
-        }
+        push_stage0_sections(
+            &mut parts,
+            &self.personality,
+            PersonalityWrap::Heading,
+            &self.long_term_memories,
+            &self.fragment_keywords,
+            &platform_sections,
+            &self.experience,
+            &self.user_prompt,
+        );
 
         parts.join("\n")
     }
@@ -202,31 +179,16 @@ impl TwoStageAssembly {
         if !self.system_prefix.is_empty() {
             parts.push(self.system_prefix.clone());
         }
-        if !self.personality.is_empty() {
-            parts.push(format!("{PERSONALITY_HEADING}\n\n{}\n", self.personality));
-        }
-
-        let sorted = self.sorted_memories();
-        for mem in &sorted {
-            let title = format!("### Memory: {}", memory_display_id(mem));
-            parts.push(format!("{title}\n\n{}\n", memory_body(mem)));
-        }
-
-        let keywords = self.deduped_keywords();
-        if !keywords.is_empty() {
-            parts.push(format!(
-                "{FRAGMENT_KEYWORDS_HEADING}\n\n{}\n",
-                keywords.join(", ")
-            ));
-        }
-
-        if !self.experience.is_empty() {
-            parts.push(format!("{EXPERIENCE_HEADING}\n\n{}\n", self.experience));
-        }
-
-        if !self.user_prompt.is_empty() {
-            parts.push(self.user_prompt.clone());
-        }
+        push_stage0_sections(
+            &mut parts,
+            &self.personality,
+            PersonalityWrap::Heading,
+            &self.long_term_memories,
+            &self.fragment_keywords,
+            &[],
+            &self.experience,
+            &self.user_prompt,
+        );
 
         parts.join("\n")
     }
@@ -241,28 +203,6 @@ impl TwoStageAssembly {
             .iter()
             .filter(|item| !local_ids.contains(&item.memory_id))
             .collect()
-    }
-
-    fn sorted_memories(&self) -> Vec<&RetainedRecord> {
-        let mut sorted: Vec<&RetainedRecord> = self.long_term_memories.iter().collect();
-        sorted.sort_by(|a, b| {
-            let kind_cmp = memory_kind(a).cmp(memory_kind(b));
-            if kind_cmp != std::cmp::Ordering::Equal {
-                return kind_cmp;
-            }
-            memory_updated_at(b).cmp(memory_updated_at(a))
-        });
-        sorted
-    }
-
-    fn deduped_keywords(&self) -> Vec<String> {
-        let set: BTreeSet<String> = self
-            .fragment_keywords
-            .iter()
-            .map(|k| k.trim().to_lowercase())
-            .filter(|k| !k.is_empty())
-            .collect();
-        set.into_iter().collect()
     }
 }
 
@@ -337,7 +277,7 @@ mod tests {
         };
 
         let output = asm.assemble_with_fallback();
-        assert!(output.contains(PERSONALITY_HEADING));
+        assert!(output.contains("## Personality"));
         assert!(output.contains("A writer."));
         assert!(!output.contains("### Platform Memory Items"));
     }

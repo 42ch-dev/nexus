@@ -75,33 +75,16 @@ impl Stage0Assembly {
             parts.push(self.system_prefix.clone());
         }
 
-        if !self.personality.is_empty() {
-            parts.push(format!(
-                "{STAGE0_PERSONALITY_START}\n{PERSONALITY_HEADING}\n\n{}\n\n{STAGE0_PERSONALITY_END}",
-                self.personality
-            ));
-        }
-        let sorted = self.sorted_memories();
-        for mem in &sorted {
-            let title = format!("### Memory: {}", memory_display_id(mem));
-            parts.push(format!("{title}\n\n{}\n", memory_body(mem)));
-        }
-
-        let keywords = self.deduped_keywords();
-        if !keywords.is_empty() {
-            parts.push(format!(
-                "{FRAGMENT_KEYWORDS_HEADING}\n\n{}\n",
-                keywords.join(", ")
-            ));
-        }
-
-        if !self.experience.is_empty() {
-            parts.push(format!("{EXPERIENCE_HEADING}\n\n{}\n", self.experience));
-        }
-
-        if !self.user_prompt.is_empty() {
-            parts.push(self.user_prompt.clone());
-        }
+        push_stage0_sections(
+            &mut parts,
+            &self.personality,
+            PersonalityWrap::Markers,
+            &self.long_term_memories,
+            &self.fragment_keywords,
+            &[],
+            &self.experience,
+            &self.user_prompt,
+        );
 
         parts.join("\n")
     }
@@ -118,8 +101,8 @@ impl Stage0Assembly {
             return self.assemble();
         };
 
-        let sorted = self.sorted_memories();
-        let keywords = self.deduped_keywords();
+        let sorted = sorted_memories(&self.long_term_memories);
+        let keywords = deduped_keywords(&self.fragment_keywords);
 
         let mut sections: Vec<(String, String, bool)> = Vec::new();
 
@@ -172,30 +155,89 @@ impl Stage0Assembly {
 
         parts.join("\n\n")
     }
+}
 
-    /// Sort memories by kind (alphabetical), then by `updated_at`
-    /// descending (most recent first).
-    fn sorted_memories(&self) -> Vec<&RetainedRecord> {
-        let mut sorted: Vec<&RetainedRecord> = self.long_term_memories.iter().collect();
-        sorted.sort_by(|a, b| {
-            let kind_cmp = memory_kind(a).cmp(memory_kind(b));
-            if kind_cmp != std::cmp::Ordering::Equal {
-                return kind_cmp;
-            }
-            memory_updated_at(b).cmp(memory_updated_at(a))
+/// Sort memories by kind (alphabetical), then by `updated_at`
+/// descending (most recent first).
+pub(crate) fn sorted_memories(memories: &[RetainedRecord]) -> Vec<&RetainedRecord> {
+    let mut sorted: Vec<&RetainedRecord> = memories.iter().collect();
+    sorted.sort_by(|a, b| {
+        let kind_cmp = memory_kind(a).cmp(memory_kind(b));
+        if kind_cmp != std::cmp::Ordering::Equal {
+            return kind_cmp;
+        }
+        memory_updated_at(b).cmp(memory_updated_at(a))
+    });
+    sorted
+}
+
+/// Deduplicate fragment keywords using a `BTreeSet` for deterministic ordering.
+pub(crate) fn deduped_keywords(keywords: &[String]) -> Vec<String> {
+    let set: BTreeSet<String> = keywords
+        .iter()
+        .map(|k| k.trim().to_lowercase())
+        .filter(|k| !k.is_empty())
+        .collect();
+    set.into_iter().collect()
+}
+
+/// How the personality section is wrapped in the stage-0 sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PersonalityWrap {
+    /// Stage-0 extraction markers around the heading and body.
+    Markers,
+    /// Plain `## Personality` heading.
+    // Constructed only by the feature-gated `cloud_stage` module.
+    #[cfg_attr(not(feature = "cloud-stage"), allow(dead_code))]
+    Heading,
+}
+
+/// Push the shared stage-0 section sequence: personality, memories, keywords,
+/// `extra_sections`, experience, user prompt.
+///
+/// The system prefix is pushed by each caller before this call.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_stage0_sections(
+    parts: &mut Vec<String>,
+    personality: &str,
+    wrap: PersonalityWrap,
+    memories: &[RetainedRecord],
+    keywords: &[String],
+    extra_sections: &[String],
+    experience: &str,
+    user_prompt: &str,
+) {
+    if !personality.is_empty() {
+        parts.push(match wrap {
+            PersonalityWrap::Markers => format!(
+                "{STAGE0_PERSONALITY_START}\n{PERSONALITY_HEADING}\n\n{personality}\n\n{STAGE0_PERSONALITY_END}"
+            ),
+            PersonalityWrap::Heading => format!("{PERSONALITY_HEADING}\n\n{personality}\n"),
         });
-        sorted
     }
 
-    /// Deduplicate fragment keywords using a `BTreeSet` for deterministic ordering.
-    fn deduped_keywords(&self) -> Vec<String> {
-        let set: BTreeSet<String> = self
-            .fragment_keywords
-            .iter()
-            .map(|k| k.trim().to_lowercase())
-            .filter(|k| !k.is_empty())
-            .collect();
-        set.into_iter().collect()
+    let sorted = sorted_memories(memories);
+    for mem in &sorted {
+        let title = format!("### Memory: {}", memory_display_id(mem));
+        parts.push(format!("{title}\n\n{}\n", memory_body(mem)));
+    }
+
+    let keywords = deduped_keywords(keywords);
+    if !keywords.is_empty() {
+        parts.push(format!(
+            "{FRAGMENT_KEYWORDS_HEADING}\n\n{}\n",
+            keywords.join(", ")
+        ));
+    }
+
+    parts.extend(extra_sections.iter().cloned());
+
+    if !experience.is_empty() {
+        parts.push(format!("{EXPERIENCE_HEADING}\n\n{experience}\n"));
+    }
+
+    if !user_prompt.is_empty() {
+        parts.push(user_prompt.to_string());
     }
 }
 
