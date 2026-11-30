@@ -122,7 +122,7 @@ enum OperationPhase {
 /// How authoritative a latched cancel intent is: `Confirmed` when the caller
 /// already holds the provider's acceptance, `Provisional` while the provider
 /// call is still in flight.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum CancelIntent {
     Confirmed,
     Provisional,
