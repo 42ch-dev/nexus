@@ -2395,16 +2395,26 @@ impl RuntimeLockGuard {
         }
     }
     pub(crate) async fn release(self) {
-        if let Err(error) = nexus_local_db::release_runtime_lock(
-            &self.pool,
-            &self.creator_id,
-            &self.work_id,
-            &self.holder,
-        )
-        .await
-        {
-            tracing::warn!(work_id = %self.work_id, %error, "runtime lock release failed");
-        }
+        release_runtime_lock_logged(&self.pool, &self.creator_id, &self.work_id, &self.holder)
+            .await;
+    }
+}
+
+/// Release the workspace runtime lock a guard holds; a failed release is
+/// logged, never surfaced — the work is already finishing.
+// `pub(crate)` is required: the sibling `content` module calls this, while
+// clippy's nursery lint would otherwise narrow it to the private module.
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) async fn release_runtime_lock_logged(
+    pool: &sqlx::SqlitePool,
+    creator_id: &str,
+    work_id: &str,
+    holder: &str,
+) {
+    if let Err(error) =
+        nexus_local_db::release_runtime_lock(pool, creator_id, work_id, holder).await
+    {
+        tracing::warn!(work_id = %work_id, %error, "runtime lock release failed");
     }
 }
 

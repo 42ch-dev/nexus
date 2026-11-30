@@ -14,6 +14,7 @@ use nexus_contracts::{
 };
 use nexus_local_db::work_chapters::{self, PatchChapterParams, WorkChapterRecord};
 
+use crate::works::release_runtime_lock_logged;
 use crate::{CoreError, CoreResult, CoreService, Principal};
 
 /// Core-owned chapter content query (path arguments stay explicit method
@@ -457,16 +458,8 @@ impl WorkLock {
     }
 
     pub(crate) async fn release(self) {
-        if let Err(error) = nexus_local_db::release_runtime_lock(
-            &self.pool,
-            &self.creator_id,
-            &self.work_id,
-            &self.holder,
-        )
-        .await
-        {
-            tracing::warn!(work_id = %self.work_id, %error, "runtime lock release failed");
-        }
+        release_runtime_lock_logged(&self.pool, &self.creator_id, &self.work_id, &self.holder)
+            .await;
     }
 }
 
