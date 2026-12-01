@@ -32,7 +32,8 @@ impl StatusRefusal {
     pub fn message(&self) -> String {
         match self {
             Self::Transition { from, to } => format!(
-                "status transition '{from}' -> '{to}' is not allowed through this endpoint"
+                "status transition '{from}' -> '{to}' is not allowed through this endpoint \
+                 without confirm_structural_edit=true (and 'published' is never a patch target)"
             ),
             Self::PublishedChapter => "edits to published chapters are blocked".to_string(),
             Self::ConfirmationRequired => {

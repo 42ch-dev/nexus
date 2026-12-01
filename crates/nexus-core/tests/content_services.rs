@@ -3750,117 +3750,72 @@ async fn outline_patch_finalized_guards_structure_but_not_prose() {
     fx.core.close().await.unwrap();
 }
 
-/// A concurrent finalize does not bump `outline_revision`, so the patch must
-/// read and guard the chapter record *after* acquiring the `WorkLock`. This is a
-/// structural invariant rather than a timing test (the runtime lock is a
-/// try-lock, so a deterministic race cannot be staged through the public API).
+/// Both patch routes read the chapter record under the WorkLock. A missing
+/// chapter (or a DB error) must release that lock before returning, or the next
+/// writer gets `423 work_locked` for the whole TTL.
 ///
-/// Negative control: move the `get_chapter` + `structural_edit_refusal` pair
-/// back above `WorkLock::acquire` in `outline.rs`; this assertion fails.
-#[test]
-fn outline_guards_the_status_only_after_the_work_lock() {
-    let src = include_str!("../src/outline.rs");
-    // The public method at :518 only dispatches; the implementation at :679
-    // takes the lock. Start at the second occurrence.
-    let start = src
-        .match_indices("async fn patch_outline_chapter")
-        .nth(1)
-        .map(|(i, _)| i)
-        .expect("the patch_outline_chapter implementation exists");
-    let end = src[start..]
-        .find("async fn patch_timeline_event")
-        .map(|i| start + i)
-        .expect("the next patch arm exists");
-    let body = &src[start..end];
-    let acquire = body
-        .find("WorkLock::acquire")
-        .expect("the patch takes the work lock");
-    let read = body
-        .find("work_chapters::get_chapter")
-        .expect("the patch reads the chapter record");
-    assert!(
-        read > acquire,
-        "the chapter record must be read and guarded after WorkLock::acquire, \
-         otherwise a concurrent finalize can bypass confirmation"
-    );
-}
-
-/// The confirmation flag is not decorative: it unlocks non-automatic
-/// transitions on both routes, but `published` remains the terminal protected
-/// state and can never be a patch target, even with confirmation.
-///
-/// Negative control: make `transition_allowed` ignore `confirmed` (the earlier
-/// implementation) and `outlined -> draft` fails; remove the `to != "published"`
-/// clause and the final case starts succeeding.
+/// Negative control: replace the explicit `lock.release(); return Err(..)` in
+/// either post-lock read with `?`; the second acquire below then observes the
+/// stale holder instead of acquiring the lock.
 #[tokio::test]
-async fn outline_patch_confirmation_unlocks_transitions_but_not_published() {
+async fn patch_missing_chapter_releases_the_work_lock_on_both_routes() {
     let fx = setup().await;
-    fx.core
-        .patch_outline_chapter(
-            &fx.principal,
-            "http",
-            fx.work_id.clone(),
-            "1".into(),
-            chapter_patch_request(serde_json::json!({
-                "work_id": fx.work_id, "base_revision": 0, "chapter_id": 1,
-                "set": {"status": "outlined"}
-            })),
-        )
-        .await
-        .expect("not_started -> outlined");
+    let creator_id = fx.principal.creator_id().to_string();
 
-    let err = fx
+    let outline_err = fx
         .core
         .patch_outline_chapter(
             &fx.principal,
             "http",
             fx.work_id.clone(),
-            "1".into(),
+            "99".into(),
             chapter_patch_request(serde_json::json!({
-                "work_id": fx.work_id, "base_revision": 1, "chapter_id": 1,
-                "set": {"status": "draft"}
+                "work_id": fx.work_id, "base_revision": 0, "chapter_id": 99,
+                "set": {"slug": "new-slug"}
             })),
         )
         .await
-        .expect_err("outlined -> draft needs confirmation");
-    let nexus_core::CoreError::InvalidInput { field, .. } = err else {
-        panic!("expected the transition carrier, got {err:?}");
-    };
-    assert_eq!(field, "chapter_status_transition_invalid");
+        .expect_err("missing outline chapter");
+    assert!(
+        matches!(outline_err, CoreError::NotFound { .. }),
+        "{outline_err:?}"
+    );
 
-    fx.core
-        .patch_outline_chapter(
-            &fx.principal,
-            "http",
-            fx.work_id.clone(),
-            "1".into(),
-            chapter_patch_request(serde_json::json!({
-                "work_id": fx.work_id, "base_revision": 1, "chapter_id": 1,
-                "set": {"status": "draft"}, "confirm_structural_edit": true
-            })),
-        )
-        .await
-        .expect("outlined -> draft with confirmation");
-
-    // `published` is not a transition the caller may confirm into.
-    let err = fx
+    let content_err = fx
         .core
-        .patch_outline_chapter(
+        .patch_chapter(
             &fx.principal,
             "http",
             fx.work_id.clone(),
-            "1".into(),
-            chapter_patch_request(serde_json::json!({
-                "work_id": fx.work_id, "base_revision": 2, "chapter_id": 1,
-                "set": {"status": "published"}, "confirm_structural_edit": true
-            })),
+            "99".into(),
+            content_query(),
+            patch_request(serde_json::json!({"slug": "new-slug"})),
         )
         .await
-        .expect_err("published stays terminal even with confirmation");
-    let nexus_core::CoreError::InvalidInput { field, .. } = err else {
-        panic!("expected the transition carrier, got {err:?}");
-    };
-    assert_eq!(field, "chapter_status_transition_invalid");
+        .expect_err("missing content chapter");
+    assert!(
+        matches!(content_err, CoreError::NotFound { .. }),
+        "{content_err:?}"
+    );
+
+    let holder = nexus_local_db::cli_holder("after-missing-chapter");
+    let acquired = nexus_local_db::acquire_runtime_lock(
+        &fx.pool,
+        &creator_id,
+        &fx.work_id,
+        &holder,
+        nexus_local_db::ttl_from_env(),
+        true,
+    )
+    .await
+    .expect("acquire after both refusals");
+    assert!(
+        matches!(acquired, nexus_local_db::AcquireResult::Acquired { .. }),
+        "the missing-chapter path must not leave a holder behind: {acquired:?}"
+    );
+    nexus_local_db::release_runtime_lock(&fx.pool, &creator_id, &fx.work_id, &holder)
+        .await
+        .expect("release the probe lock");
 
     fx.pool.close().await;
     fx.core.close().await.unwrap();

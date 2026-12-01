@@ -739,13 +739,20 @@ async fn patch_outline_chapter(
     // above cannot see it. Re-read the record under the WorkLock and guard the
     // fresh status, or the stale one would let a structural edit bypass the
     // confirmation.
-    let record = work_chapters::get_chapter(&service.inner.pool, work_id, chapter, 1)
-        .await
-        .map_err(|e| OutlineFault::Internal {
-            code: "DATABASE_ERROR".to_string(),
-            message: e.to_string(),
-        })?
-        .ok_or_else(|| OutlineFault::NotFound(format!("chapter {chapter}")))?;
+    let record = match work_chapters::get_chapter(&service.inner.pool, work_id, chapter, 1).await {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            lock.release().await;
+            return Err(OutlineFault::NotFound(format!("chapter {chapter}")));
+        }
+        Err(err) => {
+            lock.release().await;
+            return Err(OutlineFault::Internal {
+                code: "DATABASE_ERROR".to_string(),
+                message: err.to_string(),
+            });
+        }
+    };
     if let Some(refusal) = crate::chapter_status::structural_edit_refusal(
         &record.status,
         has_chapter_metadata_edit(&req),

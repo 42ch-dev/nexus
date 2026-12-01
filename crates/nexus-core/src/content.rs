@@ -1071,7 +1071,13 @@ async fn patch_chapter(
     // Finalize does not bump `outline_revision`; guarding a record read before
     // the lock would let a concurrent finalize slip between the read and the
     // write. Re-read under the lock and guard that status.
-    let record = load_chapter(service, work_id, chapter, volume).await?;
+    let record = match load_chapter(service, work_id, chapter, volume).await {
+        Ok(record) => record,
+        Err(err) => {
+            lock.release().await;
+            return Err(err);
+        }
+    };
 
     if let Some(target_status) = &req.status {
         let target = target_status.as_str();

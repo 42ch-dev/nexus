@@ -5,7 +5,7 @@
  */
 
 /**
- * Status transition. Only `not_started -> outlined` is allowed automatically; other transitions may require explicit confirmation in future iterations.
+ * Status transition. Only `not_started -> outlined` is allowed automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
  */
 export type NexusChapterStatus = "not_started" | "outlined" | "draft" | "finalized" | "published";
 
@@ -31,7 +31,7 @@ export interface PatchChapterRequest {
   volume?: number;
   status?: NexusChapterStatus;
   /**
-   * Must be true when mutating structure of a finalized chapter.
+   * Must be true for any non-automatic status transition, or when mutating the structure (slug, word counts, volume, status) of a finalized chapter.
    */
   confirm_structural_edit?: boolean;
   /**
