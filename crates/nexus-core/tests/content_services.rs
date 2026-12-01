@@ -3900,3 +3900,44 @@ async fn outline_patch_confirmation_unlocks_transitions_but_not_published() {
     fx.pool.close().await;
     fx.core.close().await.unwrap();
 }
+
+/// A published chapter is not a confirmable transition source. Even with the
+/// flag, a status patch must report the published guard rather than a generic
+/// "needs confirmation" transition refusal.
+#[tokio::test]
+async fn published_chapter_status_patch_reports_the_published_guard() {
+    let fx = setup().await;
+    sqlx::query("UPDATE work_chapters SET status = 'published' WHERE work_id = ? AND chapter = 1")
+        .bind(&fx.work_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+
+    for confirm in [false, true] {
+        let err = fx
+            .core
+            .patch_outline_chapter(
+                &fx.principal,
+                "http",
+                fx.work_id.clone(),
+                "1".into(),
+                chapter_patch_request(serde_json::json!({
+                    "work_id": fx.work_id, "base_revision": 0, "chapter_id": 1,
+                    "set": {"status": "draft"}, "confirm_structural_edit": confirm
+                })),
+            )
+            .await
+            .expect_err("published source is never confirmable");
+        let nexus_core::CoreError::InvalidInput { field, reason, .. } = err else {
+            panic!("expected the published carrier, got {err:?}");
+        };
+        assert_eq!(field, "chapter_structure_edit_blocked");
+        assert!(
+            reason.contains("edits to published chapters are blocked"),
+            "{reason}"
+        );
+    }
+
+    fx.pool.close().await;
+    fx.core.close().await.unwrap();
+}

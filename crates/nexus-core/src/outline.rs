@@ -296,6 +296,16 @@ async fn atomic_write_outline(
 /// exactly one automatic advance, everything else needs
 /// `confirm_structural_edit`.
 fn validate_status_transition(from: &str, to: &str, confirmed: bool) -> Result<(), OutlineFault> {
+    // A published chapter is not a confirmable transition source: no status
+    // patch may mutate it, with or without the flag. Say so instead of
+    // advertising a confirmation that the structural guard would still refuse.
+    if from == "published" {
+        let refusal = crate::chapter_status::StatusRefusal::PublishedChapter;
+        return Err(OutlineFault::BadRequest {
+            code: refusal.code().to_string(),
+            message: refusal.message(),
+        });
+    }
     if crate::chapter_status::transition_allowed(from, to, confirmed) {
         return Ok(());
     }

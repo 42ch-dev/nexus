@@ -709,6 +709,16 @@ pub async fn atomic_write_text(
 /// The table lives in [`crate::chapter_status`] so the outline endpoint
 /// answers identically.
 fn validate_status_transition(from: &str, to: &str, confirmed: bool) -> Result<(), ContentFault> {
+    // A published chapter is not a confirmable transition source: no status
+    // patch may mutate it, with or without the flag. Say so instead of
+    // advertising a confirmation that the structural guard would still refuse.
+    if from == "published" {
+        let refusal = crate::chapter_status::StatusRefusal::PublishedChapter;
+        return Err(ContentFault::BadRequest {
+            code: refusal.code().to_string(),
+            message: refusal.message(),
+        });
+    }
     if crate::chapter_status::transition_allowed(from, to, confirmed) {
         return Ok(());
     }
