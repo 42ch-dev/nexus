@@ -4050,6 +4050,7 @@ async fn public_cancel_fences_late_workspace_commit() {
                 .await
         }
     });
+    wait_for_cancel_intent(pool.as_ref(), &unconfirmed_run).await;
     hosted.host.release_parked();
     let interrupted = interrupted
         .await
