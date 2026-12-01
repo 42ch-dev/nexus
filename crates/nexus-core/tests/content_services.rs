@@ -3750,7 +3750,7 @@ async fn outline_patch_finalized_guards_structure_but_not_prose() {
     fx.core.close().await.unwrap();
 }
 
-/// Both patch routes read the chapter record under the WorkLock. A missing
+/// Both patch routes read the chapter record under the `WorkLock`. A missing
 /// chapter (or a DB error) must release that lock before returning, or the next
 /// writer gets `423 work_locked` for the whole TTL.
 ///
