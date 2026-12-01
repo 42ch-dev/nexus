@@ -304,13 +304,11 @@ pub struct WorkReconcileReport {
 /// busy, but neither is a writer-ownership conflict *of this read*. Keep the
 /// shared mapping for genuine typed conflicts (writer fencing, schema drift,
 /// operation-id conflicts) and for SQLite contention; fold only the two
-/// owner/pool signals into the internal carrier.
+/// owner/pool signals into retryable `Busy`.
 fn read_local_db_err(err: nexus_local_db::LocalDbError) -> CoreError {
     match err {
         nexus_local_db::LocalDbError::OwnerBusy { .. }
-        | nexus_local_db::LocalDbError::Sqlx(sqlx::Error::PoolTimedOut) => CoreError::Internal {
-            category: format!("database_error: {err}"),
-        },
+        | nexus_local_db::LocalDbError::Sqlx(sqlx::Error::PoolTimedOut) => CoreError::Busy,
         other => crate::error::local_db_err(other),
     }
 }
@@ -319,10 +317,11 @@ fn read_local_db_err(err: nexus_local_db::LocalDbError) -> CoreError {
 ///
 /// `db_err` maps `PoolTimedOut` to `OwnerBusy`, which is right for a write that
 /// cannot acquire its owner but misleading for a plain SELECT: there is no
-/// writer ownership to conflict with. SQLite contention stays retryable
-/// `Busy`; every other read failure is internal.
+/// writer ownership to conflict with. Pool exhaustion and SQLite contention
+/// are both retryable capacity signals, so a read reports `Busy`; every other
+/// read failure is internal.
 fn read_db_err(err: &sqlx::Error) -> CoreError {
-    if crate::error::is_sqlite_busy(err) {
+    if crate::error::is_sqlite_busy(err) || matches!(err, sqlx::Error::PoolTimedOut) {
         CoreError::Busy
     } else {
         CoreError::Internal {
