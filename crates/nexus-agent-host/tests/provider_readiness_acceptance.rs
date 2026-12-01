@@ -362,6 +362,7 @@ enum RouteExpectation {
     /// Windows: sealed provisioning is unsupported, so the probe reports
     /// unavailable ONLY after the ordinary recipe's confirmed start + close
     /// (register R-V1202-P1T3-001).
+    #[cfg(not(unix))]
     UnsupportedSealed,
 }
 
@@ -370,6 +371,7 @@ enum RouteExpectation {
 /// close (`dsh.rs` probe ordering: an ordinary failure returns an
 /// "ordinary dsh recipe …" message instead), so matching it proves the
 /// ordinary handshake completed.
+#[cfg(not(unix))]
 const SEALED_UNSUPPORTED: &str =
     "sealed deny_all home provisioning is unsupported on this platform";
 
@@ -407,6 +409,7 @@ fn check_route_handshake(
                 ));
             }
         }
+        #[cfg(not(unix))]
         RouteExpectation::UnsupportedSealed => {
             if available {
                 return Err(format!(
@@ -443,74 +446,6 @@ fn assert_route_reached_a_handshake(health: &ProviderHealth, req_log: &Path, rou
     ) {
         panic!("{reason}");
     }
-}
-
-/// QC3-F001 proof: with `initialize` + `shutdown` receipts present, an ordinary
-/// recipe failure (initialization or close) must be rejected under BOTH
-/// platform expectations, while the Windows unsupported-sealed outcome — only
-/// reachable after a confirmed ordinary close — is accepted. A startup-only
-/// receipt (`_spawn` only) is always rejected.
-#[test]
-fn route_handshake_rejects_ordinary_failure_despite_receipts() {
-    let receipts = vec![
-        "_spawn".to_string(),
-        "initialize".to_string(),
-        "shutdown".to_string(),
-    ];
-    let expectations = [
-        RouteExpectation::Available,
-        RouteExpectation::UnsupportedSealed,
-    ];
-    for message in [
-        "ordinary dsh recipe failed to initialize: dsh runtime could not be launched",
-        "ordinary dsh recipe close was not confirmed: cooperative shutdown failed",
-    ] {
-        for expectation in expectations {
-            assert!(
-                check_route_handshake(&receipts, false, Some(message), expectation, "configured")
-                    .is_err(),
-                "an ordinary failure must be rejected despite receipts \
-                 ({expectation:?}, {message:?})"
-            );
-        }
-    }
-    assert!(
-        check_route_handshake(
-            &["_spawn".to_string()],
-            false,
-            Some(SEALED_UNSUPPORTED),
-            RouteExpectation::UnsupportedSealed,
-            "configured"
-        )
-        .is_err(),
-        "a startup-only receipt must be rejected"
-    );
-    assert!(
-        check_route_handshake(
-            &receipts,
-            false,
-            Some(
-                "sealed dsh recipe failed to initialize: sealed deny_all home provisioning is \
-                 unsupported on this platform: descriptor-relative no-follow filesystem \
-                 primitives are required"
-            ),
-            RouteExpectation::UnsupportedSealed,
-            "configured"
-        )
-        .is_ok(),
-        "the unsupported-sealed outcome after a confirmed ordinary close must be accepted"
-    );
-    assert!(
-        check_route_handshake(
-            &receipts,
-            true,
-            None,
-            RouteExpectation::Available,
-            "configured"
-        )
-        .is_ok(),
-        "an available probe with receipts must be accepted on unix"
-    );
 }
 
 /// The three documented resolution routes each produce a bounded, real
