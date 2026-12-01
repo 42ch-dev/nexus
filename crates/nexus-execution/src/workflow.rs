@@ -4594,6 +4594,7 @@ mod tests {
         let engine = Arc::new(ScriptedEngine::with_script(
             (0..1000).map(|_| Ok(paused())).collect(),
         ));
+        let initial_steps = engine.script.lock().len();
         let cancel = tokio_util::sync::CancellationToken::new();
         let cancel_for_task = cancel.clone();
         let engine_for_task = Arc::clone(&engine);
@@ -4612,7 +4613,14 @@ mod tests {
             )
             .await
         });
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        wait_until("resume drive consumed a step", || async {
+            engine.script.lock().len() < initial_steps
+        })
+        .await;
+        assert!(
+            engine.script.lock().len() < initial_steps,
+            "the cancel must race a drive that has actually started stepping"
+        );
         cancel.cancel();
         let decisions = handle.await.expect("resume task joins");
         assert_eq!(decisions.len(), 1);
