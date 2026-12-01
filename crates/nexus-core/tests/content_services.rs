@@ -3598,3 +3598,118 @@ async fn retained_chapter_protection_lookup_and_body_projection() {
     fx.pool.close().await;
     fx.core.close().await.unwrap();
 }
+
+/// The published request schema fixes ONE automatic advance
+/// (`not_started -> outlined`) for both write paths. The outline endpoint used
+/// to accept `not_started -> draft|finalized` and `outlined -> finalized`,
+/// which let it seal a chapter that had no body yet.
+///
+/// Negative control: restore the old four-arm table in
+/// `crates/nexus-core/src/chapter_status.rs` and every case below starts
+/// succeeding instead of returning `chapter_status_transition_invalid`.
+#[tokio::test]
+async fn outline_patch_rejects_the_transitions_the_schema_does_not_allow() {
+    let fx = setup().await;
+
+    for target in ["draft", "finalized"] {
+        let err = fx
+            .core
+            .patch_outline_chapter(
+                &fx.principal,
+                "http",
+                fx.work_id.clone(),
+                "1".into(),
+                chapter_patch_request(serde_json::json!({
+                    "work_id": fx.work_id, "base_revision": 0, "chapter_id": 1,
+                    "set": {"status": target}
+                })),
+            )
+            .await
+            .expect_err("not_started must only advance to outlined");
+        let nexus_core::CoreError::InvalidInput { field, .. } = err else {
+            panic!("expected the transition carrier for {target}, got {err:?}");
+        };
+        assert_eq!(
+            field, "chapter_status_transition_invalid",
+            "target {target}"
+        );
+    }
+
+    // The one automatic advance both endpoints do allow.
+    fx.core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 0, "chapter_id": 1,
+                "set": {"status": "outlined"}
+            })),
+        )
+        .await
+        .expect("not_started -> outlined");
+
+    // And from `outlined` nothing further advances without confirmation.
+    let err = fx
+        .core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 1, "chapter_id": 1,
+                "set": {"status": "finalized"}
+            })),
+        )
+        .await
+        .expect_err("outlined must not jump to finalized");
+    let nexus_core::CoreError::InvalidInput { field, .. } = err else {
+        panic!("expected the transition carrier, got {err:?}");
+    };
+    assert_eq!(field, "chapter_status_transition_invalid");
+
+    fx.pool.close().await;
+    fx.core.close().await.unwrap();
+}
+
+/// A finalized chapter may not be structurally edited through the outline
+/// endpoint: that request schema carries no `confirm_structural_edit`, so the
+/// shared contract is asked with `false` and refuses. The content endpoint —
+/// which does carry the flag — still allows the confirmed edit (covered by
+/// `retained_chapter_protection_lookup_and_body_projection`).
+///
+/// Negative control: pass `true` for the confirmation in `outline.rs` and this
+/// edit lands instead of returning `chapter_structure_confirmation_required`.
+#[tokio::test]
+async fn outline_patch_refuses_finalized_structural_edits() {
+    let fx = setup().await;
+    sqlx::query("UPDATE work_chapters SET status = 'finalized' WHERE work_id = ? AND chapter = 1")
+        .bind(&fx.work_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+
+    let err = fx
+        .core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 0, "chapter_id": 1,
+                "set": {"slug": "new-slug"}
+            })),
+        )
+        .await
+        .expect_err("finalized outline edit without a confirmation channel");
+    let nexus_core::CoreError::InvalidInput { field, .. } = err else {
+        panic!("expected the confirmation carrier, got {err:?}");
+    };
+    assert_eq!(field, "chapter_structure_confirmation_required");
+
+    fx.pool.close().await;
+    fx.core.close().await.unwrap();
+}

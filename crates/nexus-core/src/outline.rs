@@ -290,22 +290,23 @@ async fn atomic_write_outline(
         })
 }
 
-/// Validate a chapter status transition using the V1.65 lifecycle vocabulary.
+/// Validate a chapter status transition.
+///
+/// The table lives in [`crate::chapter_status`], which the content endpoint
+/// reads too: the published request schema fixes one automatic advance
+/// (`not_started -> outlined`) for both endpoints.
 fn validate_status_transition(from: &str, to: &str) -> Result<(), OutlineFault> {
-    if from == to {
+    if crate::chapter_status::transition_allowed(from, to) {
         return Ok(());
     }
-    match (from, to) {
-        ("not_started", "outlined" | "draft" | "finalized")
-        | ("outlined", "draft" | "finalized")
-        | ("draft", "finalized") => Ok(()),
-        _ => Err(OutlineFault::BadRequest {
-            code: "chapter_status_transition_invalid".to_string(),
-            message: format!(
-                "status transition '{from}' -> '{to}' is not allowed through this endpoint"
-            ),
-        }),
-    }
+    let refusal = crate::chapter_status::StatusRefusal::Transition {
+        from: from.to_string(),
+        to: to.to_string(),
+    };
+    Err(OutlineFault::BadRequest {
+        code: refusal.code().to_string(),
+        message: refusal.message(),
+    })
 }
 
 /// Build a successful patch response with optional side effects.
@@ -737,10 +738,17 @@ async fn patch_outline_chapter(
         });
     }
 
-    if record.status == "published" && has_chapter_structural_edit(&req) {
+    // The outline request schema carries no `confirm_structural_edit`, so a
+    // finalized chapter cannot be structurally edited through this endpoint at
+    // all: `structural_edit_refusal` receives `false` and refuses.
+    if let Some(refusal) = crate::chapter_status::structural_edit_refusal(
+        &record.status,
+        has_chapter_structural_edit(&req),
+        false,
+    ) {
         return Err(OutlineFault::BadRequest {
-            code: "chapter_structure_edit_blocked".to_string(),
-            message: "edits to published chapters are blocked".to_string(),
+            code: refusal.code().to_string(),
+            message: refusal.message(),
         });
     }
 
