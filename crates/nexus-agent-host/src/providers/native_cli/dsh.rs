@@ -563,7 +563,7 @@ pub fn resolve_dsh_executable(explicit: Option<&str>) -> Result<PathBuf, String>
 fn resolve_override(value: &str) -> Result<PathBuf, String> {
     let path = Path::new(value);
     if path.is_absolute() {
-        return canonicalize_executable(path)
+        return crate::providers::executable::canonicalize_executable(path)
             .ok_or_else(|| "configured dsh runtime path is not an executable file".to_string());
     }
     if value.contains('/') || value.contains('\\') {
@@ -580,25 +580,7 @@ fn resolve_override(value: &str) -> Result<PathBuf, String> {
 /// Resolve a bare command name through PATH and canonicalize the hit.
 fn resolve_bare_command(command: &str) -> Option<PathBuf> {
     let found = which::which(command).ok()?;
-    canonicalize_executable(&found)
-}
-
-/// Canonicalize an absolute (or PATH-resolved) executable, validating that
-/// it is an executable file. Only the initialize handshake proves
-/// readiness; this gate keeps bad overrides from ever reaching spawn.
-fn canonicalize_executable(path: &Path) -> Option<PathBuf> {
-    let canonical = std::fs::canonicalize(path).ok()?;
-    if !canonical.is_file() {
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if canonical.metadata().ok()?.permissions().mode() & 0o111 == 0 {
-            return None;
-        }
-    }
-    Some(canonical)
+    crate::providers::executable::canonicalize_executable(&found)
 }
 
 /// The recipe a session runs (architecture §3.4). `Ordinary` is the

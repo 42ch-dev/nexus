@@ -1,7 +1,7 @@
 //! Rust-side admission of [`ValidatedProviderRecipe`] for JS provider callbacks. See docs/specs/agents/agent-host.md.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use nexus_contracts::ValidatedProviderRecipe;
 
@@ -9,20 +9,7 @@ use crate::config::validate_workspace_path;
 use crate::error::{HostError, HostResult};
 use crate::ids::ProviderId;
 
-fn canonicalize_executable(path: &Path) -> Option<PathBuf> {
-    let canonical = std::fs::canonicalize(path).ok()?;
-    if !canonical.is_file() {
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if canonical.metadata().ok()?.permissions().mode() & 0o111 == 0 {
-            return None;
-        }
-    }
-    Some(canonical)
-}
+use super::executable;
 
 fn resolve_executable(command: &str) -> HostResult<String> {
     let trimmed = command.trim();
@@ -31,7 +18,7 @@ fn resolve_executable(command: &str) -> HostResult<String> {
     }
     let path = Path::new(trimmed);
     let resolved = if path.is_absolute() {
-        canonicalize_executable(path)
+        executable::canonicalize_executable(path)
     } else if trimmed.contains('/') || trimmed.contains('\\') {
         return Err(HostError::policy_denied(
             "relative executable paths with separators are rejected",
@@ -39,7 +26,7 @@ fn resolve_executable(command: &str) -> HostResult<String> {
     } else {
         which::which(trimmed)
             .ok()
-            .and_then(|found| canonicalize_executable(&found))
+            .and_then(|found| executable::canonicalize_executable(&found))
     };
     resolved
         .map(|p| p.display().to_string())
