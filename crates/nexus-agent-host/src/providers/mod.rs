@@ -7,6 +7,7 @@
 //! correct adapter implementation.
 
 pub mod acp;
+pub(crate) mod executable;
 pub mod multiplex;
 pub mod native_cli;
 pub mod port;
