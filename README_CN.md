@@ -22,8 +22,8 @@ Nexus 是一款本地优先、AI驱动的叙事编排引擎。
 
 1. 从 [Release v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) 下载 `nexus-runtime-macos-arm64.zip` 及对应的 `.sha256`（Linux / Windows 产物也在该页面）。
 2. 校验下载：`shasum -a 256 -c nexus-runtime-macos-arm64.zip.sha256`。
-3. 所有平台都用 `cargo build -p nexus42 --release --features connect-host` 构建 Connect CLI，然后初始化工作区：`nexus42 creator workspace init workspace` 与 `nexus42 creator use <creator-id>`。
-4. 运行 runtime：`unzip nexus-runtime-macos-arm64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"` —— 它会打印 Connect peer id，并保持运行直到 Ctrl-C。
+3. 所有平台都用 `cargo build -p nexus42 --release --features connect-host` 构建 Connect CLI，然后初始化：`nexus42 creator register --name "My Creator" --local`、`nexus42 creator use <creator-id>`、`nexus42 creator workspace init workspace --creator-id <creator-id>`。
+4. 运行 runtime —— macOS：`unzip nexus-runtime-macos-arm64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"`；Linux：`unzip nexus-runtime-linux-x64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"`。Windows（PowerShell）：`Expand-Archive nexus-runtime-windows-x64.zip .; .\nexus-runtime.exe --home "$HOME"`。它会打印 Connect peer id，并保持运行直到 Ctrl-C。
 5. 使用构建出的 `nexus42 connect …` CLI 连接。release 中的 macOS 桌面 app 是独立的未签名路径，不连接此 runtime。完整的安装、运行、Connect-only 界面与 home 布局说明见 [docs/nexus-runtime.md](docs/nexus-runtime.md)。
 
 ---
