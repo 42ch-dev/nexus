@@ -33,6 +33,7 @@ use nexus_preset::load_preset_from_str;
 use nexus_session_storage::storage::sqlite::SqliteSessionStorage;
 use serde_json::json;
 use serial_test::serial;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// An engine-admitted pool over a fresh temp DB.
@@ -400,9 +401,12 @@ async fn rollback_allows_target_absent_at_planning() {
     })));
     let apply_target = target.clone();
     let second = ws.path().join("second.txt");
+    let applied = Arc::new(AtomicBool::new(false));
+    let hook_applied = Arc::clone(&applied);
     set_before_apply_hook(Some(Arc::new(move || {
         std::fs::write(&apply_target, b"original").unwrap();
         std::fs::write(&second, b"created").unwrap();
+        hook_applied.store(true, Ordering::SeqCst);
     })));
     let err = tokio::time::timeout(
         std::time::Duration::from_secs(60),
@@ -411,6 +415,10 @@ async fn rollback_allows_target_absent_at_planning() {
     .await
     .expect("commit must settle")
     .expect_err("the second create must fail and trigger rollback");
+    assert!(
+        applied.load(Ordering::SeqCst),
+        "the before-apply hook must recreate the target and install the conflict"
+    );
     assert!(
         matches!(err, SessionError::Io(_)),
         "an absent-at-planning target must not invent a rollback conflict, got {err:?}"
