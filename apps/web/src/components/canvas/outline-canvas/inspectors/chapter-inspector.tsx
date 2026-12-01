@@ -16,7 +16,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 
 import { STATUS_OPTIONS } from '../graph-projection';
 import { ChapterOutlineContentEditor } from './chapter-outline-content-editor';
-import { buildChapterPatchSet } from './chapter-inspector-utils';
+import {
+  buildChapterPatchSet,
+  hasStructuralEdit,
+  isChapterTransitionAllowed,
+} from './chapter-inspector-utils';
 import { INPUT_CLASS, MetaField } from './chapter-meta-field';
 import type {
   ChapterStatus,
@@ -97,12 +101,11 @@ export function ChapterInspector({
     );
     if (Object.keys(set).length === 0) return;
 
-    if (
-      isFinalized &&
-      !window.confirm(
-        t('chapterInspector.finalizedConfirm'),
-      )
-    ) {
+    // A finalized chapter guards its structure, not its prose: the outline
+    // editor must stay usable for prose and title, and answer the server's
+    // confirmation only when metadata actually changes.
+    const needsConfirmation = isFinalized && hasStructuralEdit(set);
+    if (needsConfirmation && !window.confirm(t('chapterInspector.finalizedConfirm'))) {
       return;
     }
 
@@ -111,6 +114,7 @@ export function ChapterInspector({
       chapter_id: chapter.chapter,
       base_revision: baseRevision,
       set,
+      ...(needsConfirmation ? { confirm_structural_edit: true } : {}),
     });
   }
 
@@ -147,7 +151,13 @@ export function ChapterInspector({
               className={INPUT_CLASS}
             >
               {STATUS_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>{t(o.labelKey)}</option>
+                <option
+                  key={o.value}
+                  value={o.value}
+                  disabled={!isChapterTransitionAllowed(chapter.status, o.value)}
+                >
+                  {t(o.labelKey)}
+                </option>
               ))}
             </select>
           </MetaField>

@@ -24,6 +24,10 @@
     "set": {
       "$ref": "outline-patch-chapter-set.schema.json",
       "description": "Fields to update on the chapter. At least one property must be provided."
+    },
+    "confirm_structural_edit": {
+      "type": "boolean",
+      "description": "Must be true when mutating the structure (slug, word counts, volume, status) of a finalized chapter. Prose and title edits of a finalized chapter do not require it."
     }
   },
   "additionalProperties": false

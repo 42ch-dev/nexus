@@ -100,7 +100,7 @@
     "description": "大纲画布上展示的 #{{chapter}} 章节元数据。",
     "empty": "选择一个章节以查看其大纲元数据。",
     "publishedWarning": "本章已发布。修改需通过 Fork 或修订流程进行。",
-    "finalizedConfirm": "本章已锁定。编辑将移除锁定保护，是否继续？",
+    "finalizedConfirm": "本章已定稿。修改其结构将解除定稿保护，是否继续？",
     "save": "保存",
     "movePrevVolume": "移到上一卷",
     "moveNextVolume": "移到下一卷",

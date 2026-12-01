@@ -104,7 +104,7 @@
     "description": "Metadata for chapter #{{chapter}} exposed on the outline canvas.",
     "empty": "Select a chapter to inspect its outline metadata.",
     "publishedWarning": "This chapter is published. Edits must be made through a fork or revision workflow.",
-    "finalizedConfirm": "This chapter is finalized. Editing it will remove the finalized protection. Continue?",
+    "finalizedConfirm": "This chapter is finalized. Changing its structure removes that protection. Continue?",
     "save": "Save",
     "movePrevVolume": "Prev volume",
     "moveNextVolume": "Next volume",

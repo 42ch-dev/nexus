@@ -290,22 +290,23 @@ async fn atomic_write_outline(
         })
 }
 
-/// Validate a chapter status transition using the V1.65 lifecycle vocabulary.
+/// Validate a chapter status transition.
+///
+/// The table lives in [`crate::chapter_status`] and matches the content route:
+/// exactly one automatic advance, everything else needs
+/// `confirm_structural_edit`.
 fn validate_status_transition(from: &str, to: &str) -> Result<(), OutlineFault> {
-    if from == to {
+    if crate::chapter_status::transition_allowed(from, to) {
         return Ok(());
     }
-    match (from, to) {
-        ("not_started", "outlined" | "draft" | "finalized")
-        | ("outlined", "draft" | "finalized")
-        | ("draft", "finalized") => Ok(()),
-        _ => Err(OutlineFault::BadRequest {
-            code: "chapter_status_transition_invalid".to_string(),
-            message: format!(
-                "status transition '{from}' -> '{to}' is not allowed through this endpoint"
-            ),
-        }),
-    }
+    let refusal = crate::chapter_status::StatusRefusal::Transition {
+        from: from.to_string(),
+        to: to.to_string(),
+    };
+    Err(OutlineFault::BadRequest {
+        code: refusal.code().to_string(),
+        message: refusal.message(),
+    })
 }
 
 /// Build a successful patch response with optional side effects.
@@ -444,18 +445,20 @@ fn ensure_chapter_exists(
     }
 }
 
-/// Returns true if the patch carries any canvas-editable chapter field. Used
-/// by the published-chapter guard to block ALL outline mutations on a published
-/// chapter (structural metadata AND prose content) — a published chapter is in
-/// its final state. V1.75 extended this to include `content`.
-const fn has_chapter_structural_edit(req: &OutlinePatchChapterRequest) -> bool {
-    req.set.title.is_some()
-        || req.set.slug.is_some()
+/// Structural metadata a finalized chapter guards: identity and lifecycle, not
+/// prose.
+const fn has_chapter_metadata_edit(req: &OutlinePatchChapterRequest) -> bool {
+    req.set.slug.is_some()
         || req.set.planned_word_count.is_some()
         || req.set.actual_word_count.is_some()
         || req.set.volume.is_some()
         || req.set.status.is_some()
-        || req.set.content.is_some()
+}
+
+/// Any canvas-editable chapter field. A `published` chapter refuses all of them
+/// — structural metadata AND prose — because it is in its final state.
+const fn has_chapter_any_edit(req: &OutlinePatchChapterRequest) -> bool {
+    has_chapter_metadata_edit(req) || req.set.title.is_some() || req.set.content.is_some()
 }
 
 impl CoreService {
@@ -737,10 +740,15 @@ async fn patch_outline_chapter(
         });
     }
 
-    if record.status == "published" && has_chapter_structural_edit(&req) {
+    if let Some(refusal) = crate::chapter_status::structural_edit_refusal(
+        &record.status,
+        has_chapter_metadata_edit(&req),
+        has_chapter_any_edit(&req),
+        req.confirm_structural_edit.unwrap_or(false),
+    ) {
         return Err(OutlineFault::BadRequest {
-            code: "chapter_structure_edit_blocked".to_string(),
-            message: "edits to published chapters are blocked".to_string(),
+            code: refusal.code().to_string(),
+            message: refusal.message(),
         });
     }
 

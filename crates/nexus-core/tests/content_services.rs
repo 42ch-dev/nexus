@@ -3598,3 +3598,154 @@ async fn retained_chapter_protection_lookup_and_body_projection() {
     fx.pool.close().await;
     fx.core.close().await.unwrap();
 }
+
+/// Both patch routes share one transition table: exactly one automatic
+/// advance (`not_started -> outlined`). The outline route used to accept
+/// `not_started -> draft|finalized` and `outlined -> finalized`, which let it
+/// seal a chapter with no body.
+///
+/// Negative control: widen `transition_allowed` in
+/// `crates/nexus-core/src/chapter_status.rs` back to the four-arm table and
+/// every case below succeeds instead of returning
+/// `chapter_status_transition_invalid`.
+#[tokio::test]
+async fn outline_patch_rejects_the_transitions_the_shared_table_refuses() {
+    let fx = setup().await;
+
+    for target in ["draft", "finalized", "published"] {
+        let err = fx
+            .core
+            .patch_outline_chapter(
+                &fx.principal,
+                "http",
+                fx.work_id.clone(),
+                "1".into(),
+                chapter_patch_request(serde_json::json!({
+                    "work_id": fx.work_id, "base_revision": 0, "chapter_id": 1,
+                    "set": {"status": target}
+                })),
+            )
+            .await
+            .expect_err("not_started must only advance to outlined");
+        let nexus_core::CoreError::InvalidInput { field, .. } = err else {
+            panic!("expected the transition carrier for {target}, got {err:?}");
+        };
+        assert_eq!(
+            field, "chapter_status_transition_invalid",
+            "target {target}"
+        );
+    }
+
+    fx.core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 0, "chapter_id": 1,
+                "set": {"status": "outlined"}
+            })),
+        )
+        .await
+        .expect("not_started -> outlined is the one automatic advance");
+
+    // …and from `outlined` nothing else advances.
+    let err = fx
+        .core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 1, "chapter_id": 1,
+                "set": {"status": "finalized"}
+            })),
+        )
+        .await
+        .expect_err("outlined must not jump to finalized");
+    let nexus_core::CoreError::InvalidInput { field, .. } = err else {
+        panic!("expected the transition carrier, got {err:?}");
+    };
+    assert_eq!(field, "chapter_status_transition_invalid");
+
+    fx.pool.close().await;
+    fx.core.close().await.unwrap();
+}
+
+/// A finalized chapter guards its structure, not its prose: the canvas outline
+/// editor keeps working on prose and title, while slug/volume/word-count/status
+/// need `confirm_structural_edit`.
+///
+/// Negative control: make `structural_edit_refusal` treat every edit as
+/// structural (pass `true` for `metadata_edit` unconditionally) and the prose
+/// case below starts failing with `chapter_structure_confirmation_required`.
+#[tokio::test]
+async fn outline_patch_finalized_guards_structure_but_not_prose() {
+    let fx = setup().await;
+    let rel_outline = "Works/test-novel/Outlines/chapters/ch01-outline.md";
+    let outline_abs = fx.creative_root.join(rel_outline);
+    std::fs::create_dir_all(outline_abs.parent().unwrap()).unwrap();
+    std::fs::write(&outline_abs, "# Old outline\n").unwrap();
+    sqlx::query("UPDATE work_chapters SET status = 'finalized' WHERE work_id = ? AND chapter = 1")
+        .bind(&fx.work_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+
+    // Prose of a finalized chapter stays editable.
+    fx.core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 0, "chapter_id": 1,
+                "set": {"content": "## Scene beats\n\n- Open on the harbor"}
+            })),
+        )
+        .await
+        .expect("finalized prose stays editable through the canvas");
+
+    // Its structure does not, without the confirmation.
+    let err = fx
+        .core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 1, "chapter_id": 1,
+                "set": {"slug": "new-slug"}
+            })),
+        )
+        .await
+        .expect_err("finalized structural edit without confirmation");
+    let nexus_core::CoreError::InvalidInput { field, .. } = err else {
+        panic!("expected the confirmation carrier, got {err:?}");
+    };
+    assert_eq!(field, "chapter_structure_confirmation_required");
+
+    // …and does with it.
+    let confirmed = fx
+        .core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 1, "chapter_id": 1,
+                "set": {"slug": "new-slug"}, "confirm_structural_edit": true
+            })),
+        )
+        .await
+        .expect("confirmed finalized structural edit");
+    assert!(confirmed.new_revision.get() >= 1);
+
+    fx.pool.close().await;
+    fx.core.close().await.unwrap();
+}

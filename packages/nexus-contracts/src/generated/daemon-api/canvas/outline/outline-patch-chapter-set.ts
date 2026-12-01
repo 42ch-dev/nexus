@@ -29,7 +29,7 @@ export interface OutlinePatchChapterSet {
    */
   volume?: number;
   /**
-   * Lifecycle status of the chapter. published is read/protected in V1.72 patch routes unless explicitly authorized.
+   * Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it.
    */
   status?: "not_started" | "outlined" | "draft" | "finalized" | "published";
   /**

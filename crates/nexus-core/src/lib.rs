@@ -11,6 +11,7 @@ mod apply;
 mod approve;
 mod atomic_write;
 mod changes;
+pub(crate) mod chapter_status;
 mod chronology;
 mod compose;
 mod config_lock;

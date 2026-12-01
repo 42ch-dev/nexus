@@ -18,7 +18,7 @@ pub struct NexusOutlinePatchChapterSet {
     ///Filename slug for the chapter.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub slug: ::std::option::Option<::std::string::String>,
-    ///Lifecycle status of the chapter. published is read/protected in V1.72 patch routes unless explicitly authorized.
+    ///Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<NexusOutlinePatchChapterSetStatus>,
     ///Display title for the chapter (UI-only; persisted in the work outline frontmatter).
@@ -89,7 +89,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusOutlinePatchChapterSetContent {
             })
     }
 }
-///Lifecycle status of the chapter. published is read/protected in V1.72 patch routes unless explicitly authorized.
+///Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -165,6 +165,9 @@ pub struct OutlinePatchChapterRequest {
     pub base_revision: u64,
     ///Chapter number from the URL path. Must match the path parameter.
     pub chapter_id: ::std::num::NonZeroU64,
+    ///Must be true when mutating the structure (slug, word counts, volume, status) of a finalized chapter. Prose and title edits of a finalized chapter do not require it.
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub confirm_structural_edit: ::std::option::Option<bool>,
     pub set: NexusOutlinePatchChapterSet,
     ///Work identifier from the URL path. Must match the path parameter.
     pub work_id: ::std::string::String,
@@ -339,6 +342,10 @@ pub mod builder {
     pub struct OutlinePatchChapterRequest {
         base_revision: ::std::result::Result<u64, ::std::string::String>,
         chapter_id: ::std::result::Result<::std::num::NonZeroU64, ::std::string::String>,
+        confirm_structural_edit: ::std::result::Result<
+            ::std::option::Option<bool>,
+            ::std::string::String,
+        >,
         set: ::std::result::Result<
             super::NexusOutlinePatchChapterSet,
             ::std::string::String,
@@ -350,6 +357,7 @@ pub mod builder {
             Self {
                 base_revision: Err("no value supplied for base_revision".to_string()),
                 chapter_id: Err("no value supplied for chapter_id".to_string()),
+                confirm_structural_edit: Ok(Default::default()),
                 set: Err("no value supplied for set".to_string()),
                 work_id: Err("no value supplied for work_id".to_string()),
             }
@@ -377,6 +385,20 @@ pub mod builder {
                 .try_into()
                 .map_err(|e| {
                     format!("error converting supplied value for chapter_id: {e}")
+                });
+            self
+        }
+        pub fn confirm_structural_edit<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::option::Option<bool>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.confirm_structural_edit = value
+                .try_into()
+                .map_err(|e| {
+                    format!(
+                        "error converting supplied value for confirm_structural_edit: {e}"
+                    )
                 });
             self
         }
@@ -412,6 +434,7 @@ pub mod builder {
             Ok(Self {
                 base_revision: value.base_revision?,
                 chapter_id: value.chapter_id?,
+                confirm_structural_edit: value.confirm_structural_edit?,
                 set: value.set?,
                 work_id: value.work_id?,
             })
@@ -423,6 +446,7 @@ pub mod builder {
             Self {
                 base_revision: Ok(value.base_revision),
                 chapter_id: Ok(value.chapter_id),
+                confirm_structural_edit: Ok(value.confirm_structural_edit),
                 set: Ok(value.set),
                 work_id: Ok(value.work_id),
             }
