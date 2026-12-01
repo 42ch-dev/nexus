@@ -3413,7 +3413,6 @@ async fn validate_agent_bindings(
 }
 
 #[cfg(test)]
-#[cfg(test)]
 mod tests {
     use super::*;
     use async_trait::async_trait;
@@ -3429,7 +3428,7 @@ mod tests {
     /// resolution answers "not a user bundle, no applied document" — what a
     /// home with no `[strategy_intake]` key answers for a non-user preset.
     /// The applied-identity and intake-config families are asserted end to end
-    /// against the real adapter in `tests/execution_lifecycle.rs`.
+    /// against the real adapter in `crates/nexus-core/tests/execution_lifecycle.rs`.
     struct NoAppliedAdmission;
 
     #[async_trait]
@@ -10140,6 +10139,18 @@ mod tests {
             }
             other => panic!("expected AppliedIdentityInvalid, got {other:?}"),
         }
+        let runs: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM orchestration_sessions WHERE creator_id = ? AND preset_id = ?",
+        )
+        .bind(CREATOR)
+        .bind(APPLIED_IDENTITY_PRESET)
+        .fetch_one(pool.as_ref())
+        .await
+        .expect("count run rows after refused admission");
+        assert_eq!(
+            runs, 0,
+            "a refused applied identity must not leave a run behind"
+        );
     }
 
     /// The schedule-admission twin: the same malformed applied identity
