@@ -38,7 +38,7 @@ PLAN_TEXT = [
     re.compile(r"\bPR\s*\[?#\d+", re.IGNORECASE),
     re.compile(r"github\.com/42ch-dev/nexus/pull/\d+"),
     re.compile(r"post-merge\s+`?[0-9a-f]{7,}`?", re.IGNORECASE),
-    re.compile(r"(?<![\w/])\.mstar/"),
+    re.compile(r"(?<![\w])\.mstar/"),
     re.compile(r"(?<![\w-])i-\d{6}(?![\w-])"),
 ]
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
