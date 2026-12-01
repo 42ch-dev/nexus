@@ -37,7 +37,7 @@ VERSION_SIBLING = re.compile(r"-v\d+\.md$")
 PLAN_TEXT = [
     re.compile(r"\bPR\s*\[?#\d+", re.IGNORECASE),
     re.compile(r"github\.com/42ch-dev/nexus/pull/\d+"),
-    re.compile(r"post-merge\s+`[0-9a-f]{7,}`", re.IGNORECASE),
+    re.compile(r"post-merge\s+`?[0-9a-f]{7,}`?", re.IGNORECASE),
     re.compile(r"(?<![\w/])\.mstar/"),
     re.compile(r"(?<![\w-])i-\d{6}(?![\w-])"),
 ]
@@ -51,7 +51,6 @@ def pages() -> list[Path]:
 
 def check_sections(path: Path) -> list[str]:
     heads = [m.group(1).strip() for m in HEADING.finditer(path.read_text(encoding="utf-8"))]
-    present = [s for s in SECTIONS if s in heads]
     out: list[str] = []
     missing = [s for s in SECTIONS if s not in heads]
     if missing:
