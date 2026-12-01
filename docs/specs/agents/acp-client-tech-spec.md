@@ -60,7 +60,7 @@ confines `agent_client_protocol::v1::schema` types to `AcpSdkAdapter`
 conversion and implementation code; consumers use nexus contract DTOs through
 `NexusAcpClient`.
 
-v5 migration (2026-11-09, replacing the pins-only PR #477): the stable v1 SDK
+v5 migration (2026-11-09, replacing the pins-only approach): the stable v1 SDK
 surface moved under `v1::` — messages import from `v1::schema`, the client
 builder is `Client.v1()` (the role-level `builder()` is gone), connection
 handles are `v1::ConnectionTo<Agent>`, and `start_session()` returns

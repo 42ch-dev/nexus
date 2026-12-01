@@ -28,6 +28,7 @@ jobs:
       service-native: ${{ steps.filter.outputs['service-native'] }}
       cohort-fixture: ${{ steps.filter.outputs['cohort-fixture'] }}
       design-tokens: ${{ steps.filter.outputs['design-tokens'] }}
+      docs-specs: ${{ steps.filter.outputs['docs-specs'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -77,6 +78,10 @@ jobs:
               - 'pnpm-workspace.yaml'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
+            docs-specs:
+              - 'docs/specs/**'
+              - 'tooling/check-docs-specs.py'
+              - '.github/workflows/ci.yml'
             rust:
               - '**/*.rs'
               - '**/Cargo.toml'
@@ -948,6 +953,18 @@ jobs:
       - name: Real-host byte-compat gate (basic_combat fixtures)
         if: github.event_name == 'workflow_dispatch' || steps.filter.outputs['module-dx'] == 'true'
         run: cargo test -p nexus-wasm-host --test basic_combat
+
+  docs-specs:
+    name: Specs corpus guard — sections, naming, index
+    runs-on: ubuntu-latest
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.docs-specs == 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          filter: blob:none
+      - name: Check docs/specs invariants
+        run: python3 tooling/check-docs-specs.py
 
   ui-guardrails:
     name: UI guardrails — wrapper drift & Studio boundaries
