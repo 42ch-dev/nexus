@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { before, describe, test } from 'node:test';
 
+import { routeFor } from './helpers/routes.mjs';
+
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 let routes;
@@ -19,13 +21,6 @@ before(async () => {
 
 const PATH = '/v1/daemon/orchestration/capabilities';
 
-function routeFor() {
-  const route = routes.DOMAIN_ROUTES.find(
-    (candidate) => candidate.method === 'GET' && candidate.pattern.test(PATH),
-  );
-  assert.ok(route, `GET ${PATH} is not mounted`);
-  return route;
-}
 
 const ROWS = [
   { name: 'world.query', inputSchema: '{"type":"object"}', outputSchema: '{}', origin: 'builtin' },
@@ -39,7 +34,7 @@ function serviceWith(items) {
 }
 
 const handle = (search, service = serviceWith(ROWS)) =>
-  routeFor().handle(service, [], search);
+  routeFor(routes, 'GET', PATH).handle(service, [], search);
 
 describe('capabilities route (CAP-001 / I-000125)', () => {
   test('returns the registry rows sorted by name with the served wire shape', async () => {

@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { before, describe, test } from 'node:test';
 
+import { routeFor } from './helpers/routes.mjs';
+
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 let routes;
@@ -19,13 +21,6 @@ before(async () => {
 
 const PATH = '/v1/daemon/patterns';
 
-function routeFor() {
-  const route = routes.DOMAIN_ROUTES.find(
-    (candidate) => candidate.method === 'GET' && candidate.pattern.test(PATH),
-  );
-  assert.ok(route, `GET ${PATH} is not mounted`);
-  return route;
-}
 
 /** Two readable packages and one malformed manifest, as the reader reports them. */
 const ITEMS = [
@@ -74,7 +69,7 @@ function serviceWith(items) {
 }
 
 const handle = (search, service = serviceWith(ITEMS)) =>
-  routeFor().handle(service, [], search ?? new URLSearchParams());
+  routeFor(routes, 'GET', PATH).handle(service, [], search ?? new URLSearchParams());
 
 describe('patterns route (v1.239 P3-T4)', () => {
   test('one response carries both valid packages and the malformed one with its reason', async () => {

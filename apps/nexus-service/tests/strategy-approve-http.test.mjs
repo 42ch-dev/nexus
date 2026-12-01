@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { before, describe, test } from 'node:test';
 
+import { routeFor } from './helpers/routes.mjs';
+
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 let routes;
@@ -42,13 +44,6 @@ const SNAPSHOT = {
   approved_at: '2026-11-13T00:00:00Z',
 };
 
-function routeFor() {
-  const route = routes.DOMAIN_ROUTES.find(
-    (candidate) => candidate.method === 'POST' && candidate.pattern.test(PATH),
-  );
-  assert.ok(route, `POST ${PATH} is not mounted`);
-  return route;
-}
 
 function serviceWith(calls) {
   return {
@@ -64,14 +59,14 @@ function serviceWith(calls) {
 
 describe('approve route (POST /v1/daemon/strategies/{id}/approve)', () => {
   test('mounts on the Strategy tier of the preset family', () => {
-    const route = routeFor();
+    const route = routeFor(routes, 'POST', PATH);
     assert.equal(route.tier, 'tier2');
     assert.equal(route.family, 'presets');
   });
 
   test('returns the snapshot and hands the guarded request to the core', async () => {
     const calls = [];
-    const response = await routeFor().handle(
+    const response = await routeFor(routes, 'POST', PATH).handle(
       serviceWith(calls),
       [STRATEGY],
       new URLSearchParams(),
@@ -86,7 +81,7 @@ describe('approve route (POST /v1/daemon/strategies/{id}/approve)', () => {
 
   test('passes a null trajectory through so the core owns the missing-evidence refusal', async () => {
     const calls = [];
-    await routeFor().handle(serviceWith(calls), [STRATEGY], new URLSearchParams(), {
+    await routeFor(routes, 'POST', PATH).handle(serviceWith(calls), [STRATEGY], new URLSearchParams(), {
       base_revision: 3,
       trajectory: null,
     });
@@ -113,7 +108,7 @@ describe('approve route (POST /v1/daemon/strategies/{id}/approve)', () => {
 
     await assert.rejects(
       () =>
-        routeFor().handle(service, [STRATEGY], new URLSearchParams(), {
+        routeFor(routes, 'POST', PATH).handle(service, [STRATEGY], new URLSearchParams(), {
           base_revision: 3,
           trajectory: TRAJECTORY,
         }),

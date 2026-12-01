@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
 
+import { sliceBetween, waitForChildOutput } from './helpers/proof-browser.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const scriptRoot = join(__dirname, '..', 'scripts');
 
@@ -22,13 +24,6 @@ const scriptRoot = join(__dirname, '..', 'scripts');
  * - the adapter restore gate must fail the proof when the restore build
  *   fails or the restored adapter still serves the edited marker.
  */
-function sliceBetween(source, startMarker, endMarker) {
-  const start = source.indexOf(startMarker);
-  assert.ok(start >= 0, `proof-browser.mjs is missing anchor: ${startMarker}`);
-  const end = source.indexOf(endMarker, start + startMarker.length);
-  assert.ok(end > start, `proof-browser.mjs is missing anchor: ${endMarker}`);
-  return source.slice(start, end);
-}
 
 const source = readFileSync(join(scriptRoot, 'proof-browser.mjs'), 'utf8');
 const moduleSource = [
@@ -59,17 +54,6 @@ const gateModuleSource = [
 writeFileSync(gateModulePath, gateModuleSource);
 const gate = await import(gateModulePath);
 
-function waitForChildOutput(child, text, timeoutMs = 5_000) {
-  return new Promise((resolve, reject) => {
-    const deadline = Date.now() + timeoutMs;
-    const poll = () => {
-      if (String(child.output()).includes(text)) return resolve();
-      if (Date.now() > deadline) return reject(new Error(`child output never contained: ${text}`));
-      setTimeout(poll, 20);
-    };
-    poll();
-  });
-}
 
 after(() => {
   rmSync(workDir, { recursive: true, force: true });

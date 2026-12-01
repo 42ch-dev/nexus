@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
 
+import { sliceBetween, waitForChildOutput } from './helpers/proof-browser.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const scriptRoot = join(__dirname, '..', 'scripts');
 
@@ -19,13 +21,6 @@ const scriptRoot = join(__dirname, '..', 'scripts');
  *   descendant which outlives the killed leader (QC3-C3) — survivors are
  *   evidence, never a silent pass.
  */
-function sliceBetween(source, startMarker, endMarker) {
-  const start = source.indexOf(startMarker);
-  assert.ok(start >= 0, `proof-browser.mjs is missing anchor: ${startMarker}`);
-  const end = source.indexOf(endMarker, start + startMarker.length);
-  assert.ok(end > start, `proof-browser.mjs is missing anchor: ${endMarker}`);
-  return source.slice(start, end);
-}
 
 const source = readFileSync(join(scriptRoot, 'proof-browser.mjs'), 'utf8');
 
@@ -89,17 +84,6 @@ after(() => {
   for (const dir of workDirs) rmSync(dir, { recursive: true, force: true });
 });
 
-function waitForChildOutput(child, text, timeoutMs = 5_000) {
-  return new Promise((resolve, reject) => {
-    const deadline = Date.now() + timeoutMs;
-    const poll = () => {
-      if (String(child.output()).includes(text)) return resolve();
-      if (Date.now() > deadline) return reject(new Error(`child output never contained: ${text}`));
-      setTimeout(poll, 20);
-    };
-    poll();
-  });
-}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
