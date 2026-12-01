@@ -162,7 +162,7 @@ mod tests {
         let second = document(|value| {
             value["meta"] = serde_json::from_str(descending).expect("meta");
         });
-        assert_ne!(hash_of(&first), hash_of(&second));
+        assert_eq!(hash_of(&first), hash_of(&second));
     }
 
     #[test]

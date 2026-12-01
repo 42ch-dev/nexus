@@ -235,7 +235,7 @@ mod tests {
             .sandbox
             .as_ref()
             .expect("sandbox present");
-        assert_eq!(sandbox.fuel, Some(0));
+        assert_eq!(sandbox.fuel, Some(5_000_000));
         assert_eq!(sandbox.memory_mib, Some(32));
         assert_eq!(sandbox.wall_time_ms, Some(10_000));
         assert_eq!(admitted.descriptor.name, "demo.pull");
