@@ -298,6 +298,23 @@ pub struct WorkReconcileReport {
     pub skipped: Vec<ReconcileSkip>,
 }
 
+/// The `LocalDbError` counterpart of [`read_db_err`].
+///
+/// A read can fail because the pool is exhausted or because a stored owner is
+/// busy, but neither is a writer-ownership conflict *of this read*. Keep the
+/// shared mapping for genuine typed conflicts (writer fencing, schema drift,
+/// operation-id conflicts) and for SQLite contention; fold only the two
+/// owner/pool signals into the internal carrier.
+fn read_local_db_err(err: nexus_local_db::LocalDbError) -> CoreError {
+    match err {
+        nexus_local_db::LocalDbError::OwnerBusy { .. }
+        | nexus_local_db::LocalDbError::Sqlx(sqlx::Error::PoolTimedOut) => CoreError::Internal {
+            category: format!("database_error: {err}"),
+        },
+        other => crate::error::local_db_err(other),
+    }
+}
+
 /// Map a read-path driver error without inventing a writer owner.
 ///
 /// `db_err` maps `PoolTimedOut` to `OwnerBusy`, which is right for a write that
@@ -682,7 +699,7 @@ impl CoreService {
         self.verify_principal(principal)?;
         let work = works::get_work(&self.inner.pool, principal.creator_id(), work_id)
             .await
-            .map_err(crate::error::local_db_err)?
+            .map_err(read_local_db_err)?
             .filter(|work| work.workspace_slug == principal.workspace_slug())
             .ok_or_else(|| CoreError::NotFound {
                 resource: format!("work {work_id}"),
@@ -980,7 +997,7 @@ async fn create_work(
         }
         let lineage_work = works::get_work(pool, &creator_id, lineage_id)
             .await
-            .map_err(crate::error::local_db_err)?;
+            .map_err(read_local_db_err)?;
         if lineage_work.is_none() {
             return Err(WorkFault::BadRequest {
                 code: "invalid_lineage".to_string(),
@@ -1102,7 +1119,7 @@ async fn list_works(
                     error = %e,
                     "list_works failed for creator {creator_id} — pagination unavailable"
                 );
-                WorkFault::Core(crate::error::local_db_err(e))
+                WorkFault::Core(read_local_db_err(e))
             })?;
 
     let has_more = u64::from(total) > u64::from(offset).saturating_add(u64::from(limit));
@@ -1402,7 +1419,7 @@ async fn patch_work(
             apply_non_stage_fields(pool, &creator_id, &work_id, &req, &now).await?;
             works::get_work(pool, &creator_id, &work_id)
                 .await
-                .map_err(crate::error::local_db_err)?
+                .map_err(read_local_db_err)?
                 .ok_or_else(|| WorkFault::NotFound(format!("work {work_id}")))
         }
     }
@@ -1423,7 +1440,7 @@ async fn append_inspiration(
 
     let work = nexus_local_db::works::get_work(&service.inner.pool, &creator_id, &work_id)
         .await
-        .map_err(crate::error::local_db_err)?
+        .map_err(read_local_db_err)?
         .ok_or_else(|| WorkFault::NotFound(format!("work {work_id}")))?;
 
     // If the Work has an active auto-chain driver, reject side input
@@ -1746,7 +1763,7 @@ async fn list_pool(
         offset,
     )
     .await
-    .map_err(crate::error::local_db_err)?;
+    .map_err(read_local_db_err)?;
 
     let total = nexus_local_db::novel_pool_entries::count_pool_entries(
         &service.inner.pool,
@@ -1754,7 +1771,7 @@ async fn list_pool(
         query.status.as_deref(),
     )
     .await
-    .map_err(crate::error::local_db_err)?;
+    .map_err(read_local_db_err)?;
 
     let items: Vec<WorkPoolEntry> = entries.into_iter().map(WorkPoolEntry::from).collect();
 
@@ -1863,7 +1880,7 @@ async fn list_inspiration(
         offset,
     )
     .await
-    .map_err(crate::error::local_db_err)?;
+    .map_err(read_local_db_err)?;
 
     let total = nexus_local_db::inspiration_items::count_inspiration(
         &service.inner.pool,
@@ -1871,7 +1888,7 @@ async fn list_inspiration(
         query.status.as_deref(),
     )
     .await
-    .map_err(crate::error::local_db_err)?;
+    .map_err(read_local_db_err)?;
 
     let dtos: Vec<WorkInspirationItem> = items.into_iter().map(WorkInspirationItem::from).collect();
 
@@ -1893,7 +1910,7 @@ async fn promote_inspiration_handler(
     let item =
         nexus_local_db::inspiration_items::get_inspiration(&service.inner.pool, &req.item_id)
             .await
-            .map_err(crate::error::local_db_err)?
+            .map_err(read_local_db_err)?
             .ok_or_else(|| WorkFault::NotFound(format!("inspiration item {}", req.item_id)))?;
 
     if item.creator_id != creator_id {
@@ -2109,7 +2126,7 @@ async fn apply_non_stage_fields(
     if non_stage_patch.world_id == Some(None) {
         let current = works::get_work(pool, creator_id, work_id)
             .await
-            .map_err(crate::error::local_db_err)?
+            .map_err(read_local_db_err)?
             .ok_or_else(|| WorkFault::NotFound(format!("work {work_id}")))?;
         if current.world_id.is_some() {
             tracing::info!(work_id = %work_id, "patch_work: rejected world_id clear (non-stage path)");
@@ -2170,7 +2187,7 @@ async fn patch_work_stage(
     let pool = &service.inner.pool;
     let current = works::get_work(pool, creator_id, work_id)
         .await
-        .map_err(crate::error::local_db_err)?
+        .map_err(read_local_db_err)?
         .ok_or_else(|| WorkFault::NotFound(format!("work {work_id}")))?;
 
     let target_stage = req
@@ -2236,7 +2253,7 @@ async fn patch_work_stage(
 
     let final_record = works::get_work(pool, creator_id, work_id)
         .await
-        .map_err(crate::error::local_db_err)?
+        .map_err(read_local_db_err)?
         .ok_or_else(|| WorkFault::NotFound(format!("work {work_id}")))?;
 
     tracing::info!(
