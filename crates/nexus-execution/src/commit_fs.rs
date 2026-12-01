@@ -764,11 +764,13 @@ mod unix_dir {
                     Ok(())
                 }
                 _ => {
-                    // `pre_hash` proves this target existed before the commit.
-                    // Without its backup, deleting the applied target would
+                    // A backup name is the planning-time evidence that the
+                    // target existed. `pre_hash` alone is caller-supplied and
+                    // also occurs when the target was absent at planning.
+                    // Without that backup, deleting an applied target would
                     // destroy the only remaining bytes and still finalize a
                     // clean rollback. Preserve the evidence and conflict.
-                    if pre_hash.is_some() {
+                    if backup_basename.is_some() && pre_hash.is_some() {
                         return Err(third_state(
                             "rollback",
                             "target existed before commit but its preimage backup is missing; \

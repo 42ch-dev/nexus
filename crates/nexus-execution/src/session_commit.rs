@@ -94,6 +94,14 @@ fn test_before_commit_plan_hook() {
 #[cfg(not(any(test, feature = "test-hooks")))]
 const fn test_before_commit_plan_hook() {}
 
+#[cfg(any(test, feature = "test-hooks"))]
+fn test_before_apply_hook() {
+    crate::test_hooks::run_before_apply_hook();
+}
+
+#[cfg(not(any(test, feature = "test-hooks")))]
+const fn test_before_apply_hook() {}
+
 /// Clear an inherited crash point at owner spawn.
 #[cfg(any(test, feature = "test-hooks"))]
 fn clear_inherited_crash_point() {
@@ -582,7 +590,10 @@ fn plan_commit_entries(
         enforce_path_boundary(&target, canonical_root)?;
         require_parent_exists(&target).map_err(|e| SessionError::ManifestInvalid(e.to_string()))?;
         let stage_basename = format!(".nexus-stage-{rev_tag}-{idx}");
-        let backup_basename = if scope.target_exists(&change.path).unwrap_or(false) {
+        let target_exists = scope
+            .target_exists(&change.path)
+            .map_err(|e| SessionError::Io(e.to_string()))?;
+        let backup_basename = if target_exists {
             Some(format!(".nexus-backup-{rev_tag}-{idx}"))
         } else {
             None
@@ -866,6 +877,7 @@ pub(crate) async fn commit_recoverable(
     }
 
     test_crash_if!("after_entries_persisted");
+    test_before_apply_hook();
 
     for (idx, change) in changes.iter().enumerate() {
         let meta = &entries_json[idx];

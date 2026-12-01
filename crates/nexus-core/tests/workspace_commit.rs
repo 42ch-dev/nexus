@@ -24,8 +24,8 @@ use nexus_execution::session::{
 };
 use nexus_execution::state_provider::CoreWorkspaceStateProvider;
 use nexus_execution::test_hooks::{
-    set_after_delete_capture_hook, set_before_commit_plan_hook, set_crash_point, set_owner_gate,
-    OwnerGate,
+    set_after_delete_capture_hook, set_before_apply_hook, set_before_commit_plan_hook,
+    set_crash_point, set_owner_gate, OwnerGate,
 };
 use nexus_orchestration::engine::GraphFlowEngine;
 use nexus_orchestration::OrchestrationEngine;
@@ -297,15 +297,42 @@ async fn retained_owner_survives_caller_drop() {
     assert_eq!(state, "committed");
 }
 
-/// A planning-time read failure can leave `pre_hash` set without a backup.
-/// Rollback must refuse in that third state instead of deleting the applied
-/// bytes and reporting a clean `rolled_back` intent.
+/// Restores process-global commit seams even when a test unwinds. A parked
+/// owner is released before the global gate is cleared so it cannot outlive
+/// the fixture.
+#[derive(Default)]
+struct CommitHookScope {
+    gate: Option<Arc<OwnerGate>>,
+}
+
+impl CommitHookScope {
+    fn arm_owner_gate(&mut self, session: &SessionId) -> Arc<OwnerGate> {
+        let gate = Arc::new(OwnerGate::for_session(session.to_string()));
+        set_owner_gate(Some(Arc::clone(&gate)));
+        self.gate = Some(Arc::clone(&gate));
+        gate
+    }
+}
+
+impl Drop for CommitHookScope {
+    fn drop(&mut self) {
+        if let Some(gate) = &self.gate {
+            gate.proceed.notify_one();
+        }
+        set_before_apply_hook(None);
+        set_before_commit_plan_hook(None);
+        set_owner_gate(None);
+    }
+}
+
+/// A target that existed at planning must keep its applied bytes when its
+/// backup disappears before rollback; refusing is safer than a false clean
+/// `rolled_back` settlement.
 #[cfg(unix)]
 #[tokio::test]
 #[serial]
-async fn rollback_refuses_to_delete_when_preimage_backup_is_missing() {
-    use std::os::unix::fs::PermissionsExt;
-
+async fn rollback_refuses_when_existing_target_backup_is_missing() {
+    let mut hooks = CommitHookScope::default();
     let (db_dir, pool) = fresh_pool().await;
     let mgr = recoverable_mgr(pool, &db_dir);
     let ws = tempfile::tempdir().unwrap();
@@ -319,17 +346,20 @@ async fn rollback_refuses_to_delete_when_preimage_backup_is_missing() {
         create_change("second.txt", b"created"),
     ];
 
-    // Planning runs before the claim. While the first target is unreadable,
-    // `target_exists` reports false and the entry gets no backup name. The
-    // owner gate parks the retained task after that plan is durable; restoring
-    // readability then lets the first modify apply before the second fails.
-    let gate = Arc::new(OwnerGate::for_session(session.to_string()));
-    set_owner_gate(Some(Arc::clone(&gate)));
-    let hook_target = target.clone();
-    set_before_commit_plan_hook(Some(Arc::new(move || {
-        std::fs::set_permissions(&hook_target, std::fs::Permissions::from_mode(0o000))
-            .expect("make target unreadable for planning");
+    let hook_root = ws.path().to_path_buf();
+    set_before_apply_hook(Some(Arc::new(move || {
+        for entry in std::fs::read_dir(&hook_root).unwrap() {
+            let entry = entry.unwrap();
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".nexus-backup-")
+            {
+                std::fs::remove_file(entry.path()).unwrap();
+            }
+        }
     })));
+    let gate = hooks.arm_owner_gate(&session);
     let mut caller = {
         let mgr = Arc::clone(&mgr);
         let session = session.clone();
@@ -347,15 +377,12 @@ async fn rollback_refuses_to_delete_when_preimage_backup_is_missing() {
         ) => admitted,
     };
     admitted.expect("commit must reach the post-plan owner gate");
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
     std::fs::write(ws.path().join("second.txt"), b"created").unwrap();
     gate.proceed.notify_one();
     let result = tokio::time::timeout(std::time::Duration::from_secs(60), caller)
         .await
         .expect("retained commit owner must settle")
         .expect("retained commit owner joins");
-    set_before_commit_plan_hook(None);
-    set_owner_gate(None);
 
     let err = result.expect_err("the second create must fail and trigger rollback");
     assert_eq!(
@@ -379,6 +406,122 @@ async fn rollback_refuses_to_delete_when_preimage_backup_is_missing() {
     .await
     .unwrap();
     assert_eq!(state, "recovery_conflict");
+}
+
+/// `pre_hash` is caller-supplied and does not prove the target existed at
+/// planning. If it was absent then, rollback removes the applied target and
+/// settles normally instead of poisoning the workspace.
+#[cfg(unix)]
+#[tokio::test]
+#[serial]
+async fn rollback_allows_target_absent_at_planning() {
+    let mut hooks = CommitHookScope::default();
+    let (db_dir, pool) = fresh_pool().await;
+    let mgr = recoverable_mgr(pool, &db_dir);
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path().to_string_lossy().to_string();
+    let target = ws.path().join("guarded.txt");
+    std::fs::write(&target, b"original").unwrap();
+    mgr.startup_recovery().await.expect("startup");
+    let session = mgr.open_session(&root, "", true).await.expect("open");
+    let changes = vec![
+        modify_change("guarded.txt", &hash_bytes(b"original"), b"updated"),
+        create_change("second.txt", b"created"),
+    ];
+
+    let hook_target = target.clone();
+    set_before_commit_plan_hook(Some(Arc::new(move || {
+        std::fs::remove_file(&hook_target).unwrap();
+    })));
+    let gate = hooks.arm_owner_gate(&session);
+    let mut caller = {
+        let mgr = Arc::clone(&mgr);
+        let session = session.clone();
+        let root = root.clone();
+        tokio::spawn(async move { mgr.commit_session_durable(&session, &changes, &root).await })
+    };
+    let admitted = tokio::select! {
+        biased;
+        result = &mut caller => {
+            panic!("commit returned before planning: {result:?}");
+        }
+        admitted = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            gate.admitted.notified(),
+        ) => admitted,
+    };
+    admitted.expect("commit must reach the post-plan owner gate");
+    std::fs::write(&target, b"original").unwrap();
+    std::fs::write(ws.path().join("second.txt"), b"created").unwrap();
+    gate.proceed.notify_one();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(60), caller)
+        .await
+        .expect("retained commit owner must settle")
+        .expect("retained commit owner joins");
+
+    let err = result.expect_err("the second create must fail and trigger rollback");
+    assert!(
+        matches!(err, SessionError::Io(_)),
+        "an absent-at-planning target must not invent a rollback conflict, got {err:?}"
+    );
+    assert!(!target.exists(), "rollback must remove the applied target");
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM workspace_commit_intents WHERE session_id = ? ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(session.to_string())
+    .fetch_one(mgr.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(state, "rolled_back");
+}
+
+/// A non-permission planning read failure must abort before an intent is
+/// persisted, leaving the original bytes untouched.
+#[cfg(unix)]
+#[tokio::test]
+#[serial]
+async fn planning_read_failure_preserves_bytes_without_an_intent() {
+    let _hooks = CommitHookScope::default();
+    let (db_dir, pool) = fresh_pool().await;
+    let mgr = recoverable_mgr(pool, &db_dir);
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path().to_string_lossy().to_string();
+    let target = ws.path().join("guarded.txt");
+    let saved = ws.path().join("guarded.saved");
+    std::fs::write(&target, b"original").unwrap();
+    mgr.startup_recovery().await.expect("startup");
+    let session = mgr.open_session(&root, "", true).await.expect("open");
+    let changes = vec![modify_change(
+        "guarded.txt",
+        &hash_bytes(b"original"),
+        b"updated",
+    )];
+
+    let hook_target = target.clone();
+    let hook_saved = saved.clone();
+    set_before_commit_plan_hook(Some(Arc::new(move || {
+        std::fs::rename(&hook_target, &hook_saved).unwrap();
+        std::os::unix::fs::symlink("guarded.txt", &hook_target).unwrap();
+    })));
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        mgr.commit_session_durable(&session, &changes, &root),
+    )
+    .await
+    .expect("commit must settle")
+    .expect_err("the planning read failure must abort the commit");
+    assert!(
+        matches!(err, SessionError::Io(_)),
+        "planning must surface the read failure, got {err:?}"
+    );
+    assert_eq!(std::fs::read(&saved).unwrap(), b"original");
+    let intents: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM workspace_commit_intents WHERE session_id = ?")
+            .bind(session.to_string())
+            .fetch_one(mgr.pool().as_ref())
+            .await
+            .unwrap();
+    assert_eq!(intents, 0, "a planning failure must not persist an intent");
 }
 
 /// The OCC pre-image check rejects a modify whose expected hash no longer

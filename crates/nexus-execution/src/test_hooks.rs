@@ -38,7 +38,7 @@ static AFTER_DELETE_CAPTURE: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex:
 
 /// Hook fired after manifest validation and immediately before commit planning.
 ///
-/// Tests use it to make a target unreadable only for the planning read, without
+/// Tests use it to change filesystem state at the planning boundary without
 /// weakening the earlier manifest-validation boundary.
 static BEFORE_COMMIT_PLAN: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
 
@@ -58,6 +58,25 @@ pub(crate) fn run_before_commit_plan_hook() {
         .lock()
         .expect("before-commit-plan hook lock")
         .clone();
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+/// Hook fired after every stage/backup artifact is written and before apply.
+static BEFORE_APPLY: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
+
+/// Install (or clear) the before-apply hook.
+///
+/// # Panics
+///
+/// Panics if the hook mutex was poisoned by a previous panic.
+pub fn set_before_apply_hook(hook: Option<Arc<dyn Fn() + Send + Sync>>) {
+    *BEFORE_APPLY.lock().expect("before-apply hook lock") = hook;
+}
+
+pub(crate) fn run_before_apply_hook() {
+    let hook = BEFORE_APPLY.lock().expect("before-apply hook lock").clone();
     if let Some(hook) = hook {
         hook();
     }
