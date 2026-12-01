@@ -24,7 +24,8 @@ use nexus_execution::session::{
 };
 use nexus_execution::state_provider::CoreWorkspaceStateProvider;
 use nexus_execution::test_hooks::{
-    set_after_delete_capture_hook, set_crash_point, set_owner_gate, OwnerGate,
+    set_after_delete_capture_hook, set_before_apply_hook, set_before_commit_plan_hook,
+    set_crash_point, set_owner_gate, OwnerGate,
 };
 use nexus_orchestration::engine::GraphFlowEngine;
 use nexus_orchestration::OrchestrationEngine;
@@ -32,6 +33,7 @@ use nexus_preset::load_preset_from_str;
 use nexus_session_storage::storage::sqlite::SqliteSessionStorage;
 use serde_json::json;
 use serial_test::serial;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// An engine-admitted pool over a fresh temp DB.
@@ -294,6 +296,191 @@ async fn retained_owner_survives_caller_drop() {
     .await
     .unwrap();
     assert_eq!(state, "committed");
+}
+
+/// Restores process-global commit seams even when a test unwinds.
+struct CommitHookScope;
+
+impl Drop for CommitHookScope {
+    fn drop(&mut self) {
+        set_before_apply_hook(None);
+        set_before_commit_plan_hook(None);
+    }
+}
+
+/// A target that existed at planning must keep its applied bytes when its
+/// backup disappears before rollback; refusing is safer than a false clean
+/// `rolled_back` settlement.
+#[cfg(unix)]
+#[tokio::test]
+#[serial]
+async fn rollback_refuses_when_existing_target_backup_is_missing() {
+    let _hooks = CommitHookScope;
+    let (db_dir, pool) = fresh_pool().await;
+    let mgr = recoverable_mgr(pool, &db_dir);
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path().to_string_lossy().to_string();
+    let target = ws.path().join("guarded.txt");
+    std::fs::write(&target, b"original").unwrap();
+    mgr.startup_recovery().await.expect("startup");
+    let session = mgr.open_session(&root, "", true).await.expect("open");
+    let changes = vec![
+        modify_change("guarded.txt", &hash_bytes(b"original"), b"updated"),
+        create_change("second.txt", b"created"),
+    ];
+
+    let hook_root = ws.path().to_path_buf();
+    let second = ws.path().join("second.txt");
+    set_before_apply_hook(Some(Arc::new(move || {
+        for entry in std::fs::read_dir(&hook_root).unwrap() {
+            let entry = entry.unwrap();
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".nexus-backup-")
+            {
+                std::fs::remove_file(entry.path()).unwrap();
+            }
+        }
+        std::fs::write(&second, b"created").unwrap();
+    })));
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        mgr.commit_session_durable(&session, &changes, &root),
+    )
+    .await
+    .expect("commit must settle")
+    .expect_err("the second create must fail and trigger rollback");
+    assert_eq!(
+        std::fs::read(&target).unwrap(),
+        b"updated",
+        "rollback must preserve the applied bytes when the preimage is unavailable"
+    );
+    assert!(
+        matches!(err, SessionError::Internal(_)),
+        "missing rollback evidence must preserve a recovery conflict, got {err:?}"
+    );
+    assert!(
+        err.to_string().contains("rollback_failed"),
+        "the refusal must name the failed rollback, got {err}"
+    );
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM workspace_commit_intents WHERE session_id = ? ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(session.to_string())
+    .fetch_one(mgr.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(state, "recovery_conflict");
+}
+
+/// `pre_hash` is caller-supplied and does not prove the target existed at
+/// planning. If it was absent then, rollback removes the applied target and
+/// settles normally instead of poisoning the workspace.
+#[cfg(unix)]
+#[tokio::test]
+#[serial]
+async fn rollback_allows_target_absent_at_planning() {
+    let _hooks = CommitHookScope;
+    let (db_dir, pool) = fresh_pool().await;
+    let mgr = recoverable_mgr(pool, &db_dir);
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path().to_string_lossy().to_string();
+    let target = ws.path().join("guarded.txt");
+    std::fs::write(&target, b"original").unwrap();
+    mgr.startup_recovery().await.expect("startup");
+    let session = mgr.open_session(&root, "", true).await.expect("open");
+    let changes = vec![
+        modify_change("guarded.txt", &hash_bytes(b"original"), b"updated"),
+        create_change("second.txt", b"created"),
+    ];
+
+    let hook_target = target.clone();
+    set_before_commit_plan_hook(Some(Arc::new(move || {
+        std::fs::remove_file(&hook_target).unwrap();
+    })));
+    let apply_target = target.clone();
+    let second = ws.path().join("second.txt");
+    let applied = Arc::new(AtomicBool::new(false));
+    let hook_applied = Arc::clone(&applied);
+    set_before_apply_hook(Some(Arc::new(move || {
+        std::fs::write(&apply_target, b"original").unwrap();
+        std::fs::write(&second, b"created").unwrap();
+        hook_applied.store(true, Ordering::SeqCst);
+    })));
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        mgr.commit_session_durable(&session, &changes, &root),
+    )
+    .await
+    .expect("commit must settle")
+    .expect_err("the second create must fail and trigger rollback");
+    assert!(
+        applied.load(Ordering::SeqCst),
+        "the before-apply hook must recreate the target and install the conflict"
+    );
+    assert!(
+        matches!(err, SessionError::Io(_)),
+        "an absent-at-planning target must not invent a rollback conflict, got {err:?}"
+    );
+    assert!(!target.exists(), "rollback must remove the applied target");
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM workspace_commit_intents WHERE session_id = ? ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(session.to_string())
+    .fetch_one(mgr.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(state, "rolled_back");
+}
+
+/// A non-permission planning read failure must abort before an intent is
+/// persisted, leaving the original bytes untouched.
+#[cfg(unix)]
+#[tokio::test]
+#[serial]
+async fn planning_read_failure_preserves_bytes_without_an_intent() {
+    let _hooks = CommitHookScope;
+    let (db_dir, pool) = fresh_pool().await;
+    let mgr = recoverable_mgr(pool, &db_dir);
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path().to_string_lossy().to_string();
+    let target = ws.path().join("guarded.txt");
+    let saved = ws.path().join("guarded.saved");
+    std::fs::write(&target, b"original").unwrap();
+    mgr.startup_recovery().await.expect("startup");
+    let session = mgr.open_session(&root, "", true).await.expect("open");
+    let changes = vec![modify_change(
+        "guarded.txt",
+        &hash_bytes(b"original"),
+        b"updated",
+    )];
+
+    let hook_target = target.clone();
+    let hook_saved = saved.clone();
+    set_before_commit_plan_hook(Some(Arc::new(move || {
+        std::fs::rename(&hook_target, &hook_saved).unwrap();
+        std::os::unix::fs::symlink("guarded.txt", &hook_target).unwrap();
+    })));
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        mgr.commit_session_durable(&session, &changes, &root),
+    )
+    .await
+    .expect("commit must settle")
+    .expect_err("the planning read failure must abort the commit");
+    assert!(
+        matches!(err, SessionError::Io(_)),
+        "planning must surface the read failure, got {err:?}"
+    );
+    assert_eq!(std::fs::read(&saved).unwrap(), b"original");
+    let intents: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM workspace_commit_intents WHERE session_id = ?")
+            .bind(session.to_string())
+            .fetch_one(mgr.pool().as_ref())
+            .await
+            .unwrap();
+    assert_eq!(intents, 0, "a planning failure must not persist an intent");
 }
 
 /// The OCC pre-image check rejects a modify whose expected hash no longer

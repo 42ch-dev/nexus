@@ -764,6 +764,19 @@ mod unix_dir {
                     Ok(())
                 }
                 _ => {
+                    // A backup name is the planning-time evidence that the
+                    // target existed. `pre_hash` alone is caller-supplied and
+                    // also occurs when the target was absent at planning.
+                    // Without that backup, deleting an applied target would
+                    // destroy the only remaining bytes and still finalize a
+                    // clean rollback. Preserve the evidence and conflict.
+                    if backup_basename.is_some() && pre_hash.is_some() {
+                        return Err(third_state(
+                            "rollback",
+                            "target existed before commit but its preimage backup is missing; \
+                             evidence preserved",
+                        ));
+                    }
                     if self.exists(target)? {
                         let expected = post_hash.or(pre_hash).unwrap_or("");
                         self.atomic_delete_verified(target, expected, stage_basename)?;
