@@ -38,7 +38,7 @@ PLAN_TEXT = [
     re.compile(r"\bPR\s*\[?#\d+", re.IGNORECASE),
     re.compile(r"github\.com/42ch-dev/nexus/pull/\d+"),
     re.compile(r"post-merge\s+`[0-9a-f]{7,}`", re.IGNORECASE),
-    re.compile(r"(?<![\w`])\.mstar/"),
+    re.compile(r"(?<![\w/])\.mstar/"),
     re.compile(r"(?<![\w-])i-\d{6}(?![\w-])"),
 ]
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
@@ -83,9 +83,26 @@ def check_plan_text(path: Path) -> list[str]:
     return out
 
 
-def check_index(path: Path, index_text: str) -> list[str]:
-    href = f"]({path.relative_to(SPECS).as_posix()})"
-    if href not in index_text:
+LINK = re.compile(r"\]\(([^)\s]+)")
+
+
+def index_targets(index_text: str) -> set[str]:
+    """Every link target in the index, normalized for comparison.
+
+    Accepts `path`, `./path` and `path#anchor`, so a correct index row is not
+    rejected for its spelling; the obligation is reachability, not one form.
+    """
+    out: set[str] = set()
+    for raw in LINK.findall(index_text):
+        target = raw.split("#", 1)[0]
+        if target.startswith("./"):
+            target = target[2:]
+        out.add(target)
+    return out
+
+
+def check_index(path: Path, targets: set[str]) -> list[str]:
+    if path.relative_to(SPECS).as_posix() not in targets:
         return [f"{rel(path)}: not linked from docs/specs/README.md"]
     return []
 
@@ -98,13 +115,13 @@ def main() -> int:
     if not INDEX.is_file():
         print(f"FAIL: {rel(INDEX)} is missing", file=sys.stderr)
         return 1
-    index_text = INDEX.read_text(encoding="utf-8")
+    targets = index_targets(INDEX.read_text(encoding="utf-8"))
     violations: list[str] = []
     for page in pages():
         violations += check_name(page)
         violations += check_sections(page)
         violations += check_plan_text(page)
-        violations += check_index(page, index_text)
+        violations += check_index(page, targets)
     if violations:
         print("docs/specs corpus guard failed:", file=sys.stderr)
         for v in violations:
