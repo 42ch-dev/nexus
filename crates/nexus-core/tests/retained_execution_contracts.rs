@@ -4050,6 +4050,18 @@ async fn public_cancel_fences_late_workspace_commit() {
                 .await
         }
     });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let record = durable_record(pool.as_ref(), &unconfirmed_run).await;
+        if record.state.as_ref().is_some_and(|s| s.cancel_requested) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the cancel intent never became durable"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     hosted.host.release_parked();
     let interrupted = interrupted
         .await
