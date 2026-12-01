@@ -6,7 +6,7 @@ DF-61 selection pool + inspiration pool — **DB SSOT** with markdown inspiratio
 
 ## Current state
 
-**Status**: Shipped (V1.41 — PR #53; post-merge `156e669d`)  
+**Status**: Shipped (V1.41)  
 **Document class**: Feature line  
 **Created**: 2026-06-10  
 **Scope**: DF-61 selection pool + inspiration pool — **DB SSOT** with markdown inspiration files  

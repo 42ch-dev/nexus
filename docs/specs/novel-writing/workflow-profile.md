@@ -760,7 +760,7 @@ The single-chapter case (`total_planned_chapters == 1`) is a strict subset of th
 
 #### 6.4 Multi-work completion extension
 
-[multi-work-lifecycle.md](multi-work-lifecycle.md) extends completion semantics (PR #53):
+[multi-work-lifecycle.md](multi-work-lifecycle.md) extends completion semantics:
 
 1. §6.1–§6.2 completion criteria unchanged.
 2. Extend `auto_chain::mark_work_completed`: write `Works/<work_ref>/.completion-lock.json`; stop auto-chain on **that** Work only (lifecycle spec §3).
