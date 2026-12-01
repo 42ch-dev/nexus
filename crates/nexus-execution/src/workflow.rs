@@ -8561,8 +8561,9 @@ mod tests {
                 while !at_barrier.load(Ordering::SeqCst) {
                     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 }
-                let _ = coordinator.signal_run(&session_id, RunSignal::Cancel).await;
+                let result = coordinator.signal_run(&session_id, RunSignal::Cancel).await;
                 release.store(true, Ordering::SeqCst);
+                result
             }
         });
         coordinator
@@ -8582,7 +8583,7 @@ mod tests {
         })
         .await
         .expect("drive finished");
-        cancel_task.await.expect("cancel task");
+        let cancel_result = cancel_task.await.expect("cancel task");
         let record = real_store
             .load_run(&session_id)
             .await
@@ -8593,12 +8594,16 @@ mod tests {
             dispatches.load(Ordering::SeqCst) <= 1,
             "no later step launch after cancel fence"
         );
-        let cancel_ok = coordinator
-            .signal_run(&session_id, RunSignal::Cancel)
-            .await
-            .is_ok()
-            || classify_cancel_outcome(&record).is_some();
-        assert!(cancel_ok, "public cancel must not surface generic conflict");
+        let outcome = classify_cancel_outcome(&record).expect("cancel must win the race");
+        let raced = cancel_result.expect("raced cancel must project the durable outcome");
+        assert_eq!(raced.status, record.status.as_db_str());
+        assert_eq!(raced.cancel_outcome, Some(outcome));
+        let second_cancel = coordinator.signal_run(&session_id, RunSignal::Cancel).await;
+        assert!(
+            second_cancel.is_ok(),
+            "second public cancel must be idempotent, not generic conflict: {:?}",
+            second_cancel.err()
+        );
     }
 
     /// P4 T1 placement: cancel during an in-flight step (active operation).
@@ -9041,7 +9046,7 @@ mod tests {
                 while arrived.load(Ordering::SeqCst) == 0 {
                     tokio::time::sleep(std::time::Duration::from_millis(2)).await;
                 }
-                let _ = coordinator.signal_run(&session_id, RunSignal::Cancel).await;
+                coordinator.signal_run(&session_id, RunSignal::Cancel).await
             }
         });
         coordinator
@@ -9061,7 +9066,7 @@ mod tests {
         })
         .await
         .expect("drive finished");
-        cancel_task.await.expect("cancel task");
+        let cancel_result = cancel_task.await.expect("cancel task");
         let record = real_store
             .load_run(&session_id)
             .await
@@ -9095,6 +9100,10 @@ mod tests {
             classify_cancel_outcome(&record).is_some(),
             "failed+cancel_requested+driver_failed must count as accomplished cancel outcome"
         );
+        let outcome = classify_cancel_outcome(&record).expect("cancel outcome");
+        let raced = cancel_result.expect("raced cancel must project the durable outcome");
+        assert_eq!(raced.status, record.status.as_db_str());
+        assert_eq!(raced.cancel_outcome, Some(outcome));
         let second_cancel = coordinator.signal_run(&session_id, RunSignal::Cancel).await;
         assert!(
             second_cancel.is_ok(),
