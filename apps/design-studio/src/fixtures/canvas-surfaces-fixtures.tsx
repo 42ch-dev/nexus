@@ -25,7 +25,7 @@
  * `world-kb-entity-context-menu.tsx` (role="menu", rounded-popover, shadow).
  */
 import { type ReactNode } from 'react';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 import {
   AlertTriangle,
   Copy,
@@ -45,10 +45,6 @@ import {
   NODE_STATUS_DOT,
   type NodeStatus,
 } from '@web-canvas/node-chrome-shell';
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                                */
-/* ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ */
 /*  Outline node chrome — consumes the shared NodeChromeShell extract     */

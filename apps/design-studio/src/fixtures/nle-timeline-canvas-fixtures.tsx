@@ -11,7 +11,7 @@
  * Pull-off interaction is fixture state only — does not ship in App (T3).
  */
 import { useMemo, useState } from 'react';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 import {
   NLE_TIMELINE_DEMO_TRACKS,
@@ -20,10 +20,6 @@ import {
 } from '@web-canvas/nle-timeline-chrome'; // @web-canvas/nle-timeline-chrome - transitional until package promotion criteria met
 
 const PULL_OFF_DEMO_CLIP_ID = 'ev-1';
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                                */
-/* ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ */
 /*  NLE Timeline band — multi-track + horizontal scrub                    */

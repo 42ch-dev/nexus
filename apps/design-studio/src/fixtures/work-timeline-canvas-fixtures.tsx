@@ -27,7 +27,7 @@
 import { type ReactNode } from 'react';
 
 import { Button, EmptyState } from '@42ch/nexus-ui';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 import { NodeChromeShell } from '@web-canvas/node-chrome-shell'; // @web-canvas/node-chrome-shell - transitional until package promotion criteria met
 import {
   TimelineBriefEraChrome,
@@ -35,10 +35,6 @@ import {
   WorkTimelineMomentSceneChrome,
   WorkTimelineNarrativeEventChrome,
 } from '@web-canvas/timeline-node-chrome'; // @web-canvas/timeline-node-chrome - transitional until package promotion criteria met
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                                */
-/* ------------------------------------------------------------------ */
 
 function VariantChip({
   label,

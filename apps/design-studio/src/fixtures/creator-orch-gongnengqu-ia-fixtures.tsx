@@ -32,7 +32,7 @@ import {
 
 import { FixtureWorkspaceFooter } from '@/fixtures/hub-sidebar-fixture-chrome';
 import { ORCHESTRATOR_NAV } from '@/fixtures/shell-nav-data';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 const INLINE_CREATE_LABELS = {
   tabs: { world: '世界', work: '作品' } satisfies HubTabBarLabels,

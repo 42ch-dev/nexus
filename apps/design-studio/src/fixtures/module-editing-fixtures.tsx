@@ -31,7 +31,7 @@
  */
 import { useId, type ReactNode } from 'react';
 import { ChevronDown, Eye, User } from 'lucide-react';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 /* ------------------------------------------------------------------ */
 /*  Local wire-shape mirrors (studio boundary: no contracts package)    */

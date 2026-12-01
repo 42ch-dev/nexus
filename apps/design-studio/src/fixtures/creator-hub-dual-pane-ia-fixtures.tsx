@@ -31,7 +31,7 @@ import {
 } from '@web-layout/shell-sidebar-chrome';
 
 import { FixtureWorkspaceFooter } from '@/fixtures/hub-sidebar-fixture-chrome';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 const INLINE_CREATE_LABELS_EN = {
   tabs: { world: 'Worlds', work: 'Works' },

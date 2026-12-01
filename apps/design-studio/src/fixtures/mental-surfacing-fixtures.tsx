@@ -31,7 +31,7 @@
  * (Task 3).
  */
 import { ChevronDown, Eye, User } from 'lucide-react';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 /* ------------------------------------------------------------------ */
 /*  Local wire-shape mirrors (studio boundary: no contracts package)    */
@@ -155,10 +155,6 @@ const OBSERVER_NAMES: Record<string, string> = {
   kb_ana: 'Ana',
   kb_bo: 'Bo',
 };
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                                */
-/* ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ */
 /*  Character inspector — modules.mental section chrome                 */

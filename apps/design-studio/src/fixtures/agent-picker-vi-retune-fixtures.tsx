@@ -10,7 +10,7 @@
 import { useState, type ReactNode } from 'react';
 
 import { cn } from '@42ch/nexus-ui';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 import {
   AgentPicker,

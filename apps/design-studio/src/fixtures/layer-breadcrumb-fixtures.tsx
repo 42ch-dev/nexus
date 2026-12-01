@@ -8,13 +8,9 @@
  * Matrix from surface-audit-checklist.md §4.2 / layer-feel §3.4.
  */
 import { useState, type ReactNode } from 'react';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 import { LayerBreadcrumb } from '@web-canvas/layer-breadcrumb'; // @web-canvas/layer-breadcrumb - transitional until package promotion criteria met
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                                */
-/* ------------------------------------------------------------------ */
 
 function VariantChip({
   label,

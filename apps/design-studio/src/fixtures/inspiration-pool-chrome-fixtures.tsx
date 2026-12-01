@@ -19,7 +19,7 @@
  * row legible once its tint is the red error band.
  */
 import { useState } from 'react';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 import {
   InspirationPoolChrome,
@@ -27,10 +27,6 @@ import {
   type InspirationPoolCopy,
   type InspirationPoolRow,
 } from '@web-works/inspiration-pool-chrome';
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                               */
-/* ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ */
 /*  Caller-owned copy (mirrors locales/en/works.json)                  */

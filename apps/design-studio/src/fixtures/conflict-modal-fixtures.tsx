@@ -7,17 +7,13 @@
  * Boundary: no RF, no daemon, no contracts, no `useTranslation`.
  */
 import { useState, type ReactNode } from 'react';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 import {
   ConflictModalChrome,
   type ConflictField,
   type ConflictReviewRow,
 } from '@web-canvas/conflict-modal-chrome'; // @web-canvas/conflict-modal-chrome - transitional until package promotion criteria met
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                                */
-/* ------------------------------------------------------------------ */
 
 const NON_OVERLAP_SERVER: ConflictField[] = [
   { id: 'label', label: 'Label', serverValue: 'Crossing' },

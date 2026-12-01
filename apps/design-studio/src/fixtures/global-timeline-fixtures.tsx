@@ -8,16 +8,12 @@
  * Boundary: no `@xyflow/react`, no contracts, no daemon, no `useTranslation`.
  * Static English product vocabulary (World, Timeline, Brief, Narrative).
  */
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 import {
   GlobalTimelineListChrome,
   type GlobalTimelineListRow,
 } from '@web-global-timeline/global-timeline-list-chrome'; // @web-global-timeline/global-timeline-list-chrome - transitional until package promotion criteria met
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                                */
-/* ------------------------------------------------------------------ */
 
 const POPULATED_ROWS: GlobalTimelineListRow[] = [
   {

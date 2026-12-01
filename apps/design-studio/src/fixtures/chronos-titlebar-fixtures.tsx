@@ -15,7 +15,7 @@ import {
 import { ShellSidebarChrome } from '@web-layout/shell-sidebar-chrome';
 
 import { CREATOR_NAV } from '@/fixtures/shell-nav-data';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 function InkLogo() {
   return (

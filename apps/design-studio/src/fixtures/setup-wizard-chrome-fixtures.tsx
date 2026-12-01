@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { CheckCircle, ChevronLeft } from 'lucide-react';
 
 import { Button, Card, Input, Select } from '@42ch/nexus-ui';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 import {
   AgentPicker,
   type AgentPickerItem,

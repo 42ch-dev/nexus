@@ -30,7 +30,7 @@
 import type { ReactNode } from 'react';
 
 import { Cpu, Play } from 'lucide-react';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 import {
   Button,
@@ -89,10 +89,6 @@ const PRESET_EVENT = {
   paramsDigest: 'scenario: arena · rounds: 3',
   affected: [{ id: 'loc-arena', title: 'Arena' }],
 };
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                                */
-/* ------------------------------------------------------------------ */
 
 function VariantChip({
   label,

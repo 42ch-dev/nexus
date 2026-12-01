@@ -37,7 +37,7 @@
  */
 import { type ReactNode } from 'react';
 import { CalendarPlus, Clapperboard, Plus, Trash2 } from 'lucide-react';
-import { FixtureFrame } from './fixture-frame';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 import {
   Badge,
