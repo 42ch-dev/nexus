@@ -3820,3 +3820,83 @@ async fn patch_missing_chapter_releases_the_work_lock_on_both_routes() {
     fx.pool.close().await;
     fx.core.close().await.unwrap();
 }
+
+/// Confirmation unlocks non-automatic transitions, but `published` stays the
+/// terminal protected state and is never a patch target.
+///
+/// Negative control: make `transition_allowed` ignore `confirmed` and the
+/// `outlined -> draft` case fails; remove the `to != "published"` clause and
+/// the final case starts succeeding.
+#[tokio::test]
+async fn outline_patch_confirmation_unlocks_transitions_but_not_published() {
+    let fx = setup().await;
+    fx.core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 0, "chapter_id": 1,
+                "set": {"status": "outlined"}
+            })),
+        )
+        .await
+        .expect("not_started -> outlined");
+
+    let err = fx
+        .core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 1, "chapter_id": 1,
+                "set": {"status": "draft"}
+            })),
+        )
+        .await
+        .expect_err("outlined -> draft needs confirmation");
+    let nexus_core::CoreError::InvalidInput { field, .. } = err else {
+        panic!("expected the transition carrier, got {err:?}");
+    };
+    assert_eq!(field, "chapter_status_transition_invalid");
+
+    fx.core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 1, "chapter_id": 1,
+                "set": {"status": "draft"}, "confirm_structural_edit": true
+            })),
+        )
+        .await
+        .expect("outlined -> draft with confirmation");
+
+    let err = fx
+        .core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 2, "chapter_id": 1,
+                "set": {"status": "published"}, "confirm_structural_edit": true
+            })),
+        )
+        .await
+        .expect_err("published stays terminal even with confirmation");
+    let nexus_core::CoreError::InvalidInput { field, reason, .. } = err else {
+        panic!("expected the transition carrier, got {err:?}");
+    };
+    assert_eq!(field, "chapter_status_transition_invalid");
+    assert!(reason.contains("terminal protected state"), "{reason}");
+
+    fx.pool.close().await;
+    fx.core.close().await.unwrap();
+}
