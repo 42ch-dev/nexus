@@ -22,9 +22,9 @@ Nexus 是一款本地优先、AI驱动的叙事编排引擎。
 
 1. 从 [Release v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) 下载 `nexus-runtime-macos-arm64.zip` 及对应的 `.sha256`（Linux / Windows 产物也在该页面）。
 2. 校验下载：`shasum -a 256 -c nexus-runtime-macos-arm64.zip.sha256`。
-3. 准备工作区：macOS 下载 `Nexus-0.1.0-darwin-arm64-unsigned.app.zip` 并完成首次启动初始化；Linux / Windows 用 `cargo build -p nexus42 --release --features connect-host` 构建 CLI，然后运行 `nexus42 creator workspace init workspace` 与 `nexus42 creator use <creator-id>`。
+3. 所有平台都用 `cargo build -p nexus42 --release --features connect-host` 构建 Connect CLI，然后初始化工作区：`nexus42 creator workspace init workspace` 与 `nexus42 creator use <creator-id>`。
 4. 运行 runtime：`unzip nexus-runtime-macos-arm64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"` —— 它会打印 Connect peer id，并保持运行直到 Ctrl-C。
-5. 使用 app（macOS）或构建出的 `nexus42 connect …` CLI 连接。完整的安装、运行、Connect-only 界面与 home 布局说明见 [docs/nexus-runtime.md](docs/nexus-runtime.md)。
+5. 使用构建出的 `nexus42 connect …` CLI 连接。release 中的 macOS 桌面 app 是独立的未签名路径，不连接此 runtime。完整的安装、运行、Connect-only 界面与 home 布局说明见 [docs/nexus-runtime.md](docs/nexus-runtime.md)。
 
 ---
 
