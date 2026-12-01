@@ -1,6 +1,8 @@
 //! Work selection, authoring and selected-context isolation on guarded storage.
 #![allow(clippy::too_many_lines)] // one end-to-end scenario per test
-use nexus_contracts::{CreateWorkRequest, CreateWorldRequest, ListWorksQuery};
+use nexus_contracts::{
+    CreateWorkRequest, CreateWorldRequest, ListWorksQuery, ReleaseCompletionLockRequest,
+};
 use nexus_core::{CoreAccess, CoreError, CoreOpenOptions, CoreService, WorkPatchRequest};
 use nexus_local_db::writer_protocol::init_guarded_pool;
 
@@ -596,10 +598,10 @@ async fn work_list_grammar_matches_legacy_daemon_contract() {
     core.close().await.unwrap();
 }
 
-/// The legacy `DATABASE_ERROR` classification must survive the core error carrier
-/// instead of collapsing into an uncoded internal error (fix-round 1, finding 3).
+/// A fatal storage fault uses the shared taxonomy's internal carrier rather
+/// than the old flat `DATABASE_ERROR` code.
 #[tokio::test]
-async fn internal_database_fault_carries_legacy_code() {
+async fn internal_database_fault_uses_the_shared_taxonomy() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
     std::fs::create_dir_all(nexus_home_layout::operational_workspace_dir(
@@ -632,7 +634,7 @@ async fn internal_database_fault_carries_legacy_code() {
         .world_id;
     pool.close().await;
     // Drop only `works` while the core is open so the world check passes and the
-    // INSERT is what fails, surfacing the legacy DATABASE_ERROR classification.
+    // INSERT is what fails; the shared taxonomy keeps it internal, not retryable.
     let dropper = init_guarded_pool(&db, "author").await.unwrap();
     let drop_pool = dropper.clone_pool();
     sqlx::query("DROP TABLE works")
@@ -649,8 +651,8 @@ async fn internal_database_fault_carries_legacy_code() {
         panic!("dropped storage tables must surface as CoreError::Internal");
     };
     assert!(
-        category.starts_with("DATABASE_ERROR: "),
-        "legacy classification must ride the carrier, got: {category}"
+        category.starts_with("database_error: "),
+        "the shared taxonomy must ride the carrier, got: {category}"
     );
     core.close().await.unwrap();
 }
@@ -2554,5 +2556,82 @@ async fn retained_work_list_ordering_cursor_walk_and_pagination_shape() {
         serde_json::to_value(&decoded).unwrap(),
         serde_json::to_value(&complete).unwrap()
     );
+    core.close().await.unwrap();
+}
+
+/// A SQLite writer conflict is retryable, not a fatal `DATABASE_ERROR`.
+///
+/// Negative control: restore the old `WorkFault::Internal { code:
+/// "DATABASE_ERROR", .. }` mapping in `release_completion_lock_handler`; this
+/// assertion then observes `CoreError::Internal` instead of `CoreError::Busy`.
+#[tokio::test]
+async fn works_patch_sqlite_busy_is_retryable() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    std::fs::create_dir_all(nexus_home_layout::operational_workspace_dir(
+        home, "author", "default",
+    ))
+    .unwrap();
+    select_creator(home, "author", "default");
+    let db = nexus_home_layout::workspace_state_db_path(home, "author", "default");
+    let seed = init_guarded_pool(&db, "author").await.unwrap();
+    let pool = seed.clone_pool();
+    nexus_local_db::creators::ensure_creator_row(&pool, "author", "Author")
+        .await
+        .unwrap();
+    let core = CoreService::open(CoreOpenOptions {
+        user_home: home.into(),
+        access: CoreAccess::DirectWriter,
+        memory: None,
+    })
+    .await
+    .unwrap();
+    let principal = core.active_principal().await.unwrap();
+    let world = core
+        .create_world(
+            &principal,
+            serde_json::from_value::<CreateWorldRequest>(serde_json::json!({"title": "World"}))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .world_id;
+    let work_id = create(&core, &principal, &world, "Busy").await;
+    sqlx::query("UPDATE works SET completion_locked_at = '2026-01-01T00:00:00Z' WHERE work_id = ?")
+        .bind(&work_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let blocker = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(db.to_str().unwrap())
+        .await
+        .unwrap();
+    let mut conn = blocker.acquire().await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+
+    let err = core
+        .release_work_completion_lock(
+            &principal,
+            work_id,
+            ReleaseCompletionLockRequest {
+                reason: "busy-test".into(),
+            },
+        )
+        .await
+        .expect_err("the held writer must refuse the release");
+    assert!(
+        matches!(err, CoreError::Busy),
+        "expected retryable Busy, got {err:?}"
+    );
+
+    sqlx::query("ROLLBACK").execute(&mut *conn).await.unwrap();
+    drop(conn);
+    blocker.close().await;
     core.close().await.unwrap();
 }
