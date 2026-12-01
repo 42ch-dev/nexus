@@ -36,6 +36,33 @@ pub(crate) fn crash_point_is(point: &str) -> bool {
 /// the delete is finalized.
 static AFTER_DELETE_CAPTURE: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
 
+/// Hook fired after manifest validation and immediately before commit planning.
+///
+/// Tests use it to make a target unreadable only for the planning read, without
+/// weakening the earlier manifest-validation boundary.
+static BEFORE_COMMIT_PLAN: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
+
+/// Install (or clear) the before-commit-plan hook.
+///
+/// # Panics
+///
+/// Panics if the hook mutex was poisoned by a previous panic.
+pub fn set_before_commit_plan_hook(hook: Option<Arc<dyn Fn() + Send + Sync>>) {
+    *BEFORE_COMMIT_PLAN
+        .lock()
+        .expect("before-commit-plan hook lock") = hook;
+}
+
+pub(crate) fn run_before_commit_plan_hook() {
+    let hook = BEFORE_COMMIT_PLAN
+        .lock()
+        .expect("before-commit-plan hook lock")
+        .clone();
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
 /// Install (or clear) the after-delete-capture hook.
 ///
 /// # Panics

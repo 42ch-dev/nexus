@@ -86,6 +86,14 @@ const fn test_recovery_gate_settled() {}
 #[cfg(any(test, feature = "test-hooks"))]
 use crate::test_hooks::clear_crash_point;
 
+#[cfg(any(test, feature = "test-hooks"))]
+fn test_before_commit_plan_hook() {
+    crate::test_hooks::run_before_commit_plan_hook();
+}
+
+#[cfg(not(any(test, feature = "test-hooks")))]
+const fn test_before_commit_plan_hook() {}
+
 /// Clear an inherited crash point at owner spawn.
 #[cfg(any(test, feature = "test-hooks"))]
 fn clear_inherited_crash_point() {
@@ -784,6 +792,7 @@ pub(crate) async fn commit_recoverable(
     let scope = ScopeMutation::open(&canonical_root, &row.relative_path)
         .map_err(|e| SessionError::Io(e.to_string()))?;
     let revision = new_revision();
+    test_before_commit_plan_hook();
     let entries_json =
         plan_commit_entries(&scope, &scope_dir, &canonical_root, changes, &revision)?;
     let entries_serialized =

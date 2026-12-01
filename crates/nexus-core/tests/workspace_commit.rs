@@ -24,7 +24,8 @@ use nexus_execution::session::{
 };
 use nexus_execution::state_provider::CoreWorkspaceStateProvider;
 use nexus_execution::test_hooks::{
-    set_after_delete_capture_hook, set_crash_point, set_owner_gate, OwnerGate,
+    set_after_delete_capture_hook, set_before_commit_plan_hook, set_crash_point, set_owner_gate,
+    OwnerGate,
 };
 use nexus_orchestration::engine::GraphFlowEngine;
 use nexus_orchestration::OrchestrationEngine;
@@ -294,6 +295,90 @@ async fn retained_owner_survives_caller_drop() {
     .await
     .unwrap();
     assert_eq!(state, "committed");
+}
+
+/// A planning-time read failure can leave `pre_hash` set without a backup.
+/// Rollback must refuse in that third state instead of deleting the applied
+/// bytes and reporting a clean `rolled_back` intent.
+#[cfg(unix)]
+#[tokio::test]
+#[serial]
+async fn rollback_refuses_to_delete_when_preimage_backup_is_missing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (db_dir, pool) = fresh_pool().await;
+    let mgr = recoverable_mgr(pool, &db_dir);
+    let ws = tempfile::tempdir().unwrap();
+    let root = ws.path().to_string_lossy().to_string();
+    let target = ws.path().join("guarded.txt");
+    std::fs::write(&target, b"original").unwrap();
+    mgr.startup_recovery().await.expect("startup");
+    let session = mgr.open_session(&root, "", true).await.expect("open");
+    let changes = vec![
+        modify_change("guarded.txt", &hash_bytes(b"original"), b"updated"),
+        create_change("second.txt", b"created"),
+    ];
+
+    // Planning runs before the claim. While the first target is unreadable,
+    // `target_exists` reports false and the entry gets no backup name. The
+    // owner gate parks the retained task after that plan is durable; restoring
+    // readability then lets the first modify apply before the second fails.
+    let gate = Arc::new(OwnerGate::for_session(session.to_string()));
+    set_owner_gate(Some(Arc::clone(&gate)));
+    let hook_target = target.clone();
+    set_before_commit_plan_hook(Some(Arc::new(move || {
+        std::fs::set_permissions(&hook_target, std::fs::Permissions::from_mode(0o000))
+            .expect("make target unreadable for planning");
+    })));
+    let mut caller = {
+        let mgr = Arc::clone(&mgr);
+        let session = session.clone();
+        let root = root.clone();
+        tokio::spawn(async move { mgr.commit_session_durable(&session, &changes, &root).await })
+    };
+    let admitted = tokio::select! {
+        biased;
+        result = &mut caller => {
+            panic!("commit returned before planning: {result:?}");
+        }
+        admitted = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            gate.admitted.notified(),
+        ) => admitted,
+    };
+    admitted.expect("commit must reach the post-plan owner gate");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::write(ws.path().join("second.txt"), b"created").unwrap();
+    gate.proceed.notify_one();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(60), caller)
+        .await
+        .expect("retained commit owner must settle")
+        .expect("retained commit owner joins");
+    set_before_commit_plan_hook(None);
+    set_owner_gate(None);
+
+    let err = result.expect_err("the second create must fail and trigger rollback");
+    assert_eq!(
+        std::fs::read(&target).unwrap(),
+        b"updated",
+        "rollback must preserve the applied bytes when the preimage is unavailable"
+    );
+    assert!(
+        matches!(err, SessionError::Internal(_)),
+        "missing rollback evidence must preserve a recovery conflict, got {err:?}"
+    );
+    assert!(
+        err.to_string().contains("rollback_failed"),
+        "the refusal must name the failed rollback, got {err}"
+    );
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM workspace_commit_intents WHERE session_id = ? ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(session.to_string())
+    .fetch_one(mgr.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(state, "recovery_conflict");
 }
 
 /// The OCC pre-image check rejects a modify whose expected hash no longer

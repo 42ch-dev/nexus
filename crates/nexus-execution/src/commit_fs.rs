@@ -764,6 +764,17 @@ mod unix_dir {
                     Ok(())
                 }
                 _ => {
+                    // `pre_hash` proves this target existed before the commit.
+                    // Without its backup, deleting the applied target would
+                    // destroy the only remaining bytes and still finalize a
+                    // clean rollback. Preserve the evidence and conflict.
+                    if pre_hash.is_some() {
+                        return Err(third_state(
+                            "rollback",
+                            "target existed before commit but its preimage backup is missing; \
+                             evidence preserved",
+                        ));
+                    }
                     if self.exists(target)? {
                         let expected = post_hash.or(pre_hash).unwrap_or("");
                         self.atomic_delete_verified(target, expected, stage_basename)?;
