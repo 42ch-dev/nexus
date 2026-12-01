@@ -298,6 +298,22 @@ pub struct WorkReconcileReport {
     pub skipped: Vec<ReconcileSkip>,
 }
 
+/// Map a read-path driver error without inventing a writer owner.
+///
+/// `db_err` maps `PoolTimedOut` to `OwnerBusy`, which is right for a write that
+/// cannot acquire its owner but misleading for a plain SELECT: there is no
+/// writer ownership to conflict with. SQLite contention stays retryable
+/// `Busy`; every other read failure is internal.
+fn read_db_err(err: &sqlx::Error) -> CoreError {
+    if crate::error::is_sqlite_busy(err) {
+        CoreError::Busy
+    } else {
+        CoreError::Internal {
+            category: format!("database_error: {err}"),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[allow(clippy::redundant_pub_crate)]
 pub(crate) enum WorkFault {
@@ -939,7 +955,7 @@ async fn create_work(
         )
         .fetch_optional(pool)
         .await
-        .map_err(|e| crate::error::db_err(&e))?;
+        .map_err(|e| read_db_err(&e))?;
         if exists.is_none() {
             return Err(WorkFault::BadRequest {
                 code: "invalid_world_id".to_string(),
@@ -2116,7 +2132,7 @@ async fn apply_non_stage_fields(
         )
         .fetch_optional(pool)
         .await
-        .map_err(|e| crate::error::db_err(&e))?;
+        .map_err(|e| read_db_err(&e))?;
         if exists.is_none() {
             return Err(WorkFault::BadRequest {
                 code: "invalid_world_id".to_string(),
