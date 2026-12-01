@@ -18,7 +18,13 @@ Nexus is a local-first, AI-driven narrative orchestration engine.
 
 ## Quick Start
 
-TBD — the end-user experience is not ready yet; see [Development](#development) to build from source.
+> **Release status:** [v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) is a **prerelease**. The macOS app bundles are **unsigned**, and the `nexus42` CLI is **not published to npm**. The steps below use the existing runtime artifacts; a signed production release is not available yet.
+
+1. Download `nexus-runtime-macos-arm64.zip` and its `.sha256` from [Release v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) (Linux and Windows artifacts are listed there too).
+2. Verify the download: `shasum -a 256 -c nexus-runtime-macos-arm64.zip.sha256`.
+3. Unzip and run: `unzip nexus-runtime-macos-arm64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"` — it prints a Connect peer id and blocks until Ctrl-C.
+4. Connect: on macOS, download `Nexus-0.1.0-darwin-arm64-unsigned.app.zip` from the same release; on Linux/Windows, build the CLI from source with `cargo build --release --features connect-host`.
+5. Full install, run, Connect-only surface, and home-layout details: [docs/nexus-runtime.md](docs/nexus-runtime.md).
 
 ---
 
