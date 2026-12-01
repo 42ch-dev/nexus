@@ -705,19 +705,31 @@ pub async fn atomic_write_text(
 }
 
 /// Validate that a requested chapter status transition is allowed.
-fn validate_status_transition(from: &str, to: &str) -> Result<(), ContentFault> {
-    if from == to {
+///
+/// The table lives in [`crate::chapter_status`] so the outline endpoint
+/// answers identically.
+fn validate_status_transition(from: &str, to: &str, confirmed: bool) -> Result<(), ContentFault> {
+    // A published chapter is not a confirmable transition source: no status
+    // patch may mutate it, with or without the flag. Say so instead of
+    // advertising a confirmation that the structural guard would still refuse.
+    if from == "published" {
+        let refusal = crate::chapter_status::StatusRefusal::PublishedChapter;
+        return Err(ContentFault::BadRequest {
+            code: refusal.code().to_string(),
+            message: refusal.message(),
+        });
+    }
+    if crate::chapter_status::transition_allowed(from, to, confirmed) {
         return Ok(());
     }
-    match (from, to) {
-        ("not_started", "outlined") => Ok(()),
-        _ => Err(ContentFault::BadRequest {
-            code: "chapter_status_transition_invalid".to_string(),
-            message: format!(
-                "status transition '{from}' -> '{to}' is not allowed through this endpoint"
-            ),
-        }),
-    }
+    let refusal = crate::chapter_status::StatusRefusal::Transition {
+        from: from.to_string(),
+        to: to.to_string(),
+    };
+    Err(ContentFault::BadRequest {
+        code: refusal.code().to_string(),
+        message: refusal.message(),
+    })
 }
 
 impl CoreService {
@@ -1056,8 +1068,6 @@ async fn patch_chapter(
     let chapter = parse_chapter(chapter_id)?;
     let volume = chapter_volume(query);
 
-    let record = load_chapter(service, work_id, chapter, volume).await?;
-
     if req.title.is_some() {
         return Err(ContentFault::BadRequest {
             code: "chapter_title_unsupported".to_string(),
@@ -1066,9 +1076,29 @@ async fn patch_chapter(
         });
     }
 
+    let lock = WorkLock::acquire(pool, creator_id, work_id, holder).await?;
+
+    // Finalize does not bump `outline_revision`; guarding a record read before
+    // the lock would let a concurrent finalize slip between the read and the
+    // write. Re-read under the lock and guard that status.
+    let record = match load_chapter(service, work_id, chapter, volume).await {
+        Ok(record) => record,
+        Err(err) => {
+            lock.release().await;
+            return Err(err);
+        }
+    };
+
     if let Some(target_status) = &req.status {
         let target = target_status.as_str();
-        validate_status_transition(&record.status, target)?;
+        if let Err(err) = validate_status_transition(
+            &record.status,
+            target,
+            req.confirm_structural_edit.unwrap_or(false),
+        ) {
+            lock.release().await;
+            return Err(err);
+        }
     }
 
     let has_structural_edit = req.slug.is_some()
@@ -1076,25 +1106,19 @@ async fn patch_chapter(
         || req.volume.is_some()
         || req.status.is_some();
 
-    if has_structural_edit {
-        match record.status.as_str() {
-            "published" => {
-                return Err(ContentFault::BadRequest {
-                    code: "chapter_structure_edit_blocked".to_string(),
-                    message: "structural edits to published chapters are blocked".to_string(),
-                });
-            }
-            "finalized" if !req.confirm_structural_edit.unwrap_or(false) => {
-                return Err(ContentFault::BadRequest {
-                    code: "chapter_structure_confirmation_required".to_string(),
-                    message: "set confirm_structural_edit=true to edit a finalized chapter"
-                        .to_string(),
-                });
-            }
-            _ => {}
-        }
+    // This route has no prose field: every accepted field is structural.
+    if let Some(refusal) = crate::chapter_status::structural_edit_refusal(
+        &record.status,
+        has_structural_edit,
+        has_structural_edit,
+        req.confirm_structural_edit.unwrap_or(false),
+    ) {
+        lock.release().await;
+        return Err(ContentFault::BadRequest {
+            code: refusal.code().to_string(),
+            message: refusal.message(),
+        });
     }
-    let lock = WorkLock::acquire(pool, creator_id, work_id, holder).await?;
 
     let updated: Result<WorkChapterRecord, ContentFault> = async {
         let patch = PatchChapterParams {

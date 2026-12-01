@@ -147,8 +147,9 @@ pub enum ChapterCommand {
         /// Volume binding for the chapter.
         #[arg(long, value_name = "N")]
         volume: Option<u64>,
-        /// Lifecycle status: `not_started`, `outlined`, `draft`,
-        /// `finalized`, or `published` (published is read/protected).
+        /// Lifecycle status. Only `not_started -> outlined` advances without
+        /// `--confirm-structural-edit`; a `published` chapter refuses every
+        /// patch.
         #[arg(long, value_enum)]
         status: Option<ChapterStatusArg>,
         /// Chapter outline prose (rich-text outline content). Persisted to
@@ -159,6 +160,11 @@ pub enum ChapterCommand {
         /// Read `--content` from a file instead of the flag value.
         #[arg(long, value_name = "PATH", conflicts_with = "content")]
         content_file: Option<String>,
+        /// Confirm a structural change (slug, word counts, volume, status) to
+        /// a finalized chapter. Prose and title edits never need it; only
+        /// `not_started -> outlined` advances a status without it.
+        #[arg(long, default_value_t = false)]
+        confirm_structural_edit: bool,
         /// Emit machine-readable JSON (the `OutlinePatchResponse` DTO
         /// verbatim) instead of human text.
         #[arg(long, default_value_t = false)]
@@ -365,6 +371,7 @@ pub async fn run_chapter(cmd: ChapterCommand, config: &CliConfig) -> Result<()> 
             status,
             content,
             content_file,
+            confirm_structural_edit,
             json,
         } => {
             chapter_patch(
@@ -380,6 +387,7 @@ pub async fn run_chapter(cmd: ChapterCommand, config: &CliConfig) -> Result<()> 
                 status,
                 content.as_deref(),
                 content_file.as_deref(),
+                confirm_structural_edit,
                 json,
             )
             .await
@@ -588,6 +596,7 @@ async fn chapter_patch(
     status: Option<ChapterStatusArg>,
     content: Option<&str>,
     content_file: Option<&str>,
+    confirm_structural_edit: bool,
     json: bool,
 ) -> Result<()> {
     let chapter = parse_positive(n, "--n")?;
@@ -632,6 +641,7 @@ async fn chapter_patch(
         chapter_id: chapter,
         base_revision,
         set,
+        confirm_structural_edit: confirm_structural_edit.then_some(true),
     };
     let resp: OutlinePatchResponse = {
         let core = open_direct_core(config).await?;
@@ -970,6 +980,7 @@ mod tests {
                 status,
                 content,
                 content_file,
+                confirm_structural_edit,
                 json,
             } => {
                 assert_eq!(work_ref, "wrk_abc");
@@ -983,6 +994,7 @@ mod tests {
                 assert!(matches!(status, Some(ChapterStatusArg::Draft)));
                 assert_eq!(content.as_deref(), Some("## Beats"));
                 assert!(content_file.is_none());
+                assert!(!confirm_structural_edit);
                 assert!(json);
             }
         }

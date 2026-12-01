@@ -21,6 +21,10 @@ export interface OutlinePatchChapterRequest {
    */
   base_revision: number;
   set: NexusOutlinePatchChapterSet;
+  /**
+   * Must be true when mutating the structure (slug, word counts, volume, status) of a finalized chapter. Prose and title edits of a finalized chapter do not require it.
+   */
+  confirm_structural_edit?: boolean;
 }
 /**
  * Fields to update on the chapter. At least one property must be provided.
@@ -47,7 +51,7 @@ export interface NexusOutlinePatchChapterSet {
    */
   volume?: number;
   /**
-   * Lifecycle status of the chapter. published is read/protected in V1.72 patch routes unless explicitly authorized.
+   * Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
    */
   status?: "not_started" | "outlined" | "draft" | "finalized" | "published";
   /**

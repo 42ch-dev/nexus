@@ -23,6 +23,31 @@ export interface ChapterMetadataForm {
 }
 
 /**
+ * The server's transition table, mirrored for the inspector's `<select>`:
+ * exactly one automatic advance, plus the same-status no-op. Anything else
+ * needs an explicit confirmation, which the canvas offers. Keep in step with
+ * `crates/nexus-core/src/chapter_status.rs`.
+ */
+export function isChapterTransitionAllowed(from: ChapterStatus, to: ChapterStatus): boolean {
+  return from === to || (from === 'not_started' && to === 'outlined');
+}
+
+/**
+ * Whether the patch changes the chapter's structure (identity or lifecycle)
+ * rather than its prose. A finalized chapter guards only these fields; a
+ * published one guards everything.
+ */
+export function hasStructuralEdit(set: OutlinePatchChapterRequest['set']): boolean {
+  return (
+    set.slug !== undefined ||
+    set.planned_word_count !== undefined ||
+    set.actual_word_count !== undefined ||
+    set.volume !== undefined ||
+    set.status !== undefined
+  );
+}
+
+/**
  * Build the patch `set` for a chapter metadata save by diffing the form
  * against the chapter's canonical outline values. Returns an empty object when
  * nothing changed (caller short-circuits). `planned`/`volume` parse to numbers;
@@ -39,7 +64,10 @@ export function buildChapterPatchSet(
   const currentTitle = titles?.[String(chapter.chapter)] ?? chapter.title ?? '';
   if (form.title !== currentTitle) set.title = form.title;
   if (form.slug !== (chapter.slug ?? '')) set.slug = form.slug;
-  if (form.status !== chapter.status) set.status = form.status;
+  // A status the server would refuse never leaves the inspector.
+  if (form.status !== chapter.status && isChapterTransitionAllowed(chapter.status, form.status)) {
+    set.status = form.status;
+  }
 
   if (form.planned !== String(chapter.planned_word_count ?? '')) {
     const n = Number.parseInt(form.planned, 10);

@@ -18,7 +18,7 @@ pub struct OutlinePatchChapterSet {
     ///Filename slug for the chapter.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub slug: ::std::option::Option<::std::string::String>,
-    ///Lifecycle status of the chapter. published is read/protected in V1.72 patch routes unless explicitly authorized.
+    ///Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<OutlinePatchChapterSetStatus>,
     ///Display title for the chapter (UI-only; persisted in the work outline frontmatter).
@@ -88,7 +88,7 @@ impl<'de> ::serde::Deserialize<'de> for OutlinePatchChapterSetContent {
             })
     }
 }
-///Lifecycle status of the chapter. published is read/protected in V1.72 patch routes unless explicitly authorized.
+///Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
