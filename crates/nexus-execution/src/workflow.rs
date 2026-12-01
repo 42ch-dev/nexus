@@ -5817,6 +5817,18 @@ mod tests {
         .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
     }
 
+    async fn drive_owner_finished(
+        coordinator: &WorkflowRunCoordinator,
+        session_id: &SessionId,
+    ) -> bool {
+        coordinator
+            .drives
+            .lock()
+            .await
+            .get(&session_id.0)
+            .is_none_or(|owner| owner.join.is_finished())
+    }
+
     /// Deterministic continue-v-cancel race (Finding 2): the cancel fence
     /// wins the root revision CAS while the continue holds a stale load. The
     /// losing continue must surface the exact 409 `workflow_state_conflict`
@@ -6043,22 +6055,24 @@ mod tests {
             .await
             .expect("start drive");
 
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let record = store
-                    .load_run(&session_id)
-                    .await
-                    .expect("load")
-                    .expect("row");
-                if record.state_revision >= 3 {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        wait_until("winning revision", || async {
+            store
+                .load_run(&session_id)
+                .await
+                .expect("load")
+                .expect("row")
+                .state_revision
+                >= 3
         })
-        .await
-        .expect("drive finished");
+        .await;
+        wait_until("drive finished", || {
+            drive_owner_finished(&coordinator, &session_id)
+        })
+        .await;
+        assert!(
+            drive_owner_finished(&coordinator, &session_id).await,
+            "drive owner must settle before final assertions"
+        );
 
         assert!(
             !coordinator.is_fenced(&session_id).await,
@@ -6190,22 +6204,24 @@ mod tests {
             .await
             .expect("start drive");
 
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let record = store
-                    .load_run(&session_id)
-                    .await
-                    .expect("load")
-                    .expect("row");
-                if record.state_revision >= 3 {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        wait_until("winning revision", || async {
+            store
+                .load_run(&session_id)
+                .await
+                .expect("load")
+                .expect("row")
+                .state_revision
+                >= 3
         })
-        .await
-        .expect("drive finished");
+        .await;
+        wait_until("drive finished", || {
+            drive_owner_finished(&coordinator, &session_id)
+        })
+        .await;
+        assert!(
+            drive_owner_finished(&coordinator, &session_id).await,
+            "drive owner must settle before final assertions"
+        );
 
         assert!(
             !coordinator.is_fenced(&session_id).await,
@@ -6343,22 +6359,24 @@ mod tests {
             .recover_driving(Some(&store), &[summary], None)
             .await;
 
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            loop {
-                let record = store
-                    .load_run(&session_id)
-                    .await
-                    .expect("load")
-                    .expect("row");
-                if record.state_revision >= 3 {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        wait_until("winning revision", || async {
+            store
+                .load_run(&session_id)
+                .await
+                .expect("load")
+                .expect("row")
+                .state_revision
+                >= 3
         })
-        .await
-        .expect("recovery drive finished");
+        .await;
+        wait_until("recovery drive finished", || {
+            drive_owner_finished(&coordinator, &session_id)
+        })
+        .await;
+        assert!(
+            drive_owner_finished(&coordinator, &session_id).await,
+            "recovery drive owner must settle before final assertions"
+        );
 
         let after = store
             .load_run(&session_id)
