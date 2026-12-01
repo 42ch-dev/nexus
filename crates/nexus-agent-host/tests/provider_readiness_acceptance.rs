@@ -258,6 +258,16 @@ fn process_alive(pid: u32) -> bool {
     tasklist_reports_live_pid(&String::from_utf8_lossy(&output.stdout), pid)
 }
 
+async fn wait_for_processes_gone(pids: &[u32]) -> bool {
+    for _ in 0..150 {
+        if pids.iter().all(|pid| !process_alive(*pid)) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    pids.iter().all(|pid| !process_alive(*pid))
+}
+
 /// Extract the PID column (the SECOND CSV field) from one `tasklist /FO CSV`
 /// row, honoring the CSV quoting rules `tasklist` actually emits.
 ///
@@ -925,9 +935,8 @@ async fn claude_probe_timeout_is_unavailable_without_leaking_a_child() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     let pid = recorded.expect("the probe child must record its pid");
-    tokio::time::sleep(std::time::Duration::from_millis(2_500)).await;
     assert!(
-        !process_alive(pid),
+        wait_for_processes_gone(&[pid]).await,
         "the timed-out probe child {pid} must not outlive the bounded close"
     );
 }
@@ -1019,6 +1028,8 @@ async fn catalog_health_and_admission_agree_on_suppressed_and_missing_providers(
     let path_dir = tmp.path().join("path-bin");
     std::fs::create_dir_all(&path_dir).expect("path bin");
     std::fs::write(path_dir.join("claude"), "not executable\n").expect("write non-exec");
+    #[cfg(unix)]
+    std::fs::write(path_dir.join("codex"), "not executable\n").expect("write non-exec");
 
     let manager = HostManager::new();
     let mut config = host_start_config(&workspace_root, Some(owner(&workspace_root)));
@@ -1043,6 +1054,19 @@ async fn catalog_health_and_admission_agree_on_suppressed_and_missing_providers(
         "a disabled provider must not appear: {:?}",
         catalog.entries
     );
+    #[cfg(unix)]
+    {
+        let codex = catalog
+            .find(&ProviderId::new("codex-native"))
+            .expect("the full detection roster keeps missing native providers visible");
+        assert!(
+            matches!(
+                &codex.launch,
+                nexus_agent_host::LaunchStrategy::NativeCli { command, .. } if command == "codex"
+            ),
+            "a non-executable PATH file must not resolve to a launchable candidate: {codex:?}"
+        );
+    }
     assert!(
         catalog
             .entries
@@ -1268,10 +1292,9 @@ proving the configured prompt deadline elapsed"
         !leaked.is_empty(),
         "the run must have spawned fixture children to check for leaks"
     );
-    tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
     for pid in leaked {
         assert!(
-            !process_alive(pid),
+            wait_for_processes_gone(&[pid]).await,
             "fixture child {pid} must not survive an orderly manager shutdown"
         );
     }
