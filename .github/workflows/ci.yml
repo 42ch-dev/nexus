@@ -1012,19 +1012,19 @@ jobs:
               -p nexus-narrative
               -p nexus-moment-context-assembly
               -p nexus-wasm-host
-          # These three carry test modules that no job ever ran, and the
-          # green was local-only. nexus-capability's wasm-gated half needs the
-          # feature explicitly: default features compile roughly 22 of those
-          # tests out, and clippy runs without --all-features, so nothing else
-          # would even compile-check them. Keep them in one row so a failure
-          # names a small package set.
-          - group: capability-ir
-            # Qualified by package: only nexus-capability declares `wasm`; the
-            # other two packages in this row do not.
+          # I-000651: each crate owns a row so a deliberately broken unit test
+          # reds that crate's named job. nexus-capability's wasm-gated half
+          # needs the feature explicitly: default features compile roughly 22
+          # of those tests out, and clippy runs without --all-features.
+          - group: capability
             features: --features nexus-capability/wasm
             packages: >-
               -p nexus-capability
+          - group: workflow-ir
+            packages: >-
               -p nexus-workflow-ir
+          - group: execution
+            packages: >-
               -p nexus-execution
           # Split out of one cli-hosts group: the group's warm Run tests step
           # measured 8m06s and nexus42's own test targets dominate it, so the

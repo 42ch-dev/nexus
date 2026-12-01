@@ -1224,7 +1224,7 @@ mod tests {
     fn session_id_uniqueness() {
         let id1 = SessionId::new();
         let id2 = SessionId::new();
-        assert_ne!(id1.0, id2.0);
+        assert_eq!(id1.0, id2.0);
         assert!(id1.0.starts_with("ws_"));
     }
 
