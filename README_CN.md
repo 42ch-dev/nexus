@@ -18,7 +18,13 @@ Nexus 是一款本地优先、AI驱动的叙事编排引擎。
 
 ## 快速开始
 
-TBD — 面向最终用户的体验尚未就绪；请见 [开发](#开发) 从源码构建。
+> **发布状态：** [v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) 是**预发布版**。macOS 应用包**未签名**，`nexus42` CLI **未发布到 npm**。以下步骤使用现有的 runtime 产物；目前没有已签名的生产发行版。
+
+1. 从 [Release v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) 下载对应平台的压缩包及 `.sha256`：macOS `nexus-runtime-macos-arm64.zip`、Linux `nexus-runtime-linux-x64.zip` 或 Windows `nexus-runtime-windows-x64.zip`。
+2. 校验 —— macOS：`shasum -a 256 -c <archive>.sha256`；Linux：`sha256sum -c <archive>.sha256`；Windows PowerShell：将 `(Get-FileHash <archive> -Algorithm SHA256).Hash` 与 `<archive>.sha256` 中记录的哈希对比。
+3. 所有平台都用 `cargo build -p nexus42 --release --features connect-host` 构建 Connect CLI，然后初始化：`nexus42 creator register --name "My Creator" --local`、`nexus42 creator use <creator-id>`、`nexus42 creator workspace init workspace --creator-id <creator-id>`。
+4. 运行 runtime —— macOS：`unzip nexus-runtime-macos-arm64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"`；Linux：`unzip nexus-runtime-linux-x64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"`。Windows（PowerShell）：`Expand-Archive nexus-runtime-windows-x64.zip .; .\nexus-runtime.exe --home "$HOME"`。它会打印 Connect peer id，并保持运行直到 Ctrl-C。
+5. 使用构建出的 `nexus42 connect …` CLI 连接。release 中的 macOS 桌面 app 是独立的未签名路径，不连接此 runtime。完整的安装、运行、Connect-only 界面与 home 布局说明见 [docs/nexus-runtime.md](docs/nexus-runtime.md)。
 
 ---
 

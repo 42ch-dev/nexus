@@ -18,7 +18,13 @@ Nexus is a local-first, AI-driven narrative orchestration engine.
 
 ## Quick Start
 
-TBD — the end-user experience is not ready yet; see [Development](#development) to build from source.
+> **Release status:** [v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) is a **prerelease**. The macOS app bundles are **unsigned**, and the `nexus42` CLI is **not published to npm**. The steps below use the existing runtime artifacts; a signed production release is not available yet.
+
+1. Download your platform's archive and its `.sha256` from [Release v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0): macOS `nexus-runtime-macos-arm64.zip`, Linux `nexus-runtime-linux-x64.zip`, or Windows `nexus-runtime-windows-x64.zip`.
+2. Verify — macOS: `shasum -a 256 -c <archive>.sha256`; Linux: `sha256sum -c <archive>.sha256`; Windows PowerShell: compare `(Get-FileHash <archive> -Algorithm SHA256).Hash` with the hash recorded in `<archive>.sha256`.
+3. Build the Connect CLI (all platforms) with `cargo build -p nexus42 --release --features connect-host`, then provision: `nexus42 creator register --name "My Creator" --local`, `nexus42 creator use <creator-id>`, and `nexus42 creator workspace init workspace --creator-id <creator-id>`.
+4. Run the runtime — macOS: `unzip nexus-runtime-macos-arm64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"`; Linux: `unzip nexus-runtime-linux-x64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"`. On Windows (PowerShell): `Expand-Archive nexus-runtime-windows-x64.zip .; .\nexus-runtime.exe --home "$HOME"`. It prints a Connect peer id and blocks until Ctrl-C.
+5. Connect with the built `nexus42 connect …` CLI. The macOS desktop app in the release is a separate, unsigned path and does not connect to this runtime. Full install, run, Connect-only surface, and home-layout details: [docs/nexus-runtime.md](docs/nexus-runtime.md).
 
 ---
 
