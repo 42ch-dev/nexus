@@ -297,31 +297,13 @@ async fn retained_owner_survives_caller_drop() {
     assert_eq!(state, "committed");
 }
 
-/// Restores process-global commit seams even when a test unwinds. A parked
-/// owner is released before the global gate is cleared so it cannot outlive
-/// the fixture.
-#[derive(Default)]
-struct CommitHookScope {
-    gate: Option<Arc<OwnerGate>>,
-}
-
-impl CommitHookScope {
-    fn arm_owner_gate(&mut self, session: &SessionId) -> Arc<OwnerGate> {
-        let gate = Arc::new(OwnerGate::for_session(session.to_string()));
-        set_owner_gate(Some(Arc::clone(&gate)));
-        self.gate = Some(Arc::clone(&gate));
-        gate
-    }
-}
+/// Restores process-global commit seams even when a test unwinds.
+struct CommitHookScope;
 
 impl Drop for CommitHookScope {
     fn drop(&mut self) {
-        if let Some(gate) = &self.gate {
-            gate.proceed.notify_one();
-        }
         set_before_apply_hook(None);
         set_before_commit_plan_hook(None);
-        set_owner_gate(None);
     }
 }
 
@@ -332,7 +314,7 @@ impl Drop for CommitHookScope {
 #[tokio::test]
 #[serial]
 async fn rollback_refuses_when_existing_target_backup_is_missing() {
-    let mut hooks = CommitHookScope::default();
+    let _hooks = CommitHookScope;
     let (db_dir, pool) = fresh_pool().await;
     let mgr = recoverable_mgr(pool, &db_dir);
     let ws = tempfile::tempdir().unwrap();
@@ -347,6 +329,7 @@ async fn rollback_refuses_when_existing_target_backup_is_missing() {
     ];
 
     let hook_root = ws.path().to_path_buf();
+    let second = ws.path().join("second.txt");
     set_before_apply_hook(Some(Arc::new(move || {
         for entry in std::fs::read_dir(&hook_root).unwrap() {
             let entry = entry.unwrap();
@@ -358,33 +341,15 @@ async fn rollback_refuses_when_existing_target_backup_is_missing() {
                 std::fs::remove_file(entry.path()).unwrap();
             }
         }
+        std::fs::write(&second, b"created").unwrap();
     })));
-    let gate = hooks.arm_owner_gate(&session);
-    let mut caller = {
-        let mgr = Arc::clone(&mgr);
-        let session = session.clone();
-        let root = root.clone();
-        tokio::spawn(async move { mgr.commit_session_durable(&session, &changes, &root).await })
-    };
-    let admitted = tokio::select! {
-        biased;
-        result = &mut caller => {
-            panic!("commit returned before planning: {result:?}");
-        }
-        admitted = tokio::time::timeout(
-            std::time::Duration::from_secs(60),
-            gate.admitted.notified(),
-        ) => admitted,
-    };
-    admitted.expect("commit must reach the post-plan owner gate");
-    std::fs::write(ws.path().join("second.txt"), b"created").unwrap();
-    gate.proceed.notify_one();
-    let result = tokio::time::timeout(std::time::Duration::from_secs(60), caller)
-        .await
-        .expect("retained commit owner must settle")
-        .expect("retained commit owner joins");
-
-    let err = result.expect_err("the second create must fail and trigger rollback");
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        mgr.commit_session_durable(&session, &changes, &root),
+    )
+    .await
+    .expect("commit must settle")
+    .expect_err("the second create must fail and trigger rollback");
     assert_eq!(
         std::fs::read(&target).unwrap(),
         b"updated",
@@ -415,7 +380,7 @@ async fn rollback_refuses_when_existing_target_backup_is_missing() {
 #[tokio::test]
 #[serial]
 async fn rollback_allows_target_absent_at_planning() {
-    let mut hooks = CommitHookScope::default();
+    let _hooks = CommitHookScope;
     let (db_dir, pool) = fresh_pool().await;
     let mgr = recoverable_mgr(pool, &db_dir);
     let ws = tempfile::tempdir().unwrap();
@@ -433,33 +398,19 @@ async fn rollback_allows_target_absent_at_planning() {
     set_before_commit_plan_hook(Some(Arc::new(move || {
         std::fs::remove_file(&hook_target).unwrap();
     })));
-    let gate = hooks.arm_owner_gate(&session);
-    let mut caller = {
-        let mgr = Arc::clone(&mgr);
-        let session = session.clone();
-        let root = root.clone();
-        tokio::spawn(async move { mgr.commit_session_durable(&session, &changes, &root).await })
-    };
-    let admitted = tokio::select! {
-        biased;
-        result = &mut caller => {
-            panic!("commit returned before planning: {result:?}");
-        }
-        admitted = tokio::time::timeout(
-            std::time::Duration::from_secs(60),
-            gate.admitted.notified(),
-        ) => admitted,
-    };
-    admitted.expect("commit must reach the post-plan owner gate");
-    std::fs::write(&target, b"original").unwrap();
-    std::fs::write(ws.path().join("second.txt"), b"created").unwrap();
-    gate.proceed.notify_one();
-    let result = tokio::time::timeout(std::time::Duration::from_secs(60), caller)
-        .await
-        .expect("retained commit owner must settle")
-        .expect("retained commit owner joins");
-
-    let err = result.expect_err("the second create must fail and trigger rollback");
+    let apply_target = target.clone();
+    let second = ws.path().join("second.txt");
+    set_before_apply_hook(Some(Arc::new(move || {
+        std::fs::write(&apply_target, b"original").unwrap();
+        std::fs::write(&second, b"created").unwrap();
+    })));
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        mgr.commit_session_durable(&session, &changes, &root),
+    )
+    .await
+    .expect("commit must settle")
+    .expect_err("the second create must fail and trigger rollback");
     assert!(
         matches!(err, SessionError::Io(_)),
         "an absent-at-planning target must not invent a rollback conflict, got {err:?}"
@@ -481,7 +432,7 @@ async fn rollback_allows_target_absent_at_planning() {
 #[tokio::test]
 #[serial]
 async fn planning_read_failure_preserves_bytes_without_an_intent() {
-    let _hooks = CommitHookScope::default();
+    let _hooks = CommitHookScope;
     let (db_dir, pool) = fresh_pool().await;
     let mgr = recoverable_mgr(pool, &db_dir);
     let ws = tempfile::tempdir().unwrap();
