@@ -216,16 +216,7 @@ pub async fn capture_character_run(
 ) -> Result<RunCaptureReceipt, LocalDbError> {
     let mut tx = crate::begin_immediate(pool).await?;
     let result = capture_character_run_in_tx(&mut tx, owner_creator_id, input).await;
-    match result {
-        Ok(receipt) => {
-            tx.commit().await?;
-            Ok(receipt)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 async fn capture_character_run_in_tx(
@@ -436,16 +427,7 @@ pub async fn delete_character_pending_review(
         Ok(deleted)
     }
     .await;
-    match result {
-        Ok(deleted) => {
-            tx.commit().await?;
-            Ok(deleted)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 /// # Errors

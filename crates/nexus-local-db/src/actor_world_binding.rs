@@ -356,16 +356,7 @@ pub async fn add_actor_world_binding(
         insert_binding_tx(&mut tx, params, &now).await
     }
     .await;
-    match result {
-        Ok(row) => {
-            tx.commit().await?;
-            Ok(row)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 /// Whether an owned Character holds an active binding to an owned World
@@ -573,16 +564,7 @@ pub async fn update_actor_world_binding(
         world_sheet_entry_id,
     )
     .await;
-    match result {
-        Ok(row) => {
-            tx.commit().await?;
-            Ok(row)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 async fn update_actor_world_binding_tx(

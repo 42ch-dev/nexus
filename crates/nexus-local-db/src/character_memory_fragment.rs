@@ -367,16 +367,7 @@ pub async fn delete_character_fragment(
         Ok(deleted)
     }
     .await;
-    match result {
-        Ok(deleted) => {
-            tx.commit().await?;
-            Ok(deleted)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 /// Promote a binding-local Character fragment to shared Character memory.
@@ -471,16 +462,7 @@ pub async fn promote_character_fragment_to_shared(
         })
     }
     .await;
-    match result {
-        Ok(record) => {
-            tx.commit().await?;
-            Ok(record)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 async fn load_fragment_tx(

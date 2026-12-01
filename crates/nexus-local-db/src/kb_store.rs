@@ -1195,16 +1195,7 @@ pub async fn author_world_knowledge_entry(
             .map_err(map_kb_store_to_local_db)
     }
     .await;
-    match result {
-        Ok(inserted) => {
-            tx.commit().await?;
-            Ok(inserted)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]

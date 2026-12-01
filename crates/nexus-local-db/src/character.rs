@@ -441,16 +441,7 @@ pub async fn create_character_with_initial_binding(
         &now,
     )
     .await;
-    match result {
-        Ok(created) => {
-            tx.commit().await?;
-            Ok(created)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 async fn create_in_tx(
@@ -657,16 +648,7 @@ pub async fn update_character(
             resource: "character", id: character_id.to_string(),
         })
     }.await;
-    match result {
-        Ok(row) => {
-            tx.commit().await?;
-            Ok(row)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 async fn restore_has_active_binding_tx(
@@ -739,16 +721,7 @@ pub async fn transition_character(
             })
     }
     .await;
-    match result {
-        Ok(row) => {
-            tx.commit().await?;
-            Ok(row)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 /// Unreferenced-only deletion of a stored Character and its holder (§2.2).

@@ -351,6 +351,32 @@ pub async fn begin_immediate(
         .map_err(LocalDbError::from)
 }
 
+/// Commit `tx` when `result` succeeded, otherwise roll it back.
+///
+/// Every writer in this crate opens with [`begin_immediate`] and then runs its
+/// body inside an `async` block so the transaction can be settled once, on
+/// either path. This is that settlement: a successful body commits, a failed
+/// one rolls back with the original error preserved.
+///
+/// # Errors
+///
+/// Returns the body's error unchanged, or the commit's `LocalDbError`.
+pub async fn settle_tx<T>(
+    tx: sqlx::Transaction<'_, sqlx::Sqlite>,
+    result: Result<T, LocalDbError>,
+) -> Result<T, LocalDbError> {
+    match result {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(value)
+        }
+        Err(err) => {
+            let _ = tx.rollback().await;
+            Err(err)
+        }
+    }
+}
+
 /// Test-only write-lock observation for [`begin_immediate`].
 ///
 /// The report is scoped to the future that arms it, so only the writes that

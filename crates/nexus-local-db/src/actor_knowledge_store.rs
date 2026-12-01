@@ -770,16 +770,7 @@ async fn apply_actor_knowledge_patch(
             .map_err(map_kb_store_to_local_db)
     }
     .await;
-    match result {
-        Ok(record) => {
-            tx.commit().await?;
-            Ok(record)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
 
 /// CAS-write the patched row inside the caller's transaction (durable §3).

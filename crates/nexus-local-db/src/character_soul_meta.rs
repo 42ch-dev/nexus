@@ -133,14 +133,5 @@ pub async fn delete_character_soul_meta(
         Ok(deleted)
     }
     .await;
-    match result {
-        Ok(deleted) => {
-            tx.commit().await?;
-            Ok(deleted)
-        }
-        Err(err) => {
-            let _ = tx.rollback().await;
-            Err(err)
-        }
-    }
+    crate::settle_tx(tx, result).await
 }
