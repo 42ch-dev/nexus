@@ -18,13 +18,13 @@ Nexus 是一款本地优先、AI驱动的叙事编排引擎。
 
 ## 快速开始
 
-> **发布状态：** [v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) 是**预发布版**。macOS 应用包**未签名**，\`nexus42\` CLI **未发布到 npm**。以下步骤使用现有的 runtime 产物；目前没有已签名的生产发行版。
+> **发布状态：** [v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) 是**预发布版**。macOS 应用包**未签名**，`nexus42` CLI **未发布到 npm**。以下步骤使用现有的 runtime 产物；目前没有已签名的生产发行版。
 
-1. 从 [Release v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) 下载 \`nexus-runtime-macos-arm64.zip\` 及对应的 \`.sha256\`（Linux / Windows 产物也在该页面）。
-2. 校验下载：\`shasum -a 256 -c nexus-runtime-macos-arm64.zip.sha256\`。
-3. 解压并运行：\`unzip nexus-runtime-macos-arm64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"\` —— 它会打印 Connect peer id，并保持运行直到 Ctrl-C。
-4. 连接：macOS 可从同一 release 下载 \`Nexus-0.1.0-darwin-arm64-unsigned.app.zip\`；Linux / Windows 请用 \`cargo build --release --features connect-host\` 从源码构建 CLI。
-5. 完整的安装、运行、Connect-only 界面与 home 布局说明见 [docs/nexus-runtime.md](docs/nexus-runtime.md)。
+1. 从 [Release v0.1.0](https://github.com/42ch-dev/nexus/releases/tag/v0.1.0) 下载 `nexus-runtime-macos-arm64.zip` 及对应的 `.sha256`（Linux / Windows 产物也在该页面）。
+2. 校验下载：`shasum -a 256 -c nexus-runtime-macos-arm64.zip.sha256`。
+3. 准备工作区：macOS 下载 `Nexus-0.1.0-darwin-arm64-unsigned.app.zip` 并完成首次启动初始化；Linux / Windows 用 `cargo build -p nexus42 --release --features connect-host` 构建 CLI，然后运行 `nexus42 creator workspace init workspace` 与 `nexus42 creator use <creator-id>`。
+4. 运行 runtime：`unzip nexus-runtime-macos-arm64.zip && chmod +x nexus-runtime && ./nexus-runtime --home "$HOME"` —— 它会打印 Connect peer id，并保持运行直到 Ctrl-C。
+5. 使用 app（macOS）或构建出的 `nexus42 connect …` CLI 连接。完整的安装、运行、Connect-only 界面与 home 布局说明见 [docs/nexus-runtime.md](docs/nexus-runtime.md)。
 
 ---
 
