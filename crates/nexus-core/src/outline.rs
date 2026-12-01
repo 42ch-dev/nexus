@@ -295,8 +295,8 @@ async fn atomic_write_outline(
 /// The table lives in [`crate::chapter_status`] and matches the content route:
 /// exactly one automatic advance, everything else needs
 /// `confirm_structural_edit`.
-fn validate_status_transition(from: &str, to: &str) -> Result<(), OutlineFault> {
-    if crate::chapter_status::transition_allowed(from, to) {
+fn validate_status_transition(from: &str, to: &str, confirmed: bool) -> Result<(), OutlineFault> {
+    if crate::chapter_status::transition_allowed(from, to, confirmed) {
         return Ok(());
     }
     let refusal = crate::chapter_status::StatusRefusal::Transition {
@@ -713,14 +713,6 @@ async fn patch_outline_chapter(
     let work_ref = resolve_work_ref(work)?;
     let rel_path = outline_rel_path(&work_ref);
 
-    let record = work_chapters::get_chapter(&service.inner.pool, work_id, chapter, 1)
-        .await
-        .map_err(|e| OutlineFault::Internal {
-            code: "DATABASE_ERROR".to_string(),
-            message: e.to_string(),
-        })?
-        .ok_or_else(|| OutlineFault::NotFound(format!("chapter {chapter}")))?;
-
     let chapters = list_chapters(service, work_id).await?;
 
     let initial_frontmatter = read_outline_file(workspace_root, &rel_path, &chapters)
@@ -740,20 +732,32 @@ async fn patch_outline_chapter(
         });
     }
 
+    let lock =
+        WorkLock::acquire(&service.inner.pool, principal.creator_id(), work_id, holder).await?;
+
+    // A concurrent finalize does not bump `outline_revision`, so the CAS check
+    // above cannot see it. Re-read the record under the WorkLock and guard the
+    // fresh status, or the stale one would let a structural edit bypass the
+    // confirmation.
+    let record = work_chapters::get_chapter(&service.inner.pool, work_id, chapter, 1)
+        .await
+        .map_err(|e| OutlineFault::Internal {
+            code: "DATABASE_ERROR".to_string(),
+            message: e.to_string(),
+        })?
+        .ok_or_else(|| OutlineFault::NotFound(format!("chapter {chapter}")))?;
     if let Some(refusal) = crate::chapter_status::structural_edit_refusal(
         &record.status,
         has_chapter_metadata_edit(&req),
         has_chapter_any_edit(&req),
         req.confirm_structural_edit.unwrap_or(false),
     ) {
+        lock.release().await;
         return Err(OutlineFault::BadRequest {
             code: refusal.code().to_string(),
             message: refusal.message(),
         });
     }
-
-    let lock =
-        WorkLock::acquire(&service.inner.pool, principal.creator_id(), work_id, holder).await?;
 
     let (mut frontmatter, body) = read_outline_file(workspace_root, &rel_path, &chapters).await?;
     if base_revision != frontmatter.outline_revision {
@@ -1264,7 +1268,11 @@ async fn apply_chapter_patch(
     let chapter = record.chapter;
 
     if let Some(status) = &req.set.status {
-        validate_status_transition(&record.status, &status.to_string())?;
+        validate_status_transition(
+            &record.status,
+            &status.to_string(),
+            req.confirm_structural_edit.unwrap_or(false),
+        )?;
     }
 
     if let Some(slug) = &req.set.slug {

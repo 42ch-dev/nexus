@@ -708,8 +708,8 @@ pub async fn atomic_write_text(
 ///
 /// The table lives in [`crate::chapter_status`] so the outline endpoint
 /// answers identically.
-fn validate_status_transition(from: &str, to: &str) -> Result<(), ContentFault> {
-    if crate::chapter_status::transition_allowed(from, to) {
+fn validate_status_transition(from: &str, to: &str, confirmed: bool) -> Result<(), ContentFault> {
+    if crate::chapter_status::transition_allowed(from, to, confirmed) {
         return Ok(());
     }
     let refusal = crate::chapter_status::StatusRefusal::Transition {
@@ -1058,8 +1058,6 @@ async fn patch_chapter(
     let chapter = parse_chapter(chapter_id)?;
     let volume = chapter_volume(query);
 
-    let record = load_chapter(service, work_id, chapter, volume).await?;
-
     if req.title.is_some() {
         return Err(ContentFault::BadRequest {
             code: "chapter_title_unsupported".to_string(),
@@ -1068,9 +1066,23 @@ async fn patch_chapter(
         });
     }
 
+    let lock = WorkLock::acquire(pool, creator_id, work_id, holder).await?;
+
+    // Finalize does not bump `outline_revision`; guarding a record read before
+    // the lock would let a concurrent finalize slip between the read and the
+    // write. Re-read under the lock and guard that status.
+    let record = load_chapter(service, work_id, chapter, volume).await?;
+
     if let Some(target_status) = &req.status {
         let target = target_status.as_str();
-        validate_status_transition(&record.status, target)?;
+        if let Err(err) = validate_status_transition(
+            &record.status,
+            target,
+            req.confirm_structural_edit.unwrap_or(false),
+        ) {
+            lock.release().await;
+            return Err(err);
+        }
     }
 
     let has_structural_edit = req.slug.is_some()
@@ -1085,12 +1097,12 @@ async fn patch_chapter(
         has_structural_edit,
         req.confirm_structural_edit.unwrap_or(false),
     ) {
+        lock.release().await;
         return Err(ContentFault::BadRequest {
             code: refusal.code().to_string(),
             message: refusal.message(),
         });
     }
-    let lock = WorkLock::acquire(pool, creator_id, work_id, holder).await?;
 
     let updated: Result<WorkChapterRecord, ContentFault> = async {
         let patch = PatchChapterParams {

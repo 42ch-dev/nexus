@@ -18,7 +18,7 @@ pub struct NexusOutlinePatchChapterSet {
     ///Filename slug for the chapter.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub slug: ::std::option::Option<::std::string::String>,
-    ///Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it.
+    ///Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<NexusOutlinePatchChapterSetStatus>,
     ///Display title for the chapter (UI-only; persisted in the work outline frontmatter).
@@ -89,7 +89,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusOutlinePatchChapterSetContent {
             })
     }
 }
-///Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it.
+///Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,

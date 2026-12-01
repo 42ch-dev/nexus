@@ -3749,3 +3749,119 @@ async fn outline_patch_finalized_guards_structure_but_not_prose() {
     fx.pool.close().await;
     fx.core.close().await.unwrap();
 }
+
+/// A concurrent finalize does not bump `outline_revision`, so the patch must
+/// read and guard the chapter record *after* acquiring the `WorkLock`. This is a
+/// structural invariant rather than a timing test (the runtime lock is a
+/// try-lock, so a deterministic race cannot be staged through the public API).
+///
+/// Negative control: move the `get_chapter` + `structural_edit_refusal` pair
+/// back above `WorkLock::acquire` in `outline.rs`; this assertion fails.
+#[test]
+fn outline_guards_the_status_only_after_the_work_lock() {
+    let src = include_str!("../src/outline.rs");
+    // The public method at :518 only dispatches; the implementation at :679
+    // takes the lock. Start at the second occurrence.
+    let start = src
+        .match_indices("async fn patch_outline_chapter")
+        .nth(1)
+        .map(|(i, _)| i)
+        .expect("the patch_outline_chapter implementation exists");
+    let end = src[start..]
+        .find("async fn patch_timeline_event")
+        .map(|i| start + i)
+        .expect("the next patch arm exists");
+    let body = &src[start..end];
+    let acquire = body
+        .find("WorkLock::acquire")
+        .expect("the patch takes the work lock");
+    let read = body
+        .find("work_chapters::get_chapter")
+        .expect("the patch reads the chapter record");
+    assert!(
+        read > acquire,
+        "the chapter record must be read and guarded after WorkLock::acquire, \
+         otherwise a concurrent finalize can bypass confirmation"
+    );
+}
+
+/// The confirmation flag is not decorative: it unlocks non-automatic
+/// transitions on both routes, but `published` remains the terminal protected
+/// state and can never be a patch target, even with confirmation.
+///
+/// Negative control: make `transition_allowed` ignore `confirmed` (the earlier
+/// implementation) and `outlined -> draft` fails; remove the `to != "published"`
+/// clause and the final case starts succeeding.
+#[tokio::test]
+async fn outline_patch_confirmation_unlocks_transitions_but_not_published() {
+    let fx = setup().await;
+    fx.core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 0, "chapter_id": 1,
+                "set": {"status": "outlined"}
+            })),
+        )
+        .await
+        .expect("not_started -> outlined");
+
+    let err = fx
+        .core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 1, "chapter_id": 1,
+                "set": {"status": "draft"}
+            })),
+        )
+        .await
+        .expect_err("outlined -> draft needs confirmation");
+    let nexus_core::CoreError::InvalidInput { field, .. } = err else {
+        panic!("expected the transition carrier, got {err:?}");
+    };
+    assert_eq!(field, "chapter_status_transition_invalid");
+
+    fx.core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 1, "chapter_id": 1,
+                "set": {"status": "draft"}, "confirm_structural_edit": true
+            })),
+        )
+        .await
+        .expect("outlined -> draft with confirmation");
+
+    // `published` is not a transition the caller may confirm into.
+    let err = fx
+        .core
+        .patch_outline_chapter(
+            &fx.principal,
+            "http",
+            fx.work_id.clone(),
+            "1".into(),
+            chapter_patch_request(serde_json::json!({
+                "work_id": fx.work_id, "base_revision": 2, "chapter_id": 1,
+                "set": {"status": "published"}, "confirm_structural_edit": true
+            })),
+        )
+        .await
+        .expect_err("published stays terminal even with confirmation");
+    let nexus_core::CoreError::InvalidInput { field, .. } = err else {
+        panic!("expected the transition carrier, got {err:?}");
+    };
+    assert_eq!(field, "chapter_status_transition_invalid");
+
+    fx.pool.close().await;
+    fx.core.close().await.unwrap();
+}

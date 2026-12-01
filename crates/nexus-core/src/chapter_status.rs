@@ -34,9 +34,7 @@ impl StatusRefusal {
             Self::Transition { from, to } => format!(
                 "status transition '{from}' -> '{to}' is not allowed through this endpoint"
             ),
-            Self::PublishedChapter => {
-                "structural edits to published chapters are blocked".to_string()
-            }
+            Self::PublishedChapter => "edits to published chapters are blocked".to_string(),
             Self::ConfirmationRequired => {
                 "this chapter is finalized; send confirm_structural_edit=true to change its structure"
                     .to_string()
@@ -45,13 +43,15 @@ impl StatusRefusal {
     }
 }
 
-/// Whether `from -> to` advances without confirmation.
+/// Whether `from -> to` is accepted with this confirmation.
 ///
 /// Exactly one automatic advance: `not_started -> outlined`. A same-status
-/// write is a no-op and stays allowed; every other transition needs the
-/// explicit confirmation the request schemas document.
-pub fn transition_allowed(from: &str, to: &str) -> bool {
-    from == to || (from, to) == ("not_started", "outlined")
+/// write is a no-op. Every other transition needs the explicit confirmation
+/// the request schemas document, and `published` can never be a patch target
+/// at all — it is the terminal protected state, not a transition the caller
+/// may confirm into.
+pub fn transition_allowed(from: &str, to: &str, confirmed: bool) -> bool {
+    from == to || (from, to) == ("not_started", "outlined") || (confirmed && to != "published")
 }
 
 /// Whether an edit of a chapter in `status` is refused, and why.
