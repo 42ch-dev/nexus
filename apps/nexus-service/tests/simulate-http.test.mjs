@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { before, describe, test } from 'node:test';
 
+import { routeFor } from './helpers/routes.mjs';
+
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 let routes;
@@ -67,13 +69,6 @@ const TRAJECTORY = {
   stubbed_judges: ['routing'],
 };
 
-function routeFor() {
-  const route = routes.DOMAIN_ROUTES.find(
-    (candidate) => candidate.method === 'POST' && candidate.pattern.test(PATH),
-  );
-  assert.ok(route, `POST ${PATH} is not mounted`);
-  return route;
-}
 
 function serviceWith(calls) {
   return {
@@ -89,14 +84,14 @@ function serviceWith(calls) {
 
 describe('simulate route (POST /v1/daemon/strategies/{id}/simulate)', () => {
   test('mounts on the Strategy tier of the preset family', () => {
-    const route = routeFor();
+    const route = routeFor(routes, 'POST', PATH);
     assert.equal(route.tier, 'tier2');
     assert.equal(route.family, 'presets');
   });
 
   test('returns the trajectory and hands the whole candidate to the core', async () => {
     const calls = [];
-    const response = await routeFor().handle(
+    const response = await routeFor(routes, 'POST', PATH).handle(
       serviceWith(calls),
       [SAMPLE_ID],
       new URLSearchParams(),
@@ -123,7 +118,7 @@ describe('simulate route (POST /v1/daemon/strategies/{id}/simulate)', () => {
 
     await assert.rejects(
       () =>
-        routeFor().handle(service, [SAMPLE_ID], new URLSearchParams(), { document: CANDIDATE }),
+        routeFor(routes, 'POST', PATH).handle(service, [SAMPLE_ID], new URLSearchParams(), { document: CANDIDATE }),
       (error) => {
         assert.equal(error.status, 400);
         assert.equal(error.code, 'invalid_input');
