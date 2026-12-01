@@ -9,7 +9,7 @@
  * `@web-layout/hub-card-list-pane`, and `@web-layout/footer-profiles-chrome`
  * without App layout providers or daemon hooks.
  */
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 
 import { useTheme } from '@/components/theme-provider';
 import { StudioShellLogo } from '@/components/studio-shell-logo';
@@ -32,6 +32,7 @@ import {
 
 import { FixtureWorkspaceFooter } from '@/fixtures/hub-sidebar-fixture-chrome';
 import { ORCHESTRATOR_NAV } from '@/fixtures/shell-nav-data';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 const INLINE_CREATE_LABELS = {
   tabs: { world: '世界', work: '作品' } satisfies HubTabBarLabels,
@@ -108,29 +109,6 @@ function ThemeCaption() {
     >
       Theme: {label} — follows Studio toggle
     </p>
-  );
-}
-
-function FixtureFrame({
-  title,
-  description,
-  testId,
-  children,
-}: {
-  title: string;
-  description: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="mb-8 rounded-card border border-gray-alpha-200 bg-background-100 p-4"
-      data-testid={testId}
-    >
-      <h4 className="mb-1 text-heading-16 font-heading text-gray-1000">{title}</h4>
-      <p className="mb-4 text-copy-13 text-gray-700">{description}</p>
-      {children}
-    </div>
   );
 }
 

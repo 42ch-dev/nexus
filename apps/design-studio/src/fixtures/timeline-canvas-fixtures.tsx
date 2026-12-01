@@ -28,6 +28,7 @@
 import { type ReactNode } from 'react';
 
 import { Button, EmptyState } from '@42ch/nexus-ui';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 import { NodeChromeShell } from '@web-canvas/node-chrome-shell'; // @web-canvas/node-chrome-shell - transitional until package promotion criteria met
 import {
   TimelineBriefEraChrome,
@@ -36,33 +37,6 @@ import {
   WorkTimelineMomentBeatChrome,
   WorkTimelineMomentSceneChrome,
 } from '@web-canvas/timeline-node-chrome'; // @web-canvas/timeline-node-chrome - transitional until package promotion criteria met
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                                */
-/* ------------------------------------------------------------------ */
-
-function FixtureFrame({
-  title,
-  description,
-  testId,
-  children,
-}: {
-  title: string;
-  description: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="mb-8 rounded-card border border-gray-alpha-200 bg-background-100 p-4"
-      data-testid={testId}
-    >
-      <h4 className="text-heading-16 font-heading text-gray-1000 mb-1">{title}</h4>
-      <p className="text-copy-13 text-gray-700 mb-4">{description}</p>
-      {children}
-    </div>
-  );
-}
 
 function VariantChip({
   label,

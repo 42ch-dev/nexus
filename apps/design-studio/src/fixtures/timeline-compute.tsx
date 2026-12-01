@@ -30,6 +30,7 @@
 import type { ReactNode } from 'react';
 
 import { Cpu, Play } from 'lucide-react';
+import { FixtureFrame } from '@/fixtures/fixture-frame';
 
 import {
   Button,
@@ -88,33 +89,6 @@ const PRESET_EVENT = {
   paramsDigest: 'scenario: arena · rounds: 3',
   affected: [{ id: 'loc-arena', title: 'Arena' }],
 };
-
-/* ------------------------------------------------------------------ */
-/*  Shared fixture frame                                                */
-/* ------------------------------------------------------------------ */
-
-function FixtureFrame({
-  title,
-  description,
-  testId,
-  children,
-}: {
-  title: string;
-  description: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      className="mb-8 rounded-card border border-gray-alpha-200 bg-background-100 p-4"
-      data-testid={testId}
-    >
-      <h4 className="text-heading-16 font-heading text-gray-1000 mb-1">{title}</h4>
-      <p className="text-copy-13 text-gray-700 mb-4">{description}</p>
-      {children}
-    </div>
-  );
-}
 
 function VariantChip({
   label,
