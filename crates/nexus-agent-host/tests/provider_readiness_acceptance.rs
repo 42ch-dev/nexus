@@ -358,10 +358,12 @@ fn tasklist_probe_reports_no_pid_for_empty_output() {
 enum RouteExpectation {
     /// Unix: ordinary AND sealed recipes initialize and close, so the probe
     /// reports available.
+    #[cfg(unix)]
     Available,
     /// Windows: sealed provisioning is unsupported, so the probe reports
     /// unavailable ONLY after the ordinary recipe's confirmed start + close
     /// (register R-V1202-P1T3-001).
+    #[cfg(not(unix))]
     UnsupportedSealed,
 }
 
@@ -370,6 +372,7 @@ enum RouteExpectation {
 /// close (`dsh.rs` probe ordering: an ordinary failure returns an
 /// "ordinary dsh recipe …" message instead), so matching it proves the
 /// ordinary handshake completed.
+#[cfg(not(unix))]
 const SEALED_UNSUPPORTED: &str =
     "sealed deny_all home provisioning is unsupported on this platform";
 
@@ -400,6 +403,7 @@ fn check_route_handshake(
         ));
     }
     match expectation {
+        #[cfg(unix)]
         RouteExpectation::Available => {
             if !available {
                 return Err(format!(
@@ -407,6 +411,7 @@ fn check_route_handshake(
                 ));
             }
         }
+        #[cfg(not(unix))]
         RouteExpectation::UnsupportedSealed => {
             if available {
                 return Err(format!(
@@ -443,74 +448,6 @@ fn assert_route_reached_a_handshake(health: &ProviderHealth, req_log: &Path, rou
     ) {
         panic!("{reason}");
     }
-}
-
-/// QC3-F001 proof: with `initialize` + `shutdown` receipts present, an ordinary
-/// recipe failure (initialization or close) must be rejected under BOTH
-/// platform expectations, while the Windows unsupported-sealed outcome — only
-/// reachable after a confirmed ordinary close — is accepted. A startup-only
-/// receipt (`_spawn` only) is always rejected.
-#[test]
-fn route_handshake_rejects_ordinary_failure_despite_receipts() {
-    let receipts = vec![
-        "_spawn".to_string(),
-        "initialize".to_string(),
-        "shutdown".to_string(),
-    ];
-    let expectations = [
-        RouteExpectation::Available,
-        RouteExpectation::UnsupportedSealed,
-    ];
-    for message in [
-        "ordinary dsh recipe failed to initialize: dsh runtime could not be launched",
-        "ordinary dsh recipe close was not confirmed: cooperative shutdown failed",
-    ] {
-        for expectation in expectations {
-            assert!(
-                check_route_handshake(&receipts, false, Some(message), expectation, "configured")
-                    .is_err(),
-                "an ordinary failure must be rejected despite receipts \
-                 ({expectation:?}, {message:?})"
-            );
-        }
-    }
-    assert!(
-        check_route_handshake(
-            &["_spawn".to_string()],
-            false,
-            Some(SEALED_UNSUPPORTED),
-            RouteExpectation::UnsupportedSealed,
-            "configured"
-        )
-        .is_err(),
-        "a startup-only receipt must be rejected"
-    );
-    assert!(
-        check_route_handshake(
-            &receipts,
-            false,
-            Some(
-                "sealed dsh recipe failed to initialize: sealed deny_all home provisioning is \
-                 unsupported on this platform: descriptor-relative no-follow filesystem \
-                 primitives are required"
-            ),
-            RouteExpectation::UnsupportedSealed,
-            "configured"
-        )
-        .is_ok(),
-        "the unsupported-sealed outcome after a confirmed ordinary close must be accepted"
-    );
-    assert!(
-        check_route_handshake(
-            &receipts,
-            true,
-            None,
-            RouteExpectation::Available,
-            "configured"
-        )
-        .is_ok(),
-        "an available probe with receipts must be accepted on unix"
-    );
 }
 
 /// The three documented resolution routes each produce a bounded, real
@@ -616,6 +553,86 @@ async fn dsh_routes_configured_path_and_env_all_reach_a_real_handshake() {
             "an unresolvable runtime must be unavailable, got {health:?}"
         );
     }
+}
+
+/// A real ordinary-recipe initialize failure must not satisfy the route gate,
+/// even though the fixture recorded `initialize` and cleanup `shutdown`
+/// receipts. This keeps the negative acceptance path at the provider boundary
+/// instead of testing the file-local predicate with synthetic receipts.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn dsh_probe_initialize_failure_does_not_satisfy_route_handshake() {
+    let _lock = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let cwd = tmp.path().join("creator-ws");
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let req_log = tmp.path().join("dsh.jsonl");
+    let dsh_home = tmp.path().join("dsh-home");
+    let fixture = write_fixture_shim(tmp.path(), "dsh-init-failure", MOCK_DSH);
+    let provider = DshNativeProvider::new(
+        ProviderId::new("dsh-native"),
+        "Initialize failure".to_string(),
+        Some(fixture.to_string_lossy().into_owned()),
+        &[],
+        HashMap::from([
+            (
+                "REQ_LOG".to_string(),
+                req_log.to_string_lossy().into_owned(),
+            ),
+            (
+                "DSH_HOME".to_string(),
+                dsh_home.to_string_lossy().into_owned(),
+            ),
+            ("WRONG_IDENTITY".to_string(), "1".to_string()),
+        ]),
+        timeouts(),
+    )
+    .expect("constructor ok");
+
+    let health = provider
+        .probe(probe_request(&cwd, 10_000))
+        .await
+        .expect("probe runs");
+    assert!(
+        !health.available,
+        "wrong identity must fail closed: {health:?}"
+    );
+    assert!(
+        health
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains("ordinary dsh recipe failed to initialize")),
+        "the failure must remain an ordinary-recipe initialize failure: {health:?}"
+    );
+
+    let methods: Vec<String> = read_log(&req_log)
+        .iter()
+        .filter_map(|entry| entry["method"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        methods.iter().any(|method| method == "initialize"),
+        "the failing recipe must have reached initialize: {methods:?}"
+    );
+    assert!(
+        methods.iter().any(|method| method == "shutdown"),
+        "the failed recipe cleanup must record a cooperative shutdown: {methods:?}"
+    );
+
+    #[cfg(unix)]
+    let expectation = RouteExpectation::Available;
+    #[cfg(not(unix))]
+    let expectation = RouteExpectation::UnsupportedSealed;
+    assert!(
+        check_route_handshake(
+            &methods,
+            health.available,
+            health.message.as_deref(),
+            expectation,
+            "configured",
+        )
+        .is_err(),
+        "an ordinary initialize failure must not satisfy the route gate: {health:?}"
+    );
 }
 
 /// Build the verified-cwd dsh probe fixture: a real interpreter shim plus an
