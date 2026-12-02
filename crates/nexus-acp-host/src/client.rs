@@ -630,6 +630,55 @@ pub struct AcpSdkAdapter {
     permission_events_tx: Arc<tokio::sync::broadcast::Sender<AcpStreamUpdate>>,
 }
 
+/// One step of a streaming prompt, already extracted from the SDK message.
+enum StreamEvent {
+    /// Forwardable updates (possibly none for messages we ignore).
+    Updates(Vec<AcpStreamUpdate>),
+    /// The prompt response ended the turn.
+    Terminal(NexusStopReason),
+}
+
+/// Source of [`StreamEvent`]s for [`AcpSdkAdapter::pump_stream`].
+///
+/// Production uses the SDK session; tests use a fake source so the producer's
+/// stop-on-closed-receiver behavior is observable without an agent process.
+#[allow(async_fn_in_trait)]
+trait StreamEventSource {
+    /// Read and extract the next event. Waits for the next agent message.
+    async fn next_event(&mut self) -> AcpResult<StreamEvent>;
+}
+
+impl StreamEventSource for ActiveSession<'static, Agent> {
+    async fn next_event(&mut self) -> AcpResult<StreamEvent> {
+        let update = self
+            .read_update()
+            .await
+            .map_err(|e| crate::AcpError::sdk(&e))?;
+        match update {
+            SessionMessage::Message(dispatch) => {
+                let session_id = self.session_id().to_string();
+                let updates =
+                    AcpSdkAdapter::extract_updates_from_dispatch(dispatch, &session_id).await;
+                Ok(StreamEvent::Updates(updates))
+            }
+            // ACP 5.0 (upstream #474): a `session/prompt` error arrives on the
+            // session stream instead of closing the connection — surface it
+            // via the existing `Failed` update (error surfacing is never
+            // weakened).
+            SessionMessage::PromptResponse(result) => {
+                let response = result.map_err(|e| crate::AcpError::sdk(&e))?;
+                Ok(StreamEvent::Terminal(nexus_stop_reason_from_sdk(
+                    response.stop_reason,
+                )))
+            }
+            _ => {
+                tracing::trace!("Received unknown session message variant in streaming loop");
+                Ok(StreamEvent::Updates(Vec::new()))
+            }
+        }
+    }
+}
+
 impl AcpSdkAdapter {
     /// Get a clone of the inner `ConnectionTo<Agent>` handle, acquiring the read
     /// lock for the minimum time needed. Returns an error if not yet connected.
@@ -1013,45 +1062,52 @@ impl AcpSdkAdapter {
             .send_prompt(&prompt_text)
             .map_err(|e| crate::AcpError::sdk(&e))?;
 
-        loop {
-            let update = active_session
-                .read_update()
-                .await
-                .map_err(|e| crate::AcpError::sdk(&e))?;
+        Self::pump_stream(active_session, &session_id_str, &tx).await
+    }
 
-            match update {
-                SessionMessage::Message(dispatch) => {
-                    let updates =
-                        Self::extract_updates_from_dispatch(dispatch, &session_id_str).await;
+    /// Forward stream events to `tx` until the prompt ends or the consumer
+    /// drops the receiver.
+    ///
+    /// A dropped receiver returns `Ok(())` immediately so the producer does
+    /// not hold the connection write lock waiting for updates nobody reads.
+    async fn pump_stream<S: StreamEventSource>(
+        source: &mut S,
+        session_id_str: &str,
+        tx: &tokio::sync::mpsc::Sender<AcpStreamUpdate>,
+    ) -> AcpResult<()> {
+        loop {
+            match source.next_event().await? {
+                StreamEvent::Updates(updates) => {
                     for acp_update in updates {
-                        let _ = tx.send(acp_update).await;
+                        if tx.send(acp_update).await.is_err() {
+                            tracing::debug!(
+                                session_id = %session_id_str,
+                                "Stream receiver dropped; stopping producer"
+                            );
+                            return Ok(());
+                        }
                     }
                 }
-                // ACP 5.0 (upstream #474): a `session/prompt` error arrives
-                // on the session stream instead of closing the connection —
-                // surface it via the existing `Failed` update (error
-                // surfacing is never weakened).
-                SessionMessage::PromptResponse(result) => {
-                    let response = result.map_err(|e| crate::AcpError::sdk(&e))?;
-                    let nexus_reason = nexus_stop_reason_from_sdk(response.stop_reason);
+                StreamEvent::Terminal(stop_reason) => {
                     tracing::info!(
                         session_id = %session_id_str,
-                        stop_reason = ?nexus_reason,
+                        stop_reason = ?stop_reason,
                         "Streaming prompt completed"
                     );
-                    let _ = tx
+                    if tx
                         .send(AcpStreamUpdate::Stopped {
-                            session_id: session_id_str.clone(),
-                            stop_reason: nexus_reason,
+                            session_id: session_id_str.to_string(),
+                            stop_reason,
                         })
-                        .await;
+                        .await
+                        .is_err()
+                    {
+                        tracing::debug!(
+                            session_id = %session_id_str,
+                            "Stream receiver dropped before terminal update"
+                        );
+                    }
                     return Ok(());
-                }
-                _ => {
-                    tracing::trace!(
-                        session_id = %session_id_str,
-                        "Received unknown session message variant in streaming loop"
-                    );
                 }
             }
         }
@@ -2621,5 +2677,69 @@ mod tests {
         drop(finish_b);
         forward_a.await.expect("session a forwarding task");
         forward_b.await.expect("session b forwarding task");
+    }
+
+    /// Stream source that yields one event, then blocks forever. A producer
+    /// that keeps reading after the receiver closed waits here.
+    struct OneEventThenBlock {
+        event: Option<StreamEvent>,
+        reads: usize,
+    }
+
+    impl StreamEventSource for OneEventThenBlock {
+        async fn next_event(&mut self) -> AcpResult<StreamEvent> {
+            self.reads += 1;
+            if let Some(event) = self.event.take() {
+                Ok(event)
+            } else {
+                std::future::pending().await
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn stream_producer_stops_when_update_send_fails() {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        drop(rx);
+        let mut source = OneEventThenBlock {
+            event: Some(StreamEvent::Updates(vec![AcpStreamUpdate::TextDelta {
+                session_id: "s".to_string(),
+                text: "hello".to_string(),
+            }])),
+            reads: 0,
+        };
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            AcpSdkAdapter::pump_stream(&mut source, "s", &tx),
+        )
+        .await
+        .expect("producer must exit after the first failed send");
+
+        assert!(result.is_ok());
+        assert_eq!(
+            source.reads, 1,
+            "producer must not read another agent update"
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_producer_stops_when_terminal_send_fails() {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        drop(rx);
+        let mut source = OneEventThenBlock {
+            event: Some(StreamEvent::Terminal(NexusStopReason::EndTurn)),
+            reads: 0,
+        };
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            AcpSdkAdapter::pump_stream(&mut source, "s", &tx),
+        )
+        .await
+        .expect("producer must exit after the terminal send fails");
+
+        assert!(result.is_ok());
+        assert_eq!(source.reads, 1);
     }
 }
