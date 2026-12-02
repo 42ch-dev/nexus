@@ -3746,9 +3746,20 @@ mod tests {
             .collect(),
         };
 
-        AcpSdkAdapter::pump_stream(&mut source, "s", &tx)
-            .await
-            .expect("a terminal event must end the pump without error");
+        let mut canceller = RecordingCanceller::default();
+        AcpSdkAdapter::pump_stream(
+            &mut source,
+            &mut canceller,
+            "s",
+            &tx,
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+        )
+        .await
+        .expect("a terminal event must end the pump without error");
+        assert!(
+            canceller.cancelled.is_empty(),
+            "a normal terminal must not cancel the turn"
+        );
         drop(tx);
 
         let mut stopped = 0;
