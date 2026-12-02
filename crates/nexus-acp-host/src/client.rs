@@ -76,7 +76,7 @@ use agent_client_protocol::v1::schema::{
     McpServerSse, McpServerStdio, NewSessionRequest, PermissionOption, PermissionOptionKind,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionId, SessionModeId, SessionNotification, SessionUpdate,
-    SetSessionModeRequest, StopReason,
+    SetSessionModeRequest, StopReason, ToolCallContent, ToolCallStatus, ToolCallUpdateFields,
 };
 use agent_client_protocol::v1::{ActiveSession, ConnectionTo, SessionMessage, SessionSetup};
 use agent_client_protocol::{Agent, ByteStreams};
@@ -247,6 +247,34 @@ fn prompt_text_from_nexus(blocks: &[NexusContentBlock]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Render a tool call update's real payload: its content text, or the
+/// execution status when the update carries no text content.
+fn tool_call_update_content(fields: ToolCallUpdateFields) -> String {
+    let text = fields
+        .content
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| match item {
+            ToolCallContent::Content(content) => match &content.content {
+                ContentBlock::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !text.is_empty() {
+        return text;
+    }
+    match fields.status {
+        Some(ToolCallStatus::Pending) => "pending".to_string(),
+        Some(ToolCallStatus::InProgress) => "in_progress".to_string(),
+        Some(ToolCallStatus::Completed) => "completed".to_string(),
+        Some(ToolCallStatus::Failed) => "failed".to_string(),
+        _ => String::new(),
+    }
 }
 
 fn sdk_list_sessions_request_from_nexus(req: NexusListSessionsRequest) -> ListSessionsRequest {
@@ -434,7 +462,8 @@ pub enum AcpStreamUpdate {
         session_id: String,
         /// Tool call ID.
         tool_call_id: String,
-        /// Update content (partial result or status).
+        /// Update content: tool text output, or the execution status when
+        /// the update carries no text.
         content: String,
     },
     /// Agent emitted a plan update.
@@ -1646,7 +1675,7 @@ impl AcpSdkAdapter {
                 tool_name: tool_call.title,
             }],
             SessionUpdate::ToolCallUpdate(tool_call_update) => {
-                let content = tool_call_update.fields.title.unwrap_or_default();
+                let content = tool_call_update_content(tool_call_update.fields);
                 vec![AcpStreamUpdate::ToolCallUpdate {
                     session_id: session_id.to_string(),
                     tool_call_id: tool_call_update.tool_call_id.to_string(),
@@ -2262,6 +2291,7 @@ impl NexusAcpClient for AcpSdkAdapter {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use agent_client_protocol::v1::schema::ToolCallUpdate;
 
     #[test]
     fn protocol_version_from_sdk() {
@@ -3029,24 +3059,48 @@ mod tests {
     }
 
     #[test]
-    fn acp_stream_update_tool_call_update_fields() {
-        let update = AcpStreamUpdate::ToolCallUpdate {
-            session_id: "sess-1".to_string(),
-            tool_call_id: "tc-1".to_string(),
-            content: "result data".to_string(),
-        };
+    fn session_update_tool_call_update_uses_content_not_title() {
+        let fields = ToolCallUpdateFields::new()
+            .title("Read src/main.rs")
+            .status(ToolCallStatus::Completed)
+            .content(vec![ToolCallContent::from("fn main() {}")]);
+        let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("tc-1", fields));
 
-        match update {
-            AcpStreamUpdate::ToolCallUpdate {
+        let updates = AcpSdkAdapter::session_update_to_acp_updates(update, "sess-1");
+
+        match updates.as_slice() {
+            [AcpStreamUpdate::ToolCallUpdate {
                 session_id,
                 tool_call_id,
                 content,
-            } => {
+            }] => {
                 assert_eq!(session_id, "sess-1");
                 assert_eq!(tool_call_id, "tc-1");
-                assert_eq!(content, "result data");
+                assert_eq!(content, "fn main() {}");
             }
-            _ => panic!("Expected ToolCallUpdate variant"),
+            other => panic!("Expected one ToolCallUpdate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn session_update_tool_call_update_falls_back_to_status() {
+        let fields = ToolCallUpdateFields::new()
+            .title("Read src/main.rs")
+            .status(ToolCallStatus::Failed);
+        let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("tc-2", fields));
+
+        let updates = AcpSdkAdapter::session_update_to_acp_updates(update, "sess-1");
+
+        match updates.as_slice() {
+            [AcpStreamUpdate::ToolCallUpdate {
+                tool_call_id,
+                content,
+                ..
+            }] => {
+                assert_eq!(tool_call_id, "tc-2");
+                assert_eq!(content, "failed");
+            }
+            other => panic!("Expected one ToolCallUpdate, got {other:?}"),
         }
     }
 
