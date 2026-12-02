@@ -518,11 +518,11 @@ impl PermissionPolicy {
     /// Returns the decision for this permission.
     #[must_use]
     pub fn evaluate(&self, permission_name: &str) -> PermissionDecision {
-        if self.grant.contains_key(permission_name) {
+        if self.grant.get(permission_name) == Some(&true) {
             return PermissionDecision::Grant;
         }
 
-        if self.deny.contains_key(permission_name) {
+        if self.deny.get(permission_name) == Some(&true) {
             return PermissionDecision::Deny;
         }
 
@@ -624,13 +624,13 @@ impl PermissionPolicy {
     #[must_use]
     pub fn evaluate_for_agent(&self, agent_id: &str, capability: &str) -> PermissionDecision {
         if let Some(rules) = self.agents.get(agent_id) {
-            if rules.grant.contains_key(capability) {
+            if rules.grant.get(capability) == Some(&true) {
                 return PermissionDecision::Grant;
             }
-            if rules.deny.contains_key(capability) {
+            if rules.deny.get(capability) == Some(&true) {
                 return PermissionDecision::Deny;
             }
-            if rules.ask.contains_key(capability) {
+            if rules.ask.get(capability) == Some(&true) {
                 return PermissionDecision::Ask;
             }
         }
@@ -738,6 +738,39 @@ mod tests {
 
         let decision = policy.evaluate("file_system.read");
         assert_eq!(decision, PermissionDecision::Deny);
+    }
+
+    #[test]
+    fn test_explicit_false_grant_rule_falls_through_to_default() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+default = "deny"
+
+[grant]
+"file_system.read" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(
+            policy.evaluate("file_system.read"),
+            PermissionDecision::Deny
+        );
+    }
+
+    #[test]
+    fn test_explicit_false_deny_rule_falls_through_to_default() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+default = "grant"
+
+[deny]
+"terminal.kill" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(policy.evaluate("terminal.kill"), PermissionDecision::Grant);
     }
 
     #[test]
@@ -1007,6 +1040,82 @@ mod tests {
         assert_eq!(
             policy.evaluate_for_agent("other-agent", "file_system.read"),
             PermissionDecision::Grant
+        );
+    }
+
+    #[test]
+    fn test_explicit_false_agent_grant_rule_falls_through_to_global() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[deny]
+"terminal.create" = true
+
+[agents.test-agent.grant]
+"terminal.create" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(
+            policy.evaluate_for_agent("test-agent", "terminal.create"),
+            PermissionDecision::Deny
+        );
+    }
+
+    #[test]
+    fn test_explicit_false_agent_deny_rule_falls_through_to_global() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[grant]
+"file_system.read" = true
+
+[agents.test-agent.deny]
+"file_system.read" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(
+            policy.evaluate_for_agent("test-agent", "file_system.read"),
+            PermissionDecision::Grant
+        );
+    }
+
+    #[test]
+    fn test_explicit_false_agent_ask_rule_falls_through_to_global() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[grant]
+"file_system.write" = true
+
+[agents.test-agent.ask]
+"file_system.write" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(
+            policy.evaluate_for_agent("test-agent", "file_system.write"),
+            PermissionDecision::Grant
+        );
+    }
+
+    #[test]
+    fn test_explicit_true_agent_ask_rule_takes_precedence() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[grant]
+"file_system.write" = true
+
+[agents.test-agent.ask]
+"file_system.write" = true
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(
+            policy.evaluate_for_agent("test-agent", "file_system.write"),
+            PermissionDecision::Ask
         );
     }
 
