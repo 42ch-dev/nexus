@@ -518,11 +518,11 @@ impl PermissionPolicy {
     /// Returns the decision for this permission.
     #[must_use]
     pub fn evaluate(&self, permission_name: &str) -> PermissionDecision {
-        if self.grant.contains_key(permission_name) {
+        if self.grant.get(permission_name) == Some(&true) {
             return PermissionDecision::Grant;
         }
 
-        if self.deny.contains_key(permission_name) {
+        if self.deny.get(permission_name) == Some(&true) {
             return PermissionDecision::Deny;
         }
 
@@ -546,11 +546,21 @@ impl PermissionPolicy {
     }
 
     /// List all configured permissions.
+    ///
+    /// Only rules set to `true` are listed; `false` entries are disabled rules.
     #[must_use]
     pub fn list_permissions(&self) -> (Vec<String>, Vec<String>) {
-        let granted: Vec<String> = self.grant.keys().cloned().collect();
-        let denied: Vec<String> = self.deny.keys().cloned().collect();
+        let granted = Self::enabled_keys(&self.grant);
+        let denied = Self::enabled_keys(&self.deny);
         (granted, denied)
+    }
+
+    /// Keys explicitly enabled with `true`; a `false` entry is a disabled rule.
+    fn enabled_keys(map: &HashMap<String, bool>) -> Vec<String> {
+        map.iter()
+            .filter(|(_, enabled)| **enabled)
+            .map(|(key, _)| key.clone())
+            .collect()
     }
 
     /// Set a grant rule for a specific agent and capability.
@@ -624,13 +634,13 @@ impl PermissionPolicy {
     #[must_use]
     pub fn evaluate_for_agent(&self, agent_id: &str, capability: &str) -> PermissionDecision {
         if let Some(rules) = self.agents.get(agent_id) {
-            if rules.grant.contains_key(capability) {
+            if rules.grant.get(capability) == Some(&true) {
                 return PermissionDecision::Grant;
             }
-            if rules.deny.contains_key(capability) {
+            if rules.deny.get(capability) == Some(&true) {
                 return PermissionDecision::Deny;
             }
-            if rules.ask.contains_key(capability) {
+            if rules.ask.get(capability) == Some(&true) {
                 return PermissionDecision::Ask;
             }
         }
@@ -638,28 +648,64 @@ impl PermissionPolicy {
         self.evaluate(capability)
     }
 
+    /// Check whether an agent has a rule for `capability`, enabled or disabled.
+    ///
+    /// Unlike [`Self::list_agent_rules`], this ignores the stored bool value, so
+    /// callers can locate and remove disabled (`false`) entries.
+    #[must_use]
+    pub fn has_agent_rule(&self, agent_id: &str, capability: &str) -> bool {
+        self.agents.get(agent_id).is_some_and(|rules| {
+            rules.grant.contains_key(capability)
+                || rules.deny.contains_key(capability)
+                || rules.ask.contains_key(capability)
+        })
+    }
+
+    /// Check whether an agent entry exists, enabled, disabled or empty.
+    ///
+    /// This is raw `[agents.<id>]` presence, so `reset` can also clean a
+    /// structurally present agent table that holds no rules.
+    #[must_use]
+    pub fn has_agent_rules(&self, agent_id: &str) -> bool {
+        self.agents.contains_key(agent_id)
+    }
+
+    /// Check whether any agent entry exists, enabled, disabled or empty.
+    #[must_use]
+    pub fn has_any_agent_rules(&self) -> bool {
+        !self.agents.is_empty()
+    }
+
     /// List all rules for a specific agent.
     /// Returns (granted, denied, asked) capability lists.
+    ///
+    /// Only rules set to `true` are listed; `false` entries are disabled rules.
     #[must_use]
     pub fn list_agent_rules(&self, agent_id: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
         self.agents.get(agent_id).map_or_else(
             || (vec![], vec![], vec![]),
             |rules| {
-                let granted: Vec<String> = rules.grant.keys().cloned().collect();
-                let denied: Vec<String> = rules.deny.keys().cloned().collect();
-                let asked: Vec<String> = rules.ask.keys().cloned().collect();
-                (granted, denied, asked)
+                (
+                    Self::enabled_keys(&rules.grant),
+                    Self::enabled_keys(&rules.deny),
+                    Self::enabled_keys(&rules.ask),
+                )
             },
         )
     }
 
-    /// List all agents that have rules configured.
+    /// List all agents that have at least one enabled rule.
     #[must_use]
     pub fn list_agents(&self) -> Vec<&str> {
         let mut agents: Vec<&str> = self
             .agents
-            .keys()
-            .map(std::string::String::as_str)
+            .iter()
+            .filter(|(_, rules)| {
+                rules.grant.values().any(|enabled| *enabled)
+                    || rules.deny.values().any(|enabled| *enabled)
+                    || rules.ask.values().any(|enabled| *enabled)
+            })
+            .map(|(agent_id, _)| agent_id.as_str())
             .collect();
         agents.sort_unstable();
         agents
@@ -741,6 +787,39 @@ mod tests {
     }
 
     #[test]
+    fn test_explicit_false_grant_rule_falls_through_to_default() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+default = "deny"
+
+[grant]
+"file_system.read" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(
+            policy.evaluate("file_system.read"),
+            PermissionDecision::Deny
+        );
+    }
+
+    #[test]
+    fn test_explicit_false_deny_rule_falls_through_to_default() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+default = "grant"
+
+[deny]
+"terminal.kill" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(policy.evaluate("terminal.kill"), PermissionDecision::Grant);
+    }
+
+    #[test]
     fn test_list_permissions() {
         let mut policy = PermissionPolicy::new();
         policy.grant_permission("file_system.read".to_string());
@@ -755,6 +834,109 @@ mod tests {
 
         assert_eq!(denied.len(), 1);
         assert!(denied.contains(&"terminal.kill".to_string()));
+    }
+
+    #[test]
+    fn test_list_permissions_hides_false_rules() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[grant]
+"file_system.read" = true
+"file_system.write" = false
+
+[deny]
+"terminal.kill" = true
+"terminal.create" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        let (granted, denied) = policy.list_permissions();
+        assert_eq!(granted, vec!["file_system.read"]);
+        assert_eq!(denied, vec!["terminal.kill"]);
+    }
+
+    #[test]
+    fn test_list_agent_rules_hides_false_rules() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[agents.test-agent.grant]
+"terminal.create" = true
+"terminal.read" = false
+
+[agents.test-agent.deny]
+"terminal.kill" = true
+
+[agents.test-agent.ask]
+"file_system.write" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        let (granted, denied, asked) = policy.list_agent_rules("test-agent");
+        assert_eq!(granted, vec!["terminal.create"]);
+        assert_eq!(denied, vec!["terminal.kill"]);
+        assert_eq!(asked, [] as [std::string::String; 0]);
+    }
+
+    #[test]
+    fn test_list_agents_hides_agents_without_enabled_rules() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[agents.enabled-agent.grant]
+"terminal.create" = true
+
+[agents.disabled-agent.grant]
+"terminal.create" = false
+
+[agents.disabled-agent.deny]
+"terminal.kill" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(policy.list_agents(), vec!["enabled-agent"]);
+    }
+
+    #[test]
+    fn test_raw_presence_helpers_ignore_disabled_value() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[agents.disabled-agent.grant]
+"terminal.create" = false
+
+[agents.enabled-agent.grant]
+"terminal.create" = true
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert!(policy.has_agent_rule("disabled-agent", "terminal.create"));
+        assert!(policy.has_agent_rules("disabled-agent"));
+        assert!(policy.has_any_agent_rules());
+        assert!(!policy.has_agent_rule("disabled-agent", "terminal.kill"));
+        assert!(!policy.has_agent_rules("unknown-agent"));
+    }
+
+    #[test]
+    fn test_raw_presence_helpers_treat_empty_agent_table_as_present() {
+        let policy: PermissionPolicy = toml::from_str(
+            r"
+[agents.empty-agent]
+
+[agents.empty-rules-agent.grant]
+",
+        )
+        .expect("Failed to deserialize");
+
+        assert!(policy.has_agent_rules("empty-agent"));
+        assert!(policy.has_agent_rules("empty-rules-agent"));
+        assert!(policy.has_any_agent_rules());
+        assert!(!policy.has_agent_rule("empty-agent", "terminal.create"));
+        assert_eq!(
+            policy.list_agent_rules("empty-agent").0,
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]
@@ -1007,6 +1189,82 @@ mod tests {
         assert_eq!(
             policy.evaluate_for_agent("other-agent", "file_system.read"),
             PermissionDecision::Grant
+        );
+    }
+
+    #[test]
+    fn test_explicit_false_agent_grant_rule_falls_through_to_global() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[deny]
+"terminal.create" = true
+
+[agents.test-agent.grant]
+"terminal.create" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(
+            policy.evaluate_for_agent("test-agent", "terminal.create"),
+            PermissionDecision::Deny
+        );
+    }
+
+    #[test]
+    fn test_explicit_false_agent_deny_rule_falls_through_to_global() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[grant]
+"file_system.read" = true
+
+[agents.test-agent.deny]
+"file_system.read" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(
+            policy.evaluate_for_agent("test-agent", "file_system.read"),
+            PermissionDecision::Grant
+        );
+    }
+
+    #[test]
+    fn test_explicit_false_agent_ask_rule_falls_through_to_global() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[grant]
+"file_system.write" = true
+
+[agents.test-agent.ask]
+"file_system.write" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(
+            policy.evaluate_for_agent("test-agent", "file_system.write"),
+            PermissionDecision::Grant
+        );
+    }
+
+    #[test]
+    fn test_explicit_true_agent_ask_rule_takes_precedence() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[grant]
+"file_system.write" = true
+
+[agents.test-agent.ask]
+"file_system.write" = true
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(
+            policy.evaluate_for_agent("test-agent", "file_system.write"),
+            PermissionDecision::Ask
         );
     }
 
