@@ -126,14 +126,18 @@ wire.
 
 Agents do not receive raw local-service access merely by participating in ACP,
 and no ACP-specific local-service API endpoints exist. Agent → client requests
-(`request_permission`, `fs/*`, `terminal/*`) are mediated by the permission
-policy in `crates/nexus-acp-host/src/policy.rs`; operators inspect and adjust
-it through `nexus42 acp permission`.
+(`request_permission`, `fs/*`, `terminal/*`) would need a registered handler;
+only `request_permission` is handled today, mediated by the permission policy in
+`crates/nexus-acp-host/src/policy.rs` (operators inspect and adjust it through
+`nexus42 acp permission`). No `fs/*` or `terminal/*` handler is registered, so
+those requests are refused by the protocol layer.
 
-The client capabilities declared at `initialize` are the frozen set defined in
+The frozen V1.0 capability IDs are defined in
 [`crates/nexus-acp-host/src/skills.rs`](../../../crates/nexus-acp-host/src/skills.rs):
 `file_system.read`, `file_system.write`, `terminal.create`, `terminal.output`,
-`terminal.release`.
+`terminal.release`. They are reference-only: the client sends the SDK's empty
+capability defaults at `initialize`, because advertising a capability the host
+cannot serve would invite unsupported agent requests.
 
 Agent registry/catalog behavior is owned by
 [registry-integration.md](registry-integration.md); the unified Host/Provider
@@ -153,8 +157,8 @@ For implementer reference, the ACP protocol lifecycle:
 
 **Agent → Client requests** (nexus42 must handle as client):
 - `request_permission`: Agent asks permission to use a tool. Adjudicated by the permission policy (`crates/nexus-acp-host/src/policy.rs`).
-- `fs/write_text_file`, `fs/read_text_file`: Agent reads/writes files. Adjudicated by the permission policy.
-- `terminal/create`, `terminal/output`, `terminal/release`, `terminal/wait_for_exit`, `terminal/kill`: Terminal management. The declared capability set is listed in §2.
+- `fs/write_text_file`, `fs/read_text_file`: Agent reads/writes files. No handler is registered, so these requests are refused.
+- `terminal/create`, `terminal/output`, `terminal/release`, `terminal/wait_for_exit`, `terminal/kill`: Terminal management. No handler is registered, so these requests are refused. Capability status is described in §2.
 
 ### Appendix B: Residual Findings
 

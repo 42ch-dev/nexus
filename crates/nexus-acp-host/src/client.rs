@@ -198,8 +198,7 @@ fn nexus_initialize_response_from_sdk(resp: &InitializeResponse) -> NexusInitial
 
 fn sdk_initialize_request_from_nexus(req: NexusInitializeRequest) -> InitializeRequest {
     let protocol_version = sdk_protocol_version_from_nexus(&req.protocol_version);
-    let mut builder = InitializeRequest::new(protocol_version)
-        .client_capabilities(crate::skills::build_v1_0_capabilities());
+    let mut builder = InitializeRequest::new(protocol_version);
     if let Some(info) = req.client_info {
         builder = builder.client_info(Implementation::new(info.name, info.version));
     }
@@ -2454,13 +2453,15 @@ mod tests {
     }
 
     #[test]
-    fn initialize_request_to_sdk_declares_frozen_v1_capabilities() {
+    fn initialize_request_to_sdk_does_not_advertise_unhandled_capabilities() {
         let nexus_req = NexusInitializeRequest::new();
         let sdk_req = sdk_initialize_request_from_nexus(nexus_req);
         assert_eq!(sdk_req.protocol_version, ProtocolVersion::V1);
-        assert!(sdk_req.client_capabilities.fs.read_text_file);
-        assert!(sdk_req.client_capabilities.fs.write_text_file);
-        assert!(sdk_req.client_capabilities.terminal);
+        // No `fs/*` or `terminal/*` request handler is registered, so the
+        // handshake must not invite agents to call those methods.
+        assert!(!sdk_req.client_capabilities.fs.read_text_file);
+        assert!(!sdk_req.client_capabilities.fs.write_text_file);
+        assert!(!sdk_req.client_capabilities.terminal);
     }
 
     #[test]

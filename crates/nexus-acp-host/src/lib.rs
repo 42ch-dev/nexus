@@ -37,7 +37,7 @@ pub use registry::{
 };
 
 #[allow(unused_imports)]
-pub use skills::{build_v1_0_capabilities, capabilities};
+pub use skills::capabilities;
 
 #[allow(unused_imports)]
 pub use transport::{AcpSession, AgentSpawner, ManagedAcpProcess, Platform, ProcessBirthToken};
