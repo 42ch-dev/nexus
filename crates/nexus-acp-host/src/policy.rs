@@ -546,11 +546,21 @@ impl PermissionPolicy {
     }
 
     /// List all configured permissions.
+    ///
+    /// Only rules set to `true` are listed; `false` entries are disabled rules.
     #[must_use]
     pub fn list_permissions(&self) -> (Vec<String>, Vec<String>) {
-        let granted: Vec<String> = self.grant.keys().cloned().collect();
-        let denied: Vec<String> = self.deny.keys().cloned().collect();
+        let granted = Self::enabled_keys(&self.grant);
+        let denied = Self::enabled_keys(&self.deny);
         (granted, denied)
+    }
+
+    /// Keys explicitly enabled with `true`; a `false` entry is a disabled rule.
+    fn enabled_keys(map: &HashMap<String, bool>) -> Vec<String> {
+        map.iter()
+            .filter(|(_, enabled)| **enabled)
+            .map(|(key, _)| key.clone())
+            .collect()
     }
 
     /// Set a grant rule for a specific agent and capability.
@@ -640,26 +650,34 @@ impl PermissionPolicy {
 
     /// List all rules for a specific agent.
     /// Returns (granted, denied, asked) capability lists.
+    ///
+    /// Only rules set to `true` are listed; `false` entries are disabled rules.
     #[must_use]
     pub fn list_agent_rules(&self, agent_id: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
         self.agents.get(agent_id).map_or_else(
             || (vec![], vec![], vec![]),
             |rules| {
-                let granted: Vec<String> = rules.grant.keys().cloned().collect();
-                let denied: Vec<String> = rules.deny.keys().cloned().collect();
-                let asked: Vec<String> = rules.ask.keys().cloned().collect();
-                (granted, denied, asked)
+                (
+                    Self::enabled_keys(&rules.grant),
+                    Self::enabled_keys(&rules.deny),
+                    Self::enabled_keys(&rules.ask),
+                )
             },
         )
     }
 
-    /// List all agents that have rules configured.
+    /// List all agents that have at least one enabled rule.
     #[must_use]
     pub fn list_agents(&self) -> Vec<&str> {
         let mut agents: Vec<&str> = self
             .agents
-            .keys()
-            .map(std::string::String::as_str)
+            .iter()
+            .filter(|(_, rules)| {
+                rules.grant.values().any(|enabled| *enabled)
+                    || rules.deny.values().any(|enabled| *enabled)
+                    || rules.ask.values().any(|enabled| *enabled)
+            })
+            .map(|(agent_id, _)| agent_id.as_str())
             .collect();
         agents.sort_unstable();
         agents
@@ -788,6 +806,68 @@ default = "grant"
 
         assert_eq!(denied.len(), 1);
         assert!(denied.contains(&"terminal.kill".to_string()));
+    }
+
+    #[test]
+    fn test_list_permissions_hides_false_rules() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[grant]
+"file_system.read" = true
+"file_system.write" = false
+
+[deny]
+"terminal.kill" = true
+"terminal.create" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        let (granted, denied) = policy.list_permissions();
+        assert_eq!(granted, vec!["file_system.read"]);
+        assert_eq!(denied, vec!["terminal.kill"]);
+    }
+
+    #[test]
+    fn test_list_agent_rules_hides_false_rules() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[agents.test-agent.grant]
+"terminal.create" = true
+"terminal.read" = false
+
+[agents.test-agent.deny]
+"terminal.kill" = true
+
+[agents.test-agent.ask]
+"file_system.write" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        let (granted, denied, asked) = policy.list_agent_rules("test-agent");
+        assert_eq!(granted, vec!["terminal.create"]);
+        assert_eq!(denied, vec!["terminal.kill"]);
+        assert_eq!(asked, [] as [std::string::String; 0]);
+    }
+
+    #[test]
+    fn test_list_agents_hides_agents_without_enabled_rules() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[agents.enabled-agent.grant]
+"terminal.create" = true
+
+[agents.disabled-agent.grant]
+"terminal.create" = false
+
+[agents.disabled-agent.deny]
+"terminal.kill" = false
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert_eq!(policy.list_agents(), vec!["enabled-agent"]);
     }
 
     #[test]
