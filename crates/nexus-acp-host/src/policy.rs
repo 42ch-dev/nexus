@@ -135,8 +135,9 @@ pub struct PermissionPolicy {
     #[serde(default)]
     pub agents: HashMap<String, AgentRules>,
 
-    /// Agents explicitly revoked or reset since this policy was last loaded.
+    /// Agents explicitly revoked or reset since the last successful save.
     ///
+    /// A failed save retains these entries so a retry still removes them.
     /// Saving removes only these agents, so a policy constructed in memory and
     /// saved over an existing file keeps agents it never knew about.
     #[serde(skip)]
