@@ -40,11 +40,6 @@ use agent_client_protocol::v1::schema::FileSystemCapabilities;
 ///
 /// These constants match the ACP spec capability identifiers exactly.
 /// Unit tests verify the values against the official ACP registry.
-///
-/// Note: These constants are intentionally unused in V1.0 code — they will be
-/// wired into the initialize request in Task 4 (transport + agent run).
-/// The `dead_code` warning is suppressed to acknowledge this design.
-#[allow(dead_code)]
 pub mod capabilities {
     /// Client can read text files from the workspace.
     ///
@@ -75,12 +70,8 @@ pub mod capabilities {
 /// Build the V1.0 capability set for ACP `initialize` request.
 ///
 /// This function constructs a `ClientCapabilities` struct containing all
-/// frozen V1.0 capabilities. It is called by `AcpSdkAdapter::initialize()`
-/// when constructing the handshake request.
-///
-/// Note: This function is intentionally unused in V1.0 code — it will be
-/// wired into the initialize request in Task 4 (transport + agent run).
-/// The `dead_code` warning is suppressed to acknowledge this design.
+/// frozen V1.0 capabilities. It is wired into the `initialize` handshake
+/// request by `client::sdk_initialize_request_from_nexus`.
 ///
 /// # Example
 ///
@@ -91,7 +82,6 @@ pub mod capabilities {
 /// // caps will include: file_system.read, file_system.write,
 /// //                    terminal.create, terminal.output, terminal.release
 /// ```
-#[allow(dead_code)]
 #[must_use]
 pub fn build_v1_0_capabilities() -> ClientCapabilities {
     ClientCapabilities::new()
