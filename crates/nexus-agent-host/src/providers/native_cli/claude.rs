@@ -1201,8 +1201,23 @@ mod tests {
             HostEvent::MessageDelta(d) if d.text == "hello from mock claude"
         ));
 
+        let state = {
+            let sessions = provider.sessions.read().await;
+            std::sync::Arc::clone(
+                &sessions
+                    .get(&handle.session_id)
+                    .expect("session exists")
+                    .state,
+            )
+        };
         let pump = tokio::spawn(async move { stream.collect::<Vec<_>>().await });
         crate::test_support::wait_for_jsonl_marker(&req_log, "_turn_blocked").await;
+        crate::test_support::wait_for_observed(
+            "claude frame read to hold the session lock",
+            || state.try_lock().is_err(),
+            |held| *held,
+        )
+        .await;
 
         let cancel = tokio::time::timeout(
             std::time::Duration::from_secs(2),
@@ -1263,10 +1278,25 @@ mod tests {
             .await
             .expect("execute a");
 
+        let state_a = {
+            let sessions = provider.sessions.read().await;
+            std::sync::Arc::clone(
+                &sessions
+                    .get(&handle_a.session_id)
+                    .expect("session a exists")
+                    .state,
+            )
+        };
         let pump = tokio::spawn(async move {
             let _ = stream_a.collect::<Vec<_>>().await;
         });
         crate::test_support::wait_for_jsonl_marker(&req_log, "_turn_blocked").await;
+        crate::test_support::wait_for_observed(
+            "claude session A frame read to hold its lock",
+            || state_a.try_lock().is_err(),
+            |held| *held,
+        )
+        .await;
 
         let handle_b = provider.launch(launch_spec()).await.expect("launch b");
 

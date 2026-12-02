@@ -302,7 +302,6 @@ def handle_request(req):
             })
             return
         reply(req, None)
-        log_marker("_shutdown_replied")
         return
 
     reply(req, {"error": {"code": -32601, "message": "method not found"}})

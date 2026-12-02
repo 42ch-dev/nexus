@@ -2453,6 +2453,21 @@ mod tests {
         crate::test_support::PROCESS_ENV_LOCK.blocking_lock()
     }
 
+    /// Clone the shared retained-close future so tests can await the actual
+    /// cleanup result without consuming the retry's observation of it.
+    async fn retained_cleanup(
+        provider: &DshNativeProvider,
+        session_id: &HostSessionId,
+    ) -> CleanupWait {
+        let sessions = provider.sessions.read().await;
+        let native = sessions.get(session_id).expect("session exists");
+        let slot = native
+            .cleanup_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot.clone().expect("retained close has started")
+    }
+
     /// Launch under the env lock: `launch()` now initializes the runtime
     /// eagerly, spawning the python fixture whose `#!/usr/bin/env python3`
     /// shebang resolves python3 through PATH at execve time (see lib.rs
@@ -3248,7 +3263,11 @@ mod tests {
             );
         }
 
-        crate::test_support::wait_for_jsonl_marker(&req_log, "_shutdown_replied").await;
+        let cleanup = retained_cleanup(&provider, &handle.session_id).await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), cleanup)
+            .await
+            .expect("retained close must finish")
+            .unwrap_or_else(|failure| panic!("retained close failed: {}", failure.message));
         {
             let _env_lock = lock_test_env().await;
             provider
@@ -3989,7 +4008,11 @@ mod tests {
 
         let events = turn.await.expect("turn task");
         assert_eq!(terminal_count(&events), 1);
-        crate::test_support::wait_for_jsonl_marker(&req_log, "_shutdown_replied").await;
+        let cleanup = retained_cleanup(&provider, &handle.session_id).await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), cleanup)
+            .await
+            .expect("retained close must finish")
+            .unwrap_or_else(|failure| panic!("retained close failed: {}", failure.message));
         provider
             .shutdown(handle.clone())
             .await

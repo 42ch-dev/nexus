@@ -1494,10 +1494,25 @@ mod tests {
             .await
             .expect("execute a");
 
+        let state_a = {
+            let sessions = provider.sessions.read().await;
+            std::sync::Arc::clone(
+                &sessions
+                    .get(&handle_a.session_id)
+                    .expect("session a exists")
+                    .state,
+            )
+        };
         let pump = tokio::spawn(async move {
             let _ = stream_a.collect::<Vec<_>>().await;
         });
         crate::test_support::wait_for_jsonl_marker(&req_log, "_turn_blocked").await;
+        crate::test_support::wait_for_observed(
+            "codex session A frame read to hold its lock",
+            || state_a.try_lock().is_err(),
+            |held| *held,
+        )
+        .await;
 
         let handle_b = provider.launch(launch_spec()).await.expect("launch b");
 
