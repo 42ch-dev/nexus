@@ -41,7 +41,7 @@ Authentication expectations for agents are negotiated on the ACP connection; reg
 #### 2.1 Current runtime responsibilities
 
 - `nexus-acp-host::RegistryClient` fetches the canonical index and reads/writes its local cache (§§3–4).
-- The CLI resolves registry references and persists a workspace default agent; selection is the prefix/substring match described in §5.
+- The CLI resolves registry references and persists a workspace default agent; selection is the exact/prefix/substring match described in §5.
 - `HostManager` owns admitted provider recipes, session routing and readiness policy. Its normal boot catalog is built from explicit configuration and PATH discovery; [`core/readiness.rs`](../../../crates/nexus-agent-host/src/core/readiness.rs) passes an empty registry-source list to `ProviderCatalog::build_from_sources`. The registry-to-catalog mapper is not evidence of an automatic remote fetch at service boot.
 - Rust `AcpProvider` and the TS ACP provider own their agent connections/subprocesses; the core/native composition chooses the provider port. See [acp-client-tech-spec.md](acp-client-tech-spec.md) for that current composition.
 
@@ -73,7 +73,7 @@ A stale cache is returned immediately even when background refresh fails; 24 hou
 
 ### 5. Selection and filtering rules
 
-**Shipped selection:** `RegistryClient::find_agent` returns the first case-insensitive ID/name **prefix** match in registry order, falling back to the first substring match. It does not rank exact IDs ahead of earlier prefix matches and does not implement hard-filter/soft-scoring ranking. [`apps/nexus42/src/commands/acp/mod.rs`](../../../apps/nexus42/src/commands/acp/mod.rs) implements `agent use` as a validated reference persisted to `$HOME/.nexus42/creators/<creator_id>/workspaces/<slug>/acp-default-agent.toml`; it does not fetch or compatibility-check the agent at pin time. `registry inspect` displays the matched entry, not filter pass/fail reasoning.
+**Shipped selection:** `RegistryClient::find_agent` is case-insensitive and tiered: exact ID or name matches rank first, then ID/name prefix matches, then ID/name substring matches. Registry order decides the winner within each tier. It does not implement hard-filter/soft-scoring ranking. [`apps/nexus42/src/commands/acp/mod.rs`](../../../apps/nexus42/src/commands/acp/mod.rs) implements `agent use` as a validated reference persisted to `$HOME/.nexus42/creators/<creator_id>/workspaces/<slug>/acp-default-agent.toml`; it does not fetch or compatibility-check the agent at pin time. `registry inspect` displays the matched entry, not filter pass/fail reasoning.
 
 ### 6. Transports: stdio vs remote
 
