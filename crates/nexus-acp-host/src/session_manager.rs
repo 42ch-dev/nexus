@@ -45,6 +45,13 @@ struct SessionsFile {
     sessions: Vec<SessionEntry>,
 }
 
+/// Whether a session last used at `last_used_at` has expired at `now`.
+///
+/// Exactly 24 hours old is still retained; anything strictly older is expired.
+fn is_expired(now: DateTime<Utc>, last_used_at: DateTime<Utc>) -> bool {
+    now.signed_duration_since(last_used_at) > chrono::Duration::hours(24)
+}
+
 impl SessionManager {
     /// Create a new session manager with the given sessions file path.
     #[must_use]
@@ -92,11 +99,10 @@ impl SessionManager {
         let sessions = self.load_sessions()?;
 
         let now = Utc::now();
-        let max_age = chrono::Duration::hours(24);
 
         let (kept, removed): (Vec<_>, Vec<_>) = sessions
             .into_iter()
-            .partition(|s| now.signed_duration_since(s.last_used_at) <= max_age);
+            .partition(|s| !is_expired(now, s.last_used_at));
 
         let file = SessionsFile { sessions: kept };
         let content = serde_json::to_string_pretty(&file)?;
@@ -178,14 +184,38 @@ mod tests {
         };
 
         let json = serde_json::to_string(&entry).unwrap();
-        assert!(json.contains("sess-abc"));
-        assert!(json.contains("codex-acp"));
-        assert!(json.contains("/home/user/project"));
+        assert!(json.contains("\"session_id\":\"sess-abc\""));
+        assert!(json.contains("\"agent_id\":\"codex-acp\""));
+        assert!(json.contains("\"/home/user/project\""));
+
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let created_at = value
+            .get("created_at")
+            .and_then(|value| value.as_str())
+            .expect("serialized created_at must be a string");
+        let last_used_at = value
+            .get("last_used_at")
+            .and_then(|value| value.as_str())
+            .expect("serialized last_used_at must be a string");
+        assert_eq!(
+            chrono::DateTime::parse_from_rfc3339(created_at)
+                .expect("created_at must remain RFC3339")
+                .with_timezone(&Utc),
+            entry.created_at
+        );
+        assert_eq!(
+            chrono::DateTime::parse_from_rfc3339(last_used_at)
+                .expect("last_used_at must remain RFC3339")
+                .with_timezone(&Utc),
+            entry.last_used_at
+        );
 
         let decoded: SessionEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.session_id, entry.session_id);
         assert_eq!(decoded.agent_id, entry.agent_id);
         assert_eq!(decoded.workspace_hint, entry.workspace_hint);
+        assert_eq!(decoded.created_at, entry.created_at);
+        assert_eq!(decoded.last_used_at, entry.last_used_at);
     }
 
     #[test]
@@ -317,20 +347,56 @@ mod tests {
         let sessions_file = temp_dir.path().join("sessions.json");
 
         let manager = SessionManager::new(sessions_file.clone());
+        let now = Utc::now();
+        let day = chrono::Duration::hours(24);
         write_sessions(
             &sessions_file,
-            vec![SessionEntry {
-                session_id: SessionId::new("sess-boundary"),
-                agent_id: "claude-acp".to_string(),
-                workspace_hint: PathBuf::from("/tmp/workspace"),
-                created_at: Utc::now() - chrono::Duration::hours(24),
-                last_used_at: Utc::now() - chrono::Duration::hours(24),
-            }],
+            vec![
+                SessionEntry {
+                    session_id: SessionId::new("sess-kept"),
+                    agent_id: "claude-acp".to_string(),
+                    workspace_hint: PathBuf::from("/tmp/workspace"),
+                    created_at: now - day + chrono::Duration::minutes(1),
+                    last_used_at: now - day + chrono::Duration::minutes(1),
+                },
+                SessionEntry {
+                    session_id: SessionId::new("sess-expired"),
+                    agent_id: "codex-acp".to_string(),
+                    workspace_hint: PathBuf::from("/tmp/workspace"),
+                    created_at: now - day - chrono::Duration::minutes(1),
+                    last_used_at: now - day - chrono::Duration::minutes(1),
+                },
+            ],
         );
 
         let removed = manager.cleanup_expired().unwrap();
 
         assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].session_id, SessionId::new("sess-expired"));
+
+        let remaining = manager.load_sessions().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].session_id, SessionId::new("sess-kept"));
+    }
+
+    #[test]
+    fn expiry_predicate_exact_24_hour_boundary() {
+        let now: DateTime<Utc> = "2026-04-08T15:00:00Z".parse().unwrap();
+        let exactly_24h = now - chrono::Duration::hours(24);
+
+        assert!(
+            !is_expired(now, exactly_24h),
+            "a session exactly 24h old is retained"
+        );
+        assert!(
+            !is_expired(now, exactly_24h + chrono::Duration::nanoseconds(1)),
+            "a session 1ns short of 24h is retained"
+        );
+        assert!(
+            is_expired(now, exactly_24h - chrono::Duration::nanoseconds(1)),
+            "a session 1ns past 24h is expired"
+        );
+        assert!(!is_expired(now, now), "a just-used session is retained");
     }
 
     #[test]
@@ -372,11 +438,13 @@ mod tests {
 
     #[test]
     fn default_sessions_file_path() {
-        let path = SessionManager::default_sessions_file();
+        let expected = dirs::home_dir()
+            .expect("home directory")
+            .join(".nexus42")
+            .join("acp")
+            .join("sessions.json");
 
-        assert!(path.to_string_lossy().contains(".nexus42"));
-        assert!(path.to_string_lossy().contains("acp"));
-        assert_eq!(path.file_name().unwrap(), "sessions.json");
+        assert_eq!(SessionManager::default_sessions_file(), expected);
     }
 
     #[test]
