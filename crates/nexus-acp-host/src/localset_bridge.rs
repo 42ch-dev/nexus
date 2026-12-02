@@ -148,6 +148,9 @@ impl ShutdownEvidence {
 pub struct LocalSetBridgeStats {
     pub pending_requests: usize,
     pub pending_bytes: usize,
+    /// Admitted requests waiting for a free active slot (already counted in
+    /// `pending_requests`).
+    pub deferred_requests: usize,
     pub active_tasks: usize,
     pub owned_tasks: usize,
     pub control_tasks: usize,
@@ -225,6 +228,8 @@ struct AdmissionCounters {
     active_tasks: AtomicUsize,
     owned_tasks: AtomicUsize,
     control_tasks: AtomicUsize,
+    /// Requests admitted but waiting in the deferred queue for an active slot.
+    deferred_requests: AtomicUsize,
     draining: AtomicBool,
     shutting_down: AtomicBool,
     next_task_id: AtomicU64,
@@ -243,6 +248,7 @@ impl AdmissionCounters {
             active_tasks: AtomicUsize::new(0),
             owned_tasks: AtomicUsize::new(0),
             control_tasks: AtomicUsize::new(0),
+            deferred_requests: AtomicUsize::new(0),
             draining: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
             next_task_id: AtomicU64::new(1),
@@ -257,6 +263,7 @@ impl AdmissionCounters {
         LocalSetBridgeStats {
             pending_requests: pending.requests,
             pending_bytes: pending.bytes,
+            deferred_requests: self.deferred_requests.load(Ordering::Acquire),
             active_tasks: self.active_tasks.load(Ordering::Acquire),
             owned_tasks: self.owned_tasks.load(Ordering::Acquire),
             control_tasks: self.control_tasks.load(Ordering::Acquire),
@@ -1369,6 +1376,44 @@ impl Drop for ActiveGuard {
 }
 
 impl BridgeThreadState {
+    /// Push an admitted request behind a full active cap, tracking the depth.
+    fn defer_request(&mut self, req: ExecuteRequest, counters: &AdmissionCounters) {
+        self.deferred.push_back(req);
+        counters.deferred_requests.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Pop the oldest deferred request, tracking the depth.
+    fn take_deferred(&mut self, counters: &AdmissionCounters) -> Option<ExecuteRequest> {
+        let req = self.deferred.pop_front();
+        if req.is_some() {
+            counters.deferred_requests.fetch_sub(1, Ordering::AcqRel);
+        }
+        req
+    }
+
+    /// Return a taken request to the head of the deferred queue.
+    fn restore_deferred(&mut self, req: ExecuteRequest, counters: &AdmissionCounters) {
+        self.deferred.push_front(req);
+        counters.deferred_requests.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Remove a deferred request by task id, tracking the depth.
+    fn remove_deferred(
+        &mut self,
+        task_id: u64,
+        counters: &AdmissionCounters,
+    ) -> Option<ExecuteRequest> {
+        let position = self
+            .deferred
+            .iter()
+            .position(|req| req.task_id == task_id)?;
+        let req = self.deferred.remove(position);
+        if req.is_some() {
+            counters.deferred_requests.fetch_sub(1, Ordering::AcqRel);
+        }
+        req
+    }
+
     fn process_cancel(
         &mut self,
         task_id: u64,
@@ -1387,8 +1432,7 @@ impl BridgeThreadState {
             aborted_ids.push(task_id);
             return;
         }
-        if let Some(pos) = self.deferred.iter().position(|req| req.task_id == task_id) {
-            let req = self.deferred.remove(pos).expect("deferred position");
+        if let Some(req) = self.remove_deferred(task_id, counters) {
             counters.release_pending(req.byte_charge);
             aborted_ids.push(task_id);
             return;
@@ -1454,7 +1498,7 @@ impl BridgeThreadState {
             return;
         }
         if !counters.try_reserve_active() {
-            self.deferred.push_back(req);
+            self.defer_request(req, counters);
             return;
         }
         self.begin_task(req, counters, state_ref);
@@ -1508,9 +1552,9 @@ impl BridgeThreadState {
         if counters.is_draining() {
             return;
         }
-        while let Some(req) = self.deferred.pop_front() {
+        while let Some(req) = self.take_deferred(counters) {
             if !counters.try_reserve_active() {
-                self.deferred.push_front(req);
+                self.restore_deferred(req, counters);
                 break;
             }
             let task_id = req.task_id;
@@ -1582,7 +1626,7 @@ fn abort_tracked_work(
             aborted_ids.push(task_id);
             slot.handle.abort();
         }
-        for req in state.deferred.drain(..) {
+        while let Some(req) = state.take_deferred(counters) {
             counters.release_pending(req.byte_charge);
             if let Some(tx) = req.result_tx {
                 let _ = tx.send(Err(
