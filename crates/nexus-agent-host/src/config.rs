@@ -430,23 +430,6 @@ pub fn load_config_from_path(config_path: &Path) -> HostResult<AgentHostConfig> 
     Ok(config)
 }
 
-/// Normalize a path by collapsing `.` and `..` without touching the
-/// filesystem. Used only for comparison in tests.
-#[cfg(test)]
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            c => normalized.push(c),
-        }
-    }
-    normalized
-}
-
 /// Get the agent-host config directory under the Nexus home.
 ///
 /// `$HOME/.nexus42/agent-host/`
@@ -830,15 +813,6 @@ enabled = true
             err.to_string().contains("escapes config directory"),
             "should report escape"
         );
-    }
-
-    #[test]
-    fn normalize_path_cleans_dots() {
-        assert_eq!(
-            normalize_path(Path::new("/a/b/../c")),
-            PathBuf::from("/a/c")
-        );
-        assert_eq!(normalize_path(Path::new("/a/./b")), PathBuf::from("/a/b"));
     }
 
     #[test]
