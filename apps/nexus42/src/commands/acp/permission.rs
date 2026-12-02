@@ -626,4 +626,29 @@ mod tests {
         assert!(!loaded.has_any_agent_rules());
         assert_eq!(loaded.list_agents(), [] as [&str; 0]);
     }
+
+    #[test]
+    fn test_reset_agent_cleans_empty_agent_table() {
+        let ws = make_workspace();
+        write_policy(ws.path(), "default = \"ask\"\n\n[agents.test-agent]\n");
+
+        run_reset(ws.path(), Some("test-agent")).expect("reset failed");
+
+        let loaded = PermissionPolicy::load(ws.path()).expect("load failed");
+        assert!(loaded.agents.is_empty());
+    }
+
+    #[test]
+    fn test_reset_all_cleans_empty_agent_tables() {
+        let ws = make_workspace();
+        write_policy(
+            ws.path(),
+            "default = \"ask\"\n\n[agents.agent-a]\n\n[agents.agent-b.grant]\n",
+        );
+
+        run_reset(ws.path(), None).expect("reset all failed");
+
+        let loaded = PermissionPolicy::load(ws.path()).expect("load failed");
+        assert!(loaded.agents.is_empty());
+    }
 }

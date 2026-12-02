@@ -661,18 +661,19 @@ impl PermissionPolicy {
         })
     }
 
-    /// Check whether an agent has any rule, enabled or disabled.
+    /// Check whether an agent entry exists, enabled, disabled or empty.
+    ///
+    /// This is raw `[agents.<id>]` presence, so `reset` can also clean a
+    /// structurally present agent table that holds no rules.
     #[must_use]
     pub fn has_agent_rules(&self, agent_id: &str) -> bool {
-        self.agents
-            .get(agent_id)
-            .is_some_and(|rules| !rules.is_empty())
+        self.agents.contains_key(agent_id)
     }
 
-    /// Check whether any agent has any rule, enabled or disabled.
+    /// Check whether any agent entry exists, enabled, disabled or empty.
     #[must_use]
     pub fn has_any_agent_rules(&self) -> bool {
-        self.agents.values().any(|rules| !rules.is_empty())
+        !self.agents.is_empty()
     }
 
     /// List all rules for a specific agent.
@@ -915,6 +916,27 @@ default = "grant"
         assert!(policy.has_any_agent_rules());
         assert!(!policy.has_agent_rule("disabled-agent", "terminal.kill"));
         assert!(!policy.has_agent_rules("unknown-agent"));
+    }
+
+    #[test]
+    fn test_raw_presence_helpers_treat_empty_agent_table_as_present() {
+        let policy: PermissionPolicy = toml::from_str(
+            r"
+[agents.empty-agent]
+
+[agents.empty-rules-agent.grant]
+",
+        )
+        .expect("Failed to deserialize");
+
+        assert!(policy.has_agent_rules("empty-agent"));
+        assert!(policy.has_agent_rules("empty-rules-agent"));
+        assert!(policy.has_any_agent_rules());
+        assert!(!policy.has_agent_rule("empty-agent", "terminal.create"));
+        assert_eq!(
+            policy.list_agent_rules("empty-agent").0,
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]
