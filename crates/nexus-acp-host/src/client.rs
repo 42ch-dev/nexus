@@ -679,6 +679,46 @@ impl StreamEventSource for ActiveSession<'static, Agent> {
     }
 }
 
+/// Cancels the turn whose stream consumer went away.
+///
+/// Production sends ACP `session/cancel` through the adapter control
+/// connection; tests record the request so the stop path is observable
+/// without an agent process.
+#[allow(async_fn_in_trait)]
+trait TurnCanceller {
+    /// Ask the agent to cancel the in-progress turn for `session_id`.
+    async fn cancel_turn(&mut self, session_id: &str) -> AcpResult<()>;
+}
+
+/// [`TurnCanceller`] backed by the SDK control connection.
+///
+/// Deliberately separate from [`SdkConnection`]: the streaming prompt holds
+/// its write lock, so cancelling must not acquire it.
+struct StreamTurnCanceller {
+    control_connection: Arc<RwLock<Option<ConnectionTo<Agent>>>>,
+}
+
+impl TurnCanceller for StreamTurnCanceller {
+    async fn cancel_turn(&mut self, session_id: &str) -> AcpResult<()> {
+        let connection_handle = self
+            .control_connection
+            .read()
+            .await
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| crate::AcpError::connection_failed("Connection not established"))?;
+        let notification = CancelNotification::new(SessionId::new(session_id.to_string()));
+        connection_handle
+            .send_notification_to(Agent, notification)
+            .map_err(|e| crate::AcpError::sdk(&e))?;
+        tracing::info!(
+            session_id = %session_id,
+            "Cancel notification sent for closed stream receiver"
+        );
+        Ok(())
+    }
+}
+
 impl AcpSdkAdapter {
     /// Get a clone of the inner `ConnectionTo<Agent>` handle, acquiring the read
     /// lock for the minimum time needed. Returns an error if not yet connected.
@@ -1036,6 +1076,7 @@ impl AcpSdkAdapter {
     #[allow(clippy::significant_drop_tightening)]
     async fn run_stream_prompt(
         connection: Arc<RwLock<Option<SdkConnection>>>,
+        control_connection: Arc<RwLock<Option<ConnectionTo<Agent>>>>,
         session_id_str: String,
         prompt_text: String,
         tx: tokio::sync::mpsc::Sender<AcpStreamUpdate>,
@@ -1062,29 +1103,46 @@ impl AcpSdkAdapter {
             .send_prompt(&prompt_text)
             .map_err(|e| crate::AcpError::sdk(&e))?;
 
-        Self::pump_stream(active_session, &session_id_str, &tx).await
+        let mut canceller = StreamTurnCanceller { control_connection };
+        Self::pump_stream(active_session, &mut canceller, &session_id_str, &tx).await
     }
 
     /// Forward stream events to `tx` until the prompt ends or the consumer
     /// drops the receiver.
     ///
-    /// A dropped receiver returns `Ok(())` immediately so the producer does
-    /// not hold the connection write lock waiting for updates nobody reads.
-    async fn pump_stream<S: StreamEventSource>(
+    /// Closed-receiver detection races each session read against
+    /// [`tokio::sync::mpsc::Sender::closed`], so a consumer that goes away
+    /// while the source is blocked still stops the producer immediately.
+    /// Before returning — and therefore before the connection write lock is
+    /// released — the in-progress turn is cancelled through the control
+    /// connection so the agent is not left running a turn nobody reads.
+    /// A normal terminal response sends exactly one `Stopped` and does not
+    /// cancel. Both outcomes return `Ok(())`; a dropped receiver is not a
+    /// producer error.
+    async fn pump_stream<S, C>(
         source: &mut S,
+        canceller: &mut C,
         session_id_str: &str,
         tx: &tokio::sync::mpsc::Sender<AcpStreamUpdate>,
-    ) -> AcpResult<()> {
+    ) -> AcpResult<()>
+    where
+        S: StreamEventSource,
+        C: TurnCanceller,
+    {
         loop {
-            match source.next_event().await? {
+            let event = tokio::select! {
+                biased;
+                event = source.next_event() => event?,
+                () = tx.closed() => {
+                    return Self::stop_for_closed_receiver(canceller, session_id_str).await;
+                }
+            };
+
+            match event {
                 StreamEvent::Updates(updates) => {
                     for acp_update in updates {
                         if tx.send(acp_update).await.is_err() {
-                            tracing::debug!(
-                                session_id = %session_id_str,
-                                "Stream receiver dropped; stopping producer"
-                            );
-                            return Ok(());
+                            return Self::stop_for_closed_receiver(canceller, session_id_str).await;
                         }
                     }
                 }
@@ -1111,6 +1169,28 @@ impl AcpSdkAdapter {
                 }
             }
         }
+    }
+
+    /// Cancel the in-progress turn for a stream whose consumer is gone.
+    ///
+    /// Cancellation failure is logged, not propagated: the receiver is
+    /// already gone, so the producer must still stop and release the lock.
+    async fn stop_for_closed_receiver<C: TurnCanceller>(
+        canceller: &mut C,
+        session_id_str: &str,
+    ) -> AcpResult<()> {
+        tracing::debug!(
+            session_id = %session_id_str,
+            "Stream receiver dropped; cancelling the in-progress turn"
+        );
+        if let Err(error) = canceller.cancel_turn(session_id_str).await {
+            tracing::warn!(
+                session_id = %session_id_str,
+                error = %error,
+                "Failed to cancel the in-progress turn after the stream receiver closed"
+            );
+        }
+        Ok(())
     }
 
     /// Extract streaming events from an SDK `Dispatch` using `MatchDispatch`.
@@ -1455,6 +1535,7 @@ impl NexusAcpClient for AcpSdkAdapter {
         request: NexusPromptRequest,
     ) -> impl Future<Output = AcpResult<tokio::sync::mpsc::Receiver<AcpStreamUpdate>>> + Send {
         let connection = self.connection.clone();
+        let control_connection = self.control_connection.clone();
         let bridge = self.bridge.clone();
         let permission_events_tx = self.permission_events_tx.clone();
 
@@ -1491,8 +1572,10 @@ impl NexusAcpClient for AcpSdkAdapter {
                 let result = bridge
                     .execute(sdk_op_charge("cancel"), move || {
                         let connection = connection.clone();
+                        let control_connection = control_connection.clone();
                         Box::pin(Self::run_stream_prompt(
                             connection,
+                            control_connection,
                             session_id_str,
                             prompt_text,
                             tx,
@@ -2697,6 +2780,56 @@ mod tests {
         }
     }
 
+    /// Stream source that blocks before yielding anything, modelling an agent
+    /// that has not sent its next update yet.
+    struct BlockingSource {
+        reads: usize,
+    }
+
+    impl StreamEventSource for BlockingSource {
+        async fn next_event(&mut self) -> AcpResult<StreamEvent> {
+            self.reads += 1;
+            std::future::pending().await
+        }
+    }
+
+    /// Records the session ids whose turns the producer asked to cancel.
+    #[derive(Default)]
+    struct RecordingCanceller {
+        cancelled: Vec<String>,
+    }
+
+    impl TurnCanceller for RecordingCanceller {
+        #[allow(clippy::unused_async_trait_impl)]
+        async fn cancel_turn(&mut self, session_id: &str) -> AcpResult<()> {
+            self.cancelled.push(session_id.to_string());
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn stream_producer_cancels_turn_when_receiver_closes_while_blocked() {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        drop(rx);
+        let mut source = BlockingSource { reads: 0 };
+        let mut canceller = RecordingCanceller::default();
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            AcpSdkAdapter::pump_stream(&mut source, &mut canceller, "session-1", &tx),
+        )
+        .await
+        .expect("producer must notice the closed receiver while blocked in next_event");
+
+        assert!(result.is_ok());
+        assert_eq!(canceller.cancelled, vec!["session-1".to_string()]);
+        assert_eq!(
+            source.reads, 1,
+            "closure must be detected without a new event"
+        );
+        assert!(tx.is_closed());
+    }
+
     #[tokio::test]
     async fn stream_producer_stops_when_update_send_fails() {
         let (tx, rx) = tokio::sync::mpsc::channel(8);
@@ -2708,15 +2841,17 @@ mod tests {
             }])),
             reads: 0,
         };
+        let mut canceller = RecordingCanceller::default();
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            AcpSdkAdapter::pump_stream(&mut source, "s", &tx),
+            AcpSdkAdapter::pump_stream(&mut source, &mut canceller, "s", &tx),
         )
         .await
         .expect("producer must exit after the first failed send");
 
         assert!(result.is_ok());
+        assert_eq!(canceller.cancelled, vec!["s".to_string()]);
         assert_eq!(
             source.reads, 1,
             "producer must not read another agent update"
@@ -2724,22 +2859,64 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stream_producer_stops_when_terminal_send_fails() {
-        let (tx, rx) = tokio::sync::mpsc::channel(8);
-        drop(rx);
+    async fn stream_producer_emits_single_terminal_and_does_not_cancel() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
         let mut source = OneEventThenBlock {
             event: Some(StreamEvent::Terminal(NexusStopReason::EndTurn)),
             reads: 0,
         };
+        let mut canceller = RecordingCanceller::default();
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            AcpSdkAdapter::pump_stream(&mut source, "s", &tx),
+            AcpSdkAdapter::pump_stream(&mut source, &mut canceller, "session-2", &tx),
+        )
+        .await
+        .expect("producer must return after the terminal event");
+
+        assert!(result.is_ok());
+        assert!(
+            canceller.cancelled.is_empty(),
+            "a normal terminal response must not cancel the turn"
+        );
+
+        let update = rx.recv().await.expect("terminal update");
+        assert!(matches!(
+            update,
+            AcpStreamUpdate::Stopped { session_id, stop_reason }
+                if session_id == "session-2" && stop_reason == NexusStopReason::EndTurn
+        ));
+        drop(tx);
+        assert!(
+            rx.recv().await.is_none(),
+            "channel must close after the single terminal update"
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_producer_stops_when_terminal_send_fails() {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        drop(rx);
+        assert!(tx.is_closed(), "dropping the receiver closes the channel");
+        let mut source = OneEventThenBlock {
+            event: Some(StreamEvent::Terminal(NexusStopReason::EndTurn)),
+            reads: 0,
+        };
+        let mut canceller = RecordingCanceller::default();
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            AcpSdkAdapter::pump_stream(&mut source, &mut canceller, "s", &tx),
         )
         .await
         .expect("producer must exit after the terminal send fails");
 
         assert!(result.is_ok());
-        assert_eq!(source.reads, 1);
+        assert!(tx.is_closed(), "channel must stay closed");
+        assert_eq!(source.reads, 1, "terminal event must be consumed once");
+        assert!(
+            canceller.cancelled.is_empty(),
+            "a finished turn must not be cancelled when only the terminal send fails"
+        );
     }
 }
