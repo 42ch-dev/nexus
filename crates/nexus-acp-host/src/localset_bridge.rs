@@ -917,20 +917,48 @@ impl LocalSetBridge {
     ///
     /// # Errors
     ///
-    /// Returns an error when the bridge is shutting down or its owning thread
-    /// cannot be spawned or has exited.
+    /// Returns an error when the bridge is shutting down, its owning thread
+    /// cannot be spawned or has exited, or the control relay refuses the
+    /// admission (queue full or relay closed) — in which case no task was
+    /// registered.
     pub fn spawn_owned<F>(&self, f: F) -> crate::AcpResult<OwnedTaskHandle>
     where
         F: FnOnce() -> Pin<Box<dyn Future<Output = ()> + 'static>> + Send + 'static,
     {
         let (_, control) = self.ensure_runtime()?;
         let task_id = self.counters.next_task_id.fetch_add(1, Ordering::AcqRel);
+        Self::admit_owned(&control, task_id, f)
+    }
+
+    /// Register one owned task by pushing it onto the control relay.
+    ///
+    /// A refused push means the owning thread is gone or the relay queue is
+    /// full, so no task was registered and there is no handle to hand back.
+    ///
+    /// # Errors
+    ///
+    /// Returns a connection error when the control relay refuses admission.
+    fn admit_owned<F>(
+        control: &Arc<ControlRelay>,
+        task_id: u64,
+        f: F,
+    ) -> crate::AcpResult<OwnedTaskHandle>
+    where
+        F: FnOnce() -> Pin<Box<dyn Future<Output = ()> + 'static>> + Send + 'static,
+    {
         let msg = ControlMessage::SpawnOwned(OwnedRequest {
             task_id,
             factory: Box::new(f),
         });
-        let _ = control.push(msg);
-        Ok(OwnedTaskHandle { control, task_id })
+        if !control.push(msg) {
+            return Err(crate::AcpError::connection_failed(
+                "LocalSet bridge refused owned task admission: control relay closed or full",
+            ));
+        }
+        Ok(OwnedTaskHandle {
+            control: control.clone(),
+            task_id,
+        })
     }
 
     /// Cancel an owned task by id via the control channel.
@@ -1806,6 +1834,47 @@ mod tests {
         assert!(
             !relay.push(ControlMessage::Cancel { task_id: 99 }),
             "a closed relay must refuse, not queue"
+        );
+    }
+
+    /// I-000688: owned task admission is the relay push, so a refused push must
+    /// fail instead of handing back a handle for a task nobody registered.
+    /// Exercised against a STANDALONE relay (no owning thread to drain it), so
+    /// the refusal is deterministic and the factory flag proves non-execution.
+    #[test]
+    fn spawn_owned_refuses_admission_when_the_relay_is_full() {
+        let fresh = Arc::new(ControlRelay::new());
+        let handle = LocalSetBridge::admit_owned(&fresh, 7, || Box::pin(async {}))
+            .expect("a fresh relay admits the owned task");
+        assert_eq!(handle.task_id(), 7);
+        assert_eq!(
+            fresh.drain().len(),
+            1,
+            "successful admission still queues exactly the owned task"
+        );
+
+        let control = Arc::new(ControlRelay::new());
+        for task_id in 0..MAX_CONTROL_QUEUE as u64 {
+            assert!(control.push(ControlMessage::Cancel { task_id }));
+        }
+
+        let factory_ran = Arc::new(AtomicBool::new(false));
+        let flag = factory_ran.clone();
+        let result = LocalSetBridge::admit_owned(&control, 4242, move || {
+            flag.store(true, Ordering::SeqCst);
+            Box::pin(async {})
+        });
+
+        let Err(err) = result else {
+            panic!("a full relay must refuse admission, not return a handle");
+        };
+        assert!(
+            matches!(err, crate::AcpError::ConnectionFailed { .. }),
+            "refusal must surface as a connection error: {err:?}"
+        );
+        assert!(
+            !factory_ran.load(Ordering::SeqCst),
+            "a refused admission must not build the owned future"
         );
     }
 
