@@ -537,6 +537,50 @@ mod tests {
         (format!("http://{addr}/registry.json"), handle)
     }
 
+    /// Serve `body` once over a loopback HTTP listener, but hold the response
+    /// until the returned release sender fires.
+    ///
+    /// Returns the URL, a receiver that resolves once the request has been read,
+    /// and the sender that unblocks the response.
+    async fn spawn_gated_registry_server(
+        body: &'static str,
+    ) -> (
+        String,
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback registry server");
+        let addr = listener.local_addr().expect("read server address");
+        let (request_seen_tx, request_seen_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept registry request");
+            let mut buf = [0_u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let _ = request_seen_tx.send(());
+            let _ = release_rx.await;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .expect("write registry response");
+        });
+        (
+            format!("http://{addr}/registry.json"),
+            request_seen_rx,
+            release_tx,
+            handle,
+        )
+    }
+
     /// List sibling `*.tmp` files left behind in a cache directory.
     fn leftover_temp_files(dir: &Path) -> Vec<String> {
         std::fs::read_dir(dir)
@@ -938,8 +982,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stale_cache_returns_immediately_and_refreshes_from_configured_endpoint() {
-        let (endpoint, server) = spawn_registry_server(NEWER_REGISTRY).await;
+    async fn stale_cache_returns_before_background_response_completes() {
+        let (endpoint, request_seen, release, server) =
+            spawn_gated_registry_server(NEWER_REGISTRY).await;
         let tmp = TempDir::new().expect("Failed to create temp dir");
         let client =
             RegistryClient::with_cache_dir_and_endpoint(tmp.path().to_path_buf(), endpoint)
@@ -957,12 +1002,23 @@ mod tests {
         )
         .unwrap();
 
-        let returned = client.get_registry().await.unwrap();
+        let returned = tokio::time::timeout(Duration::from_secs(2), client.get_registry())
+            .await
+            .expect("stale cache must be served while the background response is blocked")
+            .unwrap();
+        assert_eq!(returned.version, "1.0.0");
+
+        tokio::time::timeout(Duration::from_secs(5), request_seen)
+            .await
+            .expect("background refresh must reach the configured endpoint")
+            .expect("request notification channel");
         assert_eq!(
-            returned.version, "1.0.0",
-            "stale cache must be served without waiting for the refresh"
+            client.load_cached().unwrap().version,
+            "1.0.0",
+            "cache must not refresh before the response is released"
         );
 
+        release.send(()).expect("release background response");
         assert!(
             wait_for_cached_version(&client, "2.0.0").await,
             "background refresh must fetch the configured endpoint; cache holds {:?}",
@@ -990,6 +1046,17 @@ mod tests {
         assert!(
             msg.contains("Failed to write registry cache"),
             "error chain must name cache persistence, got: {msg}"
+        );
+        // The temp file was written before the rename; a missing temp path would
+        // fail with NotFound instead, making the cleanup check vacuous.
+        let io_err = err
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+            .expect("cache write failure must carry an io error");
+        assert_ne!(
+            io_err.kind(),
+            std::io::ErrorKind::NotFound,
+            "rename must have operated on a created temp file"
         );
         assert!(
             leftover_temp_files(tmp.path()).is_empty(),
@@ -1019,7 +1086,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn fetch_and_save_cleans_temp_when_write_fails() {
+    async fn fetch_and_save_reports_temp_creation_failure() {
         use std::os::unix::fs::PermissionsExt;
 
         let (endpoint, server) = spawn_registry_server(SAMPLE_REGISTRY).await;
@@ -1049,10 +1116,8 @@ mod tests {
             "error chain must name cache persistence, got: {err:#}"
         );
         set_mode(0o755);
-        assert!(
-            leftover_temp_files(&dir).is_empty(),
-            "failed temp write must not leave files behind"
-        );
+        // EACCES blocks temp creation, so there is no leftover to assert here;
+        // temp cleanup is proven by the failed-rename test.
         let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
     }
 
