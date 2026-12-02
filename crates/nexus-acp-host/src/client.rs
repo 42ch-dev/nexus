@@ -623,9 +623,10 @@ pub struct AcpSdkAdapter {
     /// `on_receive_request` handler.
     ///
     /// Every `stream_prompt` operation subscribes at its start and forwards
-    /// `PermissionResult` updates into its own output channel, so permission
-    /// results are routed per active operation and remain observable across
-    /// serial prompts on the same session (never one-shot per adapter).
+    /// only the `PermissionResult` updates whose session matches its own into
+    /// its output channel, so concurrent sessions never observe each other's
+    /// permission decisions and results remain observable across serial
+    /// prompts on the same session (never one-shot per adapter).
     permission_events_tx: Arc<tokio::sync::broadcast::Sender<AcpStreamUpdate>>,
 }
 
@@ -1134,6 +1135,48 @@ impl AcpSdkAdapter {
             _ => vec![],
         }
     }
+
+    /// Whether an adapter-wide permission broadcast update belongs to `session_id`.
+    ///
+    /// The broadcast is adapter-scoped, so every `stream_prompt` subscriber sees
+    /// every session's events; only the matching session may forward one.
+    fn permission_belongs_to_session(update: &AcpStreamUpdate, session_id: &str) -> bool {
+        matches!(
+            update,
+            AcpStreamUpdate::PermissionResult {
+                session_id: event_session,
+                ..
+            } if event_session == session_id
+        )
+    }
+
+    /// Forward the permission events of `session_id` into `tx` while the stream
+    /// is active.
+    ///
+    /// The task ends when the prompt's completion signal (`done_rx`) resolves
+    /// or when the output receiver closes. Lagged or closed permission
+    /// broadcasts are ignored until one of those termination conditions.
+    async fn forward_permission_events(
+        mut permission_rx: tokio::sync::broadcast::Receiver<AcpStreamUpdate>,
+        session_id: String,
+        tx: tokio::sync::mpsc::Sender<AcpStreamUpdate>,
+        mut done_rx: tokio::sync::oneshot::Receiver<()>,
+    ) {
+        loop {
+            tokio::select! {
+                Ok(update) = permission_rx.recv() => {
+                    if !Self::permission_belongs_to_session(&update, &session_id) {
+                        continue;
+                    }
+                    if tx.send(update).await.is_err() {
+                        break;
+                    }
+                }
+                _ = &mut done_rx => break,
+                else => break,
+            }
+        }
+    }
 }
 
 impl Drop for AcpSdkAdapter {
@@ -1377,22 +1420,16 @@ impl NexusAcpClient for AcpSdkAdapter {
             let tx_for_perm = tx.clone();
             let tx_for_error = tx.clone();
             let stream_session_id = session_id_str.clone();
-            let (done_tx, mut done_rx) = tokio::sync::oneshot::channel::<()>();
+            let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
 
-            let mut permission_rx = permission_events_tx.subscribe();
-            tokio::spawn(async move {
-                loop {
-                    tokio::select! {
-                        Ok(update) = permission_rx.recv() => {
-                            if tx_for_perm.send(update).await.is_err() {
-                                break;
-                            }
-                        }
-                        _ = &mut done_rx => break,
-                        else => break,
-                    }
-                }
-            });
+            let permission_rx = permission_events_tx.subscribe();
+            let permission_session_id = session_id_str.clone();
+            tokio::spawn(Self::forward_permission_events(
+                permission_rx,
+                permission_session_id,
+                tx_for_perm,
+                done_rx,
+            ));
 
             tokio::spawn(async move {
                 let result = bridge
@@ -2501,5 +2538,88 @@ mod tests {
             }
             _ => panic!("Expected PlanUpdate variant"),
         }
+    }
+
+    #[tokio::test]
+    async fn permission_events_route_only_to_matching_session() {
+        let session_a = "sess-a";
+        let session_b = "sess-b";
+
+        let (events_tx, _) = tokio::sync::broadcast::channel::<AcpStreamUpdate>(16);
+        let (tx_a, mut rx_a) = tokio::sync::mpsc::channel(16);
+        let (tx_b, mut rx_b) = tokio::sync::mpsc::channel(16);
+        let (finish_a, finished_a) = tokio::sync::oneshot::channel::<()>();
+        let (finish_b, finished_b) = tokio::sync::oneshot::channel::<()>();
+
+        let forward_a = tokio::spawn(AcpSdkAdapter::forward_permission_events(
+            events_tx.subscribe(),
+            session_a.to_string(),
+            tx_a,
+            finished_a,
+        ));
+        let forward_b = tokio::spawn(AcpSdkAdapter::forward_permission_events(
+            events_tx.subscribe(),
+            session_b.to_string(),
+            tx_b,
+            finished_b,
+        ));
+
+        let permission = |session_id: &str, tool_name: &str| AcpStreamUpdate::PermissionResult {
+            session_id: session_id.to_string(),
+            tool_name: tool_name.to_string(),
+            approved: true,
+        };
+
+        // Two events per session; each subscriber sees them in broadcast order.
+        events_tx
+            .send(permission(session_a, "tool-a1"))
+            .expect("session a subscriber is alive");
+        events_tx
+            .send(permission(session_b, "tool-b1"))
+            .expect("session b subscriber is alive");
+        events_tx
+            .send(permission(session_a, "tool-a2"))
+            .expect("session a subscriber is alive");
+        events_tx
+            .send(permission(session_b, "tool-b2"))
+            .expect("session b subscriber is alive");
+
+        let expect_permission = |update: AcpStreamUpdate, session: &str, tool: &str| match update {
+            AcpStreamUpdate::PermissionResult {
+                session_id,
+                tool_name,
+                approved,
+            } => {
+                assert_eq!(session_id, session);
+                assert_eq!(tool_name, tool);
+                assert!(approved);
+            }
+            other => panic!("expected PermissionResult, got {other:?}"),
+        };
+
+        let update = rx_a.recv().await.expect("session a first event");
+        expect_permission(update, session_a, "tool-a1");
+        let update = rx_b.recv().await.expect("session b first event");
+        expect_permission(update, session_b, "tool-b1");
+        let update = rx_a.recv().await.expect("session a second event");
+        expect_permission(update, session_a, "tool-a2");
+        let update = rx_b.recv().await.expect("session b second event");
+        expect_permission(update, session_b, "tool-b2");
+
+        // Both forwarders processed every broadcast before delivering these;
+        // a cross-session leak would already fail the identity assertions above.
+        assert!(matches!(
+            rx_a.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+        assert!(matches!(
+            rx_b.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+
+        drop(finish_a);
+        drop(finish_b);
+        forward_a.await.expect("session a forwarding task");
+        forward_b.await.expect("session b forwarding task");
     }
 }
