@@ -1203,6 +1203,7 @@ mod tests {
             .gap
             .expect("oversized non-first event must report a gap");
         assert_eq!(gap.reason, ProviderEventBatchGapReason::Oversized);
+        assert_eq!(gap.operation_id.as_deref(), Some("op-mixed"));
         assert!(gap.resync_required);
         for event in &batch.events {
             assert!(
