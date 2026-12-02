@@ -370,23 +370,14 @@ mod tests {
     /// real `codex`/`claude` binary on the host's PATH and the test would pass
     /// even if the stubs were absent (qc1 W-002).
     struct PathGuard {
-        previous: Option<String>,
+        _guard: crate::test_support::EnvGuard,
     }
 
     impl PathGuard {
         fn isolate(dir: &std::path::Path) -> Self {
-            let previous = std::env::var("PATH").ok();
-            let new_path = std::env::join_paths([dir.to_path_buf()]).expect("valid PATH");
-            std::env::set_var("PATH", new_path);
-            Self { previous }
-        }
-    }
-
-    impl Drop for PathGuard {
-        fn drop(&mut self) {
-            match self.previous {
-                Some(ref p) => std::env::set_var("PATH", p),
-                None => std::env::remove_var("PATH"),
+            let path = std::env::join_paths([dir.to_path_buf()]).expect("valid PATH");
+            Self {
+                _guard: crate::test_support::EnvGuard::new(&[("PATH", Some(path.as_os_str()))]),
             }
         }
     }
@@ -397,28 +388,22 @@ mod tests {
     /// treat a non-empty value as present, so determinism requires
     /// explicit control.
     struct DshEnvGuard {
-        previous: Option<String>,
+        _guard: crate::test_support::EnvGuard,
     }
 
     impl DshEnvGuard {
         fn set(value: &str) -> Self {
-            let previous = std::env::var("DSH_RUNTIME_BIN").ok();
-            std::env::set_var("DSH_RUNTIME_BIN", value);
-            Self { previous }
+            Self {
+                _guard: crate::test_support::EnvGuard::new(&[(
+                    "DSH_RUNTIME_BIN",
+                    Some(std::ffi::OsStr::new(value)),
+                )]),
+            }
         }
 
         fn remove() -> Self {
-            let previous = std::env::var("DSH_RUNTIME_BIN").ok();
-            std::env::remove_var("DSH_RUNTIME_BIN");
-            Self { previous }
-        }
-    }
-
-    impl Drop for DshEnvGuard {
-        fn drop(&mut self) {
-            match &self.previous {
-                Some(value) => std::env::set_var("DSH_RUNTIME_BIN", value),
-                None => std::env::remove_var("DSH_RUNTIME_BIN"),
+            Self {
+                _guard: crate::test_support::EnvGuard::new(&[("DSH_RUNTIME_BIN", None)]),
             }
         }
     }
@@ -431,24 +416,17 @@ mod tests {
     /// assertions do not depend on whatever `PATHEXT` the host shell exported.
     #[cfg(target_os = "windows")]
     struct PathextGuard {
-        previous: Option<String>,
+        _guard: crate::test_support::EnvGuard,
     }
 
     #[cfg(target_os = "windows")]
     impl PathextGuard {
         fn set(value: &str) -> Self {
-            let previous = std::env::var("PATHEXT").ok();
-            std::env::set_var("PATHEXT", value);
-            Self { previous }
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    impl Drop for PathextGuard {
-        fn drop(&mut self) {
-            match &self.previous {
-                Some(value) => std::env::set_var("PATHEXT", value),
-                None => std::env::remove_var("PATHEXT"),
+            Self {
+                _guard: crate::test_support::EnvGuard::new(&[(
+                    "PATHEXT",
+                    Some(std::ffi::OsStr::new(value)),
+                )]),
             }
         }
     }

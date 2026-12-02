@@ -264,6 +264,43 @@ pub(crate) mod test_support {
     /// across `.await` points do not hold a blocking guard: async tests take
     /// it with `.lock().await`, sync `#[test]` fns with `.blocking_lock()`.
     pub static PROCESS_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Restores captured process environment variables on drop, including
+    /// when a test panics. Callers must hold [`PROCESS_ENV_LOCK`] for the
+    /// guard's lifetime.
+    #[must_use]
+    pub struct EnvGuard {
+        previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl EnvGuard {
+        /// Capture and apply environment changes. `None` removes the variable.
+        pub fn new(changes: &[(&'static str, Option<&std::ffi::OsStr>)]) -> Self {
+            let previous = changes
+                .iter()
+                .map(|(name, _)| (*name, std::env::var_os(name)))
+                .collect();
+            for (name, value) in changes {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+            Self { previous }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (name, value) in &self.previous {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+
     /// Directory holding the Windows `fixture_launch` `.cmd` shims.
     ///
     /// Statics are never dropped, so a `TempDir` in a static never removes its
@@ -431,6 +468,47 @@ pub(crate) mod test_support {
             panic!("Python is unavailable through `py -3` and `python`");
         });
         PYTHON.clone()
+    }
+
+    #[test]
+    fn env_guard_restores_after_panic_and_removal() {
+        use std::ffi::OsStr;
+
+        let _lock = PROCESS_ENV_LOCK.blocking_lock();
+        let name = "NEXUS_AGENT_HOST_ENV_GUARD_TEST";
+        let previous = std::env::var_os(name);
+        let outer = EnvGuard::new(&[(name, Some(OsStr::new("outer")))]);
+
+        let panicked = std::panic::catch_unwind(|| {
+            let _inner = EnvGuard::new(&[(name, Some(OsStr::new("inner")))]);
+            panic!("force guard restoration during unwinding");
+        });
+        assert!(panicked.is_err(), "the inner scope must panic");
+        assert_eq!(
+            std::env::var_os(name).as_deref(),
+            Some(OsStr::new("outer")),
+            "panic must restore the enclosing value"
+        );
+
+        {
+            let _removed = EnvGuard::new(&[(name, None)]);
+            assert!(
+                std::env::var_os(name).is_none(),
+                "None must remove the variable"
+            );
+        }
+        assert_eq!(
+            std::env::var_os(name).as_deref(),
+            Some(OsStr::new("outer")),
+            "dropping a removal guard must restore the enclosing value"
+        );
+
+        drop(outer);
+        assert_eq!(
+            std::env::var_os(name),
+            previous,
+            "the outer guard must restore the original process environment"
+        );
     }
 
     /// Pins that a panic while holding the shim lock does not take sibling

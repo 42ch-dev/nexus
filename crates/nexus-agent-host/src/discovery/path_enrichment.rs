@@ -380,6 +380,7 @@ pub fn apply_process_path_enrichment() {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::test_support::EnvGuard;
 
     // `dirs::home_dir()` resolves the Windows profile known folder
     // (`FOLDERID_Profile`) and cannot be redirected from a test, so their
@@ -393,36 +394,6 @@ mod tests {
     // python-fixture spawn tests whose `#!/usr/bin/env python3` shebang
     // resolves the interpreter through the process `PATH`. A module-local
     // lock here would let this module's `PATH` writes interleave with those.
-
-    /// Remove version-manager env vars that would override the temp HOME path,
-    /// returning their previous values so callers can restore them.
-    #[cfg(unix)]
-    fn stash_manager_env_vars() -> [Option<OsString>; 3] {
-        let nvm = env::var_os("NVM_DIR");
-        let volta = env::var_os("VOLTA_HOME");
-        let pnpm = env::var_os("PNPM_HOME");
-        env::remove_var("NVM_DIR");
-        env::remove_var("VOLTA_HOME");
-        env::remove_var("PNPM_HOME");
-        [nvm, volta, pnpm]
-    }
-
-    #[cfg(unix)]
-    fn restore_manager_env_vars(stashed: [Option<OsString>; 3]) {
-        let [nvm, volta, pnpm] = stashed;
-        match nvm {
-            Some(p) => env::set_var("NVM_DIR", p),
-            None => env::remove_var("NVM_DIR"),
-        }
-        match volta {
-            Some(p) => env::set_var("VOLTA_HOME", p),
-            None => env::remove_var("VOLTA_HOME"),
-        }
-        match pnpm {
-            Some(p) => env::set_var("PNPM_HOME", p),
-            None => env::remove_var("PNPM_HOME"),
-        }
-    }
 
     #[test]
     fn merge_path_prepends_extras_and_dedupes() {
@@ -470,8 +441,7 @@ mod tests {
         perms.set_mode(0o755);
         fs::set_permissions(&binary, perms).unwrap();
 
-        let previous = env::var_os("PATH");
-        env::set_var("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+        let _env = EnvGuard::new(&[("PATH", Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")))]);
         assert!(
             which::which("nexus-path-probe-agent").is_err(),
             "stripped PATH must not resolve the probe binary"
@@ -485,28 +455,17 @@ mod tests {
             "enriched PATH must resolve the probe binary: {found:?}"
         );
         assert_eq!(found.unwrap(), binary);
-
-        match previous {
-            Some(p) => env::set_var("PATH", p),
-            None => env::remove_var("PATH"),
-        }
     }
 
     #[test]
     fn apply_process_path_enrichment_is_idempotent() {
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous = env::var_os("PATH");
-        env::set_var("PATH", "/usr/bin:/bin");
+        let _env = EnvGuard::new(&[("PATH", Some(OsStr::new("/usr/bin:/bin")))]);
         apply_process_path_enrichment();
         let once = env::var_os("PATH").unwrap();
         apply_process_path_enrichment();
         let twice = env::var_os("PATH").unwrap();
         assert_eq!(once, twice, "second enrichment must not duplicate entries");
-
-        match previous {
-            Some(p) => env::set_var("PATH", p),
-            None => env::remove_var("PATH"),
-        }
     }
 
     #[cfg(unix)]
@@ -520,8 +479,12 @@ mod tests {
         std::fs::create_dir_all(&mise).unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous_home = env::var_os("HOME");
-        env::set_var("HOME", home);
+        let _env = EnvGuard::new(&[
+            ("HOME", Some(home.as_os_str())),
+            ("NVM_DIR", None),
+            ("VOLTA_HOME", None),
+            ("PNPM_HOME", None),
+        ]);
 
         let dirs = login_equivalent_bin_dirs();
         assert!(
@@ -532,11 +495,6 @@ mod tests {
             dirs.iter().any(|d| d.ends_with(".local/share/mise/shims")),
             "expected mise shims in {dirs:?}"
         );
-
-        match previous_home {
-            Some(p) => env::set_var("HOME", p),
-            None => env::remove_var("HOME"),
-        }
     }
 
     #[cfg(unix)]
@@ -548,21 +506,18 @@ mod tests {
         std::fs::create_dir_all(&kimi).unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous_home = env::var_os("HOME");
-        let stashed = stash_manager_env_vars();
-        env::set_var("HOME", home);
+        let _env = EnvGuard::new(&[
+            ("HOME", Some(home.as_os_str())),
+            ("NVM_DIR", None),
+            ("VOLTA_HOME", None),
+            ("PNPM_HOME", None),
+        ]);
 
         let dirs = login_equivalent_bin_dirs();
         assert!(
             dirs.iter().any(|d| d.ends_with(".kimi-code/bin")),
             "expected ~/.kimi-code/bin in {dirs:?}"
         );
-
-        restore_manager_env_vars(stashed);
-        match previous_home {
-            Some(p) => env::set_var("HOME", p),
-            None => env::remove_var("HOME"),
-        }
     }
 
     #[cfg(unix)]
@@ -576,11 +531,13 @@ mod tests {
         std::fs::create_dir_all(&isolated).unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous_home = env::var_os("HOME");
-        let previous_path = env::var_os("PATH");
-        let stashed = stash_manager_env_vars();
-        env::set_var("HOME", home);
-        env::set_var("PATH", &isolated);
+        let _env = EnvGuard::new(&[
+            ("HOME", Some(home.as_os_str())),
+            ("PATH", Some(isolated.as_os_str())),
+            ("NVM_DIR", None),
+            ("VOLTA_HOME", None),
+            ("PNPM_HOME", None),
+        ]);
 
         let dirs = probe_path_dirs();
         assert_eq!(
@@ -592,16 +549,6 @@ mod tests {
             dirs.iter().any(|d| d == &kimi),
             "enrichment dirs must be appended: {dirs:?}"
         );
-
-        restore_manager_env_vars(stashed);
-        match previous_home {
-            Some(p) => env::set_var("HOME", p),
-            None => env::remove_var("HOME"),
-        }
-        match previous_path {
-            Some(p) => env::set_var("PATH", p),
-            None => env::remove_var("PATH"),
-        }
     }
 
     #[test]
@@ -614,16 +561,10 @@ mod tests {
         std::fs::write(nvm_root.join("alias/default"), "v20.11.0\n").unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous = env::var_os("NVM_DIR");
-        env::set_var("NVM_DIR", nvm_root);
+        let _env = EnvGuard::new(&[("NVM_DIR", Some(nvm_root.as_os_str()))]);
 
         let resolved = resolve_nvm_bin();
         assert_eq!(resolved, Some(bin_dir));
-
-        match previous {
-            Some(p) => env::set_var("NVM_DIR", p),
-            None => env::remove_var("NVM_DIR"),
-        }
     }
 
     #[test]
@@ -637,16 +578,10 @@ mod tests {
         std::fs::write(nvm_root.join("alias/lts/iron"), "v20.11.0\n").unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous = env::var_os("NVM_DIR");
-        env::set_var("NVM_DIR", nvm_root);
+        let _env = EnvGuard::new(&[("NVM_DIR", Some(nvm_root.as_os_str()))]);
 
         let resolved = resolve_nvm_bin();
         assert_eq!(resolved, Some(bin_dir));
-
-        match previous {
-            Some(p) => env::set_var("NVM_DIR", p),
-            None => env::remove_var("NVM_DIR"),
-        }
     }
 
     #[test]
@@ -659,16 +594,10 @@ mod tests {
         std::fs::create_dir_all(&new_bin).unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous = env::var_os("NVM_DIR");
-        env::set_var("NVM_DIR", nvm_root);
+        let _env = EnvGuard::new(&[("NVM_DIR", Some(nvm_root.as_os_str()))]);
 
         let resolved = resolve_nvm_bin();
         assert_eq!(resolved, Some(new_bin));
-
-        match previous {
-            Some(p) => env::set_var("NVM_DIR", p),
-            None => env::remove_var("NVM_DIR"),
-        }
     }
 
     #[test]
@@ -682,8 +611,7 @@ mod tests {
         std::fs::write(nvm_root.join("versions/node/.DS_Store"), b"junk").unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous = env::var_os("NVM_DIR");
-        env::set_var("NVM_DIR", nvm_root);
+        let _env = EnvGuard::new(&[("NVM_DIR", Some(nvm_root.as_os_str()))]);
 
         let resolved = resolve_nvm_bin();
         assert_eq!(
@@ -691,11 +619,6 @@ mod tests {
             Some(valid_bin),
             "non-semver entries must not abort the glob"
         );
-
-        match previous {
-            Some(p) => env::set_var("NVM_DIR", p),
-            None => env::remove_var("NVM_DIR"),
-        }
     }
 
     #[test]
@@ -706,16 +629,10 @@ mod tests {
         std::fs::create_dir_all(&bin_dir).unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous = env::var_os("NVM_DIR");
-        env::set_var("NVM_DIR", nvm_root);
+        let _env = EnvGuard::new(&[("NVM_DIR", Some(nvm_root.as_os_str()))]);
 
         let resolved = resolve_nvm_bin();
         assert_eq!(resolved, Some(bin_dir));
-
-        match previous {
-            Some(p) => env::set_var("NVM_DIR", p),
-            None => env::remove_var("NVM_DIR"),
-        }
     }
 
     #[cfg(unix)]
@@ -729,19 +646,16 @@ mod tests {
         std::fs::create_dir_all(&yarn).unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous_home = env::var_os("HOME");
-        let previous_managers = stash_manager_env_vars();
-        env::set_var("HOME", home);
+        let _env = EnvGuard::new(&[
+            ("HOME", Some(home.as_os_str())),
+            ("NVM_DIR", None),
+            ("VOLTA_HOME", None),
+            ("PNPM_HOME", None),
+        ]);
 
         let dirs = login_equivalent_bin_dirs();
         assert!(dirs.contains(&volta), "expected volta in {dirs:?}");
         assert!(dirs.contains(&yarn), "expected yarn in {dirs:?}");
-
-        restore_manager_env_vars(previous_managers);
-        match previous_home {
-            Some(p) => env::set_var("HOME", p),
-            None => env::remove_var("HOME"),
-        }
     }
 
     #[cfg(target_os = "macos")]
@@ -755,19 +669,16 @@ mod tests {
         std::fs::create_dir_all(&pnpm).unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous_home = env::var_os("HOME");
-        let previous_managers = stash_manager_env_vars();
-        env::set_var("HOME", home);
+        let _env = EnvGuard::new(&[
+            ("HOME", Some(home.as_os_str())),
+            ("NVM_DIR", None),
+            ("VOLTA_HOME", None),
+            ("PNPM_HOME", None),
+        ]);
 
         let dirs = login_equivalent_bin_dirs();
         assert!(dirs.contains(&fnm), "expected fnm in {dirs:?}");
         assert!(dirs.contains(&pnpm), "expected pnpm in {dirs:?}");
-
-        restore_manager_env_vars(previous_managers);
-        match previous_home {
-            Some(p) => env::set_var("HOME", p),
-            None => env::remove_var("HOME"),
-        }
     }
 
     #[cfg(unix)]
@@ -781,9 +692,12 @@ mod tests {
         std::fs::create_dir_all(&yarn).unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous_home = env::var_os("HOME");
-        let previous_managers = stash_manager_env_vars();
-        env::set_var("HOME", home);
+        let _env = EnvGuard::new(&[
+            ("HOME", Some(home.as_os_str())),
+            ("NVM_DIR", None),
+            ("VOLTA_HOME", None),
+            ("PNPM_HOME", None),
+        ]);
 
         let sources = login_equivalent_bin_dirs_with_sources();
         let managers: Vec<_> = sources.iter().filter_map(|(_, m)| *m).collect();
@@ -795,12 +709,6 @@ mod tests {
             managers.contains(&"yarn"),
             "expected yarn manager in {managers:?}"
         );
-
-        restore_manager_env_vars(previous_managers);
-        match previous_home {
-            Some(p) => env::set_var("HOME", p),
-            None => env::remove_var("HOME"),
-        }
     }
 
     #[test]
@@ -811,15 +719,9 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
 
         let _guard = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
-        let previous = env::var_os("VOLTA_HOME");
-        env::set_var("VOLTA_HOME", &volta_home);
+        let _env = EnvGuard::new(&[("VOLTA_HOME", Some(volta_home.as_os_str()))]);
 
         let resolved = resolve_volta_bin(&dirs::home_dir().unwrap_or_default());
         assert_eq!(resolved, Some(bin));
-
-        match previous {
-            Some(p) => env::set_var("VOLTA_HOME", p),
-            None => env::remove_var("VOLTA_HOME"),
-        }
     }
 }
