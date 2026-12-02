@@ -1203,6 +1203,7 @@ mod tests {
             .gap
             .expect("oversized non-first event must report a gap");
         assert_eq!(gap.reason, ProviderEventBatchGapReason::Oversized);
+        assert_eq!(gap.operation_id.as_deref(), Some("op-mixed"));
         assert!(gap.resync_required);
         for event in &batch.events {
             assert!(
@@ -1419,13 +1420,6 @@ mod tests {
             operation_status_wire(&SessionState::Busy(other), &op),
             "unknown"
         );
-    }
-
-    #[test]
-    fn oversized_gap_is_marked_resync_required() {
-        let gap = oversized_gap("op-1");
-        assert!(gap.resync_required);
-        assert_eq!(gap.operation_id.as_deref(), Some("op-1"));
     }
 
     #[tokio::test]
