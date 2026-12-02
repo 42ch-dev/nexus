@@ -421,10 +421,12 @@ impl RegistryClient {
     /// Find an agent by exact ID or partial match on id/name.
     ///
     /// Returns the first matching agent, or `None` if no match found.
-    /// The `query` is case-insensitive and matches:
+    /// The `query` is case-insensitive and matches, in precedence order:
     /// - Exact agent ID (e.g. "claude-acp" matches "claude-acp")
+    /// - Exact agent name (e.g. "Claude" matches "Claude")
     /// - Prefix of agent ID (e.g. "claude" matches "claude-acp")
     /// - Prefix of agent name (e.g. "Claude" matches "Claude Agent")
+    /// - Substring of agent ID or name
     #[must_use]
     pub fn find_agent<'a>(&self, registry: &'a Registry, query: &str) -> Option<&'a AgentEntry> {
         let query_lower = query.to_lowercase();
@@ -432,8 +434,13 @@ impl RegistryClient {
             .agents
             .iter()
             .find(|agent| {
-                agent.id.to_lowercase().starts_with(&query_lower)
-                    || agent.name.to_lowercase().starts_with(&query_lower)
+                agent.id.to_lowercase() == query_lower || agent.name.to_lowercase() == query_lower
+            })
+            .or_else(|| {
+                registry.agents.iter().find(|agent| {
+                    agent.id.to_lowercase().starts_with(&query_lower)
+                        || agent.name.to_lowercase().starts_with(&query_lower)
+                })
             })
             .or_else(|| {
                 registry.agents.iter().find(|agent| {
@@ -512,6 +519,30 @@ mod tests {
 
     /// An empty registry with a newer version than [`SAMPLE_REGISTRY`].
     const NEWER_REGISTRY: &str = r#"{"version": "2.0.0", "agents": [], "extensions": []}"#;
+
+    /// Registry where a prefix-matching entry precedes the exact `claude` entry.
+    const AMBIGUOUS_REGISTRY: &str = r#"{
+        "version": "1.0.0",
+        "agents": [
+            {
+                "id": "claude-acp",
+                "name": "Claude Agent",
+                "version": "0.18.0",
+                "distribution": {
+                    "npx": { "package": "@zed-industries/claude-agent-acp@0.18.0" }
+                }
+            },
+            {
+                "id": "claude",
+                "name": "Claude",
+                "version": "1.0.0",
+                "distribution": {
+                    "npx": { "package": "claude@1.0.0" }
+                }
+            }
+        ],
+        "extensions": []
+    }"#;
 
     /// Serve `body` once over a loopback HTTP listener and return its URL.
     async fn spawn_registry_server(body: &'static str) -> (String, tokio::task::JoinHandle<()>) {
@@ -858,6 +889,16 @@ mod tests {
         let found = client.find_agent(&registry, "claude-acp");
         assert!(found.is_some());
         assert_eq!(found.unwrap().id, "claude-acp");
+    }
+
+    #[test]
+    fn find_agent_prefers_exact_id_over_earlier_prefix_match() {
+        let (client, _tmp) = make_test_client();
+        let registry = RegistryClient::parse_registry_json(AMBIGUOUS_REGISTRY).unwrap();
+
+        let found = client.find_agent(&registry, "claude");
+        assert!(found.is_some());
+        assert_eq!(found.unwrap().id, "claude");
     }
 
     #[test]
