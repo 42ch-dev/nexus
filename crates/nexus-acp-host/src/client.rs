@@ -51,7 +51,7 @@
 //! (including `ActiveSession` handles) without additional synchronization.
 // see docs/specs/agents/acp-client-tech-spec.md.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -529,6 +529,16 @@ pub trait NexusAcpClient: Send + Sync {
     /// Returns a channel receiver that emits [`AcpStreamUpdate`] items.
     /// The receiver is guaranteed to receive exactly one `Stopped` variant
     /// before closing.
+    ///
+    /// If the receiver is dropped early, the adapter cancels the in-progress
+    /// turn and drains that turn's terminal response before releasing the
+    /// session. When the cancellation or drain cannot complete (rejected
+    /// cancel, drain error, or bounded timeout), the session is marked for a
+    /// deferred drain: the next prompt on the same session retries the drain
+    /// before sending and only proceeds once the previous turn's terminal is
+    /// consumed. The session is never silently discarded; a prompt that
+    /// cannot drain keeps the mark and returns an error, so callers may retry
+    /// later.
     fn stream_prompt(
         &self,
         request: NexusPromptRequest,
@@ -584,6 +594,13 @@ struct SdkConnection {
     /// can be stored here. The bridge's single-threaded guarantee means
     /// exclusive `&mut` access.
     sessions: HashMap<String, ActiveSession<'static, Agent>>,
+    /// Sessions whose previous turn was cancelled after its stream consumer
+    /// disappeared but whose terminal response was not consumed yet.
+    ///
+    /// The next prompt drains this turn before sending; a failed drain keeps
+    /// the mark so a later prompt retries instead of inheriting a stale
+    /// terminal response.
+    needs_drain: HashSet<String>,
 }
 
 /// Concrete adapter wrapping the `agent-client-protocol` SDK.
@@ -891,6 +908,7 @@ impl AcpSdkAdapter {
                             connection: cx,
                             init_response: None,
                             sessions: HashMap::new(),
+                            needs_drain: HashSet::new(),
                         });
                         drop(guard);
 
@@ -1018,7 +1036,8 @@ impl AcpSdkAdapter {
     /// Send a prompt to an existing session and stream until completion.
     ///
     /// The write lock must span the entire streaming loop because
-    /// `active_session` borrows mutably from `conn.sessions`.
+    /// `active_session` borrows mutably from `conn.sessions`. A session marked
+    /// for deferred drain is drained here first, still under that lock.
     #[allow(clippy::significant_drop_tightening)]
     async fn run_prompt(
         connection: Arc<RwLock<Option<SdkConnection>>>,
@@ -1032,11 +1051,25 @@ impl AcpSdkAdapter {
             ));
         };
 
-        let Some(active_session) = conn.sessions.get_mut(&session_id_str) else {
+        let SdkConnection {
+            sessions,
+            needs_drain,
+            ..
+        } = conn;
+
+        let Some(active_session) = sessions.get_mut(&session_id_str) else {
             return Err(crate::AcpError::protocol(format!(
                 "No active session found for session_id: {session_id_str}",
             )));
         };
+
+        Self::drain_before_prompt(
+            active_session,
+            needs_drain,
+            &session_id_str,
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+        )
+        .await?;
 
         tracing::info!(
             session_id = %session_id_str,
@@ -1091,6 +1124,19 @@ impl AcpSdkAdapter {
     /// The caller supplies an `mpsc::Sender` so it controls the channel
     /// capacity. This method sends `TextDelta` for each text chunk and
     /// exactly one `Stopped` before returning.
+    ///
+    /// A session marked for deferred drain (a previous receiver disappeared
+    /// before its cancelled turn's terminal response was consumed) is drained
+    /// here before the new prompt is sent.
+    ///
+    /// # Lock exposure
+    ///
+    /// The bounded drain holds the connection write lock for up to
+    /// `STREAM_CANCEL_DRAIN_TIMEOUT`, so other connection operations serialize
+    /// behind it. Narrowing that scope is not safe: `active_session` borrows
+    /// mutably from the session map for the whole turn, and re-looking it up
+    /// mid-turn would alias an `ActiveSession` that must stay exclusive. The
+    /// serialization is therefore intentional.
     #[allow(clippy::significant_drop_tightening)]
     async fn run_stream_prompt(
         connection: Arc<RwLock<Option<SdkConnection>>>,
@@ -1106,11 +1152,25 @@ impl AcpSdkAdapter {
             ));
         };
 
-        let Some(active_session) = conn.sessions.get_mut(&session_id_str) else {
+        let SdkConnection {
+            sessions,
+            needs_drain,
+            ..
+        } = conn;
+
+        let Some(active_session) = sessions.get_mut(&session_id_str) else {
             return Err(crate::AcpError::protocol(format!(
                 "No active session found for session_id: {session_id_str}",
             )));
         };
+
+        Self::drain_before_prompt(
+            active_session,
+            needs_drain,
+            &session_id_str,
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+        )
+        .await?;
 
         tracing::info!(
             session_id = %session_id_str,
@@ -1135,10 +1195,15 @@ impl AcpSdkAdapter {
             Ok(()) => Ok(()),
             Err(PumpError::Source(error)) => Err(error),
             Err(PumpError::ClosedReceiver(error)) => {
-                // The turn's terminal response could not be consumed, so the
-                // session holds a stale turn no later prompt may inherit.
-                // Drop it; callers must create a fresh session.
-                conn.sessions.remove(&session_id_str);
+                // The turn's terminal response was not consumed. Keep the
+                // session and mark it so the next prompt drains the stale turn
+                // before sending, retrying until it succeeds.
+                tracing::warn!(
+                    session_id = %session_id_str,
+                    reason = %error,
+                    "Stream receiver closed before the turn was drained; deferring drain to the next prompt"
+                );
+                needs_drain.insert(session_id_str.clone());
                 Err(error)
             }
         }
@@ -1157,7 +1222,9 @@ impl AcpSdkAdapter {
     /// before returning, and therefore before the connection write lock is
     /// released. A normal terminal response sends exactly one `Stopped` and
     /// never cancels; a dropped receiver is not a producer error when the
-    /// turn was cancelled and drained.
+    /// turn was cancelled and drained. If cancellation or draining fails, the
+    /// error surfaces as [`PumpError::ClosedReceiver`] so the caller can mark
+    /// the session for a deferred retry.
     async fn pump_stream<S, C>(
         source: &mut S,
         canceller: &mut C,
@@ -1265,6 +1332,44 @@ impl AcpSdkAdapter {
                 StreamEvent::Updates(_) => {}
                 StreamEvent::Terminal(_) => return Ok(()),
             }
+        }
+    }
+
+    /// Drain a marked session's stale turn before sending a new prompt.
+    ///
+    /// The mark is cleared only after the previous turn's terminal response
+    /// has been consumed. A read error or bounded timeout returns `Err` and
+    /// keeps the mark, so a later prompt retries instead of consuming the
+    /// stale terminal as its own result.
+    async fn drain_before_prompt<S: StreamEventSource>(
+        source: &mut S,
+        needs_drain: &mut HashSet<String>,
+        session_id_str: &str,
+        drain_timeout: Duration,
+    ) -> AcpResult<()> {
+        if !needs_drain.contains(session_id_str) {
+            return Ok(());
+        }
+
+        tracing::info!(
+            session_id = %session_id_str,
+            "Draining the previous turn before sending a new prompt"
+        );
+
+        match tokio::time::timeout(drain_timeout, Self::drain_until_terminal(source)).await {
+            Ok(Ok(())) => {
+                needs_drain.remove(session_id_str);
+                tracing::info!(
+                    session_id = %session_id_str,
+                    "Deferred drain complete; session is reusable"
+                );
+                Ok(())
+            }
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(AcpError::timeout(
+                "draining the previous turn before the next prompt",
+                drain_timeout,
+            )),
         }
     }
 
@@ -3111,5 +3216,95 @@ mod tests {
             }
             other => panic!("expected a closed-receiver drain error, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn drain_before_prompt_consumes_marked_turn_and_clears_mark() {
+        let mut source = ScriptedSource::new(vec![
+            StreamEvent::Updates(vec![AcpStreamUpdate::TextDelta {
+                session_id: "session-marked".to_string(),
+                text: "stale".to_string(),
+            }]),
+            StreamEvent::Terminal(NexusStopReason::Cancelled),
+        ]);
+        let mut needs_drain = std::collections::HashSet::from(["session-marked".to_string()]);
+
+        let result = AcpSdkAdapter::drain_before_prompt(
+            &mut source,
+            &mut needs_drain,
+            "session-marked",
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+        )
+        .await;
+
+        assert!(result.is_ok());
+        assert_eq!(
+            source.terminal_reads, 1,
+            "the marked session's stale terminal must be consumed"
+        );
+        assert!(
+            needs_drain.is_empty(),
+            "a successful pre-prompt drain must clear the mark"
+        );
+    }
+
+    #[tokio::test]
+    async fn drain_before_prompt_keeps_mark_and_retries_after_timeout() {
+        let mut source = BlockOnceThen {
+            after: AfterBlock::Terminal(NexusStopReason::Cancelled),
+            reads: 0,
+            terminal_reads: 0,
+        };
+        let mut needs_drain = std::collections::HashSet::from(["session-retry".to_string()]);
+
+        let first = AcpSdkAdapter::drain_before_prompt(
+            &mut source,
+            &mut needs_drain,
+            "session-retry",
+            std::time::Duration::from_millis(50),
+        )
+        .await;
+        assert!(
+            matches!(first, Err(AcpError::Timeout { .. })),
+            "the first deferred drain must time out, got {first:?}"
+        );
+        assert!(
+            needs_drain.contains("session-retry"),
+            "a failed drain must keep the mark for a retry"
+        );
+
+        let second = AcpSdkAdapter::drain_before_prompt(
+            &mut source,
+            &mut needs_drain,
+            "session-retry",
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+        )
+        .await;
+        assert!(second.is_ok(), "the retry must consume the queued terminal");
+        assert_eq!(source.terminal_reads, 1);
+        assert!(
+            needs_drain.is_empty(),
+            "a successful retry must clear the mark"
+        );
+    }
+
+    #[tokio::test]
+    async fn drain_before_prompt_is_noop_when_unmarked() {
+        let mut source =
+            ScriptedSource::new(vec![StreamEvent::Terminal(NexusStopReason::Cancelled)]);
+        let mut needs_drain = std::collections::HashSet::new();
+
+        let result = AcpSdkAdapter::drain_before_prompt(
+            &mut source,
+            &mut needs_drain,
+            "session-fresh",
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+        )
+        .await;
+
+        assert!(result.is_ok());
+        assert_eq!(source.reads, 0, "unmarked sessions must not be drained");
+        assert_eq!(source.terminal_reads, 0);
+        assert!(needs_drain.is_empty());
     }
 }
