@@ -54,6 +54,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -405,11 +406,9 @@ fn sdk_set_config_option_response_to_nexus(
 /// Streaming update from an ACP prompt operation.
 ///
 /// Emitted by [`NexusAcpClient::stream_prompt`] as the agent processes a prompt.
-/// Each update carries the session ID for routing. Normal completion emits
-/// [`AcpStreamUpdate::Stopped`]; a producer failure before any terminal update
-/// emits [`AcpStreamUpdate::Failed`]. An execution-bridge failure can add a
-/// `Failed` even after `Stopped`, so callers treat the first terminal update
-/// as authoritative.
+/// Each update carries the session ID for routing. The stream ends after
+/// exactly one terminal update: [`AcpStreamUpdate::Stopped`] on normal
+/// completion, [`AcpStreamUpdate::Failed`] on failure — never both.
 #[derive(Debug, Clone)]
 pub enum AcpStreamUpdate {
     /// Agent emitted a text delta (partial output).
@@ -460,9 +459,8 @@ pub enum AcpStreamUpdate {
     },
     /// Prompt streaming failed.
     ///
-    /// A producer failure emits this before any terminal update. An
-    /// execution-bridge failure can emit it after `Stopped`; callers treat the
-    /// first terminal update as authoritative.
+    /// Emitted only when no [`AcpStreamUpdate::Stopped`] was delivered; the
+    /// two terminal updates are mutually exclusive.
     Failed {
         /// The session ID whose prompt failed.
         session_id: String,
@@ -534,10 +532,9 @@ pub trait NexusAcpClient: Send + Sync {
     /// Send a prompt and stream updates as they arrive.
     ///
     /// Returns a channel receiver that emits [`AcpStreamUpdate`] items.
-    /// Normal completion emits `Stopped`; a producer failure before any
-    /// terminal update emits `Failed`. Callers treat the first terminal
-    /// update as authoritative: an execution-bridge failure can add a later
-    /// `Failed` even after `Stopped`.
+    /// The receiver is guaranteed exactly one terminal update before the
+    /// channel closes: `Stopped` on normal completion, `Failed` on failure,
+    /// never both.
     fn stream_prompt(
         &self,
         request: NexusPromptRequest,
@@ -1158,10 +1155,9 @@ impl AcpSdkAdapter {
     ///
     /// The caller supplies an `mpsc::Sender` so it controls the channel
     /// capacity. This method sends `TextDelta` for each text chunk and emits
-    /// `Stopped` when the agent completes the prompt; an `Err` before that
-    /// terminal update makes the caller emit `Failed`. An execution-bridge
-    /// failure can add a later `Failed` after `Stopped`; callers treat the
-    /// first terminal update as authoritative.
+    /// exactly one `Stopped` before returning `Ok`; an `Err` before that
+    /// terminal update makes the caller emit the single `Failed` instead —
+    /// never both.
     ///
     /// A session marked for deferred drain (a previous receiver disappeared
     /// before its cancelled turn's terminal response was consumed) is drained
@@ -1189,6 +1185,7 @@ impl AcpSdkAdapter {
         session_id_str: String,
         prompt_text: String,
         tx: tokio::sync::mpsc::Sender<AcpStreamUpdate>,
+        terminal_sent: Arc<AtomicBool>,
     ) -> AcpResult<()> {
         let mut guard = connection.write().await;
         let Some(conn) = guard.as_mut() else {
@@ -1251,6 +1248,7 @@ impl AcpSdkAdapter {
             &mut canceller,
             &session_id_str,
             &tx,
+            &terminal_sent,
             STREAM_CANCEL_DRAIN_TIMEOUT,
         )
         .await;
@@ -1285,8 +1283,9 @@ impl AcpSdkAdapter {
     /// response arrives (bounded by `drain_timeout`, updates ignored), so the
     /// cancelled turn is not left queued for the next prompt. Both steps run
     /// before returning, and therefore before the connection write lock is
-    /// released. A normal terminal response sends exactly one `Stopped` and
-    /// never cancels; a dropped receiver is not a producer error when the
+    /// released. A normal terminal response sends exactly one `Stopped`,
+    /// records it through `terminal_sent`, and never cancels; a dropped
+    /// receiver is not a producer error when the
     /// turn was cancelled and drained. If cancellation or draining fails, the
     /// error surfaces as [`PumpError::ClosedReceiver`] so the caller can mark
     /// the session for a deferred retry.
@@ -1295,6 +1294,7 @@ impl AcpSdkAdapter {
         canceller: &mut C,
         session_id_str: &str,
         tx: &tokio::sync::mpsc::Sender<AcpStreamUpdate>,
+        terminal_sent: &AtomicBool,
         drain_timeout: Duration,
     ) -> Result<(), PumpError>
     where
@@ -1348,14 +1348,13 @@ impl AcpSdkAdapter {
                         stop_reason = ?stop_reason,
                         "Streaming prompt completed"
                     );
-                    if tx
-                        .send(AcpStreamUpdate::Stopped {
-                            session_id: session_id_str.to_string(),
-                            stop_reason,
-                        })
-                        .await
-                        .is_err()
-                    {
+                    let stopped = AcpStreamUpdate::Stopped {
+                        session_id: session_id_str.to_string(),
+                        stop_reason,
+                    };
+                    if tx.send(stopped).await.is_ok() {
+                        terminal_sent.store(true, Ordering::Release);
+                    } else {
                         tracing::debug!(
                             session_id = %session_id_str,
                             "Stream receiver dropped before terminal update"
@@ -1370,6 +1369,34 @@ impl AcpSdkAdapter {
                 }
             }
         }
+    }
+
+    /// Send the single `Failed` terminal update unless `Stopped` already went
+    /// out.
+    ///
+    /// A bridge-level failure can arrive after the producer delivered
+    /// `Stopped`; suppressing that late `Failed` keeps the public contract's
+    /// "exactly one terminal update, never both" promise.
+    async fn send_failed_unless_terminal(
+        tx: &tokio::sync::mpsc::Sender<AcpStreamUpdate>,
+        terminal_sent: &AtomicBool,
+        session_id: String,
+        error_message: String,
+    ) {
+        if terminal_sent.load(Ordering::Acquire) {
+            tracing::debug!(
+                session_id = %session_id,
+                "Suppressing Failed after Stopped terminal update"
+            );
+            return;
+        }
+        let _ = tx
+            .send(AcpStreamUpdate::Failed {
+                session_id,
+                error_category: "protocol_error".to_string(),
+                error_message,
+            })
+            .await;
     }
 
     /// Cancel and drain a turn whose stream consumer is gone.
@@ -1939,6 +1966,8 @@ impl NexusAcpClient for AcpSdkAdapter {
             let tx_for_perm = tx.clone();
             let tx_for_error = tx.clone();
             let stream_session_id = session_id_str.clone();
+            let terminal_sent = Arc::new(AtomicBool::new(false));
+            let terminal_sent_for_task = Arc::clone(&terminal_sent);
             let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
 
             let permission_rx = permission_events_tx.subscribe();
@@ -1961,19 +1990,20 @@ impl NexusAcpClient for AcpSdkAdapter {
                             session_id_str,
                             prompt_text,
                             tx,
+                            terminal_sent_for_task,
                         ))
                     })
                     .await
                     .and_then(|result| result);
 
                 if let Err(error) = result {
-                    let _ = tx_for_error
-                        .send(AcpStreamUpdate::Failed {
-                            session_id: stream_session_id,
-                            error_category: "protocol_error".to_string(),
-                            error_message: error.to_string(),
-                        })
-                        .await;
+                    Self::send_failed_unless_terminal(
+                        &tx_for_error,
+                        &terminal_sent,
+                        stream_session_id,
+                        error.to_string(),
+                    )
+                    .await;
                 }
                 let _ = done_tx.send(());
             });
@@ -3234,6 +3264,7 @@ mod tests {
             terminal_reads: 0,
         };
         let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -3242,6 +3273,7 @@ mod tests {
                 &mut canceller,
                 "session-1",
                 &tx,
+                &terminal_sent,
                 STREAM_CANCEL_DRAIN_TIMEOUT,
             ),
         )
@@ -3255,6 +3287,10 @@ mod tests {
             "the cancelled turn's terminal response must be consumed before returning"
         );
         assert_eq!(source.reads, 2, "one blocked read, then one draining read");
+        assert!(
+            !terminal_sent.load(Ordering::Acquire),
+            "a closed-receiver drain must not mark a terminal update as sent"
+        );
     }
 
     #[tokio::test]
@@ -3269,6 +3305,7 @@ mod tests {
             StreamEvent::Terminal(NexusStopReason::Cancelled),
         ]);
         let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -3277,6 +3314,7 @@ mod tests {
                 &mut canceller,
                 "s",
                 &tx,
+                &terminal_sent,
                 STREAM_CANCEL_DRAIN_TIMEOUT,
             ),
         )
@@ -3290,6 +3328,10 @@ mod tests {
             "the cancelled turn's terminal response must be consumed"
         );
         assert_eq!(source.reads, 2, "no reads beyond the drain terminal");
+        assert!(
+            !terminal_sent.load(Ordering::Acquire),
+            "a dropped receiver drain must not mark a terminal update as sent"
+        );
     }
 
     #[tokio::test]
@@ -3297,6 +3339,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
         let mut source = ScriptedSource::new(vec![StreamEvent::Terminal(NexusStopReason::EndTurn)]);
         let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -3305,6 +3348,7 @@ mod tests {
                 &mut canceller,
                 "session-2",
                 &tx,
+                &terminal_sent,
                 STREAM_CANCEL_DRAIN_TIMEOUT,
             ),
         )
@@ -3318,6 +3362,10 @@ mod tests {
         );
         assert_eq!(source.terminal_reads, 1);
         assert_eq!(source.reads, 1, "no draining after a normal terminal");
+        assert!(
+            terminal_sent.load(Ordering::Acquire),
+            "a delivered Stopped must mark the terminal update as sent"
+        );
 
         let update = rx.recv().await.expect("terminal update");
         assert!(matches!(
@@ -3338,6 +3386,7 @@ mod tests {
         drop(rx);
         let mut source = ScriptedSource::new(vec![StreamEvent::Terminal(NexusStopReason::EndTurn)]);
         let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -3346,6 +3395,7 @@ mod tests {
                 &mut canceller,
                 "s",
                 &tx,
+                &terminal_sent,
                 STREAM_CANCEL_DRAIN_TIMEOUT,
             ),
         )
@@ -3362,6 +3412,10 @@ mod tests {
             canceller.cancelled.is_empty(),
             "a finished turn must not be cancelled when only the terminal send fails"
         );
+        assert!(
+            !terminal_sent.load(Ordering::Acquire),
+            "a failed Stopped send must not mark a terminal update as sent"
+        );
     }
 
     #[tokio::test]
@@ -3370,6 +3424,7 @@ mod tests {
         drop(rx);
         let mut source = ScriptedSource::new(Vec::new());
         let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -3378,6 +3433,7 @@ mod tests {
                 &mut canceller,
                 "session-timeout",
                 &tx,
+                &terminal_sent,
                 std::time::Duration::from_millis(50),
             ),
         )
@@ -3401,6 +3457,7 @@ mod tests {
             terminal_reads: 0,
         };
         let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -3409,6 +3466,7 @@ mod tests {
                 &mut canceller,
                 "session-error",
                 &tx,
+                &terminal_sent,
                 STREAM_CANCEL_DRAIN_TIMEOUT,
             ),
         )
@@ -3580,12 +3638,14 @@ mod tests {
             "agent rejected prompt",
         ))]);
         let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
 
         let result = AcpSdkAdapter::pump_stream(
             &mut source,
             &mut canceller,
             "session-prompt-error",
             &tx,
+            &terminal_sent,
             STREAM_CANCEL_DRAIN_TIMEOUT,
         )
         .await;
@@ -3662,6 +3722,7 @@ mod tests {
         events.push(StreamEvent::Terminal(NexusStopReason::Cancelled));
         let mut source = ScriptedSource::new(events);
         let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -3670,6 +3731,7 @@ mod tests {
                 &mut canceller,
                 "session-empty",
                 &tx,
+                &terminal_sent,
                 STREAM_CANCEL_DRAIN_TIMEOUT,
             ),
         )
@@ -3747,11 +3809,13 @@ mod tests {
         };
 
         let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
         AcpSdkAdapter::pump_stream(
             &mut source,
             &mut canceller,
             "s",
             &tx,
+            &terminal_sent,
             STREAM_CANCEL_DRAIN_TIMEOUT,
         )
         .await
@@ -3759,6 +3823,10 @@ mod tests {
         assert!(
             canceller.cancelled.is_empty(),
             "a normal terminal must not cancel the turn"
+        );
+        assert!(
+            terminal_sent.load(Ordering::Acquire),
+            "a delivered Stopped must mark the terminal update as sent"
         );
         drop(tx);
 
@@ -3823,5 +3891,60 @@ mod tests {
         }
 
         assert_eq!(failed, 1, "failure must end with exactly one Failed");
+    }
+
+    #[tokio::test]
+    async fn failure_terminal_is_suppressed_after_stopped() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let terminal_sent = AtomicBool::new(true);
+
+        AcpSdkAdapter::send_failed_unless_terminal(
+            &tx,
+            &terminal_sent,
+            "session-done".to_string(),
+            "bridge failed after Stopped".to_string(),
+        )
+        .await;
+        drop(tx);
+
+        assert!(
+            rx.recv().await.is_none(),
+            "a late bridge failure must not add Failed after Stopped"
+        );
+    }
+
+    #[tokio::test]
+    async fn failure_terminal_is_emitted_before_stopped() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let terminal_sent = AtomicBool::new(false);
+
+        AcpSdkAdapter::send_failed_unless_terminal(
+            &tx,
+            &terminal_sent,
+            "session-failed".to_string(),
+            "producer failed".to_string(),
+        )
+        .await;
+        drop(tx);
+
+        match rx.recv().await.expect("one Failed terminal update") {
+            AcpStreamUpdate::Failed {
+                session_id,
+                error_category,
+                error_message,
+            } => {
+                assert_eq!(session_id, "session-failed");
+                assert!(
+                    !error_category.is_empty(),
+                    "failure terminal must carry an error category"
+                );
+                assert_eq!(error_message, "producer failed");
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        assert!(
+            rx.recv().await.is_none(),
+            "the failure must be the single terminal update"
+        );
     }
 }
