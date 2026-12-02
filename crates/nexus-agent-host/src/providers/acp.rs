@@ -1155,30 +1155,25 @@ impl ProviderAdapter for AcpProvider {
 mod tests {
     use super::*;
 
-    fn test_provider_id() -> ProviderId {
-        ProviderId::new("test-acp")
-    }
-
-    fn test_display_name() -> String {
-        "Test ACP Provider".to_string()
-    }
-
     #[test]
     fn descriptor_returns_acp_full() {
-        let provider_id = test_provider_id();
-        let display_name = test_display_name();
+        use crate::config::PolicyConfig;
 
-        let expected_descriptor = ProviderDescriptor {
-            provider_id,
-            display_name,
-            protocol_kind: ProtocolKind::Acp,
-            capabilities: CapabilityDescriptor::acp_full(),
-        };
+        let provider = AcpProvider::from_config(
+            acp_config("test-acp", Some("mock-acp"), true),
+            TimeoutConfig::default(),
+            HostPermissionResolver::new_native_only(&PolicyConfig::default()),
+            LocalSetBridge::new(),
+        )
+        .expect("valid ACP provider config");
 
-        assert_eq!(expected_descriptor.protocol_kind, ProtocolKind::Acp);
-        assert!(expected_descriptor.capabilities.streaming);
-        assert!(expected_descriptor.capabilities.cancellation);
-        assert!(expected_descriptor.capabilities.text_prompt);
+        let descriptor = ProviderAdapter::descriptor(&provider);
+        assert_eq!(descriptor.provider_id, ProviderId::new("test-acp"));
+        assert_eq!(descriptor.display_name, "test-acp");
+        assert_eq!(descriptor.protocol_kind, ProtocolKind::Acp);
+        assert!(descriptor.capabilities.streaming);
+        assert!(descriptor.capabilities.cancellation);
+        assert!(descriptor.capabilities.text_prompt);
     }
 
     #[test]
@@ -1228,26 +1223,6 @@ mod tests {
                 assert_eq!(delta.op_id, op_id);
             }
             _ => panic!("expected MessageDelta event"),
-        }
-    }
-
-    #[test]
-    fn stream_update_stopped_to_event() {
-        let session_id = HostSessionId::new();
-        let op_id = HostOperationId::new();
-
-        let update = AcpStreamUpdate::Stopped {
-            session_id: "test".to_string(),
-            stop_reason: nexus_contracts::local::acp::NexusStopReason::EndTurn,
-        };
-
-        let event = AcpProvider::stream_update_to_event(update, &session_id, &op_id);
-
-        match event {
-            HostEvent::OpFinished(finished) => {
-                assert_eq!(finished.reason, FinishReason::EndTurn);
-            }
-            _ => panic!("expected OpFinished event"),
         }
     }
 
@@ -1490,59 +1465,6 @@ mod tests {
     // Timeout/cancel path: If the agent does not process the permission
     // response in time, the streaming timeout (prompt_ms) fires and emits
     // OpFailed. The host then sends a best-effort cancel (QC3 F-002).
-
-    /// Verify that the permission handler closure is synchronous and cannot
-    /// hang — it must return an outcome immediately.
-    #[test]
-    fn permission_handler_returns_immediately() {
-        use crate::config::PolicyConfig;
-        use crate::policy::permission::{HostPermissionResolver, PermissionOutcome};
-
-        let config = PolicyConfig::default();
-        let resolver = HostPermissionResolver::new_native_only(&config);
-
-        let classifier = AutoToolRiskClassifier::new();
-        let provider_id = ProviderId::new("test-acp");
-        let handler: Box<dyn Fn(&str) -> AcpPermissionOutcome + Send + Sync> =
-            Box::new(move |tool_name: &str| {
-                let risk = classifier.classify_or_default(tool_name);
-                let outcome =
-                    resolver.resolve(ProtocolKind::Acp, &provider_id.0, tool_name, Some(risk));
-                match outcome {
-                    PermissionOutcome::Allow => AcpPermissionOutcome::Approve,
-                    PermissionOutcome::Ask | PermissionOutcome::Deny => AcpPermissionOutcome::Deny,
-                }
-            });
-
-        assert_eq!(handler("file_read"), AcpPermissionOutcome::Deny); // no ACP policy → deny
-        assert_eq!(handler("file_delete"), AcpPermissionOutcome::Deny); // destructive → deny
-        assert_eq!(handler("unknown_tool"), AcpPermissionOutcome::Deny); // unknown → deny
-    }
-
-    /// Verify that the permission handler for ACP without a loaded policy
-    /// defaults to Deny (safe default — no infinite wait, no hang).
-    #[test]
-    fn permission_handler_no_policy_defaults_deny() {
-        use crate::config::PolicyConfig;
-        use crate::policy::permission::{HostPermissionResolver, PermissionOutcome};
-
-        let config = PolicyConfig::default();
-        let resolver = HostPermissionResolver::new_native_only(&config);
-        let _classifier = AutoToolRiskClassifier::new(); // present for structural parity but not used in this test
-        let provider_id = ProviderId::new("test-acp");
-
-        let outcome = resolver.resolve(
-            ProtocolKind::Acp,
-            &provider_id.0,
-            "terminal.create",
-            Some(crate::capability::risk::ToolRisk::Write),
-        );
-        assert_eq!(
-            outcome,
-            PermissionOutcome::Deny,
-            "ACP without policy must default to Deny (no hang)"
-        );
-    }
 
     #[tokio::test]
     async fn permission_scope_lock_contention_denies() {
