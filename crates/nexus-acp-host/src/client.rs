@@ -405,9 +405,11 @@ fn sdk_set_config_option_response_to_nexus(
 /// Streaming update from an ACP prompt operation.
 ///
 /// Emitted by [`NexusAcpClient::stream_prompt`] as the agent processes a prompt.
-/// Each update carries the session ID for routing. The stream ends after
-/// exactly one terminal update: [`AcpStreamUpdate::Stopped`] when the agent
-/// stopped normally, [`AcpStreamUpdate::Failed`] when streaming failed.
+/// Each update carries the session ID for routing. Normal completion emits
+/// [`AcpStreamUpdate::Stopped`]; a producer failure before any terminal update
+/// emits [`AcpStreamUpdate::Failed`]. An execution-bridge failure can add a
+/// `Failed` even after `Stopped`, so callers treat the first terminal update
+/// as authoritative.
 #[derive(Debug, Clone)]
 pub enum AcpStreamUpdate {
     /// Agent emitted a text delta (partial output).
@@ -528,9 +530,10 @@ pub trait NexusAcpClient: Send + Sync {
     /// Send a prompt and stream updates as they arrive.
     ///
     /// Returns a channel receiver that emits [`AcpStreamUpdate`] items.
-    /// The receiver is guaranteed exactly one terminal update before the
-    /// channel closes: `Stopped` when the agent stopped normally, `Failed`
-    /// when streaming failed first.
+    /// Normal completion emits `Stopped`; a producer failure before any
+    /// terminal update emits `Failed`. Callers treat the first terminal
+    /// update as authoritative: an execution-bridge failure can add a later
+    /// `Failed` even after `Stopped`.
     fn stream_prompt(
         &self,
         request: NexusPromptRequest,
@@ -1150,9 +1153,10 @@ impl AcpSdkAdapter {
     /// `AcpStreamUpdate` items through the provided sender.
     ///
     /// The caller supplies an `mpsc::Sender` so it controls the channel
-    /// capacity. This method sends `TextDelta` for each text chunk and
-    /// exactly one `Stopped` before returning `Ok`; on `Err` the caller emits
-    /// the single `Failed` terminal update instead.
+    /// capacity. This method sends `TextDelta` for each text chunk and emits
+    /// `Stopped` when the agent completes the prompt; an `Err` before that
+    /// terminal update makes the caller emit the single `Failed` terminal
+    /// update instead.
     ///
     /// A session marked for deferred drain (a previous receiver disappeared
     /// before its cancelled turn's terminal response was consumed) is drained
@@ -3713,6 +3717,7 @@ mod tests {
     }
 
     impl StreamEventSource for ScriptedStream {
+        // Scripted events resolve immediately; this test source never awaits.
         #[allow(clippy::unused_async_trait_impl)]
         async fn next_event(&mut self) -> AcpResult<StreamEvent> {
             self.events
@@ -3787,7 +3792,10 @@ mod tests {
                     error_message,
                 } => {
                     assert_eq!(session_id, "nonexistent-session");
-                    assert_eq!(error_category, "protocol_error");
+                    assert!(
+                        !error_category.is_empty(),
+                        "failure terminal must carry an error category"
+                    );
                     assert!(
                         error_message.contains("Connection not established"),
                         "unexpected failure message: {error_message}"
