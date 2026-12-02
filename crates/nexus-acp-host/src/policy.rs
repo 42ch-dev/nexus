@@ -180,14 +180,7 @@ impl PermissionPolicy {
 
         Self::sync_hashmap_to_table(&mut doc, "deny", &self.deny);
 
-        for (agent_id, rules) in &self.agents {
-            if !rules.grant.is_empty() || !rules.deny.is_empty() || !rules.ask.is_empty() {
-                Self::ensure_agents_table_doc(&mut doc);
-                Self::sync_hashmap_to_table_nested(&mut doc, agent_id, "grant", &rules.grant);
-                Self::sync_hashmap_to_table_nested(&mut doc, agent_id, "deny", &rules.deny);
-                Self::sync_hashmap_to_table_nested(&mut doc, agent_id, "ask", &rules.ask);
-            }
-        }
+        Self::sync_agents_to_doc(&mut doc, &self.agents);
 
         Self::save_toml_edit_doc(workspace_root, &doc)?;
         Ok(())
@@ -398,6 +391,35 @@ impl PermissionPolicy {
         workspace_root.join(".nexus42").join("permissions.toml")
     }
 
+    /// Reconcile the document's `[agents]` tables with the in-memory rules.
+    ///
+    /// Agents absent from `agents` are removed entirely so revoked or reset
+    /// rules cannot survive a save/reload roundtrip. Agents still present have
+    /// each action table synced, and empty tables/entries are cleaned up.
+    fn sync_agents_to_doc(doc: &mut toml_edit::DocumentMut, agents: &HashMap<String, AgentRules>) {
+        let stale: Vec<String> = doc
+            .get("agents")
+            .and_then(toml_edit::Item::as_table)
+            .map(|table| {
+                table
+                    .iter()
+                    .map(|(key, _)| key.to_string())
+                    .filter(|key| !agents.contains_key(key))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for agent in stale {
+            Self::reset_agent_doc(doc, &agent);
+        }
+
+        for (agent_id, rules) in agents {
+            Self::sync_hashmap_to_table_nested(doc, agent_id, "grant", &rules.grant);
+            Self::sync_hashmap_to_table_nested(doc, agent_id, "deny", &rules.deny);
+            Self::sync_hashmap_to_table_nested(doc, agent_id, "ask", &rules.ask);
+            Self::clean_empty_agent_tables_doc(doc, agent_id);
+        }
+    }
+
     /// Sync a `HashMap<String, bool>` into a top-level table in the document.
     ///
     /// Removes keys not in the map, adds keys that are missing, preserves existing formatting.
@@ -444,15 +466,12 @@ impl PermissionPolicy {
         map: &HashMap<String, bool>,
     ) {
         if map.is_empty() {
-            if let Some(agents) = doc.get_mut("agents") {
-                if let Some(agent_table) = agents.get_mut(agent) {
-                    if let Some(action_table) = agent_table.get_mut(action) {
-                        if let Some(t) = action_table.as_table() {
-                            if t.is_empty() {
-                                agent_table.as_table_like_mut().map(|at| at.remove(action));
-                            }
-                        }
-                    }
+            if let Some(agent_table) = doc
+                .get_mut("agents")
+                .and_then(|agents| agents.get_mut(agent))
+            {
+                if let Some(table) = agent_table.as_table_like_mut() {
+                    table.remove(action);
                 }
             }
             return;
@@ -1033,6 +1052,112 @@ mod tests {
         assert_eq!(
             loaded.evaluate_for_agent("test-agent", "terminal.kill"),
             PermissionDecision::Deny
+        );
+    }
+
+    #[test]
+    fn test_revoked_agent_rule_not_restored_after_save_reload() {
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let workspace_root = temp_dir.path();
+
+        let mut policy = PermissionPolicy::new();
+        policy.grant_agent("test-agent", "terminal.create");
+        policy
+            .save_toml_edit(workspace_root)
+            .expect("Failed to save policy");
+
+        let mut loaded = PermissionPolicy::load(workspace_root).expect("Failed to load policy");
+        assert!(loaded.revoke_agent("test-agent", "terminal.create"));
+        loaded
+            .save_toml_edit(workspace_root)
+            .expect("Failed to re-save policy");
+
+        let reloaded = PermissionPolicy::load(workspace_root).expect("Failed to reload policy");
+        assert_eq!(reloaded.list_agents(), [] as [&str; 0]);
+        assert_eq!(
+            reloaded.evaluate_for_agent("test-agent", "terminal.create"),
+            PermissionDecision::Ask
+        );
+    }
+
+    #[test]
+    fn test_reset_agent_not_restored_after_save_reload() {
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let workspace_root = temp_dir.path();
+
+        let mut policy = PermissionPolicy::new();
+        policy.grant_agent("test-agent", "terminal.create");
+        policy.deny_agent("test-agent", "terminal.kill");
+        policy.grant_agent("other-agent", "file_system.read");
+        policy
+            .save_toml_edit(workspace_root)
+            .expect("Failed to save policy");
+
+        let mut loaded = PermissionPolicy::load(workspace_root).expect("Failed to load policy");
+        assert!(loaded.reset_agent("test-agent"));
+        loaded
+            .save_toml_edit(workspace_root)
+            .expect("Failed to re-save policy");
+
+        let reloaded = PermissionPolicy::load(workspace_root).expect("Failed to reload policy");
+        assert_eq!(reloaded.list_agents(), vec!["other-agent"]);
+        assert_eq!(
+            reloaded.evaluate_for_agent("test-agent", "terminal.create"),
+            PermissionDecision::Ask
+        );
+        assert_eq!(
+            reloaded.evaluate_for_agent("test-agent", "terminal.kill"),
+            PermissionDecision::Ask
+        );
+        assert_eq!(
+            reloaded.evaluate_for_agent("other-agent", "file_system.read"),
+            PermissionDecision::Grant
+        );
+    }
+
+    #[test]
+    fn test_partial_revoke_preserves_other_rules_and_document() {
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let workspace_root = temp_dir.path();
+
+        let path = PermissionPolicy::policy_path(workspace_root);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create dir failed");
+        }
+        std::fs::write(
+            &path,
+            r#"# keep me
+default = "ask"
+future_feature = "enabled"
+
+[agents.test-agent.grant]
+"terminal.create" = true
+
+[agents.test-agent.deny]
+"terminal.kill" = true
+"#,
+        )
+        .expect("write failed");
+
+        let mut loaded = PermissionPolicy::load(workspace_root).expect("Failed to load policy");
+        assert!(loaded.revoke_agent("test-agent", "terminal.create"));
+        loaded
+            .save_toml_edit(workspace_root)
+            .expect("Failed to save policy");
+
+        let content = std::fs::read_to_string(&path).expect("read failed");
+        assert!(content.contains("# keep me"));
+        assert!(content.contains("future_feature"));
+        assert!(!content.contains("terminal.create"));
+        assert!(content.contains("terminal.kill"));
+
+        let reloaded = PermissionPolicy::load(workspace_root).expect("Failed to reload policy");
+        let (granted, denied, _) = reloaded.list_agent_rules("test-agent");
+        assert_eq!(granted, [] as [std::string::String; 0]);
+        assert_eq!(denied, vec!["terminal.kill"]);
+        assert_eq!(
+            reloaded.evaluate_for_agent("test-agent", "terminal.create"),
+            PermissionDecision::Ask
         );
     }
 
