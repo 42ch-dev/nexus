@@ -1087,9 +1087,9 @@ impl AcpSdkAdapter {
                 &session_id_str,
                 &error,
             );
-            // Session removal already happened above; release the connection
-            // lock before the final cancel so its own bound cannot stack on
-            // top of the drain's lock-hold bound.
+            // Only the exhausted path removed the session above; releasing
+            // the connection lock keeps the final cancel's bound from stacking
+            // on the drain's lock-hold bound.
             drop(guard);
             if exhausted {
                 Self::final_cancel_attempt(&control_connection, &session_id_str).await;
@@ -1214,9 +1214,9 @@ impl AcpSdkAdapter {
                 &session_id_str,
                 &error,
             );
-            // Session removal already happened above; release the connection
-            // lock before the final cancel so its own bound cannot stack on
-            // top of the drain's lock-hold bound.
+            // Only the exhausted path removed the session above; releasing
+            // the connection lock keeps the final cancel's bound from stacking
+            // on the drain's lock-hold bound.
             drop(guard);
             if exhausted {
                 Self::final_cancel_attempt(&control_connection, &session_id_str).await;
