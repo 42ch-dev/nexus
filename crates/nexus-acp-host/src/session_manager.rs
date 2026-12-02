@@ -189,8 +189,26 @@ mod tests {
         assert!(json.contains("\"/home/user/project\""));
 
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(value.get("created_at").is_some());
-        assert!(value.get("last_used_at").is_some());
+        let created_at = value
+            .get("created_at")
+            .and_then(|value| value.as_str())
+            .expect("serialized created_at must be a string");
+        let last_used_at = value
+            .get("last_used_at")
+            .and_then(|value| value.as_str())
+            .expect("serialized last_used_at must be a string");
+        assert_eq!(
+            chrono::DateTime::parse_from_rfc3339(created_at)
+                .expect("created_at must remain RFC3339")
+                .with_timezone(&Utc),
+            entry.created_at
+        );
+        assert_eq!(
+            chrono::DateTime::parse_from_rfc3339(last_used_at)
+                .expect("last_used_at must remain RFC3339")
+                .with_timezone(&Utc),
+            entry.last_used_at
+        );
 
         let decoded: SessionEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.session_id, entry.session_id);
