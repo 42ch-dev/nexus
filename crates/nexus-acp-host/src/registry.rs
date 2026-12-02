@@ -30,6 +30,7 @@
 //! Additional helper methods are added via an extension trait.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
@@ -137,6 +138,30 @@ impl CacheMeta {
     }
 }
 
+/// Write `data` to a sibling temp file and rename it over `path`, so readers
+/// never observe a partially written cache file.
+fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("cache");
+    let tmp = path.with_file_name(format!(
+        "{name}.{}.{}.tmp",
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    if let Err(e) = std::fs::write(&tmp, data) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
 ///
 /// The client implements a stale-while-revalidate caching strategy:
 /// - Fresh cache (< 24h): return immediately, no network
@@ -203,11 +228,6 @@ impl RegistryClient {
         &self.cache_dir
     }
 
-    /// Ensure the cache directory exists, creating it if needed.
-    fn ensure_cache_dir(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.cache_dir)
-    }
-
     /// Path to the cached registry JSON file.
     fn cache_file_path(&self) -> PathBuf {
         self.cache_dir.join(CACHE_FILE)
@@ -246,15 +266,20 @@ impl RegistryClient {
 
     /// Save registry data and metadata to disk.
     fn save_cache(&self, registry: &Registry) -> std::io::Result<()> {
-        self.ensure_cache_dir()?;
-        let cache_data = serde_json::to_string_pretty(registry)
+        Self::save_to_dir(&self.cache_dir, registry)
+    }
+
+    /// Write registry data and metadata into `dir`, replacing each file atomically.
+    fn save_to_dir(dir: &Path, registry: &Registry) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let cache_data = serde_json::to_vec_pretty(registry)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        std::fs::write(self.cache_file_path(), cache_data)?;
+        write_atomic(&dir.join(CACHE_FILE), &cache_data)?;
 
         let meta = CacheMeta::new(&registry.version);
-        let meta_data = serde_json::to_string_pretty(&meta)
+        let meta_data = serde_json::to_vec_pretty(&meta)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        std::fs::write(self.meta_file_path(), meta_data)?;
+        write_atomic(&dir.join(CACHE_META_FILE), &meta_data)?;
 
         Ok(())
     }
@@ -295,6 +320,9 @@ impl RegistryClient {
     }
 
     /// Fetch the registry and save to cache.
+    ///
+    /// Cache persistence is best-effort: a successfully fetched registry is
+    /// returned even when writing it to disk fails.
     async fn fetch_and_cache(&self) -> anyhow::Result<Registry> {
         let registry = self.fetch_from_cdn().await?;
         if let Err(e) = self.save_cache(&registry) {
@@ -326,8 +354,9 @@ impl RegistryClient {
                 );
                 let cache_dir = self.cache_dir.clone();
                 let http = self.http.clone();
+                let endpoint = self.endpoint.clone();
                 tokio::spawn(async move {
-                    match Self::fetch_and_save(http, &cache_dir).await {
+                    match Self::fetch_and_save(http, &endpoint, &cache_dir).await {
                         Ok((version, count)) => {
                             info!(
                                 "Background refresh complete: v{} ({} agents)",
@@ -353,9 +382,10 @@ impl RegistryClient {
     /// leaks if the CDN hangs indefinitely.
     async fn fetch_and_save(
         http: reqwest::Client,
+        endpoint: &str,
         cache_dir: &Path,
     ) -> anyhow::Result<(String, usize)> {
-        let response = tokio::time::timeout(Duration::from_mins(1), http.get(REGISTRY_URL).send())
+        let response = tokio::time::timeout(Duration::from_mins(1), http.get(endpoint).send())
             .await
             .context("Background fetch timed out after 60s")?
             .context("Background fetch failed")?;
@@ -374,17 +404,7 @@ impl RegistryClient {
         let agent_count = registry.agents.len();
         let version = registry.version.clone();
 
-        std::fs::create_dir_all(cache_dir)?;
-        let cache_path = cache_dir.join(CACHE_FILE);
-        let meta_path = cache_dir.join(CACHE_META_FILE);
-
-        if let Ok(data) = serde_json::to_string_pretty(&registry) {
-            let _ = std::fs::write(cache_path, data);
-        }
-        let meta = CacheMeta::new(&version);
-        if let Ok(data) = serde_json::to_string_pretty(&meta) {
-            let _ = std::fs::write(meta_path, data);
-        }
+        Self::save_to_dir(cache_dir, &registry).context("Failed to write registry cache")?;
 
         Ok((version, agent_count))
     }
@@ -489,6 +509,108 @@ mod tests {
         ],
         "extensions": []
     }"#;
+
+    /// An empty registry with a newer version than [`SAMPLE_REGISTRY`].
+    const NEWER_REGISTRY: &str = r#"{"version": "2.0.0", "agents": [], "extensions": []}"#;
+
+    /// Serve `body` once over a loopback HTTP listener and return its URL.
+    async fn spawn_registry_server(body: &'static str) -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback registry server");
+        let addr = listener.local_addr().expect("read server address");
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept registry request");
+            let mut buf = [0_u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .expect("write registry response");
+        });
+        (format!("http://{addr}/registry.json"), handle)
+    }
+
+    /// Serve `body` once over a loopback HTTP listener, but hold the response
+    /// until the returned release sender fires.
+    ///
+    /// Returns the URL, a receiver that resolves once the request has been read,
+    /// and the sender that unblocks the response.
+    async fn spawn_gated_registry_server(
+        body: &'static str,
+    ) -> (
+        String,
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback registry server");
+        let addr = listener.local_addr().expect("read server address");
+        let (request_seen_tx, request_seen_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept registry request");
+            let mut buf = [0_u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let _ = request_seen_tx.send(());
+            let _ = release_rx.await;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .expect("write registry response");
+        });
+        (
+            format!("http://{addr}/registry.json"),
+            request_seen_rx,
+            release_tx,
+            handle,
+        )
+    }
+
+    /// List sibling `*.tmp` files left behind in a cache directory.
+    fn leftover_temp_files(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .expect("read cache directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| {
+                std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
+            })
+            .collect()
+    }
+
+    /// Poll the on-disk cache until it holds `version`, bounded to 5 seconds.
+    async fn wait_for_cached_version(client: &RegistryClient, version: &str) -> bool {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if client
+                .load_cached()
+                .is_some_and(|registry| registry.version == version)
+            {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 
     /// Create a registry client backed by a temp directory.
     fn make_test_client() -> (RegistryClient, TempDir) {
@@ -687,7 +809,7 @@ mod tests {
     fn cache_corrupted_json_returns_none() {
         let (client, _tmp) = make_test_client();
 
-        client.ensure_cache_dir().expect("Failed to create dir");
+        std::fs::create_dir_all(client.cache_dir()).expect("Failed to create dir");
         std::fs::write(client.cache_file_path(), "not valid json{")
             .expect("Failed to write bad cache");
 
@@ -698,7 +820,7 @@ mod tests {
     fn cache_corrupted_meta_returns_none() {
         let (client, _tmp) = make_test_client();
 
-        client.ensure_cache_dir().expect("Failed to create dir");
+        std::fs::create_dir_all(client.cache_dir()).expect("Failed to create dir");
         std::fs::write(client.meta_file_path(), "not valid json{")
             .expect("Failed to write bad meta");
 
@@ -857,6 +979,146 @@ mod tests {
             msg.contains("Failed to fetch ACP Registry"),
             "expected a fetch failure, got: {msg}"
         );
+    }
+
+    #[tokio::test]
+    async fn stale_cache_returns_before_background_response_completes() {
+        let (endpoint, request_seen, release, server) =
+            spawn_gated_registry_server(NEWER_REGISTRY).await;
+        let tmp = TempDir::new().expect("Failed to create temp dir");
+        let client =
+            RegistryClient::with_cache_dir_and_endpoint(tmp.path().to_path_buf(), endpoint)
+                .expect("Failed to create client");
+
+        let stale = RegistryClient::parse_registry_json(SAMPLE_REGISTRY).unwrap();
+        client.save_cache(&stale).unwrap();
+        let aged = CacheMeta {
+            fetched_at: "2020-01-01T00:00:00Z".to_string(),
+            registry_version: "1.0.0".to_string(),
+        };
+        write_atomic(
+            &client.meta_file_path(),
+            &serde_json::to_vec(&aged).unwrap(),
+        )
+        .unwrap();
+
+        let returned = tokio::time::timeout(Duration::from_secs(2), client.get_registry())
+            .await
+            .expect("stale cache must be served while the background response is blocked")
+            .unwrap();
+        assert_eq!(returned.version, "1.0.0");
+
+        tokio::time::timeout(Duration::from_secs(5), request_seen)
+            .await
+            .expect("background refresh must reach the configured endpoint")
+            .expect("request notification channel");
+        assert_eq!(
+            client.load_cached().unwrap().version,
+            "1.0.0",
+            "cache must not refresh before the response is released"
+        );
+
+        release.send(()).expect("release background response");
+        assert!(
+            wait_for_cached_version(&client, "2.0.0").await,
+            "background refresh must fetch the configured endpoint; cache holds {:?}",
+            client.load_cached().map(|registry| registry.version)
+        );
+        assert_eq!(
+            client.load_meta().unwrap().registry_version,
+            "2.0.0",
+            "refresh must rewrite cache metadata atomically"
+        );
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    }
+
+    #[tokio::test]
+    async fn fetch_and_save_reports_cache_write_failure_and_cleans_temp() {
+        let (endpoint, server) = spawn_registry_server(SAMPLE_REGISTRY).await;
+        let tmp = TempDir::new().expect("Failed to create temp dir");
+        // A directory where the cache file belongs makes the atomic rename fail.
+        std::fs::create_dir(tmp.path().join(CACHE_FILE)).expect("Failed to block cache path");
+
+        let err = RegistryClient::fetch_and_save(reqwest::Client::new(), &endpoint, tmp.path())
+            .await
+            .expect_err("background cache write failure must surface as Err");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("Failed to write registry cache"),
+            "error chain must name cache persistence, got: {msg}"
+        );
+        // The temp file was written before the rename; a missing temp path would
+        // fail with NotFound instead, making the cleanup check vacuous.
+        let io_err = err
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+            .expect("cache write failure must carry an io error");
+        assert_ne!(
+            io_err.kind(),
+            std::io::ErrorKind::NotFound,
+            "rename must have operated on a created temp file"
+        );
+        assert!(
+            leftover_temp_files(tmp.path()).is_empty(),
+            "failed atomic write must clean its temp file, found: {:?}",
+            leftover_temp_files(tmp.path())
+        );
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    }
+
+    #[tokio::test]
+    async fn refresh_returns_registry_when_cache_write_fails() {
+        let (endpoint, server) = spawn_registry_server(SAMPLE_REGISTRY).await;
+        let tmp = TempDir::new().expect("Failed to create temp dir");
+        let client =
+            RegistryClient::with_cache_dir_and_endpoint(tmp.path().to_path_buf(), endpoint)
+                .expect("Failed to create client");
+        std::fs::create_dir(client.cache_file_path()).expect("Failed to block cache path");
+
+        let registry = client
+            .refresh()
+            .await
+            .expect("a successful fetch must be returned even when cache persistence fails");
+        assert_eq!(registry.version, "1.0.0");
+        assert!(client.load_cached().is_none(), "nothing was cached");
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fetch_and_save_reports_temp_creation_failure() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (endpoint, server) = spawn_registry_server(SAMPLE_REGISTRY).await;
+        let tmp = TempDir::new().expect("Failed to create temp dir");
+        let dir = tmp.path().to_path_buf();
+        let set_mode = |mode: u32| {
+            let mut permissions = std::fs::metadata(&dir)
+                .expect("stat cache directory")
+                .permissions();
+            permissions.set_mode(mode);
+            std::fs::set_permissions(&dir, permissions).expect("chmod cache directory");
+        };
+
+        set_mode(0o555);
+        if std::fs::write(dir.join("probe"), b"probe").is_ok() {
+            // Privileged runners ignore directory permissions; nothing to assert.
+            set_mode(0o755);
+            let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+            return;
+        }
+
+        let err = RegistryClient::fetch_and_save(reqwest::Client::new(), &endpoint, &dir)
+            .await
+            .expect_err("temp file creation failure must surface as Err");
+        assert!(
+            format!("{err:#}").contains("Failed to write registry cache"),
+            "error chain must name cache persistence, got: {err:#}"
+        );
+        set_mode(0o755);
+        // EACCES blocks temp creation, so there is no leftover to assert here;
+        // temp cleanup is proven by the failed-rename test.
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
     }
 
     #[test]
