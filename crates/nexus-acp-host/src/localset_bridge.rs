@@ -483,6 +483,12 @@ impl ControlRelay {
     fn cancels_accepted(&self) -> u64 {
         self.cancels_accepted.load(Ordering::Acquire)
     }
+
+    /// Messages shed because the queue was at its cap (monotonic).
+    #[cfg(test)]
+    fn refused(&self) -> u64 {
+        self.inner.lock().map_or(0, |state| state.refused)
+    }
 }
 
 /// Threads whose owning bridge was dropped inside a Tokio context, where a
@@ -1807,7 +1813,8 @@ mod tests {
     /// Q3-C2: the control path is a bounded relay, not a thread factory.
     /// Duplicate cancels for one task coalesce (they are idempotent), distinct
     /// cancels are all retained, and non-cancel control is capped rather than
-    /// growing without bound.
+    /// growing without bound. The cap itself is exercised by filling the queue:
+    /// the next push must be refused and counted, never silently dropped.
     #[test]
     fn control_relay_is_bounded_and_coalesces_cancels() {
         let relay = ControlRelay::new();
@@ -1830,10 +1837,39 @@ mod tests {
             "every distinct cancellation must be retained"
         );
 
+        for task_id in 0..MAX_CONTROL_QUEUE as u64 {
+            assert!(
+                relay.push(ControlMessage::Cancel { task_id }),
+                "the relay must accept up to its cap: task {task_id}"
+            );
+        }
+        assert_eq!(relay.refused(), 0, "nothing is shed below the cap");
+        assert!(
+            !relay.push(ControlMessage::Cancel {
+                task_id: MAX_CONTROL_QUEUE as u64,
+            }),
+            "a full relay must refuse the next distinct cancel, not grow"
+        );
+        assert_eq!(
+            relay.refused(),
+            1,
+            "the refused push must be counted, not silently dropped"
+        );
+        assert_eq!(
+            relay.drain().len(),
+            MAX_CONTROL_QUEUE,
+            "the queue must hold exactly its cap"
+        );
+
         relay.close();
         assert!(
             !relay.push(ControlMessage::Cancel { task_id: 99 }),
             "a closed relay must refuse, not queue"
+        );
+        assert_eq!(
+            relay.refused(),
+            1,
+            "closing is not queue-cap shedding; the refused total must not move"
         );
     }
 
@@ -1875,6 +1911,11 @@ mod tests {
         assert!(
             !factory_ran.load(Ordering::SeqCst),
             "a refused admission must not build the owned future"
+        );
+        assert_eq!(
+            control.refused(),
+            1,
+            "the refused admission must be counted as shed control work"
         );
     }
 
