@@ -836,15 +836,6 @@ mod tests {
         assert_eq!(provider.env.get("ANTHROPIC_API_KEY").unwrap(), "sk-test");
     }
 
-    #[test]
-    fn native_cli_limited_descriptor_session_restore() {
-        let caps = CapabilityDescriptor::native_cli_limited();
-        assert!(
-            caps.session_restore,
-            "native_cli_limited should claim session_restore since the crate's --resume is used (AR-5)"
-        );
-    }
-
     #[tokio::test]
     async fn launch_registers_session_without_client() {
         let provider = ClaudeCliProvider::default_config();

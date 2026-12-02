@@ -178,22 +178,6 @@ mod tests {
     }
 
     #[test]
-    fn merge_acp_caps_with_runtime() {
-        let static_caps = CapabilityDescriptor::acp_full();
-        let runtime_caps = CapabilityDescriptor::acp_full();
-        let merged = merge_provider_capabilities(&static_caps, &runtime_caps);
-        assert!(merged.streaming);
-        assert!(
-            !merged.set_model,
-            "acp_full() honestly declares set_model = false"
-        );
-        assert!(
-            merged.set_mode,
-            "acp_full() declares set_mode = true (stable RPC)"
-        );
-    }
-
-    #[test]
     fn merge_caps_intersect() {
         let mut static_caps = CapabilityDescriptor::acp_full();
         static_caps.set_model = false;
@@ -201,6 +185,7 @@ mod tests {
         let merged = merge_provider_capabilities(&static_caps, &runtime_caps);
         assert!(!merged.set_model, "static disabled should override");
         assert!(merged.streaming, "both enabled should remain");
+        assert!(merged.set_mode, "acp_full declares stable set_mode");
     }
 
     #[test]

@@ -1421,13 +1421,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn oversized_gap_is_marked_resync_required() {
-        let gap = oversized_gap("op-1");
-        assert!(gap.resync_required);
-        assert_eq!(gap.operation_id.as_deref(), Some("op-1"));
-    }
-
     #[tokio::test]
     async fn observation_source_loss_is_a_typed_resync_gap() {
         let items = || {

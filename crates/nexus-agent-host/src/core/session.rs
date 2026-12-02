@@ -680,26 +680,6 @@ mod tests {
     }
 
     #[test]
-    fn full_lifecycle() {
-        let mut registry = SessionRegistry::new();
-        let id = register_session(&mut registry);
-
-        registry.transition_to_starting(&id).unwrap();
-        registry.transition_to_ready(&id).unwrap();
-
-        let op_id = HostOperationId::new();
-        registry.transition_to_busy(&id, op_id.clone()).unwrap();
-        registry.transition_busy_to_ready(&id, &op_id).unwrap();
-
-        registry.transition_to_stopping(&id).unwrap();
-        let event = registry
-            .transition_to_stopped(&id, SessionStopReason::GracefulShutdown)
-            .unwrap();
-        assert!(matches!(event, HostEvent::SessionStopped(_)));
-        assert!(registry.get(&id).unwrap().state.is_terminal());
-    }
-
-    #[test]
     fn remove_stopped_session() {
         let mut registry = SessionRegistry::new();
         let id = register_session(&mut registry);

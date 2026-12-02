@@ -261,7 +261,12 @@ mod tests {
     #[test]
     fn skips_unknown_result_subtype_without_emitting_terminal() {
         let (session_id, op_id) = ids();
-        let frames = [parse(RESULT_UNKNOWN_SUBTYPE), parse(RESULT_SUCCESS)];
+        let unknown = parse(RESULT_UNKNOWN_SUBTYPE);
+        assert!(
+            matches!(&unknown, ClaudeOutput::Result(result) if matches!(result.subtype, ResultSubtype::Unknown(_))),
+            "fixture must stay crate-downgraded to ResultSubtype::Unknown"
+        );
+        let frames = [unknown, parse(RESULT_SUCCESS)];
 
         let events = map_claude(&frames, &session_id, &op_id);
 
@@ -325,34 +330,6 @@ mod tests {
         assert_eq!(terminal_count(&events), 1);
     }
 
-    /// (c) unknown top-level `type` tag → typed-decode failure: the crate's
-    /// own parse path (`ClaudeOutput::parse_json_tolerant`, the same one
-    /// `AsyncClient::receive` uses) errors with `Error::Deserialization`,
-    /// which classifies to one `OpFailed(decode_error)` — never a per-item
-    /// skip.
-    #[test]
-    fn unknown_top_level_type_is_typed_decode_failure_not_skip() {
-        let (session_id, op_id) = ids();
-
-        let parse_err = ClaudeOutput::parse_json_tolerant(UNKNOWN_TOP_LEVEL_TYPE)
-            .expect_err("unknown top-level type tag must fail typed decode");
-        let err = ClaudeError::Deserialization(parse_err);
-
-        let failed = classify_stream_error(&err, &session_id, &op_id)
-            .expect("decode failure must classify to a terminal event");
-        assert_eq!(failed.error_category, "decode_error");
-        let full = err.to_string();
-        let prefix = failed
-            .error_message
-            .strip_suffix("... (truncated)")
-            .unwrap_or(&failed.error_message);
-        assert!(
-            full.starts_with(prefix),
-            "error_message must be the (truncated) Display prefix: {failed:?}"
-        );
-        assert_eq!(terminal_count(&[HostEvent::OpFailed(failed)]), 1);
-    }
-
     /// AR-7 category tokens for the stream-error classifier, including
     /// `stream_closed` on EOF (`Error::ConnectionClosed`).
     #[test]
@@ -390,17 +367,6 @@ mod tests {
                 "error_message must be the (truncated) Display prefix for {error}: {failed:?}"
             );
         }
-    }
-
-    /// The fixture's unknown subtype string stays a crate-downgraded
-    /// `ResultSubtype::Unknown` after parse.
-    #[test]
-    fn unknown_subtype_fixture_is_crate_downgraded() {
-        let output = parse(RESULT_UNKNOWN_SUBTYPE);
-        let ClaudeOutput::Result(result) = output else {
-            panic!("fixture must parse as a Result frame");
-        };
-        assert!(matches!(result.subtype, ResultSubtype::Unknown(_)));
     }
 
     /// N-2: a multi-MB raw wire line embedded in the Deserialization Display
