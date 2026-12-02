@@ -418,15 +418,14 @@ impl RegistryClient {
         self.fetch_and_cache().await
     }
 
-    /// Find an agent by exact ID or partial match on id/name.
+    /// Find an agent by exact ID/name or partial match on id/name.
     ///
     /// Returns the first matching agent, or `None` if no match found.
-    /// The `query` is case-insensitive and matches, in precedence order:
-    /// - Exact agent ID (e.g. "claude-acp" matches "claude-acp")
-    /// - Exact agent name (e.g. "Claude" matches "Claude")
-    /// - Prefix of agent ID (e.g. "claude" matches "claude-acp")
-    /// - Prefix of agent name (e.g. "Claude" matches "Claude Agent")
-    /// - Substring of agent ID or name
+    /// The `query` is case-insensitive. Matching is tiered, and registry order
+    /// decides the winner within each tier:
+    /// 1. Exact agent ID or name (e.g. "claude" matches id "claude" or name "Claude")
+    /// 2. Prefix of agent ID or name (e.g. "claude" matches "claude-acp")
+    /// 3. Substring of agent ID or name
     #[must_use]
     pub fn find_agent<'a>(&self, registry: &'a Registry, query: &str) -> Option<&'a AgentEntry> {
         let query_lower = query.to_lowercase();
@@ -520,8 +519,8 @@ mod tests {
     /// An empty registry with a newer version than [`SAMPLE_REGISTRY`].
     const NEWER_REGISTRY: &str = r#"{"version": "2.0.0", "agents": [], "extensions": []}"#;
 
-    /// Registry where a prefix-matching entry precedes the exact `claude` entry.
-    const AMBIGUOUS_REGISTRY: &str = r#"{
+    /// Registry where only the later entry's ID matches `claude` exactly.
+    const AMBIGUOUS_ID_REGISTRY: &str = r#"{
         "version": "1.0.0",
         "agents": [
             {
@@ -534,10 +533,34 @@ mod tests {
             },
             {
                 "id": "claude",
-                "name": "Claude",
+                "name": "Claude Code",
                 "version": "1.0.0",
                 "distribution": {
                     "npx": { "package": "claude@1.0.0" }
+                }
+            }
+        ],
+        "extensions": []
+    }"#;
+
+    /// Registry where only the later entry's name matches `claude` exactly.
+    const AMBIGUOUS_NAME_REGISTRY: &str = r#"{
+        "version": "1.0.0",
+        "agents": [
+            {
+                "id": "claude-acp",
+                "name": "Claude Agent",
+                "version": "0.18.0",
+                "distribution": {
+                    "npx": { "package": "@zed-industries/claude-agent-acp@0.18.0" }
+                }
+            },
+            {
+                "id": "claude-cli",
+                "name": "Claude",
+                "version": "1.0.0",
+                "distribution": {
+                    "npx": { "package": "claude-cli@1.0.0" }
                 }
             }
         ],
@@ -894,11 +917,21 @@ mod tests {
     #[test]
     fn find_agent_prefers_exact_id_over_earlier_prefix_match() {
         let (client, _tmp) = make_test_client();
-        let registry = RegistryClient::parse_registry_json(AMBIGUOUS_REGISTRY).unwrap();
+        let registry = RegistryClient::parse_registry_json(AMBIGUOUS_ID_REGISTRY).unwrap();
 
         let found = client.find_agent(&registry, "claude");
         assert!(found.is_some());
         assert_eq!(found.unwrap().id, "claude");
+    }
+
+    #[test]
+    fn find_agent_prefers_exact_name_over_earlier_prefix_match() {
+        let (client, _tmp) = make_test_client();
+        let registry = RegistryClient::parse_registry_json(AMBIGUOUS_NAME_REGISTRY).unwrap();
+
+        let found = client.find_agent(&registry, "claude");
+        assert!(found.is_some());
+        assert_eq!(found.unwrap().id, "claude-cli");
     }
 
     #[test]
