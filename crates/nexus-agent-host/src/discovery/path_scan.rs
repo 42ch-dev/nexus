@@ -330,190 +330,36 @@ fn find_command(path_dirs: &[PathBuf], command: &str) -> Option<PathBuf> {
     None
 }
 
-/// Create PATH scan entries using a custom PATH string (for testing).
-///
-/// This bypasses the real PATH environment variable by using the `which`
-/// crate's `which_in` API (or manual fallback) against the provided
-/// directories, allowing deterministic tests.
-#[cfg(test)]
-#[must_use]
-pub fn scan_custom_path(
-    custom_path_dirs: &[PathBuf],
-    suppressed_ids: &[ProviderId],
-) -> Vec<ProviderCatalogEntry> {
-    let suppressed: HashSet<&ProviderId> = suppressed_ids.iter().collect();
-
-    let mut entries = Vec::new();
-
-    for &(cmd, provider_id_str, acp_args) in KNOWN_COMMANDS {
-        let pid = ProviderId::new(provider_id_str);
-
-        if suppressed.contains(&pid) {
-            continue;
-        }
-        let candidate = |message: &str| candidate_unavailable_health(&pid, message);
-        let unavailable = |message: String| ProviderHealth {
-            provider_id: pid.clone(),
-            available: false,
-            latency_ms: None,
-            message: Some(message),
-        };
-
-        let acp = !acp_args.is_empty();
-        let capabilities = if acp {
-            CapabilityDescriptor::acp_full()
-        } else if provider_id_str == "dsh-native" {
-            CapabilityDescriptor::dsh_limited()
-        } else {
-            CapabilityDescriptor::native_cli_limited()
-        };
-        let (protocol_kind, display_name) = if acp {
-            (ProtocolKind::Acp, format!("{cmd} (ACP)"))
-        } else {
-            (ProtocolKind::NativeCli, format!("{cmd} (native CLI)"))
-        };
-
-        if let Some(found_path) = find_command_in_dirs(custom_path_dirs, cmd) {
-            let args: Vec<String> = acp_args.iter().map(ToString::to_string).collect();
-            let launch = if acp {
-                LaunchStrategy::Acp {
-                    command: found_path.to_string_lossy().into_owned(),
-                    args,
-                    env: HashMap::new(),
-                }
-            } else {
-                LaunchStrategy::NativeCli {
-                    command: found_path.to_string_lossy().into_owned(),
-                    args,
-                    env: HashMap::new(),
-                }
-            };
-            entries.push(ProviderCatalogEntry {
-                provider_id: pid.clone(),
-                display_name,
-                protocol_kind,
-                launch,
-                source: DiscoverySource::PathScan,
-                trust: TrustLevel::LocalPath,
-                capabilities,
-                health: candidate("path candidate; bounded probe required"),
-            });
-        } else {
-            entries.push(ProviderCatalogEntry {
-                provider_id: pid.clone(),
-                display_name,
-                protocol_kind,
-                launch: if acp {
-                    LaunchStrategy::Acp {
-                        command: cmd.to_string(),
-                        args: acp_args.iter().map(ToString::to_string).collect(),
-                        env: HashMap::new(),
-                    }
-                } else {
-                    LaunchStrategy::NativeCli {
-                        command: cmd.to_string(),
-                        args: vec![],
-                        env: HashMap::new(),
-                    }
-                },
-                source: DiscoverySource::PathScan,
-                trust: TrustLevel::LocalPath,
-                capabilities,
-                health: unavailable(format!("{cmd} not found on PATH")),
-            });
-        }
-    }
-
-    entries
-}
-
-/// Manual PATH scan within specified directories (test helper).
-///
-/// This does NOT use `which::which()` because test directories are
-/// temporary and not on the real PATH. It performs a straightforward
-/// file existence check within the provided directories.
-#[cfg(test)]
-fn find_command_in_dirs(path_dirs: &[PathBuf], command: &str) -> Option<PathBuf> {
-    for dir in path_dirs {
-        let candidate = dir.join(command);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn default_config() -> AgentHostConfig {
-        AgentHostConfig::default()
-    }
-
     #[test]
-    fn scan_custom_path_finds_claude() {
+    fn scan_path_in_suppresses_path_row() {
+        let _lock = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
+
         let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
         let claude_path = temp_dir.path().join("claude");
         std::fs::write(&claude_path, "#!/bin/sh\necho hello\n").expect("Failed to write fixture");
+        set_executable(&claude_path);
+        let _path_guard = PathGuard::isolate(temp_dir.path());
+        let _env_guard = DshEnvGuard::remove();
 
-        let entries = scan_custom_path(&[temp_dir.path().to_path_buf()], &[]);
-        let claude = entries
-            .iter()
-            .find(|e| e.provider_id.0 == "claude-native")
-            .expect("claude row");
-        assert_eq!(claude.protocol_kind, ProtocolKind::NativeCli);
-        assert_eq!(claude.source, DiscoverySource::PathScan);
-        assert_eq!(claude.trust, TrustLevel::LocalPath);
-        assert!(
-            entries
-                .iter()
-                .filter(|e| e.provider_id.0 != "claude-native")
-                .all(|e| !e.health.available),
-            "non-found rows must stay unavailable"
-        );
-    }
-
-    #[test]
-    fn scan_custom_path_finds_codex() {
-        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
-        let codex_path = temp_dir.path().join("codex");
-        std::fs::write(&codex_path, "#!/bin/sh\necho hello\n").expect("Failed to write fixture");
-
-        let entries = scan_custom_path(&[temp_dir.path().to_path_buf()], &[]);
-        let codex = entries
-            .iter()
-            .find(|e| e.provider_id.0 == "codex-native")
-            .expect("codex row");
-        assert_eq!(codex.protocol_kind, ProtocolKind::NativeCli);
-        assert_eq!(codex.source, DiscoverySource::PathScan);
-        assert_eq!(codex.trust, TrustLevel::LocalPath);
-    }
-
-    #[test]
-    fn scan_custom_path_empty_dir() {
-        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
-        let entries = scan_custom_path(&[temp_dir.path().to_path_buf()], &[]);
-        assert_eq!(entries.len(), KNOWN_COMMANDS.len());
-        assert!(
-            entries.iter().all(|e| !e.health.available),
-            "nothing is installed in an empty dir"
-        );
-    }
-
-    #[test]
-    fn scan_custom_path_suppressed() {
-        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
-        let claude_path = temp_dir.path().join("claude");
-        std::fs::write(&claude_path, "#!/bin/sh\necho hello\n").expect("Failed to write fixture");
-
-        let entries = scan_custom_path(
-            &[temp_dir.path().to_path_buf()],
+        let config = AgentHostConfig::default();
+        let entries = scan_path_in(
+            &config,
             &[ProviderId::new("claude-native")],
-        );
+            &[temp_dir.path().to_path_buf()],
+        )
+        .expect("scan_path_in should succeed");
+
         assert!(
             entries.iter().all(|e| e.provider_id.0 != "claude-native"),
             "suppressed ID should be skipped"
+        );
+        assert!(
+            entries.iter().any(|e| e.provider_id.0 == "codex-native"),
+            "suppression must not remove unrelated roster rows"
         );
     }
 
@@ -607,15 +453,12 @@ mod tests {
         }
     }
 
-    /// Verify that `scan_path_in` (the production scan path, not the test-only
-    /// `scan_custom_path` helper) discovers ALL native CLI providers when the
+    /// Verify that `scan_path_in` discovers ALL native CLI providers when the
     /// stub binaries are present and executable in the scanned directory.
     ///
     /// This exercises `find_command` → `which::which_in` (the primary
-    /// resolution path), not just the manual `is_file()` fallback. Sets the
-    /// executable bit to match real-world CLI conditions. Closes the coverage
-    /// gap where existing tests only exercise codex / claude in isolation via
-    /// the test helper.
+    /// resolution path), not just the manual fallback. Sets the executable
+    /// bit to match real-world CLI conditions.
     ///
     /// **PATH isolation (qc1 W-002):** `find_command` has a fallback that
     /// calls `which::which(command)` against the process PATH. If the host has
@@ -765,6 +608,40 @@ mod tests {
             assert!(entry.capabilities.streaming);
             assert!(entry.capabilities.cancellation);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_path_in_ignores_non_executable_files() {
+        let _lock = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
+
+        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let claude_path = temp_dir.path().join("claude");
+        std::fs::write(&claude_path, "#!/bin/sh\necho hello\n").expect("Failed to write fixture");
+        let _path_guard = PathGuard::isolate(temp_dir.path());
+        let _env_guard = DshEnvGuard::remove();
+
+        let config = AgentHostConfig::default();
+        let entries = scan_path_in(&config, &[], &[temp_dir.path().to_path_buf()])
+            .expect("scan_path_in should succeed");
+        let claude = entries
+            .iter()
+            .find(|e| e.provider_id.0 == "claude-native")
+            .expect("claude row");
+
+        assert!(
+            !claude.health.available,
+            "a non-executable file is not a command"
+        );
+        assert!(
+            claude
+                .health
+                .message
+                .as_deref()
+                .is_some_and(|message| message.ends_with("not found on PATH")),
+            "non-executable files must keep the not-found roster state: {:?}",
+            claude.health.message
+        );
     }
 
     /// B-1 env-only case: with `dsh` NOT on the scanned dirs but
@@ -1131,14 +1008,5 @@ mod tests {
             "the fallback loop must resolve the .cmd extension: {}",
             resolved_fallback.display()
         );
-    }
-
-    /// Verify that `scan_path` doesn't panic when PATH is available
-    /// (even if `claude` is not on PATH).
-    #[test]
-    fn scan_path_does_not_panic_without_claude() {
-        let config = default_config();
-        let result = scan_path(&config, &[]);
-        assert!(result.is_ok());
     }
 }
