@@ -1,12 +1,127 @@
 //! P2-T3 `LocalSet` shutdown integration: tracked tasks, bounds, control-channel bypass.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use nexus_acp_host::localset_bridge::{
     LocalSetBridge, MAX_ACTIVE_TASKS, MAX_PENDING_BYTES, MAX_PENDING_REQUESTS, SHUTDOWN_JOIN_BUDGET,
 };
+
+/// Bound on every readiness wait: a missing state change fails the test instead
+/// of hanging it.
+const READY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Bounded wait for a state the bridge reports, so a broken implementation
+/// fails loudly instead of hanging or passing on a fixed sleep.
+async fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+    while !ready() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Wait for a `TaskSlot` install, bounded so a missing install fails the test.
+async fn wait_slot_installed(bridge: &LocalSetBridge) {
+    tokio::time::timeout(READY_TIMEOUT, bridge.wait_task_slot_installed())
+        .await
+        .expect("timed out waiting for a TaskSlot install");
+}
+
+/// Spawn `count` work requests that never finish. `started` is incremented from
+/// inside the hung future, so it proves the `LocalSet` task actually began.
+fn spawn_hung(
+    bridge: &LocalSetBridge,
+    count: usize,
+    started: &Arc<AtomicUsize>,
+) -> Vec<tokio::task::JoinHandle<()>> {
+    (0..count)
+        .map(|_| {
+            let b = bridge.clone();
+            let started = started.clone();
+            tokio::spawn(async move {
+                let _ = b
+                    .execute(4, move || {
+                        let started = started;
+                        Box::pin(async move {
+                            started.fetch_add(1, Ordering::SeqCst);
+                            std::future::pending::<()>().await;
+                        })
+                    })
+                    .await;
+            })
+        })
+        .collect()
+}
+
+/// Fill the active cap and prove every active future actually started.
+async fn saturate_active(bridge: &LocalSetBridge) -> Vec<tokio::task::JoinHandle<()>> {
+    let started = Arc::new(AtomicUsize::new(0));
+    let handles = spawn_hung(bridge, MAX_ACTIVE_TASKS, &started);
+    wait_until("the active task cap to saturate and start", || {
+        bridge.stats().active_tasks == MAX_ACTIVE_TASKS
+            && started.load(Ordering::SeqCst) == MAX_ACTIVE_TASKS
+    })
+    .await;
+    handles
+}
+
+/// Fill the active cap, then the pending queue, proving the requests reached
+/// `deferred` (not merely reserved admission) before returning.
+async fn saturate_bridge(bridge: &LocalSetBridge) -> Vec<tokio::task::JoinHandle<()>> {
+    let mut handles = saturate_active(bridge).await;
+    let pending_started = Arc::new(AtomicUsize::new(0));
+    handles.extend(spawn_hung(bridge, MAX_PENDING_REQUESTS, &pending_started));
+    wait_until("the pending request queue to reach deferred", || {
+        bridge.stats().deferred_requests == MAX_PENDING_REQUESTS
+    })
+    .await;
+    let stats = bridge.stats();
+    assert_eq!(
+        stats.pending_requests, MAX_PENDING_REQUESTS,
+        "a full deferred queue must hold a full admission queue"
+    );
+    assert_eq!(stats.active_tasks, MAX_ACTIVE_TASKS);
+    assert_eq!(
+        pending_started.load(Ordering::SeqCst),
+        0,
+        "a deferred request must never start"
+    );
+    handles
+}
+
+/// Fill the active cap and prove one extra request lands in `deferred`.
+async fn saturate_active_and_defer_one(
+    bridge: &LocalSetBridge,
+) -> Vec<tokio::task::JoinHandle<()>> {
+    let mut handles = saturate_active(bridge).await;
+    let extra_started = Arc::new(AtomicUsize::new(0));
+    handles.extend(spawn_hung(bridge, 1, &extra_started));
+    wait_until("the extra request to reach deferred", || {
+        bridge.stats().deferred_requests == 1
+    })
+    .await;
+    assert_eq!(
+        bridge.stats().pending_requests,
+        1,
+        "a deferred request still holds its admission reservation"
+    );
+    assert_eq!(
+        bridge.stats().active_tasks,
+        MAX_ACTIVE_TASKS,
+        "deferred work must not exceed the active cap"
+    );
+    assert_eq!(
+        extra_started.load(Ordering::SeqCst),
+        0,
+        "a deferred request must never start"
+    );
+    handles
+}
 
 #[tokio::test]
 async fn execute_shutdown_cycles_settle_repeatedly() {
@@ -52,21 +167,22 @@ async fn cancelled_waiter_aborts_its_tracked_task() {
             .await;
         assert!(result.is_err(), "cancelled waiter must not succeed");
     });
-    tokio::time::sleep(Duration::from_millis(80)).await;
-    assert_eq!(
-        started.load(Ordering::SeqCst),
-        1,
-        "task must start before cancel"
-    );
+    wait_slot_installed(&bridge).await;
+    wait_until("the tracked task to start", || {
+        started.load(Ordering::SeqCst) == 1
+    })
+    .await;
     pending.abort();
     let _ = pending.await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_until("the aborted task to release its active slot", || {
+        bridge.stats().active_tasks == 0
+    })
+    .await;
     assert_eq!(
         stopped.load(Ordering::SeqCst),
         0,
         "cancelled task must not continue"
     );
-    assert_eq!(bridge.stats().active_tasks, 0);
     let evidence = bridge.shutdown().await;
     assert!(evidence.is_settled(), "{evidence:?}");
 }
@@ -74,21 +190,18 @@ async fn cancelled_waiter_aborts_its_tracked_task() {
 #[tokio::test]
 async fn shutdown_bypasses_a_full_work_queue() {
     let bridge = LocalSetBridge::new();
-    let bridge_ref = bridge.clone();
-    let blockers = (0..MAX_PENDING_REQUESTS)
-        .map(|i| {
-            let b = bridge_ref.clone();
-            let charge = 4 + i;
-            tokio::spawn(async move {
-                let _ = b
-                    .execute(charge, || {
-                        Box::pin(async { tokio::time::sleep(Duration::from_secs(60)).await })
-                    })
-                    .await;
-            })
-        })
-        .collect::<Vec<_>>();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let handles = saturate_bridge(&bridge).await;
+    assert_eq!(
+        bridge.stats().pending_requests,
+        MAX_PENDING_REQUESTS,
+        "the queue must be full before shutdown is asked to bypass it"
+    );
+    assert_eq!(
+        bridge.stats().deferred_requests,
+        MAX_PENDING_REQUESTS,
+        "every queued request must be provably deferred before shutdown"
+    );
+
     let shutdown_started = std::time::Instant::now();
     let evidence = bridge.shutdown().await;
     let elapsed = shutdown_started.elapsed();
@@ -96,7 +209,23 @@ async fn shutdown_bypasses_a_full_work_queue() {
         elapsed <= SHUTDOWN_JOIN_BUDGET + Duration::from_millis(500),
         "shutdown bypassed full queue in {elapsed:?}, evidence={evidence:?}"
     );
-    for handle in blockers {
+    assert_eq!(
+        evidence.queued_at_shutdown, MAX_PENDING_REQUESTS,
+        "shutdown must drain the queued requests it bypassed: {evidence:?}"
+    );
+    assert_eq!(evidence.active_at_shutdown, MAX_ACTIVE_TASKS);
+    assert_eq!(
+        evidence.pending_requests, 0,
+        "queue must be drained: {evidence:?}"
+    );
+    assert_eq!(evidence.active_tasks, 0);
+    assert_eq!(
+        bridge.stats().deferred_requests,
+        0,
+        "shutdown must drain the deferred queue"
+    );
+    assert!(evidence.is_settled(), "{evidence:?}");
+    for handle in handles {
         handle.abort();
     }
 }
@@ -114,21 +243,34 @@ async fn concurrent_shutdowns_share_one_settlement() {
     let (e1, e2) = tokio::join!(b1.shutdown(), b2.shutdown());
     assert!(e1.is_settled(), "{e1:?}");
     assert!(e2.is_settled(), "{e2:?}");
-    assert_eq!(e1.is_settled(), e2.is_settled());
+    assert_eq!(
+        e1, e2,
+        "concurrent shutdowns must share one published settlement"
+    );
 }
 
 #[tokio::test]
 async fn shutdown_aborts_hung_task_and_settles() {
     let bridge = LocalSetBridge::new();
-    let b = bridge.clone();
-    let hang = tokio::spawn(async move {
-        let _ = b
-            .execute(4, || Box::pin(async { std::future::pending::<()>().await }))
-            .await;
-    });
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    let started = Arc::new(AtomicUsize::new(0));
+    let hung = spawn_hung(&bridge, 1, &started);
+    wait_until("the hung task future to start", || {
+        started.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    assert_eq!(
+        bridge.stats().active_tasks,
+        1,
+        "the started future must hold its active slot"
+    );
     let evidence = bridge.shutdown().await;
-    hang.abort();
+    for handle in hung {
+        handle.abort();
+    }
+    assert_eq!(
+        evidence.active_at_shutdown, 1,
+        "shutdown must see the live task: {evidence:?}"
+    );
     assert_eq!(evidence.active_tasks, 0);
     assert!(evidence.is_settled(), "{evidence:?}");
 }
@@ -136,50 +278,17 @@ async fn shutdown_aborts_hung_task_and_settles() {
 #[tokio::test]
 async fn active_cap_saturation_defers_extra_work() {
     let bridge = LocalSetBridge::new();
-    let bridge_ref = bridge.clone();
-    let mut handles = Vec::new();
-    for _ in 0..MAX_ACTIVE_TASKS {
-        let b = bridge_ref.clone();
-        handles.push(tokio::spawn(async move {
-            let _ = b
-                .execute(16, || {
-                    Box::pin(async { tokio::time::sleep(Duration::from_secs(5)).await })
-                })
-                .await;
-        }));
+    let handles = saturate_active_and_defer_one(&bridge).await;
+    for handle in handles {
+        handle.abort();
     }
-    let saturate_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    while tokio::time::Instant::now() < saturate_deadline {
-        if bridge.stats().active_tasks >= MAX_ACTIVE_TASKS {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(bridge.stats().active_tasks, MAX_ACTIVE_TASKS);
-    let b = bridge.clone();
-    let deferred = tokio::spawn(async move {
-        let _ = b
-            .execute(1, || Box::pin(async { std::future::pending::<()>().await }))
-            .await;
-    });
-    let defer_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    while tokio::time::Instant::now() < defer_deadline {
-        if bridge.stats().pending_requests > 0 {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
-    assert!(
-        bridge.stats().pending_requests > 0,
-        "extra work must defer when active cap is saturated"
-    );
-    deferred.abort();
-    for h in handles {
-        h.abort();
-    }
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(bridge.stats().active_tasks, 0);
-    let _ = bridge.shutdown().await;
+    wait_until("aborted work to release its slots", || {
+        let stats = bridge.stats();
+        stats.active_tasks == 0 && stats.pending_requests == 0 && stats.deferred_requests == 0
+    })
+    .await;
+    let evidence = bridge.shutdown().await;
+    assert!(evidence.is_settled(), "{evidence:?}");
 }
 
 #[tokio::test]
@@ -210,58 +319,46 @@ async fn multibyte_oversize_payload_fails_admission() {
 #[tokio::test]
 async fn shutdown_records_aborted_task_ids() {
     let bridge = LocalSetBridge::new();
-    let hang_id = bridge.stats().active_tasks;
-    let b = bridge.clone();
-    let hang = tokio::spawn(async move {
-        let _ = b
-            .execute(8, || Box::pin(async { std::future::pending::<()>().await }))
-            .await;
-    });
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    let started = Arc::new(AtomicUsize::new(0));
+    let hung = spawn_hung(&bridge, 1, &started);
+    wait_until("the hung task future to start", || {
+        started.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    assert_eq!(
+        bridge.stats().active_tasks,
+        1,
+        "the started future must hold its active slot"
+    );
     let evidence = bridge.shutdown().await;
-    hang.abort();
+    for handle in hung {
+        handle.abort();
+    }
+    assert_eq!(
+        evidence.active_at_shutdown, 1,
+        "the live task must be in the shutdown snapshot: {evidence:?}"
+    );
     assert!(
         !evidence.aborted_task_ids.is_empty(),
         "shutdown must record aborted live task ids: {evidence:?}"
     );
     assert_eq!(evidence.active_tasks, 0);
-    let _ = hang_id;
 }
 
 #[tokio::test]
 async fn deferred_work_never_exceeds_active_cap() {
     let bridge = LocalSetBridge::new();
-    let bridge_ref = bridge.clone();
-    let mut handles = Vec::new();
-    for i in 0..MAX_ACTIVE_TASKS {
-        let b = bridge_ref.clone();
-        handles.push(tokio::spawn(async move {
-            let _ = b
-                .execute(8, move || {
-                    Box::pin(async move {
-                        tokio::time::sleep(Duration::from_secs(30)).await;
-                        i
-                    })
-                })
-                .await;
-        }));
+    let handles = saturate_active_and_defer_one(&bridge).await;
+    for handle in handles {
+        handle.abort();
     }
-    tokio::time::sleep(Duration::from_millis(120)).await;
-    assert_eq!(bridge.stats().active_tasks, MAX_ACTIVE_TASKS);
-    let b = bridge.clone();
-    handles.push(tokio::spawn(async move {
-        let _ = b.execute(8, move || Box::pin(async { 99 })).await;
-    }));
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(
-        bridge.stats().active_tasks,
-        MAX_ACTIVE_TASKS,
-        "deferred must not exceed cap"
-    );
-    for h in handles {
-        h.abort();
-    }
-    let _ = bridge.shutdown().await;
+    wait_until("aborted work to release its slots", || {
+        let stats = bridge.stats();
+        stats.active_tasks == 0 && stats.pending_requests == 0 && stats.deferred_requests == 0
+    })
+    .await;
+    let evidence = bridge.shutdown().await;
+    assert!(evidence.is_settled(), "{evidence:?}");
 }
 
 #[tokio::test]
@@ -273,7 +370,7 @@ async fn pre_poll_cancel_releases_active_slot_once() {
             .execute(8, || Box::pin(async { std::future::pending::<()>().await }))
             .await;
     });
-    bridge.wait_task_slot_installed().await;
+    wait_slot_installed(&bridge).await;
     assert_eq!(
         bridge.stats().active_tasks,
         1,
@@ -304,39 +401,10 @@ async fn pre_poll_cancel_releases_active_slot_once() {
 #[tokio::test]
 async fn control_work_bypasses_saturated_queue() {
     let bridge = LocalSetBridge::new();
-    let bridge_ref = bridge.clone();
-    let mut blockers = Vec::new();
-    for _ in 0..MAX_ACTIVE_TASKS {
-        let b = bridge_ref.clone();
-        blockers.push(tokio::spawn(async move {
-            let _ = b
-                .execute(4, || Box::pin(async { std::future::pending::<()>().await }))
-                .await;
-        }));
-    }
-    let saturate = tokio::time::Instant::now() + Duration::from_secs(2);
-    while tokio::time::Instant::now() < saturate {
-        if bridge.stats().active_tasks >= MAX_ACTIVE_TASKS {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
-    for _ in 0..MAX_PENDING_REQUESTS {
-        let b = bridge_ref.clone();
-        blockers.push(tokio::spawn(async move {
-            let _ = b
-                .execute(4, || Box::pin(async { std::future::pending::<()>().await }))
-                .await;
-        }));
-    }
-    let queued = tokio::time::Instant::now() + Duration::from_secs(2);
-    while tokio::time::Instant::now() < queued {
-        if bridge.stats().pending_requests >= MAX_PENDING_REQUESTS {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
+    let blockers = saturate_bridge(&bridge).await;
+    assert_eq!(bridge.stats().active_tasks, MAX_ACTIVE_TASKS);
     assert_eq!(bridge.stats().pending_requests, MAX_PENDING_REQUESTS);
+    assert_eq!(bridge.stats().deferred_requests, MAX_PENDING_REQUESTS);
 
     let control_ran = Arc::new(AtomicUsize::new(0));
     let control_flag = control_ran.clone();
@@ -368,6 +436,11 @@ async fn control_work_bypasses_saturated_queue() {
     assert_eq!(evidence.pending_requests, 0, "queue must be drained");
     assert_eq!(evidence.active_tasks, 0);
     assert_eq!(evidence.control_tasks, 0);
+    assert_eq!(
+        bridge.stats().deferred_requests,
+        0,
+        "shutdown must drain the deferred queue"
+    );
     assert!(
         !evidence.aborted_task_ids.is_empty(),
         "aborted work and ownership tasks must be reported: {evidence:?}"
@@ -381,52 +454,21 @@ async fn control_work_bypasses_saturated_queue() {
 #[tokio::test]
 async fn pending_queue_fills_independently_of_active_cap() {
     let bridge = LocalSetBridge::new();
-    let bridge_ref = bridge.clone();
-    let mut blockers = Vec::new();
-    for _ in 0..MAX_ACTIVE_TASKS {
-        let b = bridge_ref.clone();
-        blockers.push(tokio::spawn(async move {
-            let _ = b
-                .execute(4, || Box::pin(async { std::future::pending::<()>().await }))
-                .await;
-        }));
-    }
-    let saturate_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    while tokio::time::Instant::now() < saturate_deadline {
-        if bridge.stats().active_tasks >= MAX_ACTIVE_TASKS {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
+    let blockers = saturate_bridge(&bridge).await;
     assert_eq!(
         bridge.stats().active_tasks,
         MAX_ACTIVE_TASKS,
         "must saturate active cap before pending admission proof"
     );
-    for _ in 0..MAX_PENDING_REQUESTS {
-        let b = bridge_ref.clone();
-        blockers.push(tokio::spawn(async move {
-            let _ = b
-                .execute(4, || Box::pin(async { std::future::pending::<()>().await }))
-                .await;
-        }));
-    }
-    let pending_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    while tokio::time::Instant::now() < pending_deadline {
-        if bridge.stats().pending_requests >= MAX_PENDING_REQUESTS {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
     assert_eq!(
         bridge.stats().pending_requests,
         MAX_PENDING_REQUESTS,
         "pending queue must fill independently of active cap"
     );
     assert_eq!(
-        bridge.stats().active_tasks,
-        MAX_ACTIVE_TASKS,
-        "active cap must stay saturated while pending queue fills"
+        bridge.stats().deferred_requests,
+        MAX_PENDING_REQUESTS,
+        "every queued request must be deferred behind the active cap"
     );
     for h in blockers {
         h.abort();
@@ -437,18 +479,25 @@ async fn pending_queue_fills_independently_of_active_cap() {
 #[tokio::test]
 async fn bounded_join_retains_handle_for_a_later_join() {
     let bridge = LocalSetBridge::new();
+    let entered = Arc::new(AtomicBool::new(false));
+    let entered_flag = entered.clone();
     let bridge_ref = bridge.clone();
     let blocker = tokio::spawn(async move {
         let _ = bridge_ref
-            .execute(4, || {
-                Box::pin(async {
+            .execute(4, move || {
+                Box::pin(async move {
+                    entered_flag.store(true, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(700));
                     1
                 })
             })
             .await;
     });
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    wait_slot_installed(&bridge).await;
+    wait_until("the blocking task to occupy the LocalSet thread", || {
+        entered.load(Ordering::SeqCst)
+    })
+    .await;
     let evidence = tokio::task::spawn_blocking({
         let bridge = bridge.clone();
         move || bridge.shutdown_sync_with_deadline(std::time::Instant::now())
