@@ -406,9 +406,10 @@ fn sdk_set_config_option_response_to_nexus(
 /// Streaming update from an ACP prompt operation.
 ///
 /// Emitted by [`NexusAcpClient::stream_prompt`] as the agent processes a prompt.
-/// Each update carries the session ID for routing. The stream ends after
+/// Each update carries the session ID for routing. A live receiver observes
 /// exactly one terminal update: [`AcpStreamUpdate::Stopped`] on normal
-/// completion, [`AcpStreamUpdate::Failed`] on failure — never both.
+/// completion or [`AcpStreamUpdate::Failed`] on failure — never both. If the
+/// receiver is dropped, no terminal update is guaranteed.
 #[derive(Debug, Clone)]
 pub enum AcpStreamUpdate {
     /// Agent emitted a text delta (partial output).
@@ -532,9 +533,9 @@ pub trait NexusAcpClient: Send + Sync {
     /// Send a prompt and stream updates as they arrive.
     ///
     /// Returns a channel receiver that emits [`AcpStreamUpdate`] items.
-    /// The receiver is guaranteed exactly one terminal update before the
-    /// channel closes: `Stopped` on normal completion, `Failed` on failure,
-    /// never both.
+    /// A live receiver is guaranteed exactly one terminal update before the
+    /// channel closes: `Stopped` on normal completion or `Failed` on failure,
+    /// never both. A dropped receiver has no terminal-update guarantee.
     fn stream_prompt(
         &self,
         request: NexusPromptRequest,
@@ -1154,10 +1155,11 @@ impl AcpSdkAdapter {
     /// `AcpStreamUpdate` items through the provided sender.
     ///
     /// The caller supplies an `mpsc::Sender` so it controls the channel
-    /// capacity. This method sends `TextDelta` for each text chunk and emits
-    /// exactly one `Stopped` before returning `Ok`; an `Err` before that
-    /// terminal update makes the caller emit the single `Failed` instead —
-    /// never both.
+    /// capacity. `Ok` means the turn finished without a producer error. A live
+    /// receiver gets exactly one terminal update: `Stopped` on normal
+    /// completion or the single `Failed` emitted by the caller on an earlier
+    /// error — never both. A dropped receiver gets no terminal update and the
+    /// cancelled turn is drained or deferred as described below.
     ///
     /// A session marked for deferred drain (a previous receiver disappeared
     /// before its cancelled turn's terminal response was consumed) is drained
@@ -1384,8 +1386,9 @@ impl AcpSdkAdapter {
         error_message: String,
     ) {
         if terminal_sent.load(Ordering::Acquire) {
-            tracing::debug!(
+            tracing::warn!(
                 session_id = %session_id,
+                error = %error_message,
                 "Suppressing Failed after Stopped terminal update"
             );
             return;
