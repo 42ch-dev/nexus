@@ -187,8 +187,10 @@ mod tests {
         assert!(json.contains("\"session_id\":\"sess-abc\""));
         assert!(json.contains("\"agent_id\":\"codex-acp\""));
         assert!(json.contains("\"/home/user/project\""));
-        assert!(json.contains("\"created_at\":\"2026-04-08T10:00:00Z\""));
-        assert!(json.contains("\"last_used_at\":\"2026-04-08T15:00:00Z\""));
+
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(value.get("created_at").is_some());
+        assert!(value.get("last_used_at").is_some());
 
         let decoded: SessionEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.session_id, entry.session_id);

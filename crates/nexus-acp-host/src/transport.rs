@@ -1503,7 +1503,7 @@ mod tests {
                 if let Some(status) = proc.poll_exit() {
                     return status;
                 }
-                tokio::task::yield_now().await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
