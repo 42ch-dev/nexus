@@ -250,7 +250,17 @@ mod tests {
 
     #[test]
     fn platform_key_matches_current_platform() {
-        let key = platform_key();
-        assert_ne!(key, "");
+        let expected = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            "darwin-aarch64"
+        } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            "darwin-x86_64"
+        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+            "linux-aarch64"
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            "linux-x86_64"
+        } else {
+            "unknown"
+        };
+        assert_eq!(platform_key(), expected);
     }
 }

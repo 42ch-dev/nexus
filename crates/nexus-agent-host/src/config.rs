@@ -884,6 +884,7 @@ enabled = true
         assert_eq!(result.unwrap_err().category(), "policy_denied");
     }
 
+    #[cfg(unix)]
     #[test]
     fn validate_workspace_path_under_rejects_symlink_escape() {
         let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
@@ -891,14 +892,7 @@ enabled = true
         std::fs::create_dir_all(&child).expect("create child dir");
 
         let link = child.join("escape_link");
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink("/tmp", &link).expect("create symlink");
-        }
-        #[cfg(not(unix))]
-        {
-            return;
-        }
+        std::os::unix::fs::symlink("/tmp", &link).expect("create symlink");
 
         let result = validate_workspace_path_under(&link, &child);
         assert!(

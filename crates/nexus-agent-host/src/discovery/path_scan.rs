@@ -861,14 +861,13 @@ mod tests {
     fn find_command_finds_real_system_command() {
         let found = find_command(&[], "sh")
             .or_else(|| find_command(&[], "cmd"))
-            .or_else(|| find_command(&[], "ls"));
-        if let Some(path) = &found {
-            assert!(
-                path.is_absolute(),
-                "which::which should return absolute paths, got: {}",
-                path.display()
-            );
-        }
+            .or_else(|| find_command(&[], "ls"))
+            .expect("at least one platform shell/list command must resolve");
+        assert!(
+            found.is_absolute(),
+            "which::which should return absolute paths, got: {}",
+            found.display()
+        );
     }
 
     /// Windows-only (Gap A, v1.202 p1 T1): `find_command` must resolve a
