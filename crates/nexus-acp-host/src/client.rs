@@ -51,6 +51,7 @@
 //! (including `ActiveSession` handles) without additional synchronization.
 // see docs/specs/agents/acp-client-tech-spec.md.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -76,7 +77,7 @@ use agent_client_protocol::v1::schema::{
     McpServerSse, McpServerStdio, NewSessionRequest, PermissionOption, PermissionOptionKind,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionId, SessionModeId, SessionNotification, SessionUpdate,
-    SetSessionModeRequest, StopReason,
+    SetSessionModeRequest, StopReason, ToolCallContent, ToolCallStatus,
 };
 use agent_client_protocol::v1::{ActiveSession, ConnectionTo, SessionMessage, SessionSetup};
 use agent_client_protocol::{Agent, ByteStreams};
@@ -247,6 +248,67 @@ fn prompt_text_from_nexus(blocks: &[NexusContentBlock]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Max characters of a diff path rendered in a tool call update.
+const TOOL_CALL_DIFF_PATH_CHARS: usize = 512;
+/// Max characters of each diff side (old/new body) rendered.
+const TOOL_CALL_DIFF_SIDE_CHARS: usize = 1024;
+/// Marker appended when rendered diff text is cut.
+const TRUNCATION_MARKER: &str = "… (truncated)";
+
+/// Truncate `text` to `max_chars` characters, appending
+/// [`TRUNCATION_MARKER`] when cut and returning it unchanged otherwise.
+///
+/// Character-based so multi-byte text is never split mid-character.
+fn truncate_chars(text: &str, max_chars: usize) -> Cow<'_, str> {
+    match text.char_indices().nth(max_chars) {
+        Some((cut, _)) => Cow::Owned(format!("{}{}", &text[..cut], TRUNCATION_MARKER)),
+        None => Cow::Borrowed(text),
+    }
+}
+
+/// Render the text carried by a tool call update's content items.
+///
+/// Text blocks are emitted as-is, file diffs as a bounded snippet of their
+/// path, old, and new text, and terminals as their terminal reference. Item
+/// kinds with no textual rendering (images, resources, session links) are
+/// skipped.
+fn tool_call_content_text(items: &[ToolCallContent]) -> String {
+    items
+        .iter()
+        .filter_map(|item| match item {
+            ToolCallContent::Content(content) => match &content.content {
+                ContentBlock::Text(text) => Some(text.text.clone()),
+                _ => None,
+            },
+            ToolCallContent::Diff(diff) => Some(format!(
+                "diff {}\n-{}\n+{}",
+                truncate_chars(&diff.path.display().to_string(), TOOL_CALL_DIFF_PATH_CHARS),
+                truncate_chars(
+                    diff.old_text.as_deref().unwrap_or_default(),
+                    TOOL_CALL_DIFF_SIDE_CHARS
+                ),
+                truncate_chars(&diff.new_text, TOOL_CALL_DIFF_SIDE_CHARS)
+            )),
+            ToolCallContent::Terminal(terminal) => {
+                Some(format!("terminal:{}", terminal.terminal_id))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Render an execution status as its protocol name.
+fn tool_call_status_text(status: Option<ToolCallStatus>) -> String {
+    match status {
+        Some(ToolCallStatus::Pending) => "pending".to_string(),
+        Some(ToolCallStatus::InProgress) => "in_progress".to_string(),
+        Some(ToolCallStatus::Completed) => "completed".to_string(),
+        Some(ToolCallStatus::Failed) => "failed".to_string(),
+        _ => String::new(),
+    }
 }
 
 fn sdk_list_sessions_request_from_nexus(req: NexusListSessionsRequest) -> ListSessionsRequest {
@@ -434,7 +496,8 @@ pub enum AcpStreamUpdate {
         session_id: String,
         /// Tool call ID.
         tool_call_id: String,
-        /// Update content (partial result or status).
+        /// Update content: tool text, a bounded diff snippet, or a terminal
+        /// reference; otherwise the tool title; otherwise the status.
         content: String,
     },
     /// Agent emitted a plan update.
@@ -1646,7 +1709,19 @@ impl AcpSdkAdapter {
                 tool_name: tool_call.title,
             }],
             SessionUpdate::ToolCallUpdate(tool_call_update) => {
-                let content = tool_call_update.fields.title.unwrap_or_default();
+                let mut content = tool_call_content_text(
+                    tool_call_update
+                        .fields
+                        .content
+                        .as_deref()
+                        .unwrap_or_default(),
+                );
+                if content.is_empty() {
+                    content = tool_call_update.fields.title.clone().unwrap_or_default();
+                }
+                if content.is_empty() {
+                    content = tool_call_status_text(tool_call_update.fields.status);
+                }
                 vec![AcpStreamUpdate::ToolCallUpdate {
                     session_id: session_id.to_string(),
                     tool_call_id: tool_call_update.tool_call_id.to_string(),
@@ -2262,6 +2337,7 @@ impl NexusAcpClient for AcpSdkAdapter {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use agent_client_protocol::v1::schema::{Diff, Terminal, ToolCallUpdate, ToolCallUpdateFields};
 
     #[test]
     fn protocol_version_from_sdk() {
@@ -3029,24 +3105,140 @@ mod tests {
     }
 
     #[test]
-    fn acp_stream_update_tool_call_update_fields() {
-        let update = AcpStreamUpdate::ToolCallUpdate {
-            session_id: "sess-1".to_string(),
-            tool_call_id: "tc-1".to_string(),
-            content: "result data".to_string(),
-        };
+    fn session_update_tool_call_update_uses_content_not_title() {
+        let fields = ToolCallUpdateFields::new()
+            .title("Read src/main.rs")
+            .status(ToolCallStatus::Completed)
+            .content(vec![ToolCallContent::from("fn main() {}")]);
+        let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("tc-1", fields));
 
-        match update {
-            AcpStreamUpdate::ToolCallUpdate {
+        let updates = AcpSdkAdapter::session_update_to_acp_updates(update, "sess-1");
+
+        match updates.as_slice() {
+            [AcpStreamUpdate::ToolCallUpdate {
                 session_id,
                 tool_call_id,
                 content,
-            } => {
+            }] => {
                 assert_eq!(session_id, "sess-1");
                 assert_eq!(tool_call_id, "tc-1");
-                assert_eq!(content, "result data");
+                assert_eq!(content, "fn main() {}");
             }
-            _ => panic!("Expected ToolCallUpdate variant"),
+            other => panic!("Expected one ToolCallUpdate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn session_update_tool_call_update_falls_back_to_status() {
+        let fields = ToolCallUpdateFields::new().status(ToolCallStatus::Failed);
+        let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("tc-2", fields));
+
+        let updates = AcpSdkAdapter::session_update_to_acp_updates(update, "sess-1");
+
+        match updates.as_slice() {
+            [AcpStreamUpdate::ToolCallUpdate {
+                tool_call_id,
+                content,
+                ..
+            }] => {
+                assert_eq!(tool_call_id, "tc-2");
+                assert_eq!(content, "failed");
+            }
+            other => panic!("Expected one ToolCallUpdate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn session_update_tool_call_update_renders_diff_content() {
+        let fields = ToolCallUpdateFields::new()
+            .title("Edit src/main.rs")
+            .status(ToolCallStatus::Completed)
+            .content(vec![ToolCallContent::Diff(
+                Diff::new("/repo/src/main.rs", "fn main() {}").old_text("fn old() {}"),
+            )]);
+        let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("tc-3", fields));
+
+        let updates = AcpSdkAdapter::session_update_to_acp_updates(update, "sess-1");
+
+        match updates.as_slice() {
+            [AcpStreamUpdate::ToolCallUpdate { content, .. }] => {
+                assert_eq!(
+                    content,
+                    "diff /repo/src/main.rs\n-fn old() {}\n+fn main() {}"
+                );
+            }
+            other => panic!("Expected one ToolCallUpdate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn session_update_tool_call_update_bounds_large_diff_content() {
+        let old_text = format!("{}TAIL_OLD", "é".repeat(4000));
+        let new_text = format!("{}TAIL_NEW", "漢".repeat(4000));
+        let fields = ToolCallUpdateFields::new()
+            .title("Edit big.rs")
+            .status(ToolCallStatus::Completed)
+            .content(vec![ToolCallContent::Diff(
+                Diff::new("/repo/big.rs", new_text).old_text(old_text),
+            )]);
+        let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("tc-big", fields));
+
+        let updates = AcpSdkAdapter::session_update_to_acp_updates(update, "sess-1");
+
+        match updates.as_slice() {
+            [AcpStreamUpdate::ToolCallUpdate { content, .. }] => {
+                let overhead =
+                    "diff \n-\n+".chars().count() + 2 * TRUNCATION_MARKER.chars().count();
+                let max_chars =
+                    TOOL_CALL_DIFF_PATH_CHARS + 2 * TOOL_CALL_DIFF_SIDE_CHARS + overhead;
+                assert!(
+                    content.chars().count() <= max_chars,
+                    "content not bounded: {} chars > {}",
+                    content.chars().count(),
+                    max_chars
+                );
+                assert!(content.contains(TRUNCATION_MARKER));
+                assert_eq!(content.matches(TRUNCATION_MARKER).count(), 2);
+                assert!(!content.contains("TAIL_OLD"));
+                assert!(!content.contains("TAIL_NEW"));
+                assert!(content.starts_with("diff /repo/big.rs\n-"));
+            }
+            other => panic!("Expected one ToolCallUpdate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn session_update_tool_call_update_renders_terminal_content() {
+        let fields = ToolCallUpdateFields::new()
+            .title("Run tests")
+            .status(ToolCallStatus::InProgress)
+            .content(vec![ToolCallContent::Terminal(Terminal::new("term-1"))]);
+        let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("tc-4", fields));
+
+        let updates = AcpSdkAdapter::session_update_to_acp_updates(update, "sess-1");
+
+        match updates.as_slice() {
+            [AcpStreamUpdate::ToolCallUpdate { content, .. }] => {
+                assert_eq!(content, "terminal:term-1");
+            }
+            other => panic!("Expected one ToolCallUpdate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn session_update_tool_call_update_falls_back_to_title() {
+        let fields = ToolCallUpdateFields::new()
+            .title("Read src/main.rs")
+            .status(ToolCallStatus::Completed);
+        let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("tc-5", fields));
+
+        let updates = AcpSdkAdapter::session_update_to_acp_updates(update, "sess-1");
+
+        match updates.as_slice() {
+            [AcpStreamUpdate::ToolCallUpdate { content, .. }] => {
+                assert_eq!(content, "Read src/main.rs");
+            }
+            other => panic!("Expected one ToolCallUpdate, got {other:?}"),
         }
     }
 
