@@ -1153,9 +1153,9 @@ impl AcpSdkAdapter {
     /// Forward the permission events of `session_id` into `tx` while the stream
     /// is active.
     ///
-    /// The task ends when the prompt's completion signal (`done_rx`) resolves,
-    /// when the output receiver closes, or when the permission broadcast lags
-    /// or closes.
+    /// The task ends when the prompt's completion signal (`done_rx`) resolves
+    /// or when the output receiver closes. Lagged or closed permission
+    /// broadcasts are ignored until one of those termination conditions.
     async fn forward_permission_events(
         mut permission_rx: tokio::sync::broadcast::Receiver<AcpStreamUpdate>,
         session_id: String,
