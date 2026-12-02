@@ -51,6 +51,7 @@
 //! (including `ActiveSession` handles) without additional synchronization.
 // see docs/specs/agents/acp-client-tech-spec.md.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -249,11 +250,30 @@ fn prompt_text_from_nexus(blocks: &[NexusContentBlock]) -> String {
         .join("\n")
 }
 
+/// Max characters of a diff path rendered in a tool call update.
+const TOOL_CALL_DIFF_PATH_CHARS: usize = 512;
+/// Max characters of each diff side (old/new body) rendered.
+const TOOL_CALL_DIFF_SIDE_CHARS: usize = 1024;
+/// Marker appended when rendered diff text is cut.
+const TRUNCATION_MARKER: &str = "… (truncated)";
+
+/// Truncate `text` to at most `max_chars` characters, appending
+/// [`TRUNCATION_MARKER`] when cut and returning it unchanged otherwise.
+///
+/// Character-based so multi-byte text is never split mid-character.
+fn truncate_chars(text: &str, max_chars: usize) -> Cow<'_, str> {
+    match text.char_indices().nth(max_chars) {
+        Some((cut, _)) => Cow::Owned(format!("{}{}", &text[..cut], TRUNCATION_MARKER)),
+        None => Cow::Borrowed(text),
+    }
+}
+
 /// Render the text carried by a tool call update's content items.
 ///
-/// Text blocks are emitted as-is, file diffs as the path with their old and
-/// new text, and terminals as their terminal reference. Item kinds with no
-/// textual rendering (images, resources, session links) are skipped.
+/// Text blocks are emitted as-is, file diffs as a bounded snippet of their
+/// path, old, and new text, and terminals as their terminal reference. Item
+/// kinds with no textual rendering (images, resources, session links) are
+/// skipped.
 fn tool_call_content_text(items: &[ToolCallContent]) -> String {
     items
         .iter()
@@ -264,9 +284,12 @@ fn tool_call_content_text(items: &[ToolCallContent]) -> String {
             },
             ToolCallContent::Diff(diff) => Some(format!(
                 "diff {}\n-{}\n+{}",
-                diff.path.display(),
-                diff.old_text.as_deref().unwrap_or_default(),
-                diff.new_text
+                truncate_chars(&diff.path.display().to_string(), TOOL_CALL_DIFF_PATH_CHARS),
+                truncate_chars(
+                    diff.old_text.as_deref().unwrap_or_default(),
+                    TOOL_CALL_DIFF_SIDE_CHARS
+                ),
+                truncate_chars(&diff.new_text, TOOL_CALL_DIFF_SIDE_CHARS)
             )),
             ToolCallContent::Terminal(terminal) => {
                 Some(format!("terminal:{}", terminal.terminal_id))
@@ -473,8 +496,8 @@ pub enum AcpStreamUpdate {
         session_id: String,
         /// Tool call ID.
         tool_call_id: String,
-        /// Update content: tool text, diff, or terminal reference; otherwise
-        /// the tool title; otherwise the execution status.
+        /// Update content: tool text, a bounded diff snippet, or a terminal
+        /// reference; otherwise the tool title; otherwise the status.
         content: String,
     },
     /// Agent emitted a plan update.
@@ -3143,6 +3166,42 @@ mod tests {
                     content,
                     "diff /repo/src/main.rs\n-fn old() {}\n+fn main() {}"
                 );
+            }
+            other => panic!("Expected one ToolCallUpdate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn session_update_tool_call_update_bounds_large_diff_content() {
+        let old_text = format!("{}TAIL_OLD", "é".repeat(4000));
+        let new_text = format!("{}TAIL_NEW", "漢".repeat(4000));
+        let fields = ToolCallUpdateFields::new()
+            .title("Edit big.rs")
+            .status(ToolCallStatus::Completed)
+            .content(vec![ToolCallContent::Diff(
+                Diff::new("/repo/big.rs", new_text).old_text(old_text),
+            )]);
+        let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("tc-big", fields));
+
+        let updates = AcpSdkAdapter::session_update_to_acp_updates(update, "sess-1");
+
+        match updates.as_slice() {
+            [AcpStreamUpdate::ToolCallUpdate { content, .. }] => {
+                let overhead =
+                    "diff \n-\n+".chars().count() + 2 * TRUNCATION_MARKER.chars().count();
+                let max_chars =
+                    TOOL_CALL_DIFF_PATH_CHARS + 2 * TOOL_CALL_DIFF_SIDE_CHARS + overhead;
+                assert!(
+                    content.chars().count() <= max_chars,
+                    "content not bounded: {} chars > {}",
+                    content.chars().count(),
+                    max_chars
+                );
+                assert!(content.contains(TRUNCATION_MARKER));
+                assert_eq!(content.matches(TRUNCATION_MARKER).count(), 2);
+                assert!(!content.contains("TAIL_OLD"));
+                assert!(!content.contains("TAIL_NEW"));
+                assert!(content.starts_with("diff /repo/big.rs\n-"));
             }
             other => panic!("Expected one ToolCallUpdate, got {other:?}"),
         }
