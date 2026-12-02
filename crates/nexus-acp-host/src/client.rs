@@ -2453,9 +2453,15 @@ mod tests {
     }
 
     #[test]
-    fn initialize_request_to_sdk() {
+    fn initialize_request_to_sdk_does_not_advertise_unhandled_capabilities() {
         let nexus_req = NexusInitializeRequest::new();
-        let _sdk_req = sdk_initialize_request_from_nexus(nexus_req);
+        let sdk_req = sdk_initialize_request_from_nexus(nexus_req);
+        assert_eq!(sdk_req.protocol_version, ProtocolVersion::V1);
+        // No `fs/*` or `terminal/*` request handler is registered, so the
+        // handshake must not invite agents to call those methods.
+        assert!(!sdk_req.client_capabilities.fs.read_text_file);
+        assert!(!sdk_req.client_capabilities.fs.write_text_file);
+        assert!(!sdk_req.client_capabilities.terminal);
     }
 
     #[test]

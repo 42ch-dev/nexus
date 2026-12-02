@@ -1,13 +1,15 @@
-//! Frozen capability IDs and capability set construction for ACP `initialize`.
+//! Frozen capability IDs for ACP `initialize`.
 //!
-//! This module defines the V1.0 frozen capability IDs that nexus42 declares
-//! during the ACP `initialize` handshake. These capabilities tell agents what
-//! features the client supports (file system access, terminal management, etc.).
+//! This module defines the V1.0 frozen capability IDs reserved by nexus42 for
+//! the ACP `initialize` handshake. They are reference-only: the client does not
+//! advertise them until handlers for their RPC methods are registered, because
+//! advertising a capability the host cannot serve routes agent requests to an
+//! unsupported surface.
 //!
-//! # V1.0 Capability Set
+//! # V1.0 Capability IDs
 //!
-//! The following capabilities are frozen for V1.0 and will be declared in every
-//! `initialize` request:
+//! The following IDs are frozen for V1.0 but are not currently declared in the
+//! `initialize` request (the handshake sends the SDK's empty defaults):
 //!
 //! | Capability ID | Description |
 //! |---------------|-------------|
@@ -33,18 +35,10 @@
 //! (ACP-R3 through ACP-R11) for future implementation.
 // see docs/specs/agents/acp-capability-set.md.
 
-use agent_client_protocol::v1::schema::ClientCapabilities;
-use agent_client_protocol::v1::schema::FileSystemCapabilities;
-
 /// Frozen capability IDs for V1.0.
 ///
 /// These constants match the ACP spec capability identifiers exactly.
 /// Unit tests verify the values against the official ACP registry.
-///
-/// Note: These constants are intentionally unused in V1.0 code — they will be
-/// wired into the initialize request in Task 4 (transport + agent run).
-/// The `dead_code` warning is suppressed to acknowledge this design.
-#[allow(dead_code)]
 pub mod capabilities {
     /// Client can read text files from the workspace.
     ///
@@ -72,34 +66,8 @@ pub mod capabilities {
     pub const TERMINAL_RELEASE: &str = "terminal.release";
 }
 
-/// Build the V1.0 capability set for ACP `initialize` request.
-///
-/// This function constructs a `ClientCapabilities` struct containing all
-/// frozen V1.0 capabilities. It is called by `AcpSdkAdapter::initialize()`
-/// when constructing the handshake request.
-///
-/// Note: This function is intentionally unused in V1.0 code — it will be
-/// wired into the initialize request in Task 4 (transport + agent run).
-/// The `dead_code` warning is suppressed to acknowledge this design.
-///
-/// # Example
-///
-/// ```rust,ignore
-/// use nexus_acp_host::skills::build_v1_0_capabilities;
-///
-/// let caps = build_v1_0_capabilities();
-/// // caps will include: file_system.read, file_system.write,
-/// //                    terminal.create, terminal.output, terminal.release
-/// ```
-#[allow(dead_code)]
-#[must_use]
-pub fn build_v1_0_capabilities() -> ClientCapabilities {
-    ClientCapabilities::new()
-        .fs(FileSystemCapabilities::new()
-            .read_text_file(true)
-            .write_text_file(true))
-        .terminal(true)
-}
+// No capability-set builder exists: advertising these IDs requires the host to
+// answer the matching `fs/*` and `terminal/*` requests, which it does not yet do.
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
@@ -134,17 +102,5 @@ mod tests {
     #[test]
     fn test_terminal_release_capability_id() {
         assert_eq!(TERMINAL_RELEASE, "terminal.release");
-    }
-
-    /// Verify the capability set builder enables the required capabilities.
-    #[test]
-    fn test_build_v1_0_capabilities_returns_non_default() {
-        use super::build_v1_0_capabilities;
-
-        let caps = build_v1_0_capabilities();
-
-        assert!(caps.fs.read_text_file);
-        assert!(caps.fs.write_text_file);
-        assert!(caps.terminal);
     }
 }
