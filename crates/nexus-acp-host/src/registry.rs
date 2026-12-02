@@ -151,7 +151,10 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
         std::process::id(),
         TMP_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::write(&tmp, data)?;
+    if let Err(e) = std::fs::write(&tmp, data) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
@@ -317,9 +320,14 @@ impl RegistryClient {
     }
 
     /// Fetch the registry and save to cache.
+    ///
+    /// Cache persistence is best-effort: a successfully fetched registry is
+    /// returned even when writing it to disk fails.
     async fn fetch_and_cache(&self) -> anyhow::Result<Registry> {
         let registry = self.fetch_from_cdn().await?;
-        self.save_cache(&registry)?;
+        if let Err(e) = self.save_cache(&registry) {
+            warn!("Failed to save registry cache: {}", e);
+        }
         Ok(registry)
     }
 
@@ -396,7 +404,7 @@ impl RegistryClient {
         let agent_count = registry.agents.len();
         let version = registry.version.clone();
 
-        Self::save_to_dir(cache_dir, &registry)?;
+        Self::save_to_dir(cache_dir, &registry).context("Failed to write registry cache")?;
 
         Ok((version, agent_count))
     }
@@ -527,6 +535,20 @@ mod tests {
                 .expect("write registry response");
         });
         (format!("http://{addr}/registry.json"), handle)
+    }
+
+    /// List sibling `*.tmp` files left behind in a cache directory.
+    fn leftover_temp_files(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .expect("read cache directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| {
+                std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
+            })
+            .collect()
     }
 
     /// Poll the on-disk cache until it holds `version`, bounded to 5 seconds.
@@ -955,19 +977,82 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_and_cache_surfaces_write_failure() {
+    async fn fetch_and_save_reports_cache_write_failure_and_cleans_temp() {
+        let (endpoint, server) = spawn_registry_server(SAMPLE_REGISTRY).await;
+        let tmp = TempDir::new().expect("Failed to create temp dir");
+        // A directory where the cache file belongs makes the atomic rename fail.
+        std::fs::create_dir(tmp.path().join(CACHE_FILE)).expect("Failed to block cache path");
+
+        let err = RegistryClient::fetch_and_save(reqwest::Client::new(), &endpoint, tmp.path())
+            .await
+            .expect_err("background cache write failure must surface as Err");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("Failed to write registry cache"),
+            "error chain must name cache persistence, got: {msg}"
+        );
+        assert!(
+            leftover_temp_files(tmp.path()).is_empty(),
+            "failed atomic write must clean its temp file, found: {:?}",
+            leftover_temp_files(tmp.path())
+        );
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    }
+
+    #[tokio::test]
+    async fn refresh_returns_registry_when_cache_write_fails() {
         let (endpoint, server) = spawn_registry_server(SAMPLE_REGISTRY).await;
         let tmp = TempDir::new().expect("Failed to create temp dir");
         let client =
             RegistryClient::with_cache_dir_and_endpoint(tmp.path().to_path_buf(), endpoint)
                 .expect("Failed to create client");
-        // A directory where the cache file belongs makes the atomic rename fail.
         std::fs::create_dir(client.cache_file_path()).expect("Failed to block cache path");
 
-        client
+        let registry = client
             .refresh()
             .await
-            .expect_err("cache write failure must be reported as Err, not swallowed");
+            .expect("a successful fetch must be returned even when cache persistence fails");
+        assert_eq!(registry.version, "1.0.0");
+        assert!(client.load_cached().is_none(), "nothing was cached");
+        let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fetch_and_save_cleans_temp_when_write_fails() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (endpoint, server) = spawn_registry_server(SAMPLE_REGISTRY).await;
+        let tmp = TempDir::new().expect("Failed to create temp dir");
+        let dir = tmp.path().to_path_buf();
+        let set_mode = |mode: u32| {
+            let mut permissions = std::fs::metadata(&dir)
+                .expect("stat cache directory")
+                .permissions();
+            permissions.set_mode(mode);
+            std::fs::set_permissions(&dir, permissions).expect("chmod cache directory");
+        };
+
+        set_mode(0o555);
+        if std::fs::write(dir.join("probe"), b"probe").is_ok() {
+            // Privileged runners ignore directory permissions; nothing to assert.
+            set_mode(0o755);
+            let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+            return;
+        }
+
+        let err = RegistryClient::fetch_and_save(reqwest::Client::new(), &endpoint, &dir)
+            .await
+            .expect_err("temp file creation failure must surface as Err");
+        assert!(
+            format!("{err:#}").contains("Failed to write registry cache"),
+            "error chain must name cache persistence, got: {err:#}"
+        );
+        set_mode(0o755);
+        assert!(
+            leftover_temp_files(&dir).is_empty(),
+            "failed temp write must not leave files behind"
+        );
         let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
     }
 
