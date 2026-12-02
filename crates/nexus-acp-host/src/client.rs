@@ -1154,9 +1154,8 @@ impl AcpSdkAdapter {
     /// is active.
     ///
     /// The task ends when the prompt's completion signal (`done_rx`) resolves,
-    /// when the output receiver closes, or when the task is aborted. A closed
-    /// or lagged broadcast is not a termination signal: the task keeps waiting
-    /// for `done_rx`, and a lagged receiver resumes on its next receive.
+    /// when the output receiver closes, or when the permission broadcast lags
+    /// or closes.
     async fn forward_permission_events(
         mut permission_rx: tokio::sync::broadcast::Receiver<AcpStreamUpdate>,
         session_id: String,
