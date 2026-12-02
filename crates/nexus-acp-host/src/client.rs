@@ -458,7 +458,11 @@ pub enum AcpStreamUpdate {
         /// Why the agent stopped generating.
         stop_reason: NexusStopReason,
     },
-    /// Prompt streaming failed before a normal stop reason.
+    /// Prompt streaming failed.
+    ///
+    /// A producer failure emits this before any terminal update. An
+    /// execution-bridge failure can emit it after `Stopped`; callers treat the
+    /// first terminal update as authoritative.
     Failed {
         /// The session ID whose prompt failed.
         session_id: String,
@@ -1155,8 +1159,9 @@ impl AcpSdkAdapter {
     /// The caller supplies an `mpsc::Sender` so it controls the channel
     /// capacity. This method sends `TextDelta` for each text chunk and emits
     /// `Stopped` when the agent completes the prompt; an `Err` before that
-    /// terminal update makes the caller emit the single `Failed` terminal
-    /// update instead.
+    /// terminal update makes the caller emit `Failed`. An execution-bridge
+    /// failure can add a later `Failed` after `Stopped`; callers treat the
+    /// first terminal update as authoritative.
     ///
     /// A session marked for deferred drain (a previous receiver disappeared
     /// before its cancelled turn's terminal response was consumed) is drained
