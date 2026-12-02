@@ -1427,20 +1427,20 @@ mod tests {
 
     #[test]
     fn platform_detection() {
-        let platform = Platform::current();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        assert_eq!(Platform::current(), Some(Platform::DarwinAarch64));
 
-        #[cfg(any(
-            all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "macos", target_arch = "x86_64"),
-            all(target_os = "linux", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "x86_64"),
-            all(target_os = "windows", target_arch = "x86_64")
-        ))]
-        {
-            assert!(platform.is_some());
-            let p = platform.unwrap();
-            assert_ne!(p.as_str(), "");
-        }
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        assert_eq!(Platform::current(), Some(Platform::DarwinX86_64));
+
+        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+        assert_eq!(Platform::current(), Some(Platform::LinuxAarch64));
+
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        assert_eq!(Platform::current(), Some(Platform::LinuxX86_64));
+
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        assert_eq!(Platform::current(), Some(Platform::WindowsX86_64));
 
         #[cfg(not(any(
             all(target_os = "macos", target_arch = "aarch64"),
@@ -1449,9 +1449,7 @@ mod tests {
             all(target_os = "linux", target_arch = "x86_64"),
             all(target_os = "windows", target_arch = "x86_64")
         )))]
-        {
-            assert!(platform.is_none());
-        }
+        assert_eq!(Platform::current(), None);
     }
 
     #[test]
@@ -1468,17 +1466,18 @@ mod tests {
         let spawner = AgentSpawner::new(PathBuf::from("/tmp"));
 
         #[cfg(unix)]
-        let result = spawner.spawn_mock("cat", &[]);
+        let (mut child, _stdin, _stdout) = spawner
+            .spawn_mock("cat", &[])
+            .expect("mock agent must spawn successfully");
 
         #[cfg(windows)]
-        let result = spawner.spawn_mock("cmd", &["/c", "type"]);
+        let (mut child, _stdin, _stdout) = spawner
+            .spawn_mock("cmd", &["/c", "type"])
+            .expect("mock agent must spawn successfully");
 
-        if let Ok((child, _stdin, _stdout)) = result {
-            assert!(child.id().is_some());
-
-            let mut child = child;
-            child.kill().await.expect("failed to kill mock agent");
-        }
+        assert!(child.id().is_some());
+        child.kill().await.expect("failed to kill mock agent");
+        child.wait().await.expect("failed to reap mock agent");
     }
 
     #[tokio::test]
@@ -1498,10 +1497,21 @@ mod tests {
             .arg(pid.to_string())
             .status()
             .expect("kill");
-        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let status = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(status) = proc.poll_exit() {
+                    return status;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("poll_exit did not observe external SIGKILL within 5s");
+
         assert!(
-            proc.poll_exit().is_some(),
-            "expected poll_exit after external SIGKILL"
+            !status.success(),
+            "a SIGKILLed process must not report success"
         );
     }
 
