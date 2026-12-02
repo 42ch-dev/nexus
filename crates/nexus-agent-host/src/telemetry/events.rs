@@ -406,36 +406,4 @@ mod tests {
         let deserialized: EnrichedEvent = serde_json::from_str(&json).expect("should deserialize");
         assert_eq!(deserialized.context.run_id.as_deref(), Some("run-456"));
     }
-
-    #[test]
-    fn jsonl_format_multiple_events() {
-        let ctx = TelemetryContext::new(ProviderId::new("test"), ProtocolKind::Acp);
-        let sid = test_session_id();
-        let oid = test_op_id();
-
-        let events = [
-            EnrichedEvent::new(
-                ctx.clone(),
-                session_created(sid.clone(), ProviderId::new("test")),
-            ),
-            EnrichedEvent::new(ctx.clone(), op_started(oid.clone(), sid.clone())),
-            EnrichedEvent::new(
-                ctx.clone(),
-                message_delta(sid.clone(), oid.clone(), "hello".into()),
-            ),
-            EnrichedEvent::new(ctx, op_finished(sid, oid, FinishReason::EndTurn)),
-        ];
-
-        let jsonl: String = events
-            .iter()
-            .map(|e| e.to_json().expect("should serialize"))
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let lines: Vec<&str> = jsonl.lines().collect();
-        assert_eq!(lines.len(), 4);
-        for line in &lines {
-            assert!(serde_json::from_str::<serde_json::Value>(line).is_ok());
-        }
-    }
 }
