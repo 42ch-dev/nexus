@@ -406,7 +406,8 @@ fn sdk_set_config_option_response_to_nexus(
 ///
 /// Emitted by [`NexusAcpClient::stream_prompt`] as the agent processes a prompt.
 /// Each update carries the session ID for routing. The stream ends after
-/// exactly one [`AcpStreamUpdate::Stopped`] variant.
+/// exactly one terminal update: [`AcpStreamUpdate::Stopped`] when the agent
+/// stopped normally, [`AcpStreamUpdate::Failed`] when streaming failed.
 #[derive(Debug, Clone)]
 pub enum AcpStreamUpdate {
     /// Agent emitted a text delta (partial output).
@@ -527,8 +528,9 @@ pub trait NexusAcpClient: Send + Sync {
     /// Send a prompt and stream updates as they arrive.
     ///
     /// Returns a channel receiver that emits [`AcpStreamUpdate`] items.
-    /// The receiver is guaranteed to receive exactly one `Stopped` variant
-    /// before closing.
+    /// The receiver is guaranteed exactly one terminal update before the
+    /// channel closes: `Stopped` when the agent stopped normally, `Failed`
+    /// when streaming failed first.
     fn stream_prompt(
         &self,
         request: NexusPromptRequest,
@@ -1149,7 +1151,8 @@ impl AcpSdkAdapter {
     ///
     /// The caller supplies an `mpsc::Sender` so it controls the channel
     /// capacity. This method sends `TextDelta` for each text chunk and
-    /// exactly one `Stopped` before returning.
+    /// exactly one `Stopped` before returning `Ok`; on `Err` the caller emits
+    /// the single `Failed` terminal update instead.
     ///
     /// A session marked for deferred drain (a previous receiver disappeared
     /// before its cancelled turn's terminal response was consumed) is drained
@@ -3702,5 +3705,99 @@ mod tests {
             format!("{unknown:?}"),
             "tombstoned and unknown ids must surface different errors"
         );
+    }
+
+    /// Stream source that yields scripted events, then errors once exhausted.
+    struct ScriptedStream {
+        events: std::collections::VecDeque<StreamEvent>,
+    }
+
+    impl StreamEventSource for ScriptedStream {
+        #[allow(clippy::unused_async_trait_impl)]
+        async fn next_event(&mut self) -> AcpResult<StreamEvent> {
+            self.events
+                .pop_front()
+                .ok_or_else(|| crate::AcpError::protocol("scripted stream exhausted"))
+        }
+    }
+
+    #[tokio::test]
+    async fn stream_pump_emits_exactly_one_stopped_on_success() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let mut source = ScriptedStream {
+            events: [
+                StreamEvent::Updates(vec![AcpStreamUpdate::TextDelta {
+                    session_id: "s".to_string(),
+                    text: "hello".to_string(),
+                }]),
+                StreamEvent::Terminal(NexusStopReason::EndTurn),
+            ]
+            .into_iter()
+            .collect(),
+        };
+
+        AcpSdkAdapter::pump_stream(&mut source, "s", &tx)
+            .await
+            .expect("a terminal event must end the pump without error");
+        drop(tx);
+
+        let mut stopped = 0;
+        while let Some(update) = rx.recv().await {
+            match update {
+                AcpStreamUpdate::Stopped { stop_reason, .. } => {
+                    assert_eq!(stop_reason, NexusStopReason::EndTurn);
+                    stopped += 1;
+                }
+                AcpStreamUpdate::Failed { .. } => {
+                    panic!("successful stream must not emit Failed");
+                }
+                _ => {}
+            }
+        }
+
+        assert_eq!(stopped, 1, "success must end with exactly one Stopped");
+    }
+
+    #[tokio::test]
+    async fn stream_prompt_without_connection_emits_exactly_one_failed() {
+        let adapter = AcpSdkAdapter::new(
+            "test-agent",
+            PathBuf::from("/usr/bin/test-agent"),
+            LocalSetBridge::new(),
+        );
+
+        let mut rx = adapter
+            .stream_prompt(NexusPromptRequest::new(
+                NexusSessionId::new("nonexistent-session"),
+                vec![],
+            ))
+            .await
+            .expect("stream_prompt returns its receiver before the producer runs");
+
+        let mut failed = 0;
+        loop {
+            let received = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                .await
+                .expect("failure stream must close instead of stalling");
+            let Some(update) = received else { break };
+            match update {
+                AcpStreamUpdate::Failed {
+                    session_id,
+                    error_category,
+                    error_message,
+                } => {
+                    assert_eq!(session_id, "nonexistent-session");
+                    assert_eq!(error_category, "protocol_error");
+                    assert!(
+                        error_message.contains("Connection not established"),
+                        "unexpected failure message: {error_message}"
+                    );
+                    failed += 1;
+                }
+                other => panic!("failure stream emitted a non-terminal update: {other:?}"),
+            }
+        }
+
+        assert_eq!(failed, 1, "failure must end with exactly one Failed");
     }
 }
