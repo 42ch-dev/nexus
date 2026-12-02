@@ -2334,6 +2334,7 @@ mod tests {
     use crate::capability::model::{
         FinishReason, HostOperation, LaunchSpec, McpServerConfig, OperationFinishedEvent,
     };
+    use crate::test_support::wait_for_observed;
     use deepseek_harness_sdk::Notification;
     use serde_json::{json, Map};
 
@@ -2452,6 +2453,21 @@ mod tests {
         crate::test_support::PROCESS_ENV_LOCK.blocking_lock()
     }
 
+    /// Clone the shared retained-close future so tests can await the actual
+    /// cleanup result without consuming the retry's observation of it.
+    async fn retained_cleanup(
+        provider: &DshNativeProvider,
+        session_id: &HostSessionId,
+    ) -> CleanupWait {
+        let sessions = provider.sessions.read().await;
+        let native = sessions.get(session_id).expect("session exists");
+        let slot = native
+            .cleanup_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot.clone().expect("retained close has started")
+    }
+
     /// Launch under the env lock: `launch()` now initializes the runtime
     /// eagerly, spawning the python fixture whose `#!/usr/bin/env python3`
     /// shebang resolves python3 through PATH at execve time (see lib.rs
@@ -2481,29 +2497,6 @@ mod tests {
             .filter(|value| value["method"] == "_spawn")
             .cloned()
             .collect()
-    }
-
-    /// Poll `observe` until `done` accepts it, up to a bounded wait; panics
-    /// with `what` plus the last observation otherwise. Retained-owner arms
-    /// assert the owner's OUTCOME this way: a fixed sleep both flakes when
-    /// the host is loaded and wastes the idle time when it is not.
-    async fn wait_for_observed<T: std::fmt::Debug>(
-        what: &str,
-        mut observe: impl FnMut() -> T,
-        done: impl Fn(&T) -> bool,
-    ) -> T {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            let observed = observe();
-            if done(&observed) {
-                return observed;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting for {what}: {observed:?}"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
     }
 
     /// The ordered wire-method sequence (including `_spawn` records).
@@ -3270,7 +3263,11 @@ mod tests {
             );
         }
 
-        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        let cleanup = retained_cleanup(&provider, &handle.session_id).await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), cleanup)
+            .await
+            .expect("retained close must finish")
+            .unwrap_or_else(|failure| panic!("retained close failed: {}", failure.message));
         {
             let _env_lock = lock_test_env().await;
             provider
@@ -3974,7 +3971,7 @@ mod tests {
                 .expect("execute")
         };
         let turn = tokio::spawn(collect_events(stream));
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        crate::test_support::wait_for_jsonl_marker(&req_log, "_turn_open").await;
 
         let started = std::time::Instant::now();
         let first = provider.shutdown(handle.clone()).await;
@@ -4011,7 +4008,11 @@ mod tests {
 
         let events = turn.await.expect("turn task");
         assert_eq!(terminal_count(&events), 1);
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let cleanup = retained_cleanup(&provider, &handle.session_id).await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), cleanup)
+            .await
+            .expect("retained close must finish")
+            .unwrap_or_else(|failure| panic!("retained close failed: {}", failure.message));
         provider
             .shutdown(handle.clone())
             .await
@@ -4468,8 +4469,16 @@ mod tests {
             "the probe deadline fires during the ordinary start: {probe:?}"
         );
 
-        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-        let entries = req_log_entries(&req_log);
+        let entries = wait_for_observed(
+            "ordinary retained owner to send shutdown",
+            || std::fs::read_to_string(&req_log).map_or_default(|text| parse_req_log(&text)),
+            |entries| {
+                method_sequence(entries)
+                    .iter()
+                    .any(|method| method == "shutdown")
+            },
+        )
+        .await;
         let spawns = spawn_records(&entries);
         assert_eq!(
             spawns.len(),
@@ -5288,8 +5297,17 @@ mod tests {
         );
         let first = stream.next().await.expect("op started").expect("ok");
         assert!(matches!(first, HostEvent::OpStarted(_)));
+        let state = {
+            let sessions = provider.sessions.read().await;
+            std::sync::Arc::clone(&sessions.get(&handle.session_id).expect("session").state)
+        };
         drop(stream);
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        wait_for_observed(
+            "receiver drop to invalidate the session",
+            || state.try_lock().is_ok_and(|state| state.closed),
+            |closed| *closed,
+        )
+        .await;
         assert!(
             provider
                 .execute(

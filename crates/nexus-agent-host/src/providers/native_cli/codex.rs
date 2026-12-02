@@ -1469,7 +1469,15 @@ mod tests {
     #[tokio::test]
     async fn session_b_cancel_and_shutdown_do_not_wait_on_session_a_read() {
         let _env_lock = crate::test_support::PROCESS_ENV_LOCK.lock().await;
-        let provider = mock_provider(HashMap::from([("BLOCK_TURN".to_string(), "1".to_string())]));
+        let req_log_dir = tempfile::tempdir().expect("temp dir");
+        let req_log = req_log_dir.path().join("reqs.jsonl");
+        let provider = mock_provider(HashMap::from([
+            ("BLOCK_TURN".to_string(), "1".to_string()),
+            (
+                "REQ_LOG".to_string(),
+                req_log.to_string_lossy().into_owned(),
+            ),
+        ]));
 
         let handle_a = provider.launch(launch_spec()).await.expect("launch a");
         let stream_a = provider
@@ -1486,10 +1494,25 @@ mod tests {
             .await
             .expect("execute a");
 
+        let state_a = {
+            let sessions = provider.sessions.read().await;
+            std::sync::Arc::clone(
+                &sessions
+                    .get(&handle_a.session_id)
+                    .expect("session a exists")
+                    .state,
+            )
+        };
         let pump = tokio::spawn(async move {
             let _ = stream_a.collect::<Vec<_>>().await;
         });
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        crate::test_support::wait_for_jsonl_marker(&req_log, "_turn_blocked").await;
+        crate::test_support::wait_for_observed(
+            "codex session A frame read to hold its lock",
+            || state_a.try_lock().is_err(),
+            |held| *held,
+        )
+        .await;
 
         let handle_b = provider.launch(launch_spec()).await.expect("launch b");
 

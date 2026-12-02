@@ -65,6 +65,14 @@ def log_request(req):
         )
 
 
+def log_marker(method):
+    path = os.environ.get("REQ_LOG")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"method": method}) + "\n")
+
+
 def wait_for_interrupt():
     """Hold the turn open until `turn/interrupt` arrives, then reply."""
     for line in sys.stdin:
@@ -166,6 +174,7 @@ def handle_request(req):
             wait_for_interrupt()
         elif os.environ.get("BLOCK_TURN") == "1":
             # Hold the turn open until turn/interrupt arrives.
+            log_marker("_turn_blocked")
             wait_for_interrupt()
         else:
             send(turn_notification("turn/completed", "completed"))

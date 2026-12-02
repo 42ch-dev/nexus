@@ -301,6 +301,42 @@ pub(crate) mod test_support {
         }
     }
 
+    /// Poll `observe` until `done` accepts it, with a bounded deadline.
+    pub async fn wait_for_observed<T: std::fmt::Debug>(
+        what: &str,
+        mut observe: impl FnMut() -> T,
+        done: impl Fn(&T) -> bool,
+    ) -> T {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let observed = observe();
+            if done(&observed) {
+                return observed;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what}: {observed:?}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Poll a JSONL fixture log until a record with `method == marker` appears.
+    pub async fn wait_for_jsonl_marker(path: &std::path::Path, marker: &str) {
+        wait_for_observed(
+            &format!("JSONL marker {marker} in {}", path.display()),
+            || {
+                std::fs::read_to_string(path).map_or_default(|text| {
+                    text.lines()
+                        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                        .collect::<Vec<_>>()
+                })
+            },
+            |entries| entries.iter().any(|entry| entry["method"] == marker),
+        )
+        .await;
+    }
+
     /// Directory holding the Windows `fixture_launch` `.cmd` shims.
     ///
     /// Statics are never dropped, so a `TempDir` in a static never removes its

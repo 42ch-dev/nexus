@@ -38,6 +38,14 @@ def log_argv():
         f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
 
 
+def log_marker(method):
+    path = os.environ.get("REQ_LOG")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"method": method}) + "\n")
+
+
 def assistant_frame():
     return {
         "type": "assistant",
@@ -85,6 +93,7 @@ def main():
             elif os.environ.get("BLOCK_TURN") == "1":
                 # Hold the turn open; cancel/shutdown kill the child, so EOF
                 # reaches the provider instead of this result frame.
+                log_marker("_turn_blocked")
                 for _ in sys.stdin:
                     pass
             else:
