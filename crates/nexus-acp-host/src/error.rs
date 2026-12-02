@@ -148,7 +148,14 @@ impl AcpError {
         if let Some(ref stderr) = stderr_output {
             if !stderr.is_empty() {
                 let truncated = if stderr.len() > 200 {
-                    format!("{}...", &stderr[..200])
+                    // Truncate on a char boundary: a byte slice at 200 can split a multi-byte UTF-8 char.
+                    let end = stderr
+                        .char_indices()
+                        .map(|(i, _)| i)
+                        .take_while(|&i| i <= 200)
+                        .last()
+                        .unwrap_or(0);
+                    format!("{}...", &stderr[..end])
                 } else {
                     stderr.clone()
                 };
@@ -283,6 +290,16 @@ mod tests {
         let err = AcpError::agent_crashed(Some(1), PathBuf::from("agent"), Some(long_stderr));
         let msg = err.to_string();
         assert!(msg.contains("..."));
+    }
+
+    #[test]
+    fn stderr_truncation_is_utf8_safe() {
+        // Each "€" is 3 bytes; 66 chars = 198 bytes fit under the 200-byte cap,
+        // so the clipped prefix must end on a char boundary instead of panicking.
+        let stderr = "€".repeat(100);
+        let err = AcpError::agent_crashed(Some(1), PathBuf::from("agent"), Some(stderr));
+        let msg = err.to_string();
+        assert!(msg.contains(&format!("stderr: {}...", "€".repeat(66))));
     }
 
     #[test]
