@@ -473,7 +473,7 @@ pub enum AcpStreamUpdate {
         session_id: String,
         /// Tool call ID.
         tool_call_id: String,
-        /// Update content: tool text, diff, or terminal output; otherwise
+        /// Update content: tool text, diff, or terminal reference; otherwise
         /// the tool title; otherwise the execution status.
         content: String,
     },
