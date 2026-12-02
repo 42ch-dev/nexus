@@ -654,6 +654,11 @@ enum StreamEvent {
     Updates(Vec<AcpStreamUpdate>),
     /// The prompt response ended the turn.
     Terminal(NexusStopReason),
+    /// The prompt response ended the turn with an agent-side error.
+    ///
+    /// Kept as an event, not an `Err`, so a drain can observe that the turn
+    /// terminated and clear its mark even though no stop reason was produced.
+    TerminalError(AcpError),
 }
 
 /// Source of [`StreamEvent`]s for [`AcpSdkAdapter::pump_stream`].
@@ -683,14 +688,13 @@ impl StreamEventSource for ActiveSession<'static, Agent> {
             }
             // ACP 5.0 (upstream #474): a `session/prompt` error arrives on the
             // session stream instead of closing the connection — surface it
-            // via the existing `Failed` update (error surfacing is never
-            // weakened).
-            SessionMessage::PromptResponse(result) => {
-                let response = result.map_err(|e| crate::AcpError::sdk(&e))?;
-                Ok(StreamEvent::Terminal(nexus_stop_reason_from_sdk(
+            // as a terminal event so the consumer still observes `Failed`.
+            SessionMessage::PromptResponse(result) => match result {
+                Ok(response) => Ok(StreamEvent::Terminal(nexus_stop_reason_from_sdk(
                     response.stop_reason,
-                )))
-            }
+                ))),
+                Err(error) => Ok(StreamEvent::TerminalError(AcpError::sdk(&error))),
+            },
             _ => {
                 tracing::trace!("Received unknown session message variant in streaming loop");
                 Ok(StreamEvent::Updates(Vec::new()))
@@ -1286,6 +1290,11 @@ impl AcpSdkAdapter {
                     }
                     return Ok(());
                 }
+                StreamEvent::TerminalError(error) => {
+                    // Preserve the previous outward behavior: the wrapper
+                    // turns this into exactly one `Failed` update.
+                    return Err(PumpError::Source(error));
+                }
             }
         }
     }
@@ -1295,7 +1304,8 @@ impl AcpSdkAdapter {
     /// Cancellation is requested over the control connection, then the same
     /// source is drained until its terminal response. Any failure — cancel
     /// rejected, drain read error, or drain timeout — is surfaced so the
-    /// caller can evict the session instead of reusing a stale turn.
+    /// caller can mark the session for a deferred drain and retry on the
+    /// next prompt instead of reusing a stale turn.
     async fn stop_for_closed_receiver<S, C>(
         source: &mut S,
         canceller: &mut C,
@@ -1326,11 +1336,22 @@ impl AcpSdkAdapter {
     }
 
     /// Discard updates until the cancelled turn's terminal response arrives.
+    ///
+    /// A `TerminalError` is a consumed terminal: the turn ended even though
+    /// it produced no stop reason, so the drain succeeds and the session
+    /// becomes reusable.
     async fn drain_until_terminal<S: StreamEventSource>(source: &mut S) -> AcpResult<()> {
         loop {
             match source.next_event().await? {
                 StreamEvent::Updates(_) => {}
                 StreamEvent::Terminal(_) => return Ok(()),
+                StreamEvent::TerminalError(error) => {
+                    tracing::debug!(
+                        error = %error,
+                        "Drained cancelled turn ended with a prompt error"
+                    );
+                    return Ok(());
+                }
             }
         }
     }
@@ -2967,6 +2988,10 @@ mod tests {
                     self.terminal_reads += 1;
                     Ok(StreamEvent::Terminal(stop_reason))
                 }
+                Some(StreamEvent::TerminalError(error)) => {
+                    self.terminal_reads += 1;
+                    Ok(StreamEvent::TerminalError(error))
+                }
                 Some(StreamEvent::Updates(updates)) => Ok(StreamEvent::Updates(updates)),
                 None => std::future::pending().await,
             }
@@ -3306,5 +3331,94 @@ mod tests {
         assert_eq!(source.reads, 0, "unmarked sessions must not be drained");
         assert_eq!(source.terminal_reads, 0);
         assert!(needs_drain.is_empty());
+    }
+
+    #[tokio::test]
+    async fn drain_consumes_terminal_error() {
+        let mut source = ScriptedSource::new(vec![
+            StreamEvent::Updates(vec![AcpStreamUpdate::TextDelta {
+                session_id: "session-error-turn".to_string(),
+                text: "partial".to_string(),
+            }]),
+            StreamEvent::TerminalError(AcpError::protocol("agent rejected prompt")),
+        ]);
+
+        let result = AcpSdkAdapter::drain_until_terminal(&mut source).await;
+
+        assert!(
+            result.is_ok(),
+            "a terminal prompt error ends the turn and must be consumed"
+        );
+        assert_eq!(source.terminal_reads, 1);
+    }
+
+    #[tokio::test]
+    async fn drain_before_prompt_clears_mark_on_terminal_error() {
+        let mut source = ScriptedSource::new(vec![StreamEvent::TerminalError(AcpError::protocol(
+            "agent rejected prompt",
+        ))]);
+        let mut needs_drain = std::collections::HashSet::from(["session-error-turn".to_string()]);
+
+        let drained = AcpSdkAdapter::drain_before_prompt(
+            &mut source,
+            &mut needs_drain,
+            "session-error-turn",
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+        )
+        .await;
+        assert!(drained.is_ok());
+        assert_eq!(source.terminal_reads, 1);
+        assert!(
+            needs_drain.is_empty(),
+            "a terminal error must clear the deferred-drain mark"
+        );
+
+        let reads_after_drain = source.reads;
+        let next = AcpSdkAdapter::drain_before_prompt(
+            &mut source,
+            &mut needs_drain,
+            "session-error-turn",
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+        )
+        .await;
+        assert!(next.is_ok(), "the next prompt may proceed");
+        assert_eq!(
+            source.reads, reads_after_drain,
+            "the next prompt must not drain the cleared session again"
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_producer_surfaces_prompt_error_as_source_error() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let mut source = ScriptedSource::new(vec![StreamEvent::TerminalError(AcpError::protocol(
+            "agent rejected prompt",
+        ))]);
+        let mut canceller = RecordingCanceller::default();
+
+        let result = AcpSdkAdapter::pump_stream(
+            &mut source,
+            &mut canceller,
+            "session-prompt-error",
+            &tx,
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+        )
+        .await;
+
+        match result {
+            Err(PumpError::Source(AcpError::Protocol { message })) => {
+                assert!(message.contains("agent rejected prompt"));
+            }
+            other => panic!("expected a source prompt error, got {other:?}"),
+        }
+        assert!(
+            canceller.cancelled.is_empty(),
+            "a terminal prompt error ends the turn and must not cancel"
+        );
+        assert_eq!(source.terminal_reads, 1);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
     }
 }
