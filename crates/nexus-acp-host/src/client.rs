@@ -74,9 +74,9 @@ use agent_client_protocol::v1::schema::SetSessionConfigOptionResponse;
 use agent_client_protocol::v1::schema::{
     ContentBlock, ContentChunk, Implementation, InitializeRequest, McpServer, McpServerHttp,
     McpServerSse, McpServerStdio, NewSessionRequest, PermissionOption, PermissionOptionKind,
-    PromptRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    ResourceLink, SelectedPermissionOutcome, SessionId, SessionModeId, SessionNotification,
-    SessionUpdate, SetSessionModeRequest, StopReason, TextContent,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionId, SessionModeId, SessionNotification, SessionUpdate,
+    SetSessionModeRequest, StopReason,
 };
 use agent_client_protocol::v1::{ActiveSession, ConnectionTo, SessionMessage, SessionSetup};
 use agent_client_protocol::{Agent, ByteStreams};
@@ -103,7 +103,7 @@ use crate::localset_bridge::LocalSetBridge;
 use nexus_contracts::local::acp::{
     NexusAgentCapabilities, NexusAgentInfo, NexusAuthMethod, NexusCancelResult, NexusConfigKind,
     NexusConfigOption, NexusConfigOptionCategory, NexusConfigSelect, NexusConfigSelectGroup,
-    NexusConfigSelectOption, NexusConfigSelectOptions, NexusInitializeRequest,
+    NexusConfigSelectOption, NexusConfigSelectOptions, NexusContentBlock, NexusInitializeRequest,
     NexusInitializeResponse, NexusListSessionsRequest, NexusListSessionsResponse, NexusMcpServer,
     NexusNewSessionRequest, NexusPromptCompleted, NexusPromptRequest, NexusProtocolVersion,
     NexusSessionCreated, NexusSessionId, NexusSessionInfo, NexusSessionModeState,
@@ -238,22 +238,15 @@ fn nexus_mcp_server_to_sdk(server: NexusMcpServer) -> McpServer {
     }
 }
 
-#[allow(dead_code)]
-fn sdk_prompt_request_from_nexus(req: NexusPromptRequest) -> PromptRequest {
-    let content_blocks: Vec<ContentBlock> = req
-        .prompt
-        .into_iter()
+fn prompt_text_from_nexus(blocks: &[NexusContentBlock]) -> String {
+    blocks
+        .iter()
         .map(|block| match block {
-            nexus_contracts::local::acp::NexusContentBlock::Text(t) => {
-                ContentBlock::Text(TextContent::new(t.text))
-            }
-            nexus_contracts::local::acp::NexusContentBlock::ResourceLink(r) => {
-                let builder = ResourceLink::new(r.name.unwrap_or_default(), r.uri);
-                ContentBlock::ResourceLink(builder)
-            }
+            NexusContentBlock::Text(t) => t.text.clone(),
+            NexusContentBlock::ResourceLink(r) => format!("resource:{}", r.uri),
         })
-        .collect();
-    PromptRequest::new(SessionId::new(req.session_id.0), content_blocks)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn sdk_list_sessions_request_from_nexus(req: NexusListSessionsRequest) -> ListSessionsRequest {
@@ -1913,17 +1906,7 @@ impl NexusAcpClient for AcpSdkAdapter {
         async move {
             let session_id_str = request.session_id.0.clone();
 
-            let prompt_text = request
-                .prompt
-                .iter()
-                .map(|block| match block {
-                    nexus_contracts::local::acp::NexusContentBlock::Text(t) => t.text.clone(),
-                    nexus_contracts::local::acp::NexusContentBlock::ResourceLink(r) => {
-                        format!("resource:{}", r.uri)
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+            let prompt_text = prompt_text_from_nexus(&request.prompt);
 
             bridge
                 .execute(sdk_op_charge("stream_prompt"), move || {
@@ -1953,17 +1936,7 @@ impl NexusAcpClient for AcpSdkAdapter {
 
         async move {
             let session_id_str = request.session_id.0.clone();
-            let prompt_text = request
-                .prompt
-                .iter()
-                .map(|block| match block {
-                    nexus_contracts::local::acp::NexusContentBlock::Text(t) => t.text.clone(),
-                    nexus_contracts::local::acp::NexusContentBlock::ResourceLink(r) => {
-                        format!("resource:{}", r.uri)
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+            let prompt_text = prompt_text_from_nexus(&request.prompt);
 
             let (tx, rx) = tokio::sync::mpsc::channel(64);
             let tx_for_perm = tx.clone();
@@ -2489,40 +2462,42 @@ mod tests {
     }
 
     #[test]
-    fn prompt_request_to_sdk_text_only() {
-        let nexus_req = NexusPromptRequest::new(
-            NexusSessionId::new("sess-123"),
-            vec![nexus_contracts::local::acp::NexusContentBlock::Text(
-                nexus_contracts::local::acp::NexusTextContent {
-                    text: "Hello, agent!".to_string(),
-                },
-            )],
-        );
-        let sdk_req = sdk_prompt_request_from_nexus(nexus_req);
-        assert_eq!(sdk_req.session_id.to_string(), "sess-123");
-        assert_eq!(sdk_req.prompt.len(), 1);
+    fn prompt_text_only_preserves_text() {
+        let blocks = vec![NexusContentBlock::Text(
+            nexus_contracts::local::acp::NexusTextContent {
+                text: "Hello, agent!".to_string(),
+            },
+        )];
+        assert_eq!(prompt_text_from_nexus(&blocks), "Hello, agent!");
     }
 
     #[test]
-    fn prompt_request_to_sdk_mixed_content() {
-        let nexus_req = NexusPromptRequest::new(
-            NexusSessionId::new("sess-456"),
-            vec![
-                nexus_contracts::local::acp::NexusContentBlock::Text(
-                    nexus_contracts::local::acp::NexusTextContent {
-                        text: "Look at this resource".to_string(),
-                    },
-                ),
-                nexus_contracts::local::acp::NexusContentBlock::ResourceLink(
-                    nexus_contracts::local::acp::NexusResourceLink {
-                        uri: "file:///path/to/file".to_string(),
-                        name: Some("my-file".to_string()),
-                    },
-                ),
-            ],
-        );
-        let sdk_req = sdk_prompt_request_from_nexus(nexus_req);
-        assert_eq!(sdk_req.prompt.len(), 2);
+    fn prompt_text_joins_blocks_with_newline() {
+        let blocks = vec![
+            NexusContentBlock::Text(nexus_contracts::local::acp::NexusTextContent {
+                text: "first".to_string(),
+            }),
+            NexusContentBlock::Text(nexus_contracts::local::acp::NexusTextContent {
+                text: "second".to_string(),
+            }),
+        ];
+        assert_eq!(prompt_text_from_nexus(&blocks), "first\nsecond");
+    }
+
+    #[test]
+    fn prompt_text_renders_resource_link_without_name() {
+        let blocks = vec![
+            NexusContentBlock::Text(nexus_contracts::local::acp::NexusTextContent {
+                text: "Look at this resource".to_string(),
+            }),
+            NexusContentBlock::ResourceLink(nexus_contracts::local::acp::NexusResourceLink {
+                uri: "file:///path/to/file".to_string(),
+                name: Some("my-file".to_string()),
+            }),
+        ];
+        let text = prompt_text_from_nexus(&blocks);
+        assert_eq!(text, "Look at this resource\nresource:file:///path/to/file");
+        assert!(!text.contains("my-file"));
     }
 
     #[test]
