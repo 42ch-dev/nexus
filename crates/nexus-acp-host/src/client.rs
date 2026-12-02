@@ -257,7 +257,7 @@ const TOOL_CALL_DIFF_SIDE_CHARS: usize = 1024;
 /// Marker appended when rendered diff text is cut.
 const TRUNCATION_MARKER: &str = "… (truncated)";
 
-/// Truncate `text` to at most `max_chars` characters, appending
+/// Truncate `text` to `max_chars` characters, appending
 /// [`TRUNCATION_MARKER`] when cut and returning it unchanged otherwise.
 ///
 /// Character-based so multi-byte text is never split mid-character.
