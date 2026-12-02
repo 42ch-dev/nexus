@@ -3036,8 +3036,10 @@ mod tests {
     #[test]
     fn selected_dsh_home_follows_sdk_precedence() {
         let _env_lock = lock_test_env_sync();
-        let previous = std::env::var("DSH_HOME").ok();
-        std::env::set_var("DSH_HOME", "/parent/dsh-home");
+        let _env = crate::test_support::EnvGuard::new(&[(
+            "DSH_HOME",
+            Some(std::ffi::OsStr::new("/parent/dsh-home")),
+        )]);
         let caller = HashMap::from([("DSH_HOME".to_string(), "/caller/dsh-home".to_string())]);
         assert_eq!(
             selected_dsh_home(&caller),
@@ -3050,10 +3052,6 @@ mod tests {
             std::path::absolute(Path::new("/parent/dsh-home")).expect("absolute"),
             "a blank caller DSH_HOME falls through to the parent value"
         );
-        match previous {
-            Some(value) => std::env::set_var("DSH_HOME", value),
-            None => std::env::remove_var("DSH_HOME"),
-        }
     }
 
     #[tokio::test]
