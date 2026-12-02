@@ -51,7 +51,7 @@
 //! (including `ActiveSession` handles) without additional synchronization.
 // see docs/specs/agents/acp-client-tech-spec.md.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -593,6 +593,12 @@ struct SdkConnection {
     /// [`MAX_DEFERRED_DRAIN_ATTEMPTS`] is reached the session is discarded as
     /// unusable instead of retrying forever.
     needs_drain: HashMap<String, u8>,
+    /// Sessions discarded after exhausting their deferred-drain attempts.
+    ///
+    /// A later prompt for one of these ids must fail with a distinct,
+    /// actionable error instead of the generic missing-session message.
+    /// Creating a new session with the same id clears the tombstone.
+    unusable_sessions: HashSet<String>,
 }
 
 /// Concrete adapter wrapping the `agent-client-protocol` SDK.
@@ -908,6 +914,7 @@ impl AcpSdkAdapter {
                             init_response: None,
                             sessions: HashMap::new(),
                             needs_drain: HashMap::new(),
+                            unusable_sessions: HashSet::new(),
                         });
                         drop(guard);
 
@@ -1040,6 +1047,7 @@ impl AcpSdkAdapter {
     #[allow(clippy::significant_drop_tightening)]
     async fn run_prompt(
         connection: Arc<RwLock<Option<SdkConnection>>>,
+        control_connection: Arc<RwLock<Option<ConnectionTo<Agent>>>>,
         session_id_str: String,
         prompt_text: String,
     ) -> AcpResult<NexusPromptCompleted> {
@@ -1053,13 +1061,15 @@ impl AcpSdkAdapter {
         let SdkConnection {
             sessions,
             needs_drain,
+            unusable_sessions,
             ..
         } = conn;
 
         let Some(active_session) = sessions.get_mut(&session_id_str) else {
-            return Err(crate::AcpError::protocol(format!(
-                "No active session found for session_id: {session_id_str}",
-            )));
+            return Err(Self::session_lookup_error(
+                unusable_sessions,
+                &session_id_str,
+            ));
         };
 
         let drain_result = Self::drain_before_prompt(
@@ -1070,7 +1080,15 @@ impl AcpSdkAdapter {
         )
         .await;
         if let Err(error) = drain_result {
-            Self::discard_unusable_session(sessions, needs_drain, &session_id_str);
+            if Self::discard_unusable_session(
+                sessions,
+                needs_drain,
+                unusable_sessions,
+                &session_id_str,
+                &error,
+            ) {
+                Self::final_cancel_attempt(&control_connection, &session_id_str).await;
+            }
             return Err(error);
         }
 
@@ -1135,7 +1153,9 @@ impl AcpSdkAdapter {
     /// terminal response is drained before the write lock is released. A
     /// failed cancellation or drain marks the session and the next prompt
     /// retries; after `MAX_DEFERRED_DRAIN_ATTEMPTS` failures the session is
-    /// discarded as unusable and a new session is required.
+    /// discarded as unusable, one final bounded `session/cancel` is attempted,
+    /// and later prompts for that id receive a distinct unusable-session error
+    /// until a new session with the same id is created.
     ///
     /// # Lock exposure
     ///
@@ -1163,13 +1183,15 @@ impl AcpSdkAdapter {
         let SdkConnection {
             sessions,
             needs_drain,
+            unusable_sessions,
             ..
         } = conn;
 
         let Some(active_session) = sessions.get_mut(&session_id_str) else {
-            return Err(crate::AcpError::protocol(format!(
-                "No active session found for session_id: {session_id_str}",
-            )));
+            return Err(Self::session_lookup_error(
+                unusable_sessions,
+                &session_id_str,
+            ));
         };
 
         let drain_result = Self::drain_before_prompt(
@@ -1180,7 +1202,15 @@ impl AcpSdkAdapter {
         )
         .await;
         if let Err(error) = drain_result {
-            Self::discard_unusable_session(sessions, needs_drain, &session_id_str);
+            if Self::discard_unusable_session(
+                sessions,
+                needs_drain,
+                unusable_sessions,
+                &session_id_str,
+                &error,
+            ) {
+                Self::final_cancel_attempt(&control_connection, &session_id_str).await;
+            }
             return Err(error);
         }
 
@@ -1422,7 +1452,7 @@ impl AcpSdkAdapter {
         needs_drain.insert(session_id_str.to_string(), attempts);
         if attempts >= MAX_DEFERRED_DRAIN_ATTEMPTS {
             return Err(AcpError::protocol(format!(
-                "session {session_id_str} became unusable after {attempts} failed deferred drains; a new session is required"
+                "session {session_id_str} became unusable after {attempts} failed deferred drains ({result}); a new session is required"
             )));
         }
         Err(result)
@@ -1431,26 +1461,88 @@ impl AcpSdkAdapter {
     /// Discard a session that exhausted its deferred-drain attempts.
     ///
     /// Called after [`Self::drain_before_prompt`] fails; sessions below the
-    /// bound keep their mark so a later prompt can retry.
+    /// bound keep their mark so a later prompt can retry. At the bound the id
+    /// is tombstoned so later prompts report a distinct unusable-session
+    /// error, and `true` is returned so the caller can attempt a final cancel.
     fn discard_unusable_session(
         sessions: &mut HashMap<String, ActiveSession<'static, Agent>>,
         needs_drain: &mut HashMap<String, u8>,
+        unusable_sessions: &mut HashSet<String>,
         session_id_str: &str,
-    ) {
+        error: &AcpError,
+    ) -> bool {
         let exhausted = needs_drain
             .get(session_id_str)
             .is_some_and(|attempts| *attempts >= MAX_DEFERRED_DRAIN_ATTEMPTS);
         if !exhausted {
-            return;
+            return false;
         }
 
         tracing::warn!(
             session_id = %session_id_str,
             attempts = MAX_DEFERRED_DRAIN_ATTEMPTS,
+            error = %error,
             "Deferred drain attempts exhausted; removing unusable session, a new session is required"
         );
+        unusable_sessions.insert(session_id_str.to_string());
         sessions.remove(session_id_str);
         needs_drain.remove(session_id_str);
+        true
+    }
+
+    /// Error returned when the session for a prompt id cannot be found.
+    ///
+    /// Tombstoned ids report that the session became unusable after deferred
+    /// drain failures; unknown ids keep the generic missing-session message.
+    fn session_lookup_error(unusable_sessions: &HashSet<String>, session_id_str: &str) -> AcpError {
+        if unusable_sessions.contains(session_id_str) {
+            return AcpError::protocol(format!(
+                "session {session_id_str} became unusable after deferred drain failures; a new session is required"
+            ));
+        }
+        AcpError::protocol(format!(
+            "No active session found for session_id: {session_id_str}"
+        ))
+    }
+
+    /// Last bounded `session/cancel` attempt before an unusable session is
+    /// returned to the caller.
+    ///
+    /// Best-effort: the outcome is logged, never propagated, because the
+    /// session has already been discarded.
+    async fn final_cancel_attempt(
+        control_connection: &Arc<RwLock<Option<ConnectionTo<Agent>>>>,
+        session_id_str: &str,
+    ) {
+        let mut canceller = StreamTurnCanceller {
+            control_connection: control_connection.clone(),
+        };
+        match tokio::time::timeout(
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+            canceller.cancel_turn(session_id_str),
+        )
+        .await
+        {
+            Ok(Ok(())) => {
+                tracing::info!(
+                    session_id = %session_id_str,
+                    "Final cancel sent for discarded session"
+                );
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    session_id = %session_id_str,
+                    error = %error,
+                    "Final cancel failed for discarded session"
+                );
+            }
+            Err(_) => {
+                tracing::warn!(
+                    session_id = %session_id_str,
+                    "Final cancel timed out for discarded session"
+                );
+            }
+        }
     }
 
     /// Extract streaming events from an SDK `Dispatch` using `MatchDispatch`.
@@ -1734,6 +1826,7 @@ impl NexusAcpClient for AcpSdkAdapter {
                         {
                             let mut guard = connection.write().await;
                             if let Some(conn) = guard.as_mut() {
+                                conn.unusable_sessions.remove(&session_id_str);
                                 conn.sessions.insert(session_id_str.clone(), session);
                             }
                         }
@@ -1762,6 +1855,7 @@ impl NexusAcpClient for AcpSdkAdapter {
         request: NexusPromptRequest,
     ) -> impl Future<Output = AcpResult<NexusPromptCompleted>> + Send {
         let connection = self.connection.clone();
+        let control_connection = self.control_connection.clone();
         let bridge = self.bridge.clone();
 
         async move {
@@ -1782,8 +1876,14 @@ impl NexusAcpClient for AcpSdkAdapter {
             bridge
                 .execute(sdk_op_charge("stream_prompt"), move || {
                     let connection = connection.clone();
+                    let control_connection = control_connection.clone();
 
-                    Box::pin(Self::run_prompt(connection, session_id_str, prompt_text))
+                    Box::pin(Self::run_prompt(
+                        connection,
+                        control_connection,
+                        session_id_str,
+                        prompt_text,
+                    ))
                 })
                 .await
                 .and_then(|r| r)
@@ -3518,6 +3618,10 @@ mod tests {
             Err(AcpError::Protocol { message }) => {
                 assert!(message.contains("became unusable"));
                 assert!(message.contains("a new session is required"));
+                assert!(
+                    message.contains("draining the previous turn before the next prompt"),
+                    "the exhaustion error must preserve the underlying drain cause: {message}"
+                );
             }
             other => panic!("expected the bounded-attempt protocol error, got {other:?}"),
         }
@@ -3559,6 +3663,34 @@ mod tests {
         assert_eq!(
             source.terminal_reads, 1,
             "the cancelled turn must still be drained"
+        );
+    }
+
+    #[test]
+    fn session_lookup_error_distinguishes_tombstoned_from_unknown() {
+        let unusable = std::collections::HashSet::from(["session-dead".to_string()]);
+
+        let tombstoned = AcpSdkAdapter::session_lookup_error(&unusable, "session-dead");
+        let unknown = AcpSdkAdapter::session_lookup_error(&unusable, "session-never-existed");
+
+        match &tombstoned {
+            AcpError::Protocol { message } => {
+                assert!(message.contains("became unusable"));
+                assert!(message.contains("a new session is required"));
+            }
+            other => panic!("expected a protocol error, got {other:?}"),
+        }
+        match &unknown {
+            AcpError::Protocol { message } => {
+                assert!(message
+                    .contains("No active session found for session_id: session-never-existed"));
+            }
+            other => panic!("expected a protocol error, got {other:?}"),
+        }
+        assert_ne!(
+            format!("{tombstoned:?}"),
+            format!("{unknown:?}"),
+            "tombstoned and unknown ids must surface different errors"
         );
     }
 }
