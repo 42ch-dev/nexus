@@ -859,6 +859,7 @@ mod tests {
     /// platforms, so at least one should resolve.
     #[test]
     fn find_command_finds_real_system_command() {
+        let _lock = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
         let found = find_command(&[], "sh")
             .or_else(|| find_command(&[], "cmd"))
             .or_else(|| find_command(&[], "ls"))
