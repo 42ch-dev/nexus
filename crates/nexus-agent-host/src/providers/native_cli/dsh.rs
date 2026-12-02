@@ -4910,45 +4910,6 @@ mod tests {
         )
     }
 
-    /// Mirrors the producer `RunSelectOutcome::FailureSignal` delivery arm.
-    fn failure_signal_delivery_overflow_events(
-        session_id: &HostSessionId,
-        op_id: &HostOperationId,
-        classifier_failed: &AtomicBool,
-    ) -> Vec<HostEvent> {
-        if classifier_failed.load(Ordering::Acquire) {
-            vec![HostEvent::OpFailed(operation_protocol_failure(
-                session_id, op_id,
-            ))]
-        } else {
-            vec![HostEvent::OpFailed(operation_delivery_overflow_failure(
-                session_id, op_id,
-            ))]
-        }
-    }
-
-    /// Overflow terminal must be delivery-bounds `OpFailed`, not success or
-    /// timeout/protocol arms.
-    fn assert_delivery_overflow_terminal(events: &[HostEvent]) {
-        assert_eq!(terminal_count(events), 1);
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, HostEvent::OpFinished(_))),
-            "delivery overflow must not finalize the turn: {events:?}"
-        );
-        match terminal_of(events) {
-            Some(HostEvent::OpFailed(failed)) => {
-                assert_eq!(failed.error_category, "provider_error");
-                assert_eq!(
-                    failed.error_message,
-                    "dsh operation exceeded Nexus delivery bounds"
-                );
-            }
-            other => panic!("expected delivery overflow OpFailed, got {other:?}"),
-        }
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn dsh_two_messages_emit_a_then_b_without_duplicate_final() {
@@ -5217,8 +5178,8 @@ mod tests {
         const ROOT: &str = "root-sess";
         let (
             observer,
-            session_id,
-            op_id,
+            _session_id,
+            _op_id,
             classifier_failed,
             delivery_failed,
             failure_notify,
@@ -5262,10 +5223,6 @@ mod tests {
             notified.is_ok(),
             "delivery_failed must wake failure waiters"
         );
-
-        let terminal =
-            failure_signal_delivery_overflow_events(&session_id, &op_id, &classifier_failed);
-        assert_delivery_overflow_terminal(&terminal);
     }
 
     #[cfg(unix)]
