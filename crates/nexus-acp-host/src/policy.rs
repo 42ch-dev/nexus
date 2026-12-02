@@ -648,6 +648,33 @@ impl PermissionPolicy {
         self.evaluate(capability)
     }
 
+    /// Check whether an agent has a rule for `capability`, enabled or disabled.
+    ///
+    /// Unlike [`Self::list_agent_rules`], this ignores the stored bool value, so
+    /// callers can locate and remove disabled (`false`) entries.
+    #[must_use]
+    pub fn has_agent_rule(&self, agent_id: &str, capability: &str) -> bool {
+        self.agents.get(agent_id).is_some_and(|rules| {
+            rules.grant.contains_key(capability)
+                || rules.deny.contains_key(capability)
+                || rules.ask.contains_key(capability)
+        })
+    }
+
+    /// Check whether an agent has any rule, enabled or disabled.
+    #[must_use]
+    pub fn has_agent_rules(&self, agent_id: &str) -> bool {
+        self.agents
+            .get(agent_id)
+            .is_some_and(|rules| !rules.is_empty())
+    }
+
+    /// Check whether any agent has any rule, enabled or disabled.
+    #[must_use]
+    pub fn has_any_agent_rules(&self) -> bool {
+        self.agents.values().any(|rules| !rules.is_empty())
+    }
+
     /// List all rules for a specific agent.
     /// Returns (granted, denied, asked) capability lists.
     ///
@@ -868,6 +895,26 @@ default = "grant"
         .expect("Failed to deserialize");
 
         assert_eq!(policy.list_agents(), vec!["enabled-agent"]);
+    }
+
+    #[test]
+    fn test_raw_presence_helpers_ignore_disabled_value() {
+        let policy: PermissionPolicy = toml::from_str(
+            r#"
+[agents.disabled-agent.grant]
+"terminal.create" = false
+
+[agents.enabled-agent.grant]
+"terminal.create" = true
+"#,
+        )
+        .expect("Failed to deserialize");
+
+        assert!(policy.has_agent_rule("disabled-agent", "terminal.create"));
+        assert!(policy.has_agent_rules("disabled-agent"));
+        assert!(policy.has_any_agent_rules());
+        assert!(!policy.has_agent_rule("disabled-agent", "terminal.kill"));
+        assert!(!policy.has_agent_rules("unknown-agent"));
     }
 
     #[test]

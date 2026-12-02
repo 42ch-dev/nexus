@@ -299,17 +299,8 @@ fn run_ask(workspace_root: &std::path::Path, agent: &str, capability: &str) -> R
 
 fn run_revoke(workspace_root: &std::path::Path, agent: &str, capability: &str) -> Result<()> {
     let policy = PermissionPolicy::load(workspace_root)?;
-    let (_, _, asked) = policy.list_agent_rules(agent);
 
-    let has_rule = policy
-        .list_agent_rules(agent)
-        .0
-        .iter()
-        .chain(policy.list_agent_rules(agent).1.iter())
-        .chain(asked.iter())
-        .any(|c| c == capability);
-
-    if !has_rule {
+    if !policy.has_agent_rule(agent, capability) {
         return Err(crate::errors::CliError::Other(format!(
             "No rule found for '{capability}' on agent '{agent}'."
         )));
@@ -336,10 +327,7 @@ fn run_reset(workspace_root: &std::path::Path, agent: Option<&str>) -> Result<()
     let policy = PermissionPolicy::load(workspace_root)?;
 
     if let Some(agent_id) = agent {
-        if policy.list_agent_rules(agent_id).0.is_empty()
-            && policy.list_agent_rules(agent_id).1.is_empty()
-            && policy.list_agent_rules(agent_id).2.is_empty()
-        {
+        if !policy.has_agent_rules(agent_id) {
             return Err(crate::errors::CliError::Other(format!(
                 "No rules found for agent '{agent_id}'."
             )));
@@ -352,7 +340,7 @@ fn run_reset(workspace_root: &std::path::Path, agent: Option<&str>) -> Result<()
             .map_err(|e| crate::errors::CliError::Other(e.to_string()))?;
         println!("Reset all rules for agent '{agent_id}'.");
     } else {
-        if policy.list_agents().is_empty() {
+        if !policy.has_any_agent_rules() {
             return Err(crate::errors::CliError::Other(
                 "No agent rules configured.".to_string(),
             ));
@@ -585,5 +573,57 @@ mod tests {
         std::fs::write(&path, "default = \"ask\"\nfuture_key = \"value\"\n").expect("write failed");
 
         run_list(ws.path(), None, "text").expect("list should succeed");
+    }
+
+    fn write_policy(workspace: &std::path::Path, content: &str) {
+        let path = PermissionPolicy::policy_path(workspace);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create dir failed");
+        }
+        std::fs::write(&path, content).expect("write failed");
+    }
+
+    #[test]
+    fn test_revoke_removes_false_only_rule() {
+        let ws = make_workspace();
+        write_policy(
+            ws.path(),
+            "default = \"ask\"\n\n[agents.test-agent.grant]\n\"terminal.create\" = false\n",
+        );
+
+        run_revoke(ws.path(), "test-agent", "terminal.create").expect("revoke failed");
+
+        let loaded = PermissionPolicy::load(ws.path()).expect("load failed");
+        assert!(!loaded.has_agent_rule("test-agent", "terminal.create"));
+        assert!(!loaded.has_agent_rules("test-agent"));
+    }
+
+    #[test]
+    fn test_reset_agent_removes_false_only_rules() {
+        let ws = make_workspace();
+        write_policy(
+            ws.path(),
+            "default = \"ask\"\n\n[agents.test-agent.deny]\n\"terminal.kill\" = false\n",
+        );
+
+        run_reset(ws.path(), Some("test-agent")).expect("reset failed");
+
+        let loaded = PermissionPolicy::load(ws.path()).expect("load failed");
+        assert!(!loaded.has_agent_rules("test-agent"));
+    }
+
+    #[test]
+    fn test_reset_all_removes_false_only_agents() {
+        let ws = make_workspace();
+        write_policy(
+            ws.path(),
+            "default = \"ask\"\n\n[agents.agent-a.grant]\n\"cap-a\" = false\n\n[agents.agent-b.ask]\n\"cap-b\" = false\n",
+        );
+
+        run_reset(ws.path(), None).expect("reset all failed");
+
+        let loaded = PermissionPolicy::load(ws.path()).expect("load failed");
+        assert!(!loaded.has_any_agent_rules());
+        assert_eq!(loaded.list_agents(), [] as [&str; 0]);
     }
 }
