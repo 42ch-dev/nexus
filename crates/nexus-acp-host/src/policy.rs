@@ -241,11 +241,15 @@ impl PermissionPolicy {
         action: &str,
     ) {
         Self::ensure_agents_table_doc(doc);
-        let agents = doc["agents"].as_table_mut().expect("agents table");
+        let agents = doc["agents"].as_table_like_mut().expect("agents table");
         if !agents.contains_key(agent) {
             agents.insert(agent, toml_edit::Item::Table(toml_edit::Table::new()));
         }
-        let agent_table = agents[agent].as_table_mut().expect("agent table");
+        let agent_table = agents
+            .get_mut(agent)
+            .expect("agent table")
+            .as_table_like_mut()
+            .expect("agent table");
         if !agent_table.contains_key(action) {
             agent_table.insert(action, toml_edit::Item::Table(toml_edit::Table::new()));
         }
@@ -298,7 +302,7 @@ impl PermissionPolicy {
             if let Some(agent_table) = agents.get_mut(agent) {
                 for action in &actions {
                     if let Some(action_table) = agent_table.get_mut(*action) {
-                        if let Some(table) = action_table.as_table() {
+                        if let Some(table) = action_table.as_table_like() {
                             if table.is_empty() {
                                 if let Some(t) = agent_table.as_table_like_mut() {
                                     t.remove(action);
@@ -307,13 +311,13 @@ impl PermissionPolicy {
                         }
                     }
                 }
-                if let Some(table) = agent_table.as_table() {
+                if let Some(table) = agent_table.as_table_like() {
                     if table.is_empty() {
                         agents.as_table_like_mut().map(|t| t.remove(agent));
                     }
                 }
             }
-            if let Some(agents_table) = doc["agents"].as_table() {
+            if let Some(agents_table) = doc["agents"].as_table_like() {
                 if agents_table.is_empty() {
                     doc.remove("agents");
                 }
@@ -337,7 +341,7 @@ impl PermissionPolicy {
             if let Some(t) = agents.as_table_like_mut() {
                 t.remove(agent);
             }
-            if let Some(agents_table) = doc["agents"].as_table() {
+            if let Some(agents_table) = doc["agents"].as_table_like() {
                 if agents_table.is_empty() {
                     doc.remove("agents");
                 }
@@ -399,15 +403,14 @@ impl PermissionPolicy {
     fn sync_agents_to_doc(doc: &mut toml_edit::DocumentMut, agents: &HashMap<String, AgentRules>) {
         let stale: Vec<String> = doc
             .get("agents")
-            .and_then(toml_edit::Item::as_table)
-            .map(|table| {
+            .and_then(toml_edit::Item::as_table_like)
+            .map_or_default(|table| {
                 table
                     .iter()
                     .map(|(key, _)| key.to_string())
                     .filter(|key| !agents.contains_key(key))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         for agent in stale {
             Self::reset_agent_doc(doc, &agent);
         }
@@ -480,15 +483,14 @@ impl PermissionPolicy {
         if let Some(agents) = doc.get_mut("agents") {
             if let Some(agent_table) = agents.get_mut(agent) {
                 if let Some(action_item) = agent_table.get_mut(action) {
-                    if let Some(table) = action_item.as_table_mut() {
+                    if let Some(table) = action_item.as_table_like_mut() {
                         let to_remove: Vec<String> = table
                             .iter()
                             .filter_map(|(k, _)| {
-                                let key_str = k.to_string();
-                                if map.contains_key(&key_str) {
+                                if map.contains_key(k) {
                                     None
                                 } else {
-                                    Some(key_str)
+                                    Some(k.to_string())
                                 }
                             })
                             .collect();
@@ -496,7 +498,7 @@ impl PermissionPolicy {
                             table.remove(key);
                         }
                         for (k, v) in map {
-                            table[k.as_str()] = toml_edit::value(*v);
+                            table.insert(k.as_str(), toml_edit::value(*v));
                         }
                     }
                 }
@@ -1159,6 +1161,56 @@ future_feature = "enabled"
             reloaded.evaluate_for_agent("test-agent", "terminal.create"),
             PermissionDecision::Ask
         );
+    }
+
+    #[test]
+    fn test_inline_agent_tables_do_not_survive_revoke_or_reset() {
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let workspace_root = temp_dir.path();
+
+        let path = PermissionPolicy::policy_path(workspace_root);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create dir failed");
+        }
+        std::fs::write(
+            &path,
+            r#"default = "ask"
+agents = { stale-agent = { grant = { "terminal.create" = true } }, keep-agent = { deny = { "terminal.kill" = true } } }
+"#,
+        )
+        .expect("write failed");
+
+        let mut loaded = PermissionPolicy::load(workspace_root).expect("Failed to load policy");
+        assert!(loaded.revoke_agent("stale-agent", "terminal.create"));
+        loaded
+            .save_toml_edit(workspace_root)
+            .expect("Failed to save policy");
+
+        let mut reloaded = PermissionPolicy::load(workspace_root).expect("Failed to reload policy");
+        assert_eq!(reloaded.list_agents(), vec!["keep-agent"]);
+        assert_eq!(
+            reloaded.evaluate_for_agent("stale-agent", "terminal.create"),
+            PermissionDecision::Ask
+        );
+        assert_eq!(
+            reloaded.evaluate_for_agent("keep-agent", "terminal.kill"),
+            PermissionDecision::Deny
+        );
+
+        assert!(reloaded.reset_agent("keep-agent"));
+        reloaded
+            .save_toml_edit(workspace_root)
+            .expect("Failed to save policy");
+
+        let final_policy = PermissionPolicy::load(workspace_root).expect("Failed to reload policy");
+        assert_eq!(final_policy.list_agents(), [] as [&str; 0]);
+        assert_eq!(
+            final_policy.evaluate_for_agent("keep-agent", "terminal.kill"),
+            PermissionDecision::Ask
+        );
+        let content = std::fs::read_to_string(&path).expect("read failed");
+        assert!(!content.contains("stale-agent"));
+        assert!(!content.contains("keep-agent"));
     }
 
     #[test]
