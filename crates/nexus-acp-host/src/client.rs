@@ -737,7 +737,7 @@ impl TurnCanceller for StreamTurnCanceller {
             .map_err(|e| crate::AcpError::sdk(&e))?;
         tracing::info!(
             session_id = %session_id,
-            "Cancel notification sent for closed stream receiver"
+            "Cancel notification sent for ACP session"
         );
         Ok(())
     }
@@ -1080,13 +1080,18 @@ impl AcpSdkAdapter {
         )
         .await;
         if let Err(error) = drain_result {
-            if Self::discard_unusable_session(
+            let exhausted = Self::discard_unusable_session(
                 sessions,
                 needs_drain,
                 unusable_sessions,
                 &session_id_str,
                 &error,
-            ) {
+            );
+            // Session removal already happened above; release the connection
+            // lock before the final cancel so its own bound cannot stack on
+            // top of the drain's lock-hold bound.
+            drop(guard);
+            if exhausted {
                 Self::final_cancel_attempt(&control_connection, &session_id_str).await;
             }
             return Err(error);
@@ -1202,13 +1207,18 @@ impl AcpSdkAdapter {
         )
         .await;
         if let Err(error) = drain_result {
-            if Self::discard_unusable_session(
+            let exhausted = Self::discard_unusable_session(
                 sessions,
                 needs_drain,
                 unusable_sessions,
                 &session_id_str,
                 &error,
-            ) {
+            );
+            // Session removal already happened above; release the connection
+            // lock before the final cancel so its own bound cannot stack on
+            // top of the drain's lock-hold bound.
+            drop(guard);
+            if exhausted {
                 Self::final_cancel_attempt(&control_connection, &session_id_str).await;
             }
             return Err(error);
