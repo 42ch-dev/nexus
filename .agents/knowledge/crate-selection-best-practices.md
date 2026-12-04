@@ -104,7 +104,7 @@ Changing a decision in §2 follows the flow in §4. Do not silently swap crates,
 
 **Status: retired in two steps.** v1.186 (`6e2535415`, 2026-09-10) deleted the `crates/nexus-orchestration/src/worker/` subtree (ipc, manager, registry, transport) and the hidden `nexus42 acp-worker` CLI with its AgentSlot; v1.193 P2 (`e3df40f13`, 2026-09-21) retired the daemon-side per-creator `acp-worker` composition. No `crates/nexus-acp-worker` ever existed, and `jsonrpsee` is not a workspace dependency. The design that lived here (a `RpcTransport` trait over NDJSON on stdio, with an in-memory duplex test shim) was removed with the layer it served, so it is not a precedent for a new transport decision.
 
-**What replaced it**: providers reach the runtime through the upstream ACP client, `agent-client-protocol = "=5.1.0"` in `crates/nexus-acp-host/Cargo.toml`, behind Nexus-owned DTOs. A future IPC need starts from a new decision record, not from this entry.
+**What replaced it**: providers reach the runtime through the upstream ACP client declared in `crates/nexus-acp-host/Cargo.toml` as a patch-compatible range, behind Nexus-owned DTOs. A future IPC need starts from a new decision record, not from this entry.
 
 ---
 
