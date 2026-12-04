@@ -25,7 +25,7 @@ const loaderPackageVersion = JSON.parse(
 
 const expected = {
   target_triple: expectedTargetTriple(),
-  package_version: '0.1.0',
+  package_version: loaderPackageVersion,
 };
 
 const valid = {

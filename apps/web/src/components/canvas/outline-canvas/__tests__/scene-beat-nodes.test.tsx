@@ -20,7 +20,7 @@ vi.mock('@xyflow/react', async (importOriginal) => {
   };
 });
 
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { Position, type NodeProps } from '@xyflow/react';
 
 import {
   OutlineSceneNode,
@@ -158,5 +158,3 @@ describe('outlineNodeTypes registration', () => {
     expect(outlineNodeTypes['outline-beat']).toBeDefined();
   });
 });
-
-void Handle;

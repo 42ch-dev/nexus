@@ -256,16 +256,12 @@ export function WorkTimelineEventInspector({
 export function WorkTimelineMomentSceneInspector({
   node,
   workId,
-  worldId: _worldId,
-  onViewOnWorldTimeline: _onViewOnWorldTimeline,
 }: {
   node: Node<WorkTimelineNodeData>;
   workId: string;
   worldId?: string;
   onViewOnWorldTimeline?: (node: Node<WorkTimelineNodeData>) => void;
 }) {
-  void _worldId;
-  void _onViewOnWorldTimeline;
   const { t } = useTranslation('canvas');
   const d = node.data;
   return (

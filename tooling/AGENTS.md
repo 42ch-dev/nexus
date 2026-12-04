@@ -5,7 +5,7 @@
 Before merging, run the same checks as CI (`.github/workflows/ci.yml`):
 
 1. `pnpm run validate-schemas` — validate JSON Schema files
-2. `pnpm run codegen` then `git diff --exit-code packages/nexus-contracts/src/generated/ crates/nexus-contracts/src/generated/` — generated output must match committed versions
+2. `pnpm run codegen`, then `pnpm --filter @42ch/nexus-native run build`, `pnpm --filter @42ch/nexus-provider-acp run build`, `pnpm --filter @42ch/nexus-service run build`, `pnpm --dir apps/desktop-electron run build`, `pnpm run typecheck`, and `bash tooling/check-codegen-callsite-coverage.sh` — regenerated TypeScript and Rust consumers must compile. The first four cover the consumers that expose only `build` (desktop consumes service's emitted declarations); `pnpm run typecheck` covers the rest. CI gates on those semantics, not on generated-byte equality, but the regenerated files still belong in the commit.
 3. `./tooling/check-wire-drift.sh` — wire schema drift detection (runs `cargo test --test schema_drift_detection`)
 4. `cargo +nightly fmt --all -- --check` — nightly rustfmt required
 5. `cargo clippy --all -- -D warnings` — lint warnings fail CI
