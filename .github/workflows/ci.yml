@@ -191,6 +191,12 @@ jobs:
         run: pnpm run codegen
       - name: Run codegen tests
         run: pnpm --filter nexus-codegen test
+      # The published TypeScript types are the wire contract consumers import,
+      # so the regenerated tree must be committed. This is contract freshness
+      # for the published surface, not a version/hash gate; the Rust generated
+      # tree is verified semantically below (wire drift + callsite coverage).
+      - name: Check committed TypeScript generated output is fresh
+        run: git diff --exit-code packages/nexus-contracts/src/generated/
       # Semantic gate replacing the former generated-byte diff: a generator or
       # dependency patch may legitimately change bytes, so what must hold is
       # that every consumer compiles against the regenerated output. Two
