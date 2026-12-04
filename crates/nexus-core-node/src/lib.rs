@@ -23,12 +23,12 @@ use std::sync::Arc;
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use nexus_contracts::generated::daemon_api::agent_host::{
-    CreateSessionRequest, ExecuteOperationRequest,
-};
 use nexus_contracts::generated::core::native_compatibility::{
     NativeCompatibilityNapiMinimum, NativeCompatibilityNativeApiVersion,
     NativeCompatibilityWriterProtocol,
+};
+use nexus_contracts::generated::daemon_api::agent_host::{
+    CreateSessionRequest, ExecuteOperationRequest,
 };
 use nexus_contracts::native_compatibility::NativeCompatibilityContractTreeSha256;
 use nexus_contracts::{

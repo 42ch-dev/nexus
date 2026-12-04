@@ -28,8 +28,8 @@ use std::str::FromStr;
 #[cfg(test)]
 use std::sync::Arc;
 
-use nexus_contracts::generated::{Bundle, SyncCommand, LATEST_SCHEMA_VERSION};
-use nexus_contracts::local::domain::OutboxEntry;
+use nexus_contracts::generated::{Bundle, SyncCommand};
+use nexus_contracts::local::domain::{OutboxEntry, OUTBOX_ENTRY_SCHEMA_VERSION};
 use nexus_contracts::DeliveryState;
 use uuid::Uuid;
 
@@ -623,7 +623,7 @@ impl Outbox {
                 SyncError::OutboxDatabase(format!("invalid delivery_state: {}", row.delivery_state))
             })?;
             entries.push(OutboxEntry {
-                schema_version: LATEST_SCHEMA_VERSION,
+                schema_version: OUTBOX_ENTRY_SCHEMA_VERSION,
                 outbox_entry_id: row.outbox_entry_id,
                 bundle_id: row.bundle_id,
                 idempotency_key: row.idempotency_key,
@@ -677,7 +677,7 @@ impl Outbox {
                 SyncError::OutboxDatabase(format!("invalid delivery_state: {}", row.delivery_state))
             })?;
             entries.push(OutboxEntry {
-                schema_version: LATEST_SCHEMA_VERSION,
+                schema_version: OUTBOX_ENTRY_SCHEMA_VERSION,
                 outbox_entry_id: row.outbox_entry_id,
                 bundle_id: row.bundle_id,
                 idempotency_key: row.idempotency_key,
@@ -725,7 +725,7 @@ impl Outbox {
         })?;
 
         Ok(OutboxEntry {
-            schema_version: LATEST_SCHEMA_VERSION,
+            schema_version: OUTBOX_ENTRY_SCHEMA_VERSION,
             outbox_entry_id: row.outbox_entry_id,
             bundle_id: row.bundle_id,
             idempotency_key: row.idempotency_key,
