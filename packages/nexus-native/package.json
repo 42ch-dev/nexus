@@ -23,7 +23,7 @@
     "@42ch/nexus-contracts": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6"
+    "@types/node": "^26.6.11"
   },
   "optionalDependencies": {
     "@42ch/nexus-native-darwin-arm64": "workspace:*",
