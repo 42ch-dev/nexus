@@ -24,7 +24,7 @@ vi.mock('@xyflow/react', async (importOriginal) => {
   };
 });
 
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { Position, type NodeProps } from '@xyflow/react';
 
 import type { ChapterStatus } from '@42ch/nexus-contracts';
 
@@ -114,5 +114,3 @@ describe('OutlineChapterNode status pill AA text step', () => {
     expect(dot.style.background).toBe('var(--color-canvas-outline-chapter-card-status-drafted)');
   });
 });
-
-void Handle;

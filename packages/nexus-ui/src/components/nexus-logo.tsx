@@ -20,15 +20,12 @@ export interface NexusLogoProps {
 }
 
 export function NexusLogo({
-  variant,
   src,
   label = 'Nexus',
   className,
   size = 32,
   draggable,
 }: NexusLogoProps) {
-  void variant;
-
   return (
     <img
       src={src}
