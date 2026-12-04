@@ -14,6 +14,7 @@
     clippy::default_trait_access,
     clippy::derivable_impls,
     clippy::doc_markdown,
+    clippy::if_not_else,
     clippy::len_zero,
     clippy::missing_const_for_fn,
     clippy::must_use_candidate,

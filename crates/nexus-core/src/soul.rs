@@ -26,7 +26,10 @@ use crate::service::CoreService;
 use nexus_contracts::generated::daemon_api::characters::soul::character_soul_narrative_request::CharacterSoulNarrativeRequest;
 use nexus_contracts::generated::daemon_api::characters::soul::character_soul_narrative_response::CharacterSoulNarrativeResponse;
 use nexus_contracts::generated::daemon_api::memory::soul_narrative_request::SoulNarrativeRequest;
-use nexus_contracts::generated::daemon_api::memory::soul_narrative_response::SoulNarrativeResponse;
+use nexus_contracts::generated::daemon_api::memory::soul_narrative_response::{
+    SoulNarrativeResponse, SoulNarrativeResponseMinDistinctKeywordCount,
+    SoulNarrativeResponseMinFragmentCount,
+};
 use nexus_creator_memory::bearer::MemoryBearerRef;
 use nexus_creator_memory::errors::MemoryError;
 use nexus_creator_memory::long_term_memory::{LongTermMemory, LongTermMemoryFrontmatter};
@@ -988,8 +991,14 @@ pub fn creator_reflect_wire(creator_id: String, o: ReflectOutcome) -> SoulNarrat
         max_fragment_created_at_at_generation: o.max_fragment_created_at_at_generation,
         current_fragment_count: o.current_fragment_count,
         current_distinct_keyword_count: o.current_distinct_keyword_count,
-        min_fragment_count: MIN_SOUL_NARRATIVE_FRAGMENTS,
-        min_distinct_keyword_count: MIN_SOUL_NARRATIVE_DISTINCT_KEYWORDS,
+        min_fragment_count: SoulNarrativeResponseMinFragmentCount::try_from(
+            MIN_SOUL_NARRATIVE_FRAGMENTS,
+        )
+        .expect("MIN_SOUL_NARRATIVE_FRAGMENTS matches the schema const"),
+        min_distinct_keyword_count: SoulNarrativeResponseMinDistinctKeywordCount::try_from(
+            MIN_SOUL_NARRATIVE_DISTINCT_KEYWORDS,
+        )
+        .expect("MIN_SOUL_NARRATIVE_DISTINCT_KEYWORDS matches the schema const"),
     }
 }
 

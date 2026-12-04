@@ -16,7 +16,7 @@
 //! would then be walked and rolled up.
 
 use nexus_contracts::generated::daemon_api::orchestration::simulation_trajectory::{
-    SimulationPredictedWait, SimulationPredictedWaitReason,
+    SimulationPredictedWait, SimulationPredictedWaitReason, SimulationTrajectorySchemaVersion,
 };
 use nexus_contracts::{SimulationTrajectory, SimulationTrajectoryEffectSummary};
 use nexus_workflow_ir::{
@@ -43,6 +43,9 @@ pub enum SimulationError {
         "judge node `{node}` declares {count} walkable `default` edges; exactly one is required"
     )]
     JudgeBranch { node: String, count: usize },
+    /// The trajectory contract revision cannot be represented by the generated schema const.
+    #[error("trajectory schema_version {0} is not the schema const")]
+    SchemaVersion(i64),
     /// The approval identity cannot be computed over this document.
     #[error(transparent)]
     Hash(#[from] nexus_workflow_ir::CanonicalHashError),
@@ -53,7 +56,8 @@ pub enum SimulationError {
 /// # Errors
 ///
 /// Returns [`SimulationError`] when the entry is undeclared, a judged node does not declare
-/// exactly one `default` edge into this document, or the canonical content hash cannot be
+/// exactly one `default` edge into this document, the trajectory contract revision cannot be
+/// represented by the generated schema const, or the canonical content hash cannot be
 /// computed.
 pub fn simulate_document(
     document: &WorkflowDocument,
@@ -150,7 +154,8 @@ pub fn simulate_document(
         .unwrap_or(WorkflowNodeEffectClass::Pure);
 
     Ok(SimulationTrajectory {
-        schema_version: SCHEMA_VERSION,
+        schema_version: SimulationTrajectorySchemaVersion::try_from(SCHEMA_VERSION)
+            .map_err(|_| SimulationError::SchemaVersion(SCHEMA_VERSION))?,
         ir_content_hash: content_hash(document)?,
         simulation_level: SIMULATION_LEVEL.to_string(),
         nodes_visited,

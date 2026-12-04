@@ -17,10 +17,10 @@ pub enum CoreServiceDiscovery {
         instance_id: ReadyServiceDiscoveryInstanceId,
         ///Owning process id, diagnostic only. Never a stop authorization.
         pid: u64,
-        protocol_version: i64,
+        protocol_version: ReadyServiceDiscoveryProtocolVersion,
         ///Ready: domain surface is served. An explicit shell uses the uninitialized variant instead.
         readiness: ReadyServiceDiscoveryReadiness,
-        schema_version: i64,
+        schema_version: ReadyServiceDiscoverySchemaVersion,
         ///TLS certificate fingerprint for https endpoints; null when TLS is unused.
         #[serde(deserialize_with = "::std::option::Option::deserialize")]
         tls_fingerprint: ::std::option::Option<::std::string::String>,
@@ -40,10 +40,10 @@ pub enum CoreServiceDiscovery {
         instance_id: UninitializedServiceDiscoveryInstanceId,
         ///Owning process id, diagnostic only. Never a stop authorization.
         pid: u64,
-        protocol_version: i64,
+        protocol_version: UninitializedServiceDiscoveryProtocolVersion,
         ///Uninitialized is an explicit shell, not a promise of domain readiness.
         readiness: UninitializedServiceDiscoveryReadiness,
-        schema_version: i64,
+        schema_version: UninitializedServiceDiscoverySchemaVersion,
         ///TLS certificate fingerprint for https endpoints; null when TLS is unused.
         #[serde(deserialize_with = "::std::option::Option::deserialize")]
         tls_fingerprint: ::std::option::Option<::std::string::String>,
@@ -283,9 +283,9 @@ impl ::std::convert::TryFrom<String> for Pid {
     }
 }
 ///`ProtocolVersion`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(::serde::Serialize, Clone, Debug)]
 #[serde(transparent)]
-pub struct ProtocolVersion(pub i64);
+pub struct ProtocolVersion(i64);
 impl ::std::ops::Deref for ProtocolVersion {
     type Target = i64;
     fn deref(&self) -> &i64 {
@@ -297,32 +297,36 @@ impl ::std::convert::From<ProtocolVersion> for i64 {
         value.0
     }
 }
-impl ::std::convert::From<i64> for ProtocolVersion {
-    fn from(value: i64) -> Self {
-        Self(value)
-    }
-}
-impl ::std::fmt::Display for ProtocolVersion {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for ProtocolVersion {
-    type Err = <i64 as ::std::str::FromStr>::Err;
-    fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
-        Ok(Self(value.parse()?))
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
-impl ::std::convert::TryFrom<&str> for ProtocolVersion {
-    type Error = <i64 as ::std::str::FromStr>::Err;
-    fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
-        value.parse()
+impl ::std::convert::TryFrom<i64> for ProtocolVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
     }
 }
-impl ::std::convert::TryFrom<String> for ProtocolVersion {
-    type Error = <i64 as ::std::str::FromStr>::Err;
-    fn try_from(value: String) -> ::std::result::Result<Self, Self::Error> {
-        value.parse()
+impl<'de> ::serde::Deserialize<'de> for ProtocolVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///Ready record: the core is initialized, so selected creator/workspace identity and the engine epoch are all present.
@@ -339,10 +343,10 @@ pub struct Ready {
     pub instance_id: ReadyInstanceId,
     ///Owning process id, diagnostic only. Never a stop authorization.
     pub pid: u64,
-    pub protocol_version: i64,
+    pub protocol_version: ReadyProtocolVersion,
     ///Ready: domain surface is served. An explicit shell uses the uninitialized variant instead.
     pub readiness: ReadyReadiness,
-    pub schema_version: i64,
+    pub schema_version: ReadySchemaVersion,
     ///TLS certificate fingerprint for https endpoints; null when TLS is unused.
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub tls_fingerprint: ::std::option::Option<::std::string::String>,
@@ -483,6 +487,53 @@ impl<'de> ::serde::Deserialize<'de> for ReadyInstanceId {
             })
     }
 }
+///`ReadyProtocolVersion`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct ReadyProtocolVersion(i64);
+impl ::std::ops::Deref for ReadyProtocolVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<ReadyProtocolVersion> for i64 {
+    fn from(value: ReadyProtocolVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for ReadyProtocolVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for ReadyProtocolVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ReadyProtocolVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
+    }
+}
 ///Ready: domain surface is served. An explicit shell uses the uninitialized variant instead.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
@@ -538,6 +589,53 @@ impl<'de> ::serde::Deserialize<'de> for ReadyReadiness {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+///`ReadySchemaVersion`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct ReadySchemaVersion(i64);
+impl ::std::ops::Deref for ReadySchemaVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<ReadySchemaVersion> for i64 {
+    fn from(value: ReadySchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for ReadySchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for ReadySchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ReadySchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///Selected creator id; present on every ready record, null only on the uninitialized shell.
@@ -667,6 +765,53 @@ impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryInstanceId {
             })
     }
 }
+///`ReadyServiceDiscoveryProtocolVersion`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct ReadyServiceDiscoveryProtocolVersion(i64);
+impl ::std::ops::Deref for ReadyServiceDiscoveryProtocolVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<ReadyServiceDiscoveryProtocolVersion> for i64 {
+    fn from(value: ReadyServiceDiscoveryProtocolVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for ReadyServiceDiscoveryProtocolVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for ReadyServiceDiscoveryProtocolVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryProtocolVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
+    }
+}
 ///Ready: domain surface is served. An explicit shell uses the uninitialized variant instead.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
@@ -722,6 +867,53 @@ impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryReadiness {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+///`ReadyServiceDiscoverySchemaVersion`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct ReadyServiceDiscoverySchemaVersion(i64);
+impl ::std::ops::Deref for ReadyServiceDiscoverySchemaVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<ReadyServiceDiscoverySchemaVersion> for i64 {
+    fn from(value: ReadyServiceDiscoverySchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for ReadyServiceDiscoverySchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for ReadyServiceDiscoverySchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoverySchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///Canonical raw user home; home-layout appends .nexus42 exactly once. Mismatched home never attaches.
@@ -946,9 +1138,9 @@ impl<'de> ::serde::Deserialize<'de> for ReadyWorkspaceSlug {
     }
 }
 ///`SchemaVersion`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(::serde::Serialize, Clone, Debug)]
 #[serde(transparent)]
-pub struct SchemaVersion(pub i64);
+pub struct SchemaVersion(i64);
 impl ::std::ops::Deref for SchemaVersion {
     type Target = i64;
     fn deref(&self) -> &i64 {
@@ -960,32 +1152,36 @@ impl ::std::convert::From<SchemaVersion> for i64 {
         value.0
     }
 }
-impl ::std::convert::From<i64> for SchemaVersion {
-    fn from(value: i64) -> Self {
-        Self(value)
-    }
-}
-impl ::std::fmt::Display for SchemaVersion {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for SchemaVersion {
-    type Err = <i64 as ::std::str::FromStr>::Err;
-    fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
-        Ok(Self(value.parse()?))
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
-impl ::std::convert::TryFrom<&str> for SchemaVersion {
-    type Error = <i64 as ::std::str::FromStr>::Err;
-    fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
-        value.parse()
+impl ::std::convert::TryFrom<i64> for SchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
     }
 }
-impl ::std::convert::TryFrom<String> for SchemaVersion {
-    type Error = <i64 as ::std::str::FromStr>::Err;
-    fn try_from(value: String) -> ::std::result::Result<Self, Self::Error> {
-        value.parse()
+impl<'de> ::serde::Deserialize<'de> for SchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///TLS certificate fingerprint for https endpoints; null when TLS is unused.
@@ -1024,10 +1220,10 @@ pub struct Uninitialized {
     pub instance_id: UninitializedInstanceId,
     ///Owning process id, diagnostic only. Never a stop authorization.
     pub pid: u64,
-    pub protocol_version: i64,
+    pub protocol_version: UninitializedProtocolVersion,
     ///Uninitialized is an explicit shell, not a promise of domain readiness.
     pub readiness: UninitializedReadiness,
-    pub schema_version: i64,
+    pub schema_version: UninitializedSchemaVersion,
     ///TLS certificate fingerprint for https endpoints; null when TLS is unused.
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub tls_fingerprint: ::std::option::Option<::std::string::String>,
@@ -1113,6 +1309,53 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedInstanceId {
             })
     }
 }
+///`UninitializedProtocolVersion`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct UninitializedProtocolVersion(i64);
+impl ::std::ops::Deref for UninitializedProtocolVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<UninitializedProtocolVersion> for i64 {
+    fn from(value: UninitializedProtocolVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for UninitializedProtocolVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for UninitializedProtocolVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for UninitializedProtocolVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
+    }
+}
 ///Uninitialized is an explicit shell, not a promise of domain readiness.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
@@ -1168,6 +1411,53 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedReadiness {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+///`UninitializedSchemaVersion`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct UninitializedSchemaVersion(i64);
+impl ::std::ops::Deref for UninitializedSchemaVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<UninitializedSchemaVersion> for i64 {
+    fn from(value: UninitializedSchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for UninitializedSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for UninitializedSchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for UninitializedSchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///Tagged endpoint: http URL or unix absolute socket path. The closed union rejects ambiguous URL/socket combinations.
@@ -1244,6 +1534,53 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryInstanceId 
             })
     }
 }
+///`UninitializedServiceDiscoveryProtocolVersion`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct UninitializedServiceDiscoveryProtocolVersion(i64);
+impl ::std::ops::Deref for UninitializedServiceDiscoveryProtocolVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<UninitializedServiceDiscoveryProtocolVersion> for i64 {
+    fn from(value: UninitializedServiceDiscoveryProtocolVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for UninitializedServiceDiscoveryProtocolVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for UninitializedServiceDiscoveryProtocolVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryProtocolVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
+    }
+}
 ///Uninitialized is an explicit shell, not a promise of domain readiness.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
@@ -1301,6 +1638,53 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryReadiness {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+///`UninitializedServiceDiscoverySchemaVersion`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct UninitializedServiceDiscoverySchemaVersion(i64);
+impl ::std::ops::Deref for UninitializedServiceDiscoverySchemaVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<UninitializedServiceDiscoverySchemaVersion> for i64 {
+    fn from(value: UninitializedServiceDiscoverySchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for UninitializedServiceDiscoverySchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for UninitializedServiceDiscoverySchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoverySchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///Canonical raw user home; home-layout appends .nexus42 exactly once. Mismatched home never attaches.
@@ -1597,9 +1981,15 @@ pub mod builder {
             ::std::string::String,
         >,
         pid: ::std::result::Result<u64, ::std::string::String>,
-        protocol_version: ::std::result::Result<i64, ::std::string::String>,
+        protocol_version: ::std::result::Result<
+            super::ReadyProtocolVersion,
+            ::std::string::String,
+        >,
         readiness: ::std::result::Result<super::ReadyReadiness, ::std::string::String>,
-        schema_version: ::std::result::Result<i64, ::std::string::String>,
+        schema_version: ::std::result::Result<
+            super::ReadySchemaVersion,
+            ::std::string::String,
+        >,
         tls_fingerprint: ::std::result::Result<
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
@@ -1692,7 +2082,7 @@ pub mod builder {
         }
         pub fn protocol_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::ReadyProtocolVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.protocol_version = value
@@ -1716,7 +2106,7 @@ pub mod builder {
         }
         pub fn schema_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::ReadySchemaVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.schema_version = value
@@ -1813,12 +2203,18 @@ pub mod builder {
             ::std::string::String,
         >,
         pid: ::std::result::Result<u64, ::std::string::String>,
-        protocol_version: ::std::result::Result<i64, ::std::string::String>,
+        protocol_version: ::std::result::Result<
+            super::UninitializedProtocolVersion,
+            ::std::string::String,
+        >,
         readiness: ::std::result::Result<
             super::UninitializedReadiness,
             ::std::string::String,
         >,
-        schema_version: ::std::result::Result<i64, ::std::string::String>,
+        schema_version: ::std::result::Result<
+            super::UninitializedSchemaVersion,
+            ::std::string::String,
+        >,
         tls_fingerprint: ::std::result::Result<
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
@@ -1911,7 +2307,7 @@ pub mod builder {
         }
         pub fn protocol_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::UninitializedProtocolVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.protocol_version = value
@@ -1935,7 +2331,7 @@ pub mod builder {
         }
         pub fn schema_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::UninitializedSchemaVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.schema_version = value

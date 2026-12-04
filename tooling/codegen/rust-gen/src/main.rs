@@ -1214,6 +1214,7 @@ fn write_mod_rs(
             "    clippy::default_trait_access,".into(),
             "    clippy::derivable_impls,".into(),
             "    clippy::doc_markdown,".into(),
+            "    clippy::if_not_else,".into(),
             "    clippy::len_zero,".into(),
             "    clippy::missing_const_for_fn,".into(),
             "    clippy::must_use_candidate,".into(),

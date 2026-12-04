@@ -25,7 +25,7 @@ fn simulate(document: &WorkflowDocument) -> nexus_contracts::SimulationTrajector
 fn the_sample_trajectory_walks_the_declared_default_judge_branch() {
     let trajectory = simulate(&sample());
 
-    assert_eq!(trajectory.schema_version, 1);
+    assert_eq!(*trajectory.schema_version, 1);
     assert_eq!(trajectory.simulation_level, "reachability");
     assert_eq!(
         trajectory.nodes_visited,

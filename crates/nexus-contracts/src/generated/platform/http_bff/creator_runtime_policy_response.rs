@@ -16,7 +16,7 @@ pub struct CreatorRuntimePolicyResponse {
     ///Whether memory vector indexing/embedding is enabled (spec §4)
     pub memory_vector_index: bool,
     ///Wire revision; fixed to 1
-    pub schema_version: i64,
+    pub schema_version: CreatorRuntimePolicyResponseSchemaVersion,
 }
 impl CreatorRuntimePolicyResponse {
     pub fn builder() -> builder::CreatorRuntimePolicyResponse {
@@ -82,6 +82,53 @@ impl<'de> ::serde::Deserialize<'de> for CreatorRuntimePolicyResponseCreatorId {
             })
     }
 }
+///Wire revision; fixed to 1
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct CreatorRuntimePolicyResponseSchemaVersion(i64);
+impl ::std::ops::Deref for CreatorRuntimePolicyResponseSchemaVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<CreatorRuntimePolicyResponseSchemaVersion> for i64 {
+    fn from(value: CreatorRuntimePolicyResponseSchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CreatorRuntimePolicyResponseSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for CreatorRuntimePolicyResponseSchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CreatorRuntimePolicyResponseSchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
+    }
+}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -96,7 +143,10 @@ pub mod builder {
         >,
         memory_structured_write: ::std::result::Result<bool, ::std::string::String>,
         memory_vector_index: ::std::result::Result<bool, ::std::string::String>,
-        schema_version: ::std::result::Result<i64, ::std::string::String>,
+        schema_version: ::std::result::Result<
+            super::CreatorRuntimePolicyResponseSchemaVersion,
+            ::std::string::String,
+        >,
     }
     impl ::std::default::Default for CreatorRuntimePolicyResponse {
         fn default() -> Self {
@@ -170,7 +220,7 @@ pub mod builder {
         }
         pub fn schema_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::CreatorRuntimePolicyResponseSchemaVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.schema_version = value

@@ -10,7 +10,7 @@ pub struct MeEntitlementsResponse {
     pub account_status: MeEntitlementsResponseAccountStatus,
     pub official_creator: MeEntitlementsResponseOfficialCreator,
     ///Wire revision; V1.0 fixed to 1 per entitlements-wire-v1.md
-    pub schema_version: i64,
+    pub schema_version: MeEntitlementsResponseSchemaVersion,
     ///User subscription tier (data-model-v1.md §5.1)
     pub subscription_tier: MeEntitlementsResponseSubscriptionTier,
     ///User ID (prefix: 'usr_')
@@ -91,6 +91,53 @@ pub struct MeEntitlementsResponseOfficialCreator {
 impl MeEntitlementsResponseOfficialCreator {
     pub fn builder() -> builder::MeEntitlementsResponseOfficialCreator {
         Default::default()
+    }
+}
+///Wire revision; V1.0 fixed to 1 per entitlements-wire-v1.md
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct MeEntitlementsResponseSchemaVersion(i64);
+impl ::std::ops::Deref for MeEntitlementsResponseSchemaVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<MeEntitlementsResponseSchemaVersion> for i64 {
+    fn from(value: MeEntitlementsResponseSchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for MeEntitlementsResponseSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for MeEntitlementsResponseSchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for MeEntitlementsResponseSchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///User subscription tier (data-model-v1.md §5.1)
@@ -226,7 +273,10 @@ pub mod builder {
             super::MeEntitlementsResponseOfficialCreator,
             ::std::string::String,
         >,
-        schema_version: ::std::result::Result<i64, ::std::string::String>,
+        schema_version: ::std::result::Result<
+            super::MeEntitlementsResponseSchemaVersion,
+            ::std::string::String,
+        >,
         subscription_tier: ::std::result::Result<
             super::MeEntitlementsResponseSubscriptionTier,
             ::std::string::String,
@@ -278,7 +328,7 @@ pub mod builder {
         }
         pub fn schema_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::MeEntitlementsResponseSchemaVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.schema_version = value
