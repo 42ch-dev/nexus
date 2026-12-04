@@ -153,13 +153,10 @@ describe('useReviewMemory — result counters + invalidation', () => {
     );
 
     function ReviewHarness() {
-      const reviews = usePendingReviews(CREATOR);
-      const count = usePendingReviewCount(CREATOR);
-      const fragments = useMemoryFragments(CREATOR);
+      usePendingReviews(CREATOR);
+      usePendingReviewCount(CREATOR);
+      useMemoryFragments(CREATOR);
       const reviewMemory = useReviewMemory();
-      void reviews.data;
-      void count.data;
-      void fragments.data;
       return (
         <button type="button" onClick={() => reviewMemory.mutate(CREATOR)}>
           Review
@@ -204,13 +201,10 @@ describe('useReviewMemory — result counters + invalidation', () => {
     );
 
     function ReviewHarness() {
-      const reviews = usePendingReviews(CREATOR);
-      const count = usePendingReviewCount(CREATOR);
-      const fragments = useMemoryFragments(CREATOR);
+      usePendingReviews(CREATOR);
+      usePendingReviewCount(CREATOR);
+      useMemoryFragments(CREATOR);
       const reviewMemory = useReviewMemory();
-      void reviews.data;
-      void count.data;
-      void fragments.data;
       return (
         <button type="button" onClick={() => reviewMemory.mutate(CREATOR)}>
           Review

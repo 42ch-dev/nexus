@@ -22,7 +22,7 @@ use nexus_contracts::{
     CoreOutboxResolveRequest, CoreOutboxStatus, CoreOutboxStatusEntriesItem,
     CoreOutboxStatusEntriesItemBundleId, CoreOutboxStatusEntriesItemCreatedAt,
     CoreOutboxStatusEntriesItemDeliveryState, CoreOutboxStatusEntriesItemIdempotencyKey,
-    CoreOutboxStatusEntriesItemOutboxEntryId,
+    CoreOutboxStatusEntriesItemOutboxEntryId, CoreOutboxStatusEntriesItemSchemaVersion,
 };
 
 use crate::error::{local_db_err, CoreError, CoreResult};
@@ -167,7 +167,12 @@ fn map_entry(
         nexus_contracts::DeliveryState::Failed => CoreOutboxStatusEntriesItemDeliveryState::Failed,
     };
     Ok(CoreOutboxStatusEntriesItem {
-        schema_version: i64::from(entry.schema_version),
+        schema_version: CoreOutboxStatusEntriesItemSchemaVersion::try_from(i64::from(
+            entry.schema_version,
+        ))
+        .map_err(|e| CoreError::Internal {
+            category: format!("field_newtype: {e}"),
+        })?,
         outbox_entry_id: newtype_value::<CoreOutboxStatusEntriesItemOutboxEntryId>(
             &entry.outbox_entry_id,
         )?,

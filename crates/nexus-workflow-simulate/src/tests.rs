@@ -59,7 +59,7 @@ fn walk_reaches_the_default_branch_and_classifies_waits() {
     );
     assert_eq!(trajectory.stubbed_judges, ["route"]);
     assert_eq!(trajectory.simulation_level, "reachability");
-    assert_eq!(trajectory.schema_version, 1);
+    assert_eq!(*trajectory.schema_version, 1);
     assert_eq!(
         trajectory
             .predicted_waits

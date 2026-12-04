@@ -29,7 +29,7 @@ pub struct CoreOutboxStatusEntriesItem {
     pub outbox_entry_id: CoreOutboxStatusEntriesItemOutboxEntryId,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub retry_count: ::std::option::Option<u64>,
-    pub schema_version: i64,
+    pub schema_version: CoreOutboxStatusEntriesItemSchemaVersion,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::std::string::String>,
 }
@@ -338,6 +338,53 @@ impl<'de> ::serde::Deserialize<'de> for CoreOutboxStatusEntriesItemOutboxEntryId
             })
     }
 }
+///`CoreOutboxStatusEntriesItemSchemaVersion`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct CoreOutboxStatusEntriesItemSchemaVersion(i64);
+impl ::std::ops::Deref for CoreOutboxStatusEntriesItemSchemaVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<CoreOutboxStatusEntriesItemSchemaVersion> for i64 {
+    fn from(value: CoreOutboxStatusEntriesItemSchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CoreOutboxStatusEntriesItemSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for CoreOutboxStatusEntriesItemSchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CoreOutboxStatusEntriesItemSchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
+    }
+}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -417,7 +464,10 @@ pub mod builder {
             ::std::option::Option<u64>,
             ::std::string::String,
         >,
-        schema_version: ::std::result::Result<i64, ::std::string::String>,
+        schema_version: ::std::result::Result<
+            super::CoreOutboxStatusEntriesItemSchemaVersion,
+            ::std::string::String,
+        >,
         updated_at: ::std::result::Result<
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
@@ -542,7 +592,7 @@ pub mod builder {
         }
         pub fn schema_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::CoreOutboxStatusEntriesItemSchemaVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.schema_version = value

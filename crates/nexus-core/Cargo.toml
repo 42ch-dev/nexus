@@ -151,7 +151,7 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"], o
 nexus-provider-ports = { path = "../nexus-provider-ports", optional = true }
 # graph-flow is the engine's session backend: the execution layer names
 # `SessionStorage` directly (the engine trait surface does not re-export it).
-graph-flow = { version = "=0.8.1", default-features = false, optional = true }
+graph-flow = { version = "~0.8.1", default-features = false, optional = true }
 tokio-util = { workspace = true, optional = true }
 nexus-agent-host = { path = "../nexus-agent-host", optional = true }
 nexus-acp-host = { path = "../nexus-acp-host", optional = true }

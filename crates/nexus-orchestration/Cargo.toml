@@ -12,11 +12,14 @@ publish = false
 workspace = true
 
 [dependencies]
-# 2026-09-10 dependency sweep (#276): 0.2.3 → 0.8.0. default-features=false
-# disables upstream's new `postgres` default (production storage is the
-# custom SQLite SessionStorage, not upstream PostgreSQL); `rig` stays off
-# (per best-practices §1.2 pin policy).
-graph-flow = { version = "=0.8.1", default-features = false }
+# Patch-compatible range since the 2026-12 dependency round (0.2.3 → 0.8.0
+# earlier, #276): a `~` range lets patch releases resolve without a manifest
+# edit, while `tooling/check-graph-pins.sh` keeps the engine graph on exactly
+# one resolved version — a split would break type identity, so the pin fails
+# instead of surfacing as a duplicate-type build error. default-features=false
+# disables upstream's `postgres` default (production storage is the custom
+# SQLite SessionStorage, not upstream PostgreSQL); `rig` stays off.
+graph-flow = { version = "~0.8.1", default-features = false }
 async-trait = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "process", "io-util", "time", "net"] }
 # sqlx: workspace dep is declared + feature-gated by WS8 T1 (runtime-tokio, sqlite, macros, migrate, chrono, uuid).

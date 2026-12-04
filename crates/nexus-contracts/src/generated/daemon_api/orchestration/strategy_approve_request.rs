@@ -15,7 +15,7 @@ pub struct NexusSimulationTrajectory {
     ///Static parking points reachable from `entry`.
     pub predicted_waits: ::std::vec::Vec<SimulationPredictedWait>,
     ///Trajectory contract revision, fixed at 1 for this shape. A structural change bumps it; adding a `simulation_level` value does not.
-    pub schema_version: i64,
+    pub schema_version: NexusSimulationTrajectorySchemaVersion,
     ///Open string naming how deeply the walk explored the graph. `reachability` is the only value v0 emits: judge branches are not explored (each `llm_judge` follows its declared default edge and is listed in `stubbed_judges`) and no provider is called. Consumers MUST treat an unknown value as a newer, unsupported level instead of failing deserialization or assuming `reachability`.
     pub simulation_level: ::std::string::String,
     ///Node ids visited through an `exit_when.kind: llm_judge` whose declared default branch was followed without a model call.
@@ -88,6 +88,53 @@ for NexusSimulationTrajectoryEffectSummary {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
+    }
+}
+///Trajectory contract revision, fixed at 1 for this shape. A structural change bumps it; adding a `simulation_level` value does not.
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct NexusSimulationTrajectorySchemaVersion(i64);
+impl ::std::ops::Deref for NexusSimulationTrajectorySchemaVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<NexusSimulationTrajectorySchemaVersion> for i64 {
+    fn from(value: NexusSimulationTrajectorySchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for NexusSimulationTrajectorySchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for NexusSimulationTrajectorySchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for NexusSimulationTrajectorySchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///A statically predicted parking point. Static over-approximation: the wait may never fire at run time.
@@ -194,7 +241,10 @@ pub mod builder {
             ::std::vec::Vec<super::SimulationPredictedWait>,
             ::std::string::String,
         >,
-        schema_version: ::std::result::Result<i64, ::std::string::String>,
+        schema_version: ::std::result::Result<
+            super::NexusSimulationTrajectorySchemaVersion,
+            ::std::string::String,
+        >,
         simulation_level: ::std::result::Result<
             ::std::string::String,
             ::std::string::String,
@@ -274,7 +324,7 @@ pub mod builder {
         }
         pub fn schema_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::NexusSimulationTrajectorySchemaVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.schema_version = value

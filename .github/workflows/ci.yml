@@ -191,18 +191,27 @@ jobs:
         run: pnpm run codegen
       - name: Run codegen tests
         run: pnpm --filter nexus-codegen test
-      - name: Check generated code is up-to-date
+      # The published TypeScript types are the wire contract consumers import,
+      # so the regenerated tree must be committed. This is contract freshness
+      # for the published surface, not a version/hash gate; the Rust generated
+      # tree is verified semantically below (wire drift + callsite coverage).
+      - name: Check committed TypeScript generated output is fresh
+        run: git diff --exit-code packages/nexus-contracts/src/generated/
+      # Semantic gate replacing the former generated-byte diff: a generator or
+      # dependency patch may legitimately change bytes, so what must hold is
+      # that every consumer compiles against the regenerated output. Two
+      # packages expose only `build` (no `typecheck`), and desktop consumes
+      # service's emitted declarations, so that chain is built in dependency
+      # order first. The Rust consumers are compiled by the
+      # `Codegen callsite coverage` step below (`cargo check --workspace`).
+      - name: Compile regenerated contracts through the dependency chain
         run: |
-          # After running codegen, check if generated files match committed versions
-          if ! git diff --exit-code packages/nexus-contracts/src/generated/ crates/nexus-contracts/src/generated/; then
-            echo "❌ Generated code is outdated or not committed!"
-            echo "Please run 'pnpm run codegen' locally and commit the changes."
-            echo ""
-            echo "Changed files:"
-            git diff --name-only packages/nexus-contracts/src/generated/ crates/nexus-contracts/src/generated/
-            exit 1
-          fi
-          echo "✅ Generated code is up-to-date"
+          pnpm --filter @42ch/nexus-native run build
+          pnpm --filter @42ch/nexus-provider-acp run build
+          pnpm --filter @42ch/nexus-service run build
+          pnpm --dir apps/desktop-electron run build
+      - name: Typecheck remaining TypeScript consumers
+        run: pnpm run typecheck
       - name: Verify TypeScript generated
         run: test -d packages/nexus-contracts/src/generated && test -f packages/nexus-contracts/src/generated/index.ts
       - name: Verify Rust generated
@@ -222,6 +231,12 @@ jobs:
           # crate, never persist a partial cache from a failed run.
           cache-all-crates: false
           cache-on-failure: false
+      # The callsite check below proves consumers compile; this proves the
+      # freshly regenerated Rust still matches the JSON Schemas. Without it a
+      # generator patch that silently changes wire types would only fail in
+      # the separate schema-consistency job, which never sees this tree.
+      - name: Wire schema drift against regenerated output
+        run: bash tooling/check-wire-drift.sh
       - name: Codegen callsite coverage
         run: bash tooling/check-codegen-callsite-coverage.sh
 

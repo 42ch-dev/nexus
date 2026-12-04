@@ -23,9 +23,9 @@ pub struct SoulNarrativeResponse {
         ::std::string::String,
     >,
     ///Minimum distinct keyword count required before synthesis is allowed. Exposed so clients can render threshold copy and tests.
-    pub min_distinct_keyword_count: i64,
+    pub min_distinct_keyword_count: SoulNarrativeResponseMinDistinctKeywordCount,
     ///Minimum fragment count required before synthesis is allowed. Exposed so clients can render threshold copy and tests.
-    pub min_fragment_count: i64,
+    pub min_fragment_count: SoulNarrativeResponseMinFragmentCount,
     ///Cached reflective narrative. Present only for `current` or `stale` rows; omitted for `ungenerated` and `insufficient_data`.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub narrative: ::std::option::Option<::std::string::String>,
@@ -37,6 +37,100 @@ pub struct SoulNarrativeResponse {
 impl SoulNarrativeResponse {
     pub fn builder() -> builder::SoulNarrativeResponse {
         Default::default()
+    }
+}
+///Minimum distinct keyword count required before synthesis is allowed. Exposed so clients can render threshold copy and tests.
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct SoulNarrativeResponseMinDistinctKeywordCount(i64);
+impl ::std::ops::Deref for SoulNarrativeResponseMinDistinctKeywordCount {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<SoulNarrativeResponseMinDistinctKeywordCount> for i64 {
+    fn from(value: SoulNarrativeResponseMinDistinctKeywordCount) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for SoulNarrativeResponseMinDistinctKeywordCount {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for SoulNarrativeResponseMinDistinctKeywordCount {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![20_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SoulNarrativeResponseMinDistinctKeywordCount {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
+    }
+}
+///Minimum fragment count required before synthesis is allowed. Exposed so clients can render threshold copy and tests.
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct SoulNarrativeResponseMinFragmentCount(i64);
+impl ::std::ops::Deref for SoulNarrativeResponseMinFragmentCount {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<SoulNarrativeResponseMinFragmentCount> for i64 {
+    fn from(value: SoulNarrativeResponseMinFragmentCount) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for SoulNarrativeResponseMinFragmentCount {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for SoulNarrativeResponseMinFragmentCount {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![10_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SoulNarrativeResponseMinFragmentCount {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///Narrative cache state. `insufficient_data` means the endpoint did not invoke synthesis because one or more minimum thresholds is not met.
@@ -124,8 +218,14 @@ pub mod builder {
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
         >,
-        min_distinct_keyword_count: ::std::result::Result<i64, ::std::string::String>,
-        min_fragment_count: ::std::result::Result<i64, ::std::string::String>,
+        min_distinct_keyword_count: ::std::result::Result<
+            super::SoulNarrativeResponseMinDistinctKeywordCount,
+            ::std::string::String,
+        >,
+        min_fragment_count: ::std::result::Result<
+            super::SoulNarrativeResponseMinFragmentCount,
+            ::std::string::String,
+        >,
         narrative: ::std::result::Result<
             ::std::option::Option<::std::string::String>,
             ::std::string::String,
@@ -244,7 +344,9 @@ pub mod builder {
         }
         pub fn min_distinct_keyword_count<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<
+                super::SoulNarrativeResponseMinDistinctKeywordCount,
+            >,
             T::Error: ::std::fmt::Display,
         {
             self.min_distinct_keyword_count = value
@@ -258,7 +360,7 @@ pub mod builder {
         }
         pub fn min_fragment_count<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::SoulNarrativeResponseMinFragmentCount>,
             T::Error: ::std::fmt::Display,
         {
             self.min_fragment_count = value

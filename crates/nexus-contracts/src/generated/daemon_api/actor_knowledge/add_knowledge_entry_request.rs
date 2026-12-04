@@ -35,8 +35,10 @@ impl AddKnowledgeEntryRequest {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(tag = "kind", content = "character_id")]
 pub enum AddKnowledgeEntryRequestAudience {
+    ///SharedKnowledgeAudience
     #[serde(rename = "shared")]
     Shared,
+    ///AuthorOnlyKnowledgeAudience
     #[serde(rename = "author-only")]
     AuthorOnly,
     ///CharacterPrivateKnowledgeAudience

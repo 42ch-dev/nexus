@@ -1,7 +1,7 @@
 ---
 module: nexus (Rust workspace)
 date: 2026-04-17
-last_updated: 2026-10-12
+last_updated: 2026-12-05
 problem_type: best_practice
 category: best-practices
 severity: medium
@@ -52,7 +52,8 @@ Any dependency used by **two or more** workspace crates MUST be declared once un
 
 ### 1.2 Version pinning
 
-- **Protocol / ABI sensitive crates** (`agent-client-protocol`, `graph-flow`): pin exactly with `=X.Y.Z`. Rationale: wire-level breakage is silent until runtime.
+- **Protocol / ABI sensitive crates** (`agent-client-protocol`, `graph-flow`, `rmcp`): use patch-compatible `~X.Y.Z` ranges by default. SemVer patch upgrades must not require manual pin edits; behavior is protected by conformance/drift tests and exactly-one-version graph checks, not by version literals. Use an exact `=X.Y.Z` pin only when cross-crate type identity or an upstream lockstep genuinely requires one resolved version (for example `libp2p` with `spoke-connect`).
+- **Dev-dependency caveat (AR-74)**: `tooling/check-graph-pins.sh` probes `--edges normal,build`, so dev-dependencies are outside its exactly-one-version guarantee. A dev-dependency range such as the `nexus42` ACP probe must therefore be kept aligned by hand with the shipped `nexus-acp-host` requirement; the graph check does not enforce that pair.
 - **Other crates**: caret `X.Y` (e.g. `"1.0"`, `"0.12"`). Cargo resolves the latest compatible patch.
 - **Forbidden**: bare `*`, unqualified git dependencies in production crates, path dependencies to directories outside the workspace.
 - **Carve-out (V1.170)**: standalone crates under `modules/` that are **excluded** from the workspace (root `Cargo.toml` `exclude = ["modules/nexus-module-manifest"]`) MAY be path-dependencies of workspace crates — the `exclude` entry resolves the otherwise-conflicting workspace membership (see [standalone-crate-monorepo-topology.md](conventions/standalone-crate-monorepo-topology.md)). The ban on path deps to directories outside the workspace still applies to anything not excluded this way.
@@ -103,7 +104,7 @@ Changing a decision in §2 follows the flow in §4. Do not silently swap crates,
 
 **Status: retired in two steps.** v1.186 (`6e2535415`, 2026-09-10) deleted the `crates/nexus-orchestration/src/worker/` subtree (ipc, manager, registry, transport) and the hidden `nexus42 acp-worker` CLI with its AgentSlot; v1.193 P2 (`e3df40f13`, 2026-09-21) retired the daemon-side per-creator `acp-worker` composition. No `crates/nexus-acp-worker` ever existed, and `jsonrpsee` is not a workspace dependency. The design that lived here (a `RpcTransport` trait over NDJSON on stdio, with an in-memory duplex test shim) was removed with the layer it served, so it is not a precedent for a new transport decision.
 
-**What replaced it**: providers reach the runtime through the upstream ACP client, `agent-client-protocol = "=5.1.0"` in `crates/nexus-acp-host/Cargo.toml`, behind Nexus-owned DTOs. A future IPC need starts from a new decision record, not from this entry.
+**What replaced it**: providers reach the runtime through the upstream ACP client declared in `crates/nexus-acp-host/Cargo.toml` as a patch-compatible range, behind Nexus-owned DTOs. A future IPC need starts from a new decision record, not from this entry.
 
 ---
 

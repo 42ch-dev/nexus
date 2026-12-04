@@ -14,7 +14,7 @@
 //! V1.0 supports `story_manifest` delta type in the deltas array,
 //! required for context-assembly summary payloads.
 
-use nexus_contracts::generated::{Bundle, Delta};
+use nexus_contracts::generated::{Bundle, BundleSchemaVersion, Delta};
 use nexus_contracts::{BundleType, DeltaOperation, DeltaType, ManuscriptPhase};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -330,7 +330,8 @@ impl BundleBuilder {
         let canonical_hash = crate::canonical_hash::canonical_hash_for_deltas(&delta_values)?;
 
         let bundle = Bundle {
-            schema_version: 1,
+            schema_version: BundleSchemaVersion::try_from(1)
+                .expect("bundle schema_version is the schema const"),
             bundle_id: parse_bundle_field("bundle_id", &bundle_id)?,
             command_id: parse_bundle_field("command_id", &command_id)?,
             workspace_id: parse_bundle_field("workspace_id", &self.workspace_id)?,
@@ -436,7 +437,7 @@ mod tests {
             .build()
             .expect("should build");
 
-        assert_eq!(bundle.schema_version, 1);
+        assert_eq!(*bundle.schema_version, 1);
         assert_eq!(bundle.workspace_id.to_string(), "wrk_001");
         assert_eq!(bundle.world_id.to_string(), "wld_001");
         assert_eq!(bundle.creator_id.to_string(), "ctr_001");

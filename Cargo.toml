@@ -335,30 +335,31 @@ libp2p = { version = "=0.57.1", features = ["ed25519"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 # V1.168 P1 (native claude/codex replace): typed Rust SDKs for the Claude Code
 # CLI stream-json protocol and the Codex app-server JSON-RPC protocol (PD-2).
-# Exact pins: the T1 mapper tests lock the decode contract against these exact
-# crate versions (AR-1, AR-3); bump deliberately with the next iteration.
+# Patch ranges (AR-1, AR-3): the T1 mapper tests lock the decode contract, so a
+# patch release that changes decoding fails those tests instead of requiring a
+# manifest edit before the upgrade can resolve.
 # `default-features = false` drops `sync-client`; claude's `auth` feature is
 # not in default and must stay off (PD-2). Consumed by `nexus-agent-host`.
-claude-codes = { version = "=2.1.332", default-features = false, features = ["async-client"] }
-codex-codes = { version = "=0.169.10", default-features = false, features = ["async-client"] }
+claude-codes = { version = "~2.1.335", default-features = false, features = ["async-client"] }
+codex-codes = { version = "~0.169.15", default-features = false, features = ["async-client"] }
 
 # V1.168 P2 introduced this Rust SDK for the DeepSeek Harness runtime
-# (PD-4); V1.188 P0 T1 bumps the exact pin to 0.2.0 (profile/dsh_bin
+# (PD-4); V1.188 P0 T1 bumps the pin to 0.2.0 (profile/dsh_bin
 # launch surface, five-field RunResult, expanded Error taxonomy). The
 # crate publishes no features (`features: {}` in the registry index) — a
-# plain exact pin, nothing to turn off (AR-3). The local SDK checkout
+# plain patch range, nothing to turn off (AR-3). The local SDK checkout
 # (`~/workspace/ai/deepseek/dsh-rust-sdk`) is reference only, never a path
 # dep. Consumed by `nexus-agent-host`. Version must never be mirrored in
 # `docs/` (PD-6).
-deepseek-harness-sdk = "=0.2.4"
-napi = { version = "=3.16.2", default-features = false, features = [
+deepseek-harness-sdk = "~0.2.4"
+napi = { version = "~3.16.3", default-features = false, features = [
     "napi8",
     "tokio_rt",
     "serde-json",
     "dyn-symbols",
 ] }
-napi-derive = "=3.7.2"
-napi-build = "=2.7.0"
+napi-derive = "~3.7.2"
+napi-build = "~2.7.0"
 
 # --- Dev profile: keep local `target/` smaller ---
 # Default `debug = true` (full) inflates deps/rlibs and test binaries. Line-limited

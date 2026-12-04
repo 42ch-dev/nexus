@@ -1,7 +1,7 @@
 ---
 module: contracts-codegen
 date: 2026-07-24
-last_updated: 2026-10-12
+last_updated: 2026-12-05
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
@@ -105,6 +105,10 @@ Typify maps `format: date-time` to `chrono::DateTime<…>`. Serde's default seri
 Typify inlines a distinct struct copy for every schema that references a shared definition (e.g. each daemon-api response gets its own `NexusSourceAnchor` copy, not `common_types::SourceAnchor`). Adapting consumers requires JSON round-trip bridges (`handlers/mod.rs` `wire_convert`), `NonZeroU64::new(…).unwrap()` at boundaries, and `DateTime::parse_from_rfc3339` in domain mappers.
 
 **Rule:** land drift green first, then schedule a fix wave across `nexus-core`, `nexus-narrative`, `nexus-knowledge` (merged from `nexus-kb` V1.139), `nexus-orchestration`, and integration tests. Do not block codegen merge on every call-site polish if drift + clippy are green.
+
+### 5. Const enforcement can expose latent producer mismatches
+
+A generator upgrade may turn a previously plain integer into a const-validated newtype. That is a wire-contract improvement, but it can expose producers that were already emitting an invalid value. Fix the producer to the schema's contract value; do not widen the schema, relax the mapper, or delete the rejection test. Keep a consumer-visible deserialization rejection case when the old in-memory negative test becomes unrepresentable. In the typify 0.10.2 upgrade, this exposed an outbox producer using the workspace envelope revision against an outbox-status `const: 1`; the targeted `home_services` test caught the regression that compile-only checks missed.
 
 ## Anti-patterns
 

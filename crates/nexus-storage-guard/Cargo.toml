@@ -13,4 +13,4 @@ unsafe_code = "allow"
 
 [dependencies]
 sqlx = { workspace = true }
-libsqlite3-sys = { version = "=0.37.0", features = ["bundled"] }
+libsqlite3-sys = { version = "~0.40.0", features = ["bundled"] }

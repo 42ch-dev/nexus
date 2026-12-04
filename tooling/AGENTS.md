@@ -5,11 +5,12 @@
 Before merging, run the same checks as CI (`.github/workflows/ci.yml`):
 
 1. `pnpm run validate-schemas` — validate JSON Schema files
-2. `pnpm run codegen` then `git diff --exit-code packages/nexus-contracts/src/generated/ crates/nexus-contracts/src/generated/` — generated output must match committed versions
+2. `pnpm run codegen`, then `git diff --exit-code packages/nexus-contracts/src/generated/` — the published TypeScript wire types must be committed fresh; this is a published-surface freshness check, not a version/hash gate. Then `pnpm --filter @42ch/nexus-native run build`, `pnpm --filter @42ch/nexus-provider-acp run build`, `pnpm --filter @42ch/nexus-service run build`, `pnpm --dir apps/desktop-electron run build`, and `pnpm run typecheck` — the four builds cover the consumers that expose only `build` (desktop consumes service's emitted declarations) and `pnpm run typecheck` covers the rest.
 3. `./tooling/check-wire-drift.sh` — wire schema drift detection (runs `cargo test --test schema_drift_detection`)
-4. `cargo +nightly fmt --all -- --check` — nightly rustfmt required
-5. `cargo clippy --all -- -D warnings` — lint warnings fail CI
-6. `pnpm run typecheck` — TypeScript contract package
+4. `bash tooling/check-codegen-callsite-coverage.sh` — compile every generated-contract callsite
+5. `cargo +nightly fmt --all -- --check` — nightly rustfmt required
+6. `cargo clippy --all -- -D warnings` — lint warnings fail CI
+7. `pnpm run typecheck` — TypeScript contract package
 
 ## Wire Schema Drift Detection
 
