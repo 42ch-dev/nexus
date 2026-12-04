@@ -16,9 +16,11 @@
 //! would then be walked and rolled up.
 
 use nexus_contracts::generated::daemon_api::orchestration::simulation_trajectory::{
-    SimulationPredictedWait, SimulationPredictedWaitReason, SimulationTrajectorySchemaVersion,
+    SimulationPredictedWait, SimulationPredictedWaitReason,
 };
-use nexus_contracts::{SimulationTrajectory, SimulationTrajectoryEffectSummary};
+use nexus_contracts::{
+    SimulationTrajectory, SimulationTrajectoryEffectSummary, SimulationTrajectorySchemaVersion,
+};
 use nexus_workflow_ir::{
     content_hash, WorkflowDocument, WorkflowEdge, WorkflowEdgeKind, WorkflowExitWhenKind,
     WorkflowNode, WorkflowNodeEffectClass, WorkflowNodeKind, WorkflowSignalBindingAction,

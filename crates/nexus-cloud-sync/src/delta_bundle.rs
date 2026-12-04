@@ -14,8 +14,7 @@
 //! V1.0 supports `story_manifest` delta type in the deltas array,
 //! required for context-assembly summary payloads.
 
-use nexus_contracts::generated::platform::sync::bundle::BundleSchemaVersion;
-use nexus_contracts::generated::{Bundle, Delta};
+use nexus_contracts::generated::{Bundle, BundleSchemaVersion, Delta};
 use nexus_contracts::{BundleType, DeltaOperation, DeltaType, ManuscriptPhase};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
