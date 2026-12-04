@@ -198,8 +198,10 @@ nexus-wasm-host = { path = "../../crates/nexus-wasm-host" }
 # V1.174 P1 T0 (AR-75 C-1): scripted in-process ACP agent probe
 # (`tests/mcp_acp_probe.rs`) — the SDK's Agent/Client roles + Channel
 # duplex run the full newSession.mcp_servers round trip without a live
-# LLM. Follows the shipped graph's SDK range through nexus-acp-host (no
-# separate pin to keep in step); the SDK enables no features by default
+# LLM. The range below must be kept aligned by hand with the shipped
+# graph's nexus-acp-host requirement — Cargo does not derive a
+# dev-dependency version from the path dependency, so both move together in
+# the same round; the SDK enables no features by default
 # (`default = []`; `process`, `stdio`, `schemars` are opt-in and none is
 # enabled), stable protocol v1 only; dev-only, tests-only (graph pins use
 # --edges normal, dev-deps excluded). None enabled: Nexus owns child-process
