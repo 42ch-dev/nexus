@@ -225,6 +225,12 @@ jobs:
           # crate, never persist a partial cache from a failed run.
           cache-all-crates: false
           cache-on-failure: false
+      # The callsite check below proves consumers compile; this proves the
+      # freshly regenerated Rust still matches the JSON Schemas. Without it a
+      # generator patch that silently changes wire types would only fail in
+      # the separate schema-consistency job, which never sees this tree.
+      - name: Wire schema drift against regenerated output
+        run: bash tooling/check-wire-drift.sh
       - name: Codegen callsite coverage
         run: bash tooling/check-codegen-callsite-coverage.sh
 
