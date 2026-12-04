@@ -1208,7 +1208,7 @@ fn write_mod_rs(
             "//! Scope submodule names can collide (e.g. `domain::memory` vs `daemon_api::memory`);".into(),
             "//! the flat TYPE re-exports are all unique, so the module-name ambiguity is benign.".into(),
             "#![allow(ambiguous_glob_reexports)]".into(),
-            "// @generated clippy allow set for typify 0.3 output - do not hand-tune; complete set under workspace pedantic + nursery groups.".into(),
+            "// @generated clippy allow set for typify's generated output (const newtypes included) - do not hand-tune; complete set under workspace pedantic + nursery groups.".into(),
             "#![allow(".into(),
             "    clippy::clone_on_copy,".into(),
             "    clippy::default_trait_access,".into(),

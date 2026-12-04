@@ -8,7 +8,7 @@
 //! Scope submodule names can collide (e.g. `domain::memory` vs `daemon_api::memory`);
 //! the flat TYPE re-exports are all unique, so the module-name ambiguity is benign.
 #![allow(ambiguous_glob_reexports)]
-// @generated clippy allow set for typify 0.3 output - do not hand-tune; complete set under workspace pedantic + nursery groups.
+// @generated clippy allow set for typify's generated output (const newtypes included) - do not hand-tune; complete set under workspace pedantic + nursery groups.
 #![allow(
     clippy::clone_on_copy,
     clippy::default_trait_access,
