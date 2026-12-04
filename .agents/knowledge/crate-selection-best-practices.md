@@ -1,7 +1,7 @@
 ---
 module: nexus (Rust workspace)
 date: 2026-04-17
-last_updated: 2026-10-12
+last_updated: 2026-12-05
 problem_type: best_practice
 category: best-practices
 severity: medium
@@ -52,7 +52,7 @@ Any dependency used by **two or more** workspace crates MUST be declared once un
 
 ### 1.2 Version pinning
 
-- **Protocol / ABI sensitive crates** (`agent-client-protocol`, `graph-flow`): pin exactly with `=X.Y.Z`. Rationale: wire-level breakage is silent until runtime.
+- **Protocol / ABI sensitive crates** (`agent-client-protocol`, `graph-flow`, `rmcp`): use patch-compatible `~X.Y.Z` ranges by default. SemVer patch upgrades must not require manual pin edits; behavior is protected by conformance/drift tests and exactly-one-version graph checks, not by version literals. Use an exact `=X.Y.Z` pin only when cross-crate type identity or an upstream lockstep genuinely requires one resolved version (for example `libp2p` with `spoke-connect`).
 - **Other crates**: caret `X.Y` (e.g. `"1.0"`, `"0.12"`). Cargo resolves the latest compatible patch.
 - **Forbidden**: bare `*`, unqualified git dependencies in production crates, path dependencies to directories outside the workspace.
 - **Carve-out (V1.170)**: standalone crates under `modules/` that are **excluded** from the workspace (root `Cargo.toml` `exclude = ["modules/nexus-module-manifest"]`) MAY be path-dependencies of workspace crates — the `exclude` entry resolves the otherwise-conflicting workspace membership (see [standalone-crate-monorepo-topology.md](conventions/standalone-crate-monorepo-topology.md)). The ban on path deps to directories outside the workspace still applies to anything not excluded this way.
