@@ -8,6 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::common_types::DeliveryState;
 
+/// Contract revision carried by every local outbox entry.
+///
+/// This is the `core-outbox-status` wire const (1) — deliberately not the
+/// envelope revision that `generated::LATEST_SCHEMA_VERSION` tracks, which
+/// moves with the bundle/command schemas.
+pub const OUTBOX_ENTRY_SCHEMA_VERSION: u32 = 1;
+
 /// `OutboxEntry` entity representing a local send queue item.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
