@@ -193,10 +193,18 @@ jobs:
         run: pnpm --filter nexus-codegen test
       # Semantic gate replacing the former generated-byte diff: a generator or
       # dependency patch may legitimately change bytes, so what must hold is
-      # that the regenerated TypeScript still compiles along with every
-      # workspace consumer. The Rust consumers are compiled by the
+      # that every consumer compiles against the regenerated output. Two
+      # packages expose only `build` (no `typecheck`), and desktop consumes
+      # service's emitted declarations, so that chain is built in dependency
+      # order first. The Rust consumers are compiled by the
       # `Codegen callsite coverage` step below (`cargo check --workspace`).
-      - name: Typecheck regenerated TypeScript consumers
+      - name: Compile regenerated contracts through the dependency chain
+        run: |
+          pnpm --filter @42ch/nexus-native run build
+          pnpm --filter @42ch/nexus-provider-acp run build
+          pnpm --filter @42ch/nexus-service run build
+          pnpm --dir apps/desktop-electron run build
+      - name: Typecheck remaining TypeScript consumers
         run: pnpm run typecheck
       - name: Verify TypeScript generated
         run: test -d packages/nexus-contracts/src/generated && test -f packages/nexus-contracts/src/generated/index.ts
