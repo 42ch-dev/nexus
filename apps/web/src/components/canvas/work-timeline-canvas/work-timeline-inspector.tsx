@@ -365,6 +365,13 @@ export function WorkTimelineBriefEraInspector({
   const startHint = data.startHint;
   const endHint = data.endHint;
   const worldSummary = data.worldSummary;
+  // `version` reaches this projection through an erased cast, so narrow it
+  // before it is stringified: an unresolved or loose declaration must not
+  // render `[object Object]` in the era pill.
+  const version =
+    typeof data.version === 'number' || typeof data.version === 'string'
+      ? String(data.version)
+      : null;
 
   const span = (() => {
     if (startHint && endHint) {
@@ -398,11 +405,11 @@ export function WorkTimelineBriefEraInspector({
           />
           {t('workTimeline.briefEraInspector.title', { defaultValue: 'Brief era' })}
         </h3>
-        {data.version !== undefined ? (
+        {version !== null ? (
           <span className="rounded-pill bg-gray-alpha-100 px-1.5 py-0.5 font-mono text-label-12 text-gray-700">
             {t('workTimeline.inspector.version', {
-              version: data.version,
-              defaultValue: `v${data.version}`,
+              version,
+              defaultValue: `v${version}`,
             })}
           </span>
         ) : null}
