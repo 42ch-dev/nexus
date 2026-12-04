@@ -26,6 +26,10 @@ use napi_derive::napi;
 use nexus_contracts::generated::daemon_api::agent_host::{
     CreateSessionRequest, ExecuteOperationRequest,
 };
+use nexus_contracts::generated::core::native_compatibility::{
+    NativeCompatibilityNapiMinimum, NativeCompatibilityNativeApiVersion,
+    NativeCompatibilityWriterProtocol,
+};
 use nexus_contracts::native_compatibility::NativeCompatibilityContractTreeSha256;
 use nexus_contracts::{
     CoreChangesRequest, CoreCloseReport, CoreHostQuery, CoreHostQueryResponse, NativeCompatibility,
@@ -53,14 +57,17 @@ fn db_schema_max() -> u64 {
 #[napi]
 pub fn compatibility() -> Result<String> {
     let compat = NativeCompatibility {
-        native_api_version: 1,
-        writer_protocol: 1,
+        native_api_version: NativeCompatibilityNativeApiVersion::try_from(1)
+            .expect("native_api_version is the schema const"),
+        writer_protocol: NativeCompatibilityWriterProtocol::try_from(1)
+            .expect("writer_protocol is the schema const"),
         target_triple: env!("NEXUS_BUILD_TARGET").to_string(),
         package_version: env!("CARGO_PKG_VERSION").to_string(),
         contract_tree_sha256: contract_tree_sha256(),
         db_schema_min: db_schema_min(),
         db_schema_max: db_schema_max(),
-        napi_minimum: 8,
+        napi_minimum: NativeCompatibilityNapiMinimum::try_from(8)
+            .expect("napi_minimum is the schema const"),
     };
     Ok(serde_json::to_string(&compat)?)
 }

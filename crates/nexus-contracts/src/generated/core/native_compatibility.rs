@@ -9,11 +9,11 @@ pub struct NativeCompatibility {
     pub contract_tree_sha256: NativeCompatibilityContractTreeSha256,
     pub db_schema_max: u64,
     pub db_schema_min: u64,
-    pub napi_minimum: i64,
-    pub native_api_version: i64,
+    pub napi_minimum: NativeCompatibilityNapiMinimum,
+    pub native_api_version: NativeCompatibilityNativeApiVersion,
     pub package_version: ::std::string::String,
     pub target_triple: ::std::string::String,
-    pub writer_protocol: i64,
+    pub writer_protocol: NativeCompatibilityWriterProtocol,
 }
 impl NativeCompatibility {
     pub fn builder() -> builder::NativeCompatibility {
@@ -79,6 +79,147 @@ impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityContractTreeSha256 {
             })
     }
 }
+///`NativeCompatibilityNapiMinimum`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct NativeCompatibilityNapiMinimum(i64);
+impl ::std::ops::Deref for NativeCompatibilityNapiMinimum {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<NativeCompatibilityNapiMinimum> for i64 {
+    fn from(value: NativeCompatibilityNapiMinimum) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for NativeCompatibilityNapiMinimum {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for NativeCompatibilityNapiMinimum {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![8_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityNapiMinimum {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
+    }
+}
+///`NativeCompatibilityNativeApiVersion`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct NativeCompatibilityNativeApiVersion(i64);
+impl ::std::ops::Deref for NativeCompatibilityNativeApiVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<NativeCompatibilityNativeApiVersion> for i64 {
+    fn from(value: NativeCompatibilityNativeApiVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for NativeCompatibilityNativeApiVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for NativeCompatibilityNativeApiVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityNativeApiVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
+    }
+}
+///`NativeCompatibilityWriterProtocol`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct NativeCompatibilityWriterProtocol(i64);
+impl ::std::ops::Deref for NativeCompatibilityWriterProtocol {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<NativeCompatibilityWriterProtocol> for i64 {
+    fn from(value: NativeCompatibilityWriterProtocol) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for NativeCompatibilityWriterProtocol {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for NativeCompatibilityWriterProtocol {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityWriterProtocol {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
+    }
+}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -89,8 +230,14 @@ pub mod builder {
         >,
         db_schema_max: ::std::result::Result<u64, ::std::string::String>,
         db_schema_min: ::std::result::Result<u64, ::std::string::String>,
-        napi_minimum: ::std::result::Result<i64, ::std::string::String>,
-        native_api_version: ::std::result::Result<i64, ::std::string::String>,
+        napi_minimum: ::std::result::Result<
+            super::NativeCompatibilityNapiMinimum,
+            ::std::string::String,
+        >,
+        native_api_version: ::std::result::Result<
+            super::NativeCompatibilityNativeApiVersion,
+            ::std::string::String,
+        >,
         package_version: ::std::result::Result<
             ::std::string::String,
             ::std::string::String,
@@ -99,7 +246,10 @@ pub mod builder {
             ::std::string::String,
             ::std::string::String,
         >,
-        writer_protocol: ::std::result::Result<i64, ::std::string::String>,
+        writer_protocol: ::std::result::Result<
+            super::NativeCompatibilityWriterProtocol,
+            ::std::string::String,
+        >,
     }
     impl ::std::default::Default for NativeCompatibility {
         fn default() -> Self {
@@ -162,7 +312,7 @@ pub mod builder {
         }
         pub fn napi_minimum<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::NativeCompatibilityNapiMinimum>,
             T::Error: ::std::fmt::Display,
         {
             self.napi_minimum = value
@@ -174,7 +324,7 @@ pub mod builder {
         }
         pub fn native_api_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::NativeCompatibilityNativeApiVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.native_api_version = value
@@ -212,7 +362,7 @@ pub mod builder {
         }
         pub fn writer_protocol<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::NativeCompatibilityWriterProtocol>,
             T::Error: ::std::fmt::Display,
         {
             self.writer_protocol = value

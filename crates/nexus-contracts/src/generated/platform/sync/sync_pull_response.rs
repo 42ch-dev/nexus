@@ -67,7 +67,7 @@ pub struct NexusDeltaBundleEnvelope {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub output_manuscript: ::std::option::Option<bool>,
     ///Envelope schema version
-    pub schema_version: i64,
+    pub schema_version: NexusDeltaBundleEnvelopeSchemaVersion,
     ///Actual submitting creator (may equal creator_id in single-creator scenarios)
     pub submitting_creator_id: NexusDeltaBundleEnvelopeSubmittingCreatorId,
     ///Local workspace binding
@@ -658,6 +658,53 @@ for NexusDeltaBundleEnvelopeManuscriptPhase {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
+    }
+}
+///Envelope schema version
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct NexusDeltaBundleEnvelopeSchemaVersion(i64);
+impl ::std::ops::Deref for NexusDeltaBundleEnvelopeSchemaVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<NexusDeltaBundleEnvelopeSchemaVersion> for i64 {
+    fn from(value: NexusDeltaBundleEnvelopeSchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for NexusDeltaBundleEnvelopeSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for NexusDeltaBundleEnvelopeSchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for NexusDeltaBundleEnvelopeSchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///Actual submitting creator (may equal creator_id in single-creator scenarios)
@@ -1376,7 +1423,10 @@ pub mod builder {
             ::std::option::Option<bool>,
             ::std::string::String,
         >,
-        schema_version: ::std::result::Result<i64, ::std::string::String>,
+        schema_version: ::std::result::Result<
+            super::NexusDeltaBundleEnvelopeSchemaVersion,
+            ::std::string::String,
+        >,
         submitting_creator_id: ::std::result::Result<
             super::NexusDeltaBundleEnvelopeSubmittingCreatorId,
             ::std::string::String,
@@ -1597,7 +1647,7 @@ pub mod builder {
         }
         pub fn schema_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::NexusDeltaBundleEnvelopeSchemaVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.schema_version = value

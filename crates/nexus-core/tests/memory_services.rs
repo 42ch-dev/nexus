@@ -526,11 +526,11 @@ async fn reflect_states_follow_the_gate_cache_and_provider_presence() {
     assert_eq!(read.current_fragment_count, 0);
     assert_eq!(read.current_distinct_keyword_count, 0);
     assert_eq!(
-        read.min_fragment_count, 10,
+        *read.min_fragment_count, 10,
         "documented insufficient-data fragment gate"
     );
     assert_eq!(
-        read.min_distinct_keyword_count, 20,
+        *read.min_distinct_keyword_count, 20,
         "documented insufficient-data distinct-keyword gate"
     );
     assert!(!read.stale);

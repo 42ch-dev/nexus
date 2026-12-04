@@ -15,13 +15,60 @@ pub struct OfficialCreatorQuotaResponse {
     ///ISO 8601 / RFC 3339 UTC datetime string
     pub quota_period_start: ::chrono::DateTime<::chrono::offset::Utc>,
     ///Wire revision; V1.0 fixed to 1 per entitlements-wire-v1.md
-    pub schema_version: i64,
+    pub schema_version: OfficialCreatorQuotaResponseSchemaVersion,
     ///User ID (prefix: 'usr_')
     pub user_id: OfficialCreatorQuotaResponseUserId,
 }
 impl OfficialCreatorQuotaResponse {
     pub fn builder() -> builder::OfficialCreatorQuotaResponse {
         Default::default()
+    }
+}
+///Wire revision; V1.0 fixed to 1 per entitlements-wire-v1.md
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct OfficialCreatorQuotaResponseSchemaVersion(i64);
+impl ::std::ops::Deref for OfficialCreatorQuotaResponseSchemaVersion {
+    type Target = i64;
+    fn deref(&self) -> &i64 {
+        &self.0
+    }
+}
+impl ::std::convert::From<OfficialCreatorQuotaResponseSchemaVersion> for i64 {
+    fn from(value: OfficialCreatorQuotaResponseSchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for OfficialCreatorQuotaResponseSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
+    }
+}
+impl ::std::convert::TryFrom<i64> for OfficialCreatorQuotaResponseSchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: i64,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if ![1_i64].contains(&value) {
+            Err("invalid value".into())
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for OfficialCreatorQuotaResponseSchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        Self::try_from(<i64>::deserialize(deserializer)?)
+            .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
 ///User ID (prefix: 'usr_')
@@ -98,7 +145,10 @@ pub mod builder {
             ::chrono::DateTime<::chrono::offset::Utc>,
             ::std::string::String,
         >,
-        schema_version: ::std::result::Result<i64, ::std::string::String>,
+        schema_version: ::std::result::Result<
+            super::OfficialCreatorQuotaResponseSchemaVersion,
+            ::std::string::String,
+        >,
         user_id: ::std::result::Result<
             super::OfficialCreatorQuotaResponseUserId,
             ::std::string::String,
@@ -215,7 +265,7 @@ pub mod builder {
         }
         pub fn schema_version<T>(mut self, value: T) -> Self
         where
-            T: ::std::convert::TryInto<i64>,
+            T: ::std::convert::TryInto<super::OfficialCreatorQuotaResponseSchemaVersion>,
             T::Error: ::std::fmt::Display,
         {
             self.schema_version = value

@@ -34,7 +34,7 @@ nexus-preset = { path = "../nexus-preset" }
 nexus-creator-memory = { path = "../nexus-creator-memory" }
 nexus-agent-host = { path = "../nexus-agent-host", optional = true }
 # The engine's session backend: the run driver names `SessionStorage` directly.
-graph-flow = { version = "=0.8.1", default-features = false }
+graph-flow = { version = "~0.8.1", default-features = false }
 tokio.workspace = true
 tokio-util.workspace = true
 sqlx.workspace = true

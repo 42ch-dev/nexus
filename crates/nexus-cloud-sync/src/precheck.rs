@@ -509,13 +509,6 @@ fn check_command_consistency(bundle: &Bundle, report: &mut PrecheckReport) {
 }
 
 fn check_schema_compliance(bundle: &Bundle, report: &mut PrecheckReport) {
-    if bundle.schema_version != 1 {
-        report.add_issue(PrecheckIssue::error_with_hint(
-            &format!("unexpected schema_version: {}", bundle.schema_version),
-            "Use schema_version 1",
-        ));
-    }
-
     if bundle.manuscript_phase.is_none() {
         report.add_issue(PrecheckIssue::warning(
             "manuscript_phase is not set (recommended for downstream gate validation)",
@@ -609,6 +602,20 @@ mod tests {
         let local_state = LocalState::new(5).with_delta_sequence(10);
         let result = precheck_bundle(&bundle, &local_state);
         assert_eq!(result, PrecheckResult::Valid);
+    }
+
+    #[test]
+    fn bundle_json_rejects_a_non_const_schema_version() {
+        // `precheck_wrong_schema_version` moved here: `BundleSchemaVersion` is
+        // the typify const newtype for `const: 1`, so the precheck-level check
+        // is unreachable — the wire boundary rejects any other value first.
+        let mut value = serde_json::to_value(valid_bundle()).expect("bundle serializes");
+        value["schema_version"] = json!(2);
+
+        assert!(
+            serde_json::from_value::<Bundle>(value).is_err(),
+            "schema_version 2 violates the wire const"
+        );
     }
 
     // NOTE: `precheck_empty_bundle_id`, `precheck_invalid_bundle_prefix`, and
@@ -711,16 +718,6 @@ mod tests {
         match result {
             PrecheckResult::Valid | PrecheckResult::Invalid(_) => {}
         }
-    }
-
-    #[test]
-    fn precheck_wrong_schema_version() {
-        let mut bundle = valid_bundle();
-        bundle.schema_version = 2;
-        let local_state = LocalState::new(5).with_delta_sequence(10);
-
-        let result = precheck_bundle(&bundle, &local_state);
-        assert!(matches!(result, PrecheckResult::Invalid(_)));
     }
 
     #[test]
