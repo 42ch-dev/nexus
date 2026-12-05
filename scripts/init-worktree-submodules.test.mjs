@@ -408,9 +408,10 @@ test('fresh linked worktrees use independent native metadata', async () => {
     assert.equal(facts[label].subOriginUrl, fixture.originUrl(fixture.subOrigin));
 
     // Clean porcelain, not the `--ignored` listing shape: the command's status is the stable
-    // contract, and `check-ignore` proves the root ignore rule where the directory exists.
-    const status = await fixture.git(['-C', checkout, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=all']);
-    record(`${label}-status`, `git -C ${checkout} status --porcelain --untracked-files=normal --ignore-submodules=all`, status);
+    // contract, and `check-ignore` proves the root ignore rule where the directory exists. Submodule
+    // state is NOT suppressed: dirt or an untracked file inside a submodule must fail this check.
+    const status = await fixture.git(['-C', checkout, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none']);
+    record(`${label}-status`, `git -C ${checkout} status --porcelain --untracked-files=normal --ignore-submodules=none`, status);
     assert.equal(status.ok, true, `${label} status must work: ${firstLine(status.stderr)}`);
     assert.equal(status.stdout.trim(), '', `${label} checkout must be clean: ${status.stdout}`);
     if (label === 'main') {
