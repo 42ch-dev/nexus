@@ -133,6 +133,7 @@ fn probe_manifest() -> HostCapabilityManifest {
         roles: vec!["input-source".into()],
         schema_version: std::num::NonZeroU64::new(1).expect("non-zero"),
         tools: Vec::new(),
+        module_packs: None,
     }
 }
 

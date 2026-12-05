@@ -368,7 +368,9 @@ fn nexus_anchor_to_spoke(a: &SourceAnchor) -> SpokeSourceAnchor {
         extensions: HashMap::new().into(),
         label: None,
         mime_type: None,
+        source_snapshot: None,
         span: None,
+        span_digest: None,
     }
 }
 

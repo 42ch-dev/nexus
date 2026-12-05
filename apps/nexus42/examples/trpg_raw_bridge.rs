@@ -75,6 +75,7 @@ fn bridge_manifest() -> HostCapabilityManifest {
         roles: vec!["input-source".into()],
         schema_version: NonZeroU64::new(1).expect("one is non-zero"),
         tools: Vec::new(),
+        module_packs: None,
     }
 }
 

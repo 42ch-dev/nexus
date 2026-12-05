@@ -126,6 +126,11 @@ spoke-connect = { workspace = true, optional = true }
 # feature-gated with `connect-host` (spoke-schemas is a lightweight schema
 # crate, but the connect path is the only consumer).
 spoke-schemas = { workspace = true, optional = true }
+# The Connect invoke handler calls `spoke_operations::AssembleCapabilities`
+# for the `assemble` route, so this is a normal (not dev) dependency of the
+# `connect-host` graph. Optional + feature-gated like the rest of the
+# connect edge so the default CLI graph stays spoke-connect-free.
+spoke-operations = { workspace = true, optional = true }
 # libp2p identity/PeerId/Multiaddr types for the `connect start` CLI (key
 # generation + protobuf key persistence + allowlist/listen parsing). Same
 # 0.57 pin as spoke-connect's transport; optional + feature-gated with
@@ -231,7 +236,6 @@ nexus-memory-conformance = { path = "../../crates/nexus-memory-conformance" }
 # crate, which `nexus-core` no longer hosts.
 nexus-memory-provider = { path = "../../crates/nexus-memory-provider" }
 spoke-connect = { workspace = true, features = ["remote-adapter"] }
-spoke-operations = { workspace = true }
 # The host half of the signed session signs with the fixture's Ed25519 identity;
 # the client half's seed lives in the credential file the CLI open loads.
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
@@ -313,6 +317,7 @@ connect-host = [
   "dep:sqlx",
   "dep:spoke-connect",
   "dep:spoke-schemas",
+  "dep:spoke-operations",
   "dep:libp2p",
 ]
 # v249 cutover: the app-level MCP/peer library cohort — the Connect-host
@@ -341,4 +346,8 @@ memory-remote = [
     "nexus-core/memory-remote",
     "dep:nexus-connect",
     "nexus-connect/transport",
+    # The remote-memory integration test drives the fixture responder through
+    # the spoke ports (`spoke_operations` re-exports `spoke_schemas`), so this
+    # cohort needs the same optional edge `connect-host` enables.
+    "dep:spoke-operations",
 ]

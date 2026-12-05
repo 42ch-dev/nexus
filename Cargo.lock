@@ -5902,9 +5902,9 @@ dependencies = [
 
 [[package]]
 name = "spoke-connect"
-version = "0.19.1"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a8fff4cddf17805af6f5bcf8800b1fc14c8b0401054e85d09bb2c488cd597f5"
+checksum = "c05bf42b6e2992f934cc22a790e38e6aa762b73921f48beda72b3a5a5b62e7d5"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -5916,6 +5916,7 @@ dependencies = [
  "serde",
  "serde_jcs 0.3.0",
  "serde_json",
+ "sha2 0.11.1",
  "spoke-operations",
  "spoke-schemas",
  "thiserror 2.0.21",
@@ -5925,9 +5926,9 @@ dependencies = [
 
 [[package]]
 name = "spoke-operations"
-version = "0.19.1"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94edfcbdc7d9824da358b4e1f04cb99d7c3a04a8f88ecb50539fecb3173c3ec1"
+checksum = "3dc5fd5806277d1c53a5fcdded1538a4b3512626d9b0edd68fb41f489cad0c38"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5941,9 +5942,9 @@ dependencies = [
 
 [[package]]
 name = "spoke-schemas"
-version = "0.19.1"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d657c75e033525a0f15b6e060be80de824a3b6dfb4530df40301b7ccadb2ac6"
+checksum = "771d6b79417264aed6442f6f989358722a591156899488610d31bb9f2caec1f1"
 dependencies = [
  "chrono",
  "regress",

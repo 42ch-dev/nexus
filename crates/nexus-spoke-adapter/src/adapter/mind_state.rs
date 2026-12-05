@@ -28,7 +28,7 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 ///
 /// # Flow
 ///
-/// 1. `spoke_operations::validate_mind_state(value)` — required fields
+/// 1. `spoke_operations::validate_mind_state(value, None)` — required fields
 ///    (`schema_version`, `mind_state_id`, `holder_entry_id`, `extensions`),
 ///    the closed envelope (no unknown properties), and `snapshot` /
 ///    `deltas` / `source_anchor` / timestamp types. A `SpokeReject` aborts
@@ -172,7 +172,7 @@ struct MindStateColumnValues<'a> {
 }
 
 fn validated_mind_state_columns(value: &Value) -> Result<MindStateColumnValues<'_>, LocalDbError> {
-    match validate_mind_state(value) {
+    match validate_mind_state(value, None) {
         SpokeResult::Ok(()) => {}
         SpokeResult::Reject(reject) => {
             return Err(LocalDbError::ValidationError(format!(

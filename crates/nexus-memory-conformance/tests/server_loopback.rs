@@ -616,6 +616,7 @@ async fn start_listener(
                 .map(|seed| (peer_id(seed), pubkey(seed)))
                 .collect(),
             ports: Some(ports),
+            assemble_view_policy: None,
             invoke_timeout_ms,
         })
         .await;

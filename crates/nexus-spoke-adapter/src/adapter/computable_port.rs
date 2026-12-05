@@ -849,7 +849,7 @@ impl ComputablePort for NexusAdapter<'_> {
         }
 
         SpokeResult::Ok(ComputeResponse::Variant0 {
-            computable: merged_state.into(),
+            computable: merged_state,
             entry_id,
             session_id,
             extensions: None,

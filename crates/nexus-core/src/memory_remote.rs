@@ -355,13 +355,16 @@ fn spaces_request(cursor: Option<&str>, limit: NonZeroU64) -> CoreResult<MemoryS
 
 /// The local hello manifest: this client's own identity and the one family it
 /// dials for. It declares no served op and no tool — Nexus serves no memory
-/// responder (§1).
+/// responder (§1). It also advertises `spoke-baseline`: spoke-connect 0.20
+/// rejects an empty negotiated intersection before the responder hello, and a
+/// memory-less host still needs the shared baseline floor so the open can
+/// reach the classified `memory_remote_capability` refusal.
 fn client_manifest(client_identity: &str) -> CoreResult<HostCapabilityManifest> {
     serde_json::from_value(json!({
         "schema_version": 1,
         "host_id": client_identity,
         "roles": ["memory-client"],
-        "capabilities": [CAPABILITY_SPOKE_MEMORY],
+        "capabilities": ["spoke-baseline", CAPABILITY_SPOKE_MEMORY],
         "namespaces": [],
         "extensions": {},
     }))

@@ -587,6 +587,7 @@ async fn ws_transport_golden_path_handshake_and_reverse_invoke() {
         allowlist: vec![peer_id_client.clone()],
         peer_keys: HashMap::from([(peer_id_client, pubkey(SEED_CLIENT))]),
         ports: None,
+        assemble_view_policy: None,
         invoke_timeout_ms: None,
     })
     .await;

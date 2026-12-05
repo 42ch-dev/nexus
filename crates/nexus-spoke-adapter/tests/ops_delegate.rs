@@ -257,6 +257,10 @@ fn build_assemble_packet_produces_equivalent_packet() {
         max_entries: Some(2),
         cognition_selection: None,
         current_view_policy: None,
+        exclude_injected: None,
+        knowledge_view: None,
+        section_catalogs: None,
+        capabilities: spoke_operations::AssembleCapabilities::default(),
     });
 
     match (via_wrapper, direct) {
@@ -283,6 +287,10 @@ fn build_assemble_packet_rejects_empty_packet_id() {
         max_entries: None,
         cognition_selection: None,
         current_view_policy: None,
+        exclude_injected: None,
+        knowledge_view: None,
+        section_catalogs: None,
+        capabilities: spoke_operations::AssembleCapabilities::default(),
     });
     assert_eq!(
         result_kind(&via_wrapper),

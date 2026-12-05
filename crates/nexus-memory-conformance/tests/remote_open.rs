@@ -104,10 +104,12 @@ fn manifest(host_id: &str) -> HostCapabilityManifest {
     manifest_with(host_id, &MEMORY_CAPABILITIES)
 }
 
-/// A host that serves no memory family: its signed hello declares nothing this
-/// client can negotiate.
+/// A host that serves no memory family. It advertises only the shared
+/// `spoke-baseline` floor (spoke-connect 0.20 rejects an empty negotiated
+/// intersection before the responder hello), so the signed session establishes
+/// and the client returns the classified `memory_remote_capability` refusal.
 fn manifest_without_memory(host_id: &str) -> HostCapabilityManifest {
-    manifest_with(host_id, &[])
+    manifest_with(host_id, &["spoke-baseline"])
 }
 
 fn manifest_with(host_id: &str, capabilities: &[&str]) -> HostCapabilityManifest {
@@ -1508,6 +1510,7 @@ async fn start_listener_token_gated(
             allowlist,
             peer_keys: peers,
             ports: Some(ports),
+            assemble_view_policy: None,
             invoke_timeout_ms: Some(5_000),
         })
         .await
@@ -1835,7 +1838,14 @@ async fn discovery_stages(run: &Admission, env: &Env) {
         run.dialer(),
         manifest_with(
             &run.fixture.authority_host_id,
-            &["spoke-memory-reflection", "spoke-memory-transfer"],
+            // Baseline keeps the 0.20 handshake's intersection non-empty; the
+            // memory umbrella is still absent, so the open must reach the
+            // classified `memory_remote_capability` refusal.
+            &[
+                "spoke-baseline",
+                "spoke-memory-reflection",
+                "spoke-memory-transfer",
+            ],
         ),
         |addr| run.fixture.selection(served, addr),
         Refusal {

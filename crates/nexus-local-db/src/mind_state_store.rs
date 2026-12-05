@@ -77,7 +77,10 @@ pub struct MindStateRow {
 /// Storage fixture only: the bare delta path `"attention"` is a pre-0.16.0
 /// shape — the spoke-operations 0.16.0 gate requires RFC 6901 pointers rooted
 /// at `/modules/mental/<field>` (see `mind_state_gate.rs` for the gate-valid
-/// form). Bytes intentionally kept as the historical storage pin.
+/// form). The `source_anchor` member carries the spoke 0.20 closed shape
+/// (required `schema_version` + `source_id`; product event id in `extensions`)
+/// because the adapter gate validates it on write. Storage itself stays
+/// verbatim JSON.
 pub const LEGACY_MIND_STATE_WIRE_FIXTURE: &str = r#"{
         "schema_version": 1,
         "mind_state_id": "ms_001",
@@ -90,7 +93,11 @@ pub const LEGACY_MIND_STATE_WIRE_FIXTURE: &str = r#"{
             "emotions": [{ "emotion": "hope", "intensity": 0.6 }]
         },
         "deltas": [{ "path": "attention", "previous": null, "next": "the box" }],
-        "source_anchor": { "event_id": "evt_transfer" },
+        "source_anchor": {
+            "schema_version": 1,
+            "source_id": "evt_transfer",
+            "extensions": { "nexus": { "event_id": "evt_transfer" } }
+        },
         "created_at": "2026-08-14T10:00:00Z",
         "updated_at": "2026-08-14T10:00:00Z",
         "extensions": { "nexus": { "note": "derivative snapshot" } }
