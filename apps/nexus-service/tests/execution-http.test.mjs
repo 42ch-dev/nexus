@@ -74,43 +74,6 @@ describe('execution-http (P5-T3)', () => {
     if (service) await service.close();
   });
 
-  test('every assigned execution/preset/strategy route identity is mounted at its exact verb and tier', async () => {
-    const { DOMAIN_ROUTES } = await import(join(serviceRoot, 'dist/routes.js'));
-    const inventory = DOMAIN_ROUTES.map((route) => ({
-      method: route.method,
-      path: route.pattern.source.replace(/\\\//g, '/').replace(/^\^|\$$/g, ''),
-      tier: route.tier,
-      family: route.family,
-    }));
-    const required = [
-      ['GET', '/v1/daemon/presets'],
-      ['POST', '/v1/daemon/presets'],
-      ['POST', '/v1/daemon/presets:validate'],
-      ['GET', '/v1/daemon/presets/([^/]+)'],
-      ['PATCH', '/v1/daemon/presets/([^/]+)'],
-      ['DELETE', '/v1/daemon/presets/([^/]+)'],
-      ['GET', '/v1/daemon/orchestration/presets'],
-      ['GET', '/v1/daemon/orchestration/presets/([^/]+)/profile'],
-      ['POST', '/v1/daemon/strategies/([^/]+)/states/([^/]+)/patch'],
-      ['POST', '/v1/daemon/strategies/([^/]+)/transitions/patch'],
-      ['POST', '/v1/daemon/strategies/([^/]+)/states/([^/]+)/prompt/patch'],
-      ['POST', '/v1/daemon/orchestration/schedules'],
-      ['POST', '/v1/daemon/orchestration/schedules/([^/]+)/signal'],
-    ];
-    const mounted = new Set(inventory.map((route) => `${route.method} ${route.path}`));
-    for (const [method, path] of required) {
-      assert.ok(
-        mounted.has(`${method} ${path}`),
-        `missing mounted identity: ${method} ${path}\nmounted:\n${[...mounted].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join('\n')}`,
-      );
-    }
-    for (const route of inventory) {
-      if (route.family === 'presets' || route.family === 'execution') {
-        assert.equal(route.tier, 'tier2', `${route.method} ${route.path} must stay tier2`);
-      }
-    }
-  });
-
   test('provider selection and interrupted execution', async () => {
     const catalog = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/providers`);
     assert.equal(catalog.status, 200, catalog.text);

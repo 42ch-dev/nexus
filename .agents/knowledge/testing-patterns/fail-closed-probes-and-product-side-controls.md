@@ -14,6 +14,7 @@ symptoms:
   - "a guard silently disables itself when the tool it asks is missing, times out or errors"
   - "the same 'cannot determine X' branch is reused for 'X is absent' in five different places"
   - "a race test returns green when its setup window misses"
+  - "several suites copy the same inventory, so one contract has multiple owners"
 root_cause: "Two habits compound: a boolean probe collapses three outcomes (present, absent, unknown) into two, and a negative control perturbs the cheapest side — the expectation — instead of the product."
 resolution_type: workflow_improvement
 ---
@@ -62,6 +63,10 @@ For a guard over source text, a product-side control means perturbing the enviro
 ## Test setup preconditions
 
 A test that must win a race or plant a lock cannot treat a missed setup as coverage. Keep the existing cleanup, then fail with a named precondition that says the race was not exercised. The negative control must disable the setup mechanism itself; setting a flag after the real setup has already occurred can fail earlier at a different assertion and never reach the guard. The live-lock regression in `apps/nexus-service/tests/discovery-lifecycle.test.mjs` uses this shape.
+
+## Single-owner contracts
+
+When several suites assert the same inventory, keep one owner and delete the copies. The negative control must perturb a tuple the deleted copies actually asserted; changing an unrelated route leaves the old and new suites indistinguishable. The route-inventory owner in `apps/nexus-service/tests/route-inventory.test.mjs` compares method, path, tier, and family in both directions and rejects duplicate identities, so surface suites retain only behavior probes unique to them.
 
 ## Why This Matters
 

@@ -64,81 +64,7 @@ describe('domain-http (P5-T1)', () => {
     if (service) await service.close();
   });
 
-  test('every assigned World/Work/content/knowledge route identity is mounted at its exact verb and tier', async () => {
-    const { DOMAIN_ROUTES } = await import(join(serviceRoot, 'dist/routes.js'));
-    const inventory = DOMAIN_ROUTES.map((route) => ({
-      method: route.method,
-      path: route.pattern.source.replace(/\\\//g, '/').replace(/^\^|\$$/g, ''),
-      tier: route.tier,
-      family: route.family,
-    }));
-    const required = [
-      ['POST', '/v1/daemon/worlds'],
-      ['DELETE', '/v1/daemon/worlds/([^/]+)'],
-      ['GET', '/v1/daemon/narrative/worlds'],
-      ['GET', '/v1/daemon/narrative/worlds/([^/]+)'],
-      ['POST', '/v1/daemon/worlds/([^/]+)/kb/promote-candidate'],
-      ['POST', '/v1/daemon/worlds/([^/]+)/kb/patch-relationship'],
-      ['GET', '/v1/daemon/worlds/([^/]+)/kb/key-blocks/([^/]+)/state'],
-      ['POST', '/v1/daemon/worlds/([^/]+)/forks'],
-      ['POST', '/v1/daemon/worlds/([^/]+)/kb/pack/export'],
-      ['POST', '/v1/daemon/worlds/([^/]+)/kb/pack/import'],
-      ['GET', '/v1/daemon/worlds/([^/]+)/rules'],
-      ['POST', '/v1/daemon/worlds/([^/]+)/rules'],
-      ['PATCH', '/v1/daemon/worlds/([^/]+)/rules/([^/]+)'],
-      ['GET', '/v1/daemon/worlds/([^/]+)/findings'],
-      ['GET', '/v1/daemon/timeline/overview'],
-      ['GET', '/v1/daemon/worlds/([^/]+)/timeline/events'],
-      ['GET', '/v1/daemon/works'],
-      ['POST', '/v1/daemon/works'],
-      ['GET', '/v1/daemon/works/pool'],
-      ['POST', '/v1/daemon/works/pool'],
-      ['POST', '/v1/daemon/works/pool/promote'],
-      ['POST', '/v1/daemon/works/pool/archive'],
-      ['GET', '/v1/daemon/works/pool/inspiration'],
-      ['POST', '/v1/daemon/works/pool/inspiration'],
-      ['POST', '/v1/daemon/works/pool/inspiration/promote'],
-      ['POST', '/v1/daemon/works/pool/inspiration/archive'],
-      ['GET', '/v1/daemon/works/([^/]+)'],
-      ['PATCH', '/v1/daemon/works/([^/]+)'],
-      ['DELETE', '/v1/daemon/works/([^/]+)'],
-      ['POST', '/v1/daemon/works/([^/]+)/inspiration'],
-      ['POST', '/v1/daemon/works/([^/]+)/completion-lock/release'],
-      ['POST', '/v1/daemon/works/([^/]+)/reconcile-chapters'],
-      ['GET', '/v1/daemon/works/([^/]+)/chapters'],
-      ['GET', '/v1/daemon/works/([^/]+)/chapters/([^/]+)'],
-      ['PATCH', '/v1/daemon/works/([^/]+)/chapters/([^/]+)'],
-      ['GET', '/v1/daemon/works/([^/]+)/chapters/([^/]+)/outline'],
-      ['GET', '/v1/daemon/works/([^/]+)/chapters/([^/]+)/body'],
-      ['GET', '/v1/daemon/works/([^/]+)/outline'],
-      ['POST', '/v1/daemon/works/([^/]+)/outline/patch'],
-      ['POST', '/v1/daemon/works/([^/]+)/chapters/([^/]+)/patch'],
-      ['POST', '/v1/daemon/works/([^/]+)/timeline/patch'],
-      ['GET', '/v1/daemon/works/([^/]+)/findings'],
-      ['POST', '/v1/daemon/works/([^/]+)/findings'],
-      ['POST', '/v1/daemon/works/([^/]+)/findings/from-review'],
-      ['GET', '/v1/daemon/works/([^/]+)/findings/([^/]+)'],
-      ['PATCH', '/v1/daemon/works/([^/]+)/findings/([^/]+)'],
-      ['DELETE', '/v1/daemon/works/([^/]+)/findings/([^/]+)'],
-      ['GET', '/v1/daemon/findings/stale'],
-      ['PATCH', '/v1/daemon/findings/batch'],
-      ['POST', '/v1/daemon/findings/prune'],
-      ['GET', '/v1/daemon/findings/([^/]+)'],
-      ['GET', '/v1/daemon/reading/progress'],
-      ['PUT', '/v1/daemon/reading/progress'],
-      ['DELETE', '/v1/daemon/reading/progress'],
-      ['GET', '/v1/daemon/reading/annotations'],
-      ['POST', '/v1/daemon/reading/annotations'],
-      ['PATCH', '/v1/daemon/reading/annotations/([^/]+)'],
-      ['DELETE', '/v1/daemon/reading/annotations/([^/]+)'],
-    ];
-    const mounted = new Set(inventory.map((route) => `${route.method} ${route.path}`));
-    for (const [method, path] of required) {
-      assert.ok(
-        mounted.has(`${method} ${path}`),
-        `missing mounted identity: ${method} ${path}\nmounted:\n${[...mounted].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join('\n')}`,
-      );
-    }
+  test('retired reference/kb routes answer a typed 501 route_not_migrated', async () => {
     for (const path of [
       '/v1/daemon/references',
       '/v1/daemon/references/ref_missing',
@@ -148,15 +74,6 @@ describe('domain-http (P5-T1)', () => {
       const retired = await jsonFetch(`${baseUrl}${path}`);
       assert.equal(retired.status, 501, retired.text);
       assert.equal(retired.payload.error.code, 'route_not_migrated');
-    }
-    const OWN_FAMILIES = new Set(['worlds', 'works', 'content', 'knowledge']);
-    for (const route of inventory) {
-      if (!OWN_FAMILIES.has(route.family)) continue;
-      if (route.path.startsWith('/v1/daemon/creators')) {
-        assert.equal(route.tier, 'tier1', `${route.method} ${route.path} must stay tier1`);
-      } else {
-        assert.equal(route.tier, 'tier2', `${route.method} ${route.path} must stay tier2`);
-      }
     }
   });
 
