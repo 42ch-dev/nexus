@@ -25,6 +25,7 @@ use nexus_knowledge::world_kb::knowledge_entry::{
 use nexus_knowledge::world_kb::store::{KbStore, KnowledgeReadPolicy, KnowledgeReadScope};
 use nexus_local_db::kb_store::seed::{world_with, WorldSeed};
 use nexus_local_db::kb_store::SqliteKbStore;
+use nexus_local_db::mind_state_store::get_mind_state;
 use nexus_local_db::{ensure_creator_row, CharacterPatch, CreateCharacterParams, FieldPatch};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
@@ -4391,6 +4392,54 @@ async fn retained_tom_l1_l2_order_and_subject_rules() {
         carrier_revision(&env, &carrier).await,
         2,
         "refusals never bump the CAS"
+    );
+}
+
+/// QC regression: the derivative MindState persists spoke 0.20's closed-shape
+/// `source_anchor`, keeping the caller's non-empty event id in both
+/// `source_id` and the product extension bag.
+#[tokio::test]
+async fn retained_tom_derivative_source_anchor_keeps_event_id() {
+    let env = seed_env().await;
+    let (core, principal) = open_core(&env).await;
+    let carrier = seed_carrier(
+        &env,
+        &env.character_id,
+        "TomCarrier",
+        serde_json::json!({"belief": []}),
+    )
+    .await;
+    let mut request = tom_request(
+        WORLD,
+        &env.binding_id,
+        &carrier,
+        0,
+        &env.character_id,
+        "I know the dock",
+        1,
+    );
+    request.event_id = Some("evt_anchor1".parse().expect("non-empty event id"));
+
+    let recorded = core
+        .record_character_tom(&principal, env.character_id.clone(), request)
+        .await
+        .expect("record with a non-empty event id");
+
+    let pool = plain_pool(&env).await;
+    let row = get_mind_state(&pool, &recorded.mind_state_id)
+        .await
+        .expect("mind state read succeeds")
+        .expect("the returned id loads the derivative MindState");
+    pool.close().await;
+
+    let anchor: serde_json::Value =
+        serde_json::from_str(row.source_anchor_json.as_deref().expect("anchor persisted"))
+            .expect("stored anchor is JSON");
+    assert_eq!(anchor["schema_version"], serde_json::json!(1));
+    assert_eq!(anchor["source_id"], "evt_anchor1");
+    assert_eq!(
+        anchor["extensions"]["nexus"]["event_id"],
+        "evt_anchor1"
     );
 }
 
