@@ -72,11 +72,11 @@ export function validateBindPolicy(
  * Origin admission for browser requests.
  *
  * The allowlist covers the desktop shell and the Vite dev origins. The service
- * also serves the SPA itself (`--web-dist`), and that document's requests are
- * same-origin, but the request's `Host` header is attacker-controlled (DNS
- * rebinding), so it never establishes trust: a browser origin outside the
- * allowlist is admitted only after the browser proved access by completing the
- * bootstrap and holding a valid `nexus_session` cookie.
+ * also serves the SPA itself (`--web-dist`), so the LAN bind's browser origin
+ * is unknown ahead of time. `Host` is attacker-controlled (DNS rebinding) and
+ * never establishes trust on its own; a browser origin outside the allowlist is
+ * admitted only when the browser proved access by completing the bootstrap
+ * (`nexus_session`) *and* the origin exactly matches that session's own Host.
  */
 export function checkOrigin(
   req: IncomingMessage,
@@ -88,7 +88,9 @@ export function checkOrigin(
   const origin = req.headers.origin;
   if (!origin) return null;
   if (allowedOrigins.includes(origin)) return null;
-  if (sessions?.hasValidSession(req)) return null;
+  if (sessions?.hasValidSession(req) && isSameOrigin(origin, req.headers.host, protocol)) {
+    return null;
+  }
   return {
     ok: false,
     status: 403,
@@ -96,6 +98,17 @@ export function checkOrigin(
     message: `Origin '${origin}' is not allowed for this Daemon API`,
     details: { resource: 'origin' },
   };
+}
+
+function isSameOrigin(origin: string, host: string | undefined, protocol: string): boolean {
+  if (!host) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === `${protocol}:` && parsed.host.toLowerCase() === host.toLowerCase();
 }
 
 /**

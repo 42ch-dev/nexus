@@ -153,8 +153,10 @@ test('a Host-only Origin is denied without bootstrap proof', async () => {
   const server = await startServer();
   try {
     const lanHost = '192.168.50.7:8421';
-    const response = await request(`${server.url}/v1/daemon/runtime/health`, {
-      headers: { Host: lanHost, Origin: `http://${lanHost}` },
+    const response = await request(`${server.url}/v1/daemon/workspace/active`, {
+      method: 'POST',
+      headers: { Host: lanHost, Origin: `http://${lanHost}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ creator_id: 'ctr_a', workspace_slug: 'default' }),
     });
     assert.equal(response.status, 403, response.text);
     assert.equal(response.payload.error.code, 'forbidden');
@@ -194,7 +196,7 @@ test('the service-served SPA is admitted same-origin on a LAN-style Host after b
 
   const foreign = await request(`${server.url}/v1/daemon/workspace/active`, {
     method: 'POST',
-    headers: { Host: lanHost, Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+    headers: { Host: lanHost, Origin: 'https://evil.example', Cookie: cookie, 'Content-Type': 'application/json' },
     body,
   });
   assert.equal(foreign.status, 403, foreign.text);
@@ -203,7 +205,7 @@ test('the service-served SPA is admitted same-origin on a LAN-style Host after b
 
   const schemeMismatch = await request(`${server.url}/v1/daemon/workspace/active`, {
     method: 'POST',
-    headers: { Host: lanHost, Origin: `https://${lanHost}`, 'Content-Type': 'application/json' },
+    headers: { Host: lanHost, Origin: `https://${lanHost}`, Cookie: cookie, 'Content-Type': 'application/json' },
     body,
   });
   assert.equal(schemeMismatch.status, 403, schemeMismatch.text);
