@@ -1528,7 +1528,14 @@ async fn route_orchestrator(
                 Ok(request) => request,
                 Err(error) => return Err(map_reject(&invalid_payload("assemble", &error))),
             };
-            match orchestrate_assemble(adapter, request, None).await {
+            match orchestrate_assemble(
+                adapter,
+                request,
+                spoke_operations::AssembleCapabilities::default(),
+                None,
+            )
+            .await
+            {
                 SpokeResult::Ok(response) => serialize_response::<AssembleResponse>(&response),
                 SpokeResult::Reject(reject) => Err(map_reject(&reject)),
             }

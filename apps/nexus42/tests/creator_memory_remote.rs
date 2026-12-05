@@ -525,6 +525,7 @@ mod remote {
                     allowlist: vec![client_peer.clone()],
                     peer_keys: HashMap::from([(client_peer.clone(), client_pubkey)]),
                     ports: Some(ports),
+                    assemble_view_policy: None,
                     invoke_timeout_ms: Some(5_000),
                 })
                 .await;

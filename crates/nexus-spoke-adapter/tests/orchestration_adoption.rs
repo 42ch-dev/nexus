@@ -213,7 +213,13 @@ async fn orchestrate_assemble_happy_path() {
     let mock = seeded_mock();
 
     let result =
-        orchestrate_assemble(&mock, assemble_request("world_1", SEEDED_ENTRY_ID), None).await;
+        orchestrate_assemble(
+            &mock,
+            assemble_request("world_1", SEEDED_ENTRY_ID),
+            spoke_operations::AssembleCapabilities::default(),
+            None,
+        )
+        .await;
     match result {
         SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) => {
             assert_eq!(packet.packet_id, "assemble:world_1");

@@ -5164,7 +5164,11 @@ fn build_derivative_mind_state_wire(
         "extensions": { "nexus": { "character_tom": true } }
     });
     if let Some(event_id) = &input.event_id {
-        wire["source_anchor"] = json!({ "event_id": event_id });
+        wire["source_anchor"] = json!({
+            "schema_version": 1,
+            "source_id": event_id,
+            "extensions": { "nexus": { "event_id": event_id } },
+        });
     }
     Ok(wire)
 }

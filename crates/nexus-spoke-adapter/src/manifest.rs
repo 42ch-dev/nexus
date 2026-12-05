@@ -346,6 +346,7 @@ pub fn build_local_host_manifest(host_id: &str) -> SpokeResult<HostCapabilityMan
         authority: None,
         tools: local_tool_descriptors(),
         extensions,
+        module_packs: None,
     })
 }
 
@@ -492,7 +493,12 @@ mod tests {
                 let _ = || {
                     let request: crate::AssembleRequest =
                         serde_json::from_value(serde_json::json!({})).expect("typecheck-only");
-                    drop(crate::orchestrate_assemble(adapter, request, None));
+                    drop(crate::orchestrate_assemble(
+                        adapter,
+                        request,
+                        spoke_operations::AssembleCapabilities::default(),
+                        None,
+                    ));
                 };
             }
             "compute" => {

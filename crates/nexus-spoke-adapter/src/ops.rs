@@ -93,6 +93,10 @@ pub fn build_assemble_packet(
         max_entries,
         cognition_selection: None,
         current_view_policy: None,
+        exclude_injected: None,
+        knowledge_view: None,
+        section_catalogs: None,
+        capabilities: spoke_operations::AssembleCapabilities::default(),
     })
 }
 

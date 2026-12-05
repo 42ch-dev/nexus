@@ -70,7 +70,11 @@ fn valid_envelope(holder_entry_id: &str) -> serde_json::Value {
             "emotions": [{ "emotion": "hope", "intensity": 0.6 }]
         },
         "deltas": [{ "path": "/modules/mental/attention", "previous": null, "next": "the box" }],
-        "source_anchor": { "event_id": "evt_transfer" },
+        "source_anchor": {
+            "schema_version": 1,
+            "source_id": "evt_transfer",
+            "extensions": { "nexus": { "event_id": "evt_transfer" } }
+        },
         "created_at": "2026-08-14T10:00:00Z",
         "updated_at": "2026-08-14T10:00:00Z",
         "extensions": { "nexus": { "note": "derivative snapshot" } }

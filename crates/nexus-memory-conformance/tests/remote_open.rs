@@ -1508,6 +1508,7 @@ async fn start_listener_token_gated(
             allowlist,
             peer_keys: peers,
             ports: Some(ports),
+            assemble_view_policy: None,
             invoke_timeout_ms: Some(5_000),
         })
         .await

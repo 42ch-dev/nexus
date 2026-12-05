@@ -172,7 +172,7 @@ struct MindStateColumnValues<'a> {
 }
 
 fn validated_mind_state_columns(value: &Value) -> Result<MindStateColumnValues<'_>, LocalDbError> {
-    match validate_mind_state(value) {
+    match validate_mind_state(value, None) {
         SpokeResult::Ok(()) => {}
         SpokeResult::Reject(reject) => {
             return Err(LocalDbError::ValidationError(format!(

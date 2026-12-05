@@ -516,7 +516,14 @@ async fn main() {
     println!();
 
     println!("--- 3. orchestrate_assemble (happy path) ---");
-    match orchestrate_assemble(&mock, assemble_request("world_1", entry_id), None).await {
+    match orchestrate_assemble(
+        &mock,
+        assemble_request("world_1", entry_id),
+        spoke_operations::AssembleCapabilities::default(),
+        None,
+    )
+    .await
+    {
         SpokeResult::Ok(AssembleResponse::Variant0 { packet, .. }) => {
             println!(
                 "  OK: packet_id={} entries={}",

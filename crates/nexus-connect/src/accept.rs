@@ -430,6 +430,7 @@ async fn handle_connection(
         allowlist: generation.snapshot.config.peer_ids.clone(),
         peer_keys: (*generation.snapshot.peer_keys).clone(),
         ports: None,
+        assemble_view_policy: None,
         // Boot-scoped (GC #7): the invoke timeout never hot-applies.
         invoke_timeout_ms: Some(config.invoke_timeout_ms),
     })
@@ -1538,6 +1539,7 @@ mod tests {
             allowlist: vec![client_id.clone()],
             peer_keys: std::collections::HashMap::from([(client_id.clone(), client_pub)]),
             ports: None,
+            assemble_view_policy: None,
             invoke_timeout_ms: Some(2_000),
         })
         .await;
@@ -1929,6 +1931,7 @@ mod tests {
             allowlist: Vec::new(),
             peer_keys: std::collections::HashMap::new(),
             ports: None,
+            assemble_view_policy: None,
             invoke_timeout_ms: Some(1_000),
         })
         .await;

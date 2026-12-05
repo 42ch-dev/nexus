@@ -453,6 +453,7 @@ pub async fn accept_signed_peer(
         allowlist: peers.keys().cloned().collect(),
         peer_keys: peers.clone(),
         ports: Some(ports),
+        assemble_view_policy: None,
         invoke_timeout_ms: Some(invoke_timeout_ms),
     })
     .await;
@@ -508,6 +509,7 @@ async fn spawn_expected_endpoint_listener(
             allowlist: vec![peer.clone()],
             peer_keys: HashMap::from([(peer, pubkey(&seed))]),
             ports: Some(ports),
+            assemble_view_policy: None,
             invoke_timeout_ms: None,
         })
         .await;
@@ -3673,6 +3675,7 @@ pub async fn serve_selection_host(
             allowlist: vec![client_peer.clone()],
             peer_keys: HashMap::from([(client_peer, client_pubkey)]),
             ports: Some(ports),
+            assemble_view_policy: None,
             invoke_timeout_ms: Some(5_000),
         })
         .await)
