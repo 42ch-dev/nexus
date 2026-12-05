@@ -55,14 +55,25 @@ async function closeServiceBounded(svc) {
   }
 }
 
+let unconfirmedSharedClose = null;
+
 async function stopSharedService() {
   if (!service) return;
-  await closeServiceBounded(service);
+  const closing = service;
   service = undefined;
   baseUrl = undefined;
+  try {
+    await closeServiceBounded(closing);
+  } catch (error) {
+    unconfirmedSharedClose = closing;
+    throw error;
+  }
 }
 
 async function startSharedService(home, port = 0, apiKey, tlsOpts) {
+  if (unconfirmedSharedClose) {
+    throw new Error('previous shared service close was never confirmed; refusing to start another');
+  }
   let lastError;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     try {
@@ -294,9 +305,7 @@ describe('security-stream (P4-T2)', () => {
 
   after(async () => {
     destroyTrackedSockets();
-    await closeServiceBounded(service);
-    service = undefined;
-    baseUrl = undefined;
+    await stopSharedService();
   });
 
   test('configured key, wrong key, origin, SSE, and TLS are denied before fixture mutation', async () => {
@@ -320,7 +329,7 @@ describe('security-stream (P4-T2)', () => {
       assert.equal(created.status, 200);
       const sseDenied = await fetch(`${local.url}/v1/daemon/agent-host/sessions/${created.payload.session_id}/events?operation_id=00000000-0000-4000-8000-000000000099`);
       assert.equal(sseDenied.status, 401);
-      await closeServiceBounded(local); local = undefined;
+      const localToClose = local; local = undefined; await closeServiceBounded(localToClose);
       const tlsHome = seedHome();
       const tlsDir = mkdtempSync(join(tmpdir(), 'nexus-tls-'));
       const cert = join(tlsDir, 'cert.pem');
@@ -333,8 +342,8 @@ describe('security-stream (P4-T2)', () => {
       } finally { await closeServiceBounded(tlsService); }
       assert.ok(readFixtureLog(deniedHome.log).some((e) => e.event === 'session_new'));
     } finally {
-      if (local) await closeServiceBounded(local);
       if (previous === undefined) delete process.env.NEXUS42_DAEMON_API_KEY; else process.env.NEXUS42_DAEMON_API_KEY = previous;
+      if (local) await closeServiceBounded(local);
       await startSharedService(homeCtx.home, 0);
     }
   });
@@ -1392,9 +1401,12 @@ describe('security-stream (P4-T2)', () => {
       assert.deepEqual(afterTorn.slice(0, intact.length), intact, 'every readable line before the torn write is retained');
       assert.equal(afterTorn.at(-1).event, 'after_torn', 'the line after the torn write is still readable');
     } finally {
-      await closeServiceBounded(local);
-      rmSync(journeyDir, { recursive: true, force: true });
-      rmSync(home.home, { recursive: true, force: true });
+      try {
+        await closeServiceBounded(local);
+      } finally {
+        rmSync(journeyDir, { recursive: true, force: true });
+        rmSync(home.home, { recursive: true, force: true });
+      }
       await startSharedService(homeCtx.home, 0);
     }
   });
@@ -1473,8 +1485,11 @@ describe('security-stream (P4-T2)', () => {
       assert.equal(outcome.capture.status, 'disabled');
       assert.ok(readFixtureLog(home.log).length > launchesBefore, 'the admitted session must really reach a peer');
     } finally {
-      await closeServiceBounded(local);
-      rmSync(home.home, { recursive: true, force: true });
+      try {
+        await closeServiceBounded(local);
+      } finally {
+        rmSync(home.home, { recursive: true, force: true });
+      }
       await startSharedService(homeCtx.home, 0);
     }
   });
