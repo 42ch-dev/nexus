@@ -51,6 +51,7 @@ function request(url, { method = 'GET', headers = {}, body } = {}) {
 
 async function startServer(overrides = {}) {
   const { resolveServiceConfig } = await import(join(serviceRoot, 'dist/config.js'));
+  const { AuthSessionStore } = await import(join(serviceRoot, 'dist/auth-session.js'));
   const { createServiceServer, listenServer } = await import(join(serviceRoot, 'dist/server.js'));
   const config = resolveServiceConfig({
     home: tempHome(),
@@ -64,14 +65,16 @@ async function startServer(overrides = {}) {
     workspaceInitialized: false,
     ...overrides,
   };
+  const sessions = new AuthSessionStore();
   const created = createServiceServer(config, service, async () => ({
     state: 'closed',
     cleanup_confirmed: true,
     pending_operations: [],
-  }));
+  }), sessions);
   const endpoint = await listenServer(created.server, config);
   return {
     config,
+    sessions,
     url: endpoint.url,
     close: () => new Promise((resolve) => {
       created.server.closeAllConnections();
@@ -146,7 +149,22 @@ test('a non-browser client without an Origin header keeps its retained access', 
   await server.close();
 });
 
-test('the service-served SPA is admitted same-origin on a LAN-style Host', async () => {
+test('a Host-only Origin is denied without bootstrap proof', async () => {
+  const server = await startServer();
+  try {
+    const lanHost = '192.168.50.7:8421';
+    const response = await request(`${server.url}/v1/daemon/runtime/health`, {
+      headers: { Host: lanHost, Origin: `http://${lanHost}` },
+    });
+    assert.equal(response.status, 403, response.text);
+    assert.equal(response.payload.error.code, 'forbidden');
+    assert.deepEqual(response.payload.error.details, { resource: 'origin' });
+  } finally {
+    await server.close();
+  }
+});
+
+test('the service-served SPA is admitted same-origin on a LAN-style Host after bootstrap', async (t) => {
   const server = await startServer({
     workspaceInitialized: true,
     core: {
@@ -156,11 +174,19 @@ test('the service-served SPA is admitted same-origin on a LAN-style Host', async
       }),
     },
   });
+  t.after(() => server.close());
   const lanHost = '192.168.50.7:8421';
+  const bootstrap = await request(
+    `${server.url}/__bootstrap?token=${server.sessions.mintToken()}`,
+    { headers: { Host: lanHost } },
+  );
+  assert.equal(bootstrap.status, 302, bootstrap.text);
+  const cookie = bootstrap.headers['set-cookie'][0].split(';')[0];
+
   const body = JSON.stringify({ creator_id: 'ctr_a', workspace_slug: 'default' });
   const accepted = await request(`${server.url}/v1/daemon/workspace/active`, {
     method: 'POST',
-    headers: { Host: lanHost, Origin: `http://${lanHost}`, 'Content-Type': 'application/json' },
+    headers: { Host: lanHost, Origin: `http://${lanHost}`, Cookie: cookie, 'Content-Type': 'application/json' },
     body,
   });
   assert.equal(accepted.status, 200, accepted.text);
@@ -182,5 +208,4 @@ test('the service-served SPA is admitted same-origin on a LAN-style Host', async
   });
   assert.equal(schemeMismatch.status, 403, schemeMismatch.text);
   assert.deepEqual(schemeMismatch.payload.error.details, { resource: 'origin' });
-  await server.close();
 });

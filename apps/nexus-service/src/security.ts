@@ -73,20 +73,22 @@ export function validateBindPolicy(
  *
  * The allowlist covers the desktop shell and the Vite dev origins. The service
  * also serves the SPA itself (`--web-dist`), and that document's requests are
- * same-origin: their `Origin` is exactly the Host the browser connected to — a
- * LAN address the allowlist cannot know ahead of time. Such a request is
- * admitted; every other origin is still refused.
+ * same-origin, but the request's `Host` header is attacker-controlled (DNS
+ * rebinding), so it never establishes trust: a browser origin outside the
+ * allowlist is admitted only after the browser proved access by completing the
+ * bootstrap and holding a valid `nexus_session` cookie.
  */
 export function checkOrigin(
   req: IncomingMessage,
   allowedOrigins: readonly string[],
   protocol: 'http' | 'https',
+  sessions?: AuthSessionStore,
 ): AuthFailure | null {
   if (req.method === 'OPTIONS') return null;
   const origin = req.headers.origin;
   if (!origin) return null;
   if (allowedOrigins.includes(origin)) return null;
-  if (isSameOrigin(origin, req.headers.host, protocol)) return null;
+  if (sessions?.hasValidSession(req)) return null;
   return {
     ok: false,
     status: 403,
@@ -94,17 +96,6 @@ export function checkOrigin(
     message: `Origin '${origin}' is not allowed for this Daemon API`,
     details: { resource: 'origin' },
   };
-}
-
-function isSameOrigin(origin: string, host: string | undefined, protocol: string): boolean {
-  if (!host) return false;
-  let parsed: URL;
-  try {
-    parsed = new URL(origin);
-  } catch {
-    return false;
-  }
-  return parsed.protocol === `${protocol}:` && parsed.host.toLowerCase() === host.toLowerCase();
 }
 
 /**

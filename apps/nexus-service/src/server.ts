@@ -310,7 +310,7 @@ export function createServiceServer(
         return;
       }
 
-      const originFailure = checkOrigin(req, config.allowedOrigins, protocol);
+      const originFailure = checkOrigin(req, config.allowedOrigins, protocol, authSessions);
       if (originFailure) {
         sendError(res, new HttpError(originFailure.status, originFailure.code, originFailure.message, originFailure.details), id, origin, config.allowedOrigins);
         return;
