@@ -29,6 +29,7 @@ jobs:
       cohort-fixture: ${{ steps.filter.outputs['cohort-fixture'] }}
       design-tokens: ${{ steps.filter.outputs['design-tokens'] }}
       docs-specs: ${{ steps.filter.outputs['docs-specs'] }}
+      scripts-hermetic: ${{ steps.filter.outputs['scripts-hermetic'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -125,6 +126,17 @@ jobs:
               - 'tooling/check-module-sdk-drift.sh'
               - '.github/workflows/ci.yml'
               - '!**/*.md'
+            # The two repository scripts that own disposable fixtures and their
+            # guards. A change to either side, or to the CI wiring they depend
+            # on, must run the dedicated hermetic job.
+            scripts-hermetic:
+              - 'scripts/worktree-sweep.mjs'
+              - 'scripts/worktree-sweep.test.mjs'
+              - 'scripts/init-worktree-submodules.mjs'
+              - 'scripts/init-worktree-submodules.test.mjs'
+              - 'package.json'
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
             service-native:
               # The set that can change what a service boot loads: the service
               # itself, the native loader facade, the addon crate, and the
@@ -595,13 +607,9 @@ jobs:
         run: pnpm --filter web test
       - name: Test design studio
         run: pnpm --filter design-studio test
-      # Guard suites for the scripts this repo runs by hand. Two stay out:
-      # worktree-sweep shares state with the real checkout, and
-      # init-worktree-submodules asserts on git's own error text and on
-      # worktree/submodule behaviour, which differs on the runner's git (9
-      # failures at git 2.56 while the same suite passes locally). Both need
-      # their own isolated fixture before they can join this list.
-      # Explicit files keep the excluded ones out.
+      # Remaining script guards. The two hermetic fixture suites
+      # (worktree-sweep, init-worktree-submodules) run in the dedicated
+      # `scripts-hermetic` job, which owns their isolated environment.
       - name: Test repository scripts
         run: |
           node --test \
@@ -610,6 +618,32 @@ jobs:
             scripts/dev-backend-manifest.test.mjs \
             scripts/proof-rft-dx.test.mjs \
             scripts/rft-inventory.test.mjs
+
+  scripts-hermetic:
+    name: Hermetic repository script guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs['scripts-hermetic'] == 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          filter: blob:none
+      # Both suites own their fixtures and need no workspace dependencies; the
+      # fixture-local engine replaces the harness CLI, so this job installs no
+      # engine and never touches a live store.
+      - uses: ./.github/actions/setup-monorepo
+        with:
+          node-version: "22"
+          rust-toolchain: ""
+          install-deps: "false"
+      - name: Record toolchain versions
+        run: |
+          node --version
+          git --version
+          pnpm --version
+      - name: Test hermetic repository script guards
+        run: pnpm run test:scripts
 
   design-tokens:
     name: Design token compiler

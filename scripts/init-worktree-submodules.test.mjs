@@ -24,13 +24,18 @@
  * local submodule origins as `ssh://localhost/<absolute-path>` URLs and hands
  * its git calls an ssh shim (`GIT_SSH_COMMAND`) that runs `git-upload-pack` on
  * this machine. Every clone stays local, no protocol override is needed
- * anywhere, and the initializer under test gets a clean environment.
+ * anywhere, and every fixture subprocess runs with an allowlisted environment
+ * (fixture HOME/TMPDIR/XDG cache, empty Git config, stable locale) that cannot
+ * inherit MSTAR_* or NEXUS_* variables, or Git repository overrides, from
+ * the caller.
  *
  * Fixture lifetime: linked worktrees are removed with non-force `worktree
  * remove` + `prune` after the fixture-created per-worktree submodule metadata is
  * deinitialized, branches are deleted with `branch -d`, absence of every owned
- * directory is proven, and only then is the temporary root deleted. A teardown
- * failure keeps the root and fails the test instead of hiding behind it.
+ * directory is proven, and only then is the temporary root deleted. A refusing
+ * removal is not classified by Git's wording — this is the fixture's own tree, so
+ * its bytes are deleted and the record pruned. A teardown failure keeps the root
+ * and fails the test instead of hiding behind it.
  */
 
 import { strict as assert } from 'node:assert';
@@ -130,16 +135,29 @@ class WorktreeFixture {
     this.superproject = join(root, 'superproject');
     this.worktreesRoot = join(this.superproject, '.worktrees');
     this.extraWorktrees = [];
+    this.home = join(root, 'home');
+    this.temp = join(root, 'tmp');
+    this.cache = join(root, 'cache');
+    // An allowlist, never the ambient environment: a live MSTAR_*/NEXUS_* variable or a
+    // GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE override must not reach a fixture Git command or the
+    // initializer under test. PATH is the one inherited input.
     this.env = {
-      ...process.env,
+      PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+      HOME: this.home,
+      TMPDIR: this.temp,
+      XDG_CACHE_HOME: this.cache,
       GIT_SSH_COMMAND: this.shim,
       GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_SYSTEM: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
       GIT_OPTIONAL_LOCKS: '0',
       GIT_TERMINAL_PROMPT: '0',
       GIT_AUTHOR_NAME: 'fixture',
       GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
       GIT_COMMITTER_NAME: 'fixture',
       GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+      LANG: 'C',
+      LC_ALL: 'C',
     };
   }
 
@@ -190,6 +208,9 @@ class WorktreeFixture {
   }
 
   async build() {
+    await mkdir(this.home, { recursive: true });
+    await mkdir(this.temp, { recursive: true });
+    await mkdir(this.cache, { recursive: true });
     await writeFile(this.shim, SSH_SHIM, { mode: 0o755 });
     await mkdir(this.worktreesRoot, { recursive: true });
 
@@ -264,10 +285,9 @@ class WorktreeFixture {
       const removed = await this.git(['worktree', 'remove', worktree.path]);
       record(`teardown-worktree-remove-${worktree.name}`, `git -C <fixture-main> worktree remove <${worktree.name}>`, removed);
       if (!removed.ok) {
-        if (!/containing submodules/.test(removed.stderr)) {
-          failures.push(`worktree remove ${worktree.path} failed: ${firstLine(removed.stderr)}`);
-          continue;
-        }
+        // This is the fixture's own disposable tree, so its teardown does not depend on Git's
+        // refusal wording: the non-force removal is tried, then the fixture deletes its own bytes
+        // and lets the scoped prune forget the record.
         await rm(worktree.path, { recursive: true, force: true });
       }
       const pruned = await this.git(['worktree', 'prune']);
@@ -346,7 +366,6 @@ test('fresh linked worktrees use independent native metadata', async () => {
   const traversal = await fixture.git(['-C', join(worktreeA, 'sub'), 'rev-parse', '--show-toplevel']);
   record('red-copied-pointer', `git -C <A>/sub rev-parse --show-toplevel`, traversal);
   assert.equal(traversal.ok, false, 'the copied main pointer must not resolve in a linked checkout');
-  assert.match(traversal.stderr, /not a git repository|invalid gitfile format|no such file/i);
 
   const refused = await fixture.wrapper(['--worktree', worktreeA]);
   record('red-refusal', `node scripts/init-worktree-submodules.mjs --worktree <A>`, refused);
@@ -388,11 +407,17 @@ test('fresh linked worktrees use independent native metadata', async () => {
     assert.equal(facts[label].subOriginUrl, facts[label].subModulesUrl);
     assert.equal(facts[label].subOriginUrl, fixture.originUrl(fixture.subOrigin));
 
-    const status = await fixture.git(['-C', checkout, 'status', '--porcelain', '--ignored=matching']);
-    record(`${label}-status`, `git -C ${checkout} status --porcelain --ignored=matching`, status);
+    // Clean porcelain, not the `--ignored` listing shape: the command's status is the stable
+    // contract, and `check-ignore` proves the root ignore rule where the directory exists. Submodule
+    // state is NOT suppressed: dirt or an untracked file inside a submodule must fail this check.
+    const status = await fixture.git(['-C', checkout, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none']);
+    record(`${label}-status`, `git -C ${checkout} status --porcelain --untracked-files=normal --ignore-submodules=none`, status);
     assert.equal(status.ok, true, `${label} status must work: ${firstLine(status.stderr)}`);
-    const expected = label === 'main' ? ['!! .worktrees/'] : [];
-    assert.deepEqual(status.stdout.split('\n').filter(line => line.trim() !== ''), expected);
+    assert.equal(status.stdout.trim(), '', `${label} checkout must be clean: ${status.stdout}`);
+    if (label === 'main') {
+      const ignoredRoot = await fixture.git(['-C', checkout, 'check-ignore', '-q', '.worktrees']);
+      assert.equal(ignoredRoot.ok, true, 'the main checkout must read .worktrees/ as ignored');
+    }
 
     const recursive = await fixture.git(['-C', checkout, 'submodule', 'status', '--recursive']);
     record(`${label}-recursive-submodule-status`, `git -C ${checkout} submodule status --recursive`, recursive);
@@ -540,7 +565,7 @@ test('fail-closed invocation and checkout location checks', async () => {
   await writeFile(join(probeBin, 'git'), '#!/bin/sh\necho "git must not run for --help" >&2\nexit 97\n', { mode: 0o755 });
   const help = await run(process.execPath, [SCRIPT, '--help'], {
     cwd: fixture.root,
-    env: { ...fixture.env, PATH: `${probeBin}:${process.env.PATH}` },
+    env: { ...fixture.env, PATH: `${probeBin}:${fixture.env.PATH}` },
   });
   assert.equal(help.code, 0, help.stderr);
   assert.match(help.stdout, /Usage: node scripts\/init-worktree-submodules\.mjs/);
@@ -549,7 +574,7 @@ test('fail-closed invocation and checkout location checks', async () => {
 
   const shortHelp = await run(process.execPath, [SCRIPT, '-h'], {
     cwd: fixture.root,
-    env: { ...fixture.env, PATH: `${probeBin}:${process.env.PATH}` },
+    env: { ...fixture.env, PATH: `${probeBin}:${fixture.env.PATH}` },
   });
   assert.equal(shortHelp.code, 0, shortHelp.stderr);
   assert.match(shortHelp.stdout, /Usage: node scripts\/init-worktree-submodules\.mjs/);
@@ -687,7 +712,7 @@ test('an unresolved gitlink index entry is refused and the resolved checkout val
   assert.equal(JSON.parse(recovered.stdout).ok, true, 'a resolved checkout must validate again');
 });
 
-test('operational filesystem failures keep the JSON stdout contract', async () => {
+test('operational filesystem failures keep the JSON stdout contract', { skip: process.getuid?.() === 0 ? 'root bypasses the permission bits this case needs' : false }, async () => {
   const worktreeA = fixture.worktree(FEATURE_A);
   const stranded = join(worktreeA, 'sub');
 

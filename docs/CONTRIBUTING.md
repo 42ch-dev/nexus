@@ -314,6 +314,39 @@ bash tooling/check-ui-guardrails.sh
 
 CI also runs dedicated `web` and `@42ch/nexus-ui` jobs; match those when your change is limited to those packages.
 
+### 5. Repository script guards (hermetic)
+
+The worktree sweeper and the submodule initializer own destructive or metadata-rewriting paths, so their guard
+suites run against disposable fixtures only. Run both through the same wrapper CI uses:
+
+```bash
+pnpm run test:scripts
+```
+
+This is `node --test scripts/worktree-sweep.test.mjs scripts/init-worktree-submodules.test.mjs`; the
+`scripts-hermetic` CI job runs exactly this command on Node 22. The suites need only Node and Git — no harness
+CLI install, no live harness store, no workspace dependencies.
+
+**Fixture-local engine boundary.** `worktree-sweep.test.mjs` installs a fixture-owned `mstar-harness` on the
+fixture `PATH`. It replays only the contract the sweeper consumes — the `verdict | kind | ref | reason` rows,
+declared refusal reasons, `--apply` removal/branch behaviour and exit codes — from rows the fixture declares.
+Ownership and protection remain the sweeper's: `scripts/worktree-sweep.mjs` reconciles the fixture facts, owns
+every protection rule, and decides which operations (if any) to delegate. The fixture engine only supplies the
+declared outcomes and performs the fixture operations the sweeper delegates to it, so the assertions test the
+sweeper's decisions and delegation, not the engine's judgement. The installed `mstar-harness` is therefore
+neither required nor exercised by the default suites.
+
+**Opt-in real-engine smoke.** To probe an installed `mstar-harness` against the native submodule topology:
+
+```bash
+MSTAR_REAL_ENGINE=1 node --test scripts/worktree-sweep.test.mjs
+```
+
+This path is opt-in and never runs in CI. It provisions its own fixture store through the public
+`mstar-harness store upgrade` flow (after writing a fixture `.mstarc`) and asserts the installed CLI's own
+output contract. A store-era CLI answers a JSON envelope rather than the row shape above, so do not treat the
+smoke as a test of the sweeper's row parser.
+
 ## Code style
 
 - **Rust:** `cargo +nightly-2026-06-26 fmt --all`; `cargo clippy --all -- -D warnings`. Fix all clippy warnings. Do not add `#[allow(...)]` without a brief justification comment.

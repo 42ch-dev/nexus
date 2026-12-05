@@ -1,7 +1,7 @@
 ---
 module: developer worktree lifecycle (submodule metadata, concurrency budget, reclamation)
 date: 2026-09-25
-last_updated: 2026-10-11
+last_updated: 2026-12-06
 problem_type: workflow_issue
 category: workflow-patterns
 severity: high
@@ -106,6 +106,22 @@ The v1.211 cleanup sweep (v1.210 merge-commit group removed; nine squash-era bra
 3. **Merge-commit tips reclaim with `-d`; squash tips keep residual status.** v1.210's four tips were main ancestors — `git branch -d` deleted them with its own merged check as the safety net (the ancestor check, re-run read-only afterwards, is the durable proof; recorded `-d`/`-D` output is textually identical and cannot distinguish the flag). Squash-era tips that are not ancestors stay as registered candidates; deletion waits for per-item user authorization.
 4. **Authorization requests are enumerated per item.** Each branch, each retained worktree, each stale origin-ref candidate, and each `/tmp` advisory item gets its own numbered row with SHA/size; the request states "this request is not itself authorization", names a guard route (non-force `-d`, exact-path removal) and records keep(reason) rows for active caches (canonical `CARGO_TARGET_DIR`, wasm module cache). The evidence doc states plainly which groups **were not** deleted.
 5. **Every sweep evidence doc carries a read-only replay section** — the literal commands with expected exit statuses, separated from the historical destructive actions ("not a replay block; do not rerun"). Record `du -sk` raw per item; keep subtotals honest (allocation estimates ≠ filesystem reclaim; v1.211's combined pre-removal estimate: 68,093,044 KiB ≈ 64.94 GiB).
+
+## Hermetic guard suites (2026-12-06)
+
+The destructive guards are tested through disposable Git repositories, never the live checkout:
+
+```sh
+pnpm run test:scripts
+# equivalent CI entry:
+node --test scripts/worktree-sweep.test.mjs scripts/init-worktree-submodules.test.mjs
+```
+
+`worktree-sweep.test.mjs` gives every child an allowlisted environment and a fixture-owned `HOME`/`TMPDIR`/cache. Its default `mstar-harness` is a fixture-local contract engine: it replays declared rows and performs only delegated fixture operations, while the production sweeper still owns protection and delegation decisions. A clean, unclaimed planted worktree with a permissive engine row proves no dry-run/apply handover occurs; a temporary ownership-boundary mutation must turn that assertion red. `MSTAR_REAL_ENGINE=1` opts into a real-engine smoke with a fixture-local store, but default CI does not treat that smoke as proof of production parser compatibility (`I-000703`).
+
+`init-worktree-submodules.test.mjs` keeps real Git plumbing but asserts behavior, JSON refusal codes, and filesystem state rather than Git version or English stderr text. Teardown may delete only fixture-owned paths after a failed non-force removal, then proves the path, gitdir, registration, and branch are gone. The unreadable-directory case skips only on root; non-root runners retain the full JSON contract.
+
+The dedicated `scripts-hermetic` CI job runs both suites on Ubuntu/Node 22 with a 15-minute bound and no installed harness CLI. A change to the root `test:scripts` command triggers the job through the root `package.json` filter.
 
 ## Why This Matters
 
