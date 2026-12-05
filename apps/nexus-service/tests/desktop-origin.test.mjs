@@ -35,12 +35,15 @@ function request(url, { method = 'GET', headers = {}, body } = {}) {
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
-        resolveRequest({
-          status: res.statusCode,
-          headers: res.headers,
-          text,
-          payload: text.length > 0 ? JSON.parse(text) : null,
-        });
+        let payload = null;
+        if (text.length > 0) {
+          try {
+            payload = JSON.parse(text);
+          } catch {
+            payload = null;
+          }
+        }
+        resolveRequest({ status: res.statusCode, headers: res.headers, text, payload });
       });
     });
     req.on('error', rejectRequest);
@@ -49,29 +52,35 @@ function request(url, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-async function startServer(overrides = {}) {
+async function startServer(overrides = {}, configOverrides = {}) {
   const { resolveServiceConfig } = await import(join(serviceRoot, 'dist/config.js'));
+  const { AuthSessionStore } = await import(join(serviceRoot, 'dist/auth-session.js'));
   const { createServiceServer, listenServer } = await import(join(serviceRoot, 'dist/server.js'));
-  const config = resolveServiceConfig({
-    home: tempHome(),
-    host: '127.0.0.1',
-    port: 0,
-    allowRemote: false,
-  });
+  const config = {
+    ...resolveServiceConfig({
+      home: tempHome(),
+      host: '127.0.0.1',
+      port: 0,
+      allowRemote: false,
+    }),
+    ...configOverrides,
+  };
   const service = {
     startedAt: new Date().toISOString(),
     tlsFingerprint: null,
     workspaceInitialized: false,
     ...overrides,
   };
+  const sessions = new AuthSessionStore();
   const created = createServiceServer(config, service, async () => ({
     state: 'closed',
     cleanup_confirmed: true,
     pending_operations: [],
-  }));
+  }), sessions);
   const endpoint = await listenServer(created.server, config);
   return {
     config,
+    sessions,
     url: endpoint.url,
     close: () => new Promise((resolve) => {
       created.server.closeAllConnections();
@@ -109,19 +118,20 @@ test('the allowlist is exactly the desktop origin plus loopback/Vite origins', a
   }
 });
 
-test('exactly the desktop app origin is admitted, and the response is CORS-scoped to it', async () => {
+test('exactly the desktop app origin is admitted, and the response is CORS-scoped to it', async (t) => {
   const server = await startServer();
+  t.after(() => server.close());
   const allowed = await request(`${server.url}/v1/daemon/runtime/health`, {
     headers: { Origin: 'nexus://app' },
   });
   assert.equal(allowed.status, 200, allowed.text);
   assert.equal(allowed.headers['access-control-allow-origin'], 'nexus://app');
   assert.equal(allowed.headers.vary, 'Origin');
-  await server.close();
 });
 
-test('foreign, near-miss and null origins are denied before the handler', async () => {
+test('foreign, near-miss and null origins are denied before the handler', async (t) => {
   const server = await startServer();
+  t.after(() => server.close());
   const denied = [
     'https://evil.example',
     'http://localhost:9999',
@@ -135,18 +145,67 @@ test('foreign, near-miss and null origins are denied before the handler', async 
     assert.deepEqual(response.payload.error.details, { resource: 'origin' });
     assert.equal(response.headers['access-control-allow-origin'], undefined);
   }
-  await server.close();
 });
 
-test('a non-browser client without an Origin header keeps its retained access', async () => {
+test('a non-browser client without an Origin header keeps its retained access', async (t) => {
   const server = await startServer();
+  t.after(() => server.close());
   const response = await request(`${server.url}/v1/daemon/runtime/health`);
   assert.equal(response.status, 200, response.text);
   assert.equal(response.headers['access-control-allow-origin'], undefined);
-  await server.close();
 });
 
-test('the service-served SPA is admitted same-origin on a LAN-style Host', async () => {
+test('a Host-only Origin is denied without bootstrap proof', async (t) => {
+  const server = await startServer();
+  t.after(() => server.close());
+  const lanHost = '192.168.50.7:8421';
+  const response = await request(`${server.url}/v1/daemon/workspace/active`, {
+    method: 'POST',
+    headers: { Host: lanHost, Origin: `http://${lanHost}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ creator_id: 'ctr_a', workspace_slug: 'default' }),
+  });
+  assert.equal(response.status, 403, response.text);
+  assert.equal(response.payload.error.code, 'forbidden');
+  assert.deepEqual(response.payload.error.details, { resource: 'origin' });
+});
+
+test('a recovered API key writes same-origin after the session expired', async (t) => {
+  const apiKey = 'recovery-key';
+  const server = await startServer({
+    workspaceInitialized: true,
+    core: {
+      selectWorkspace: async (request) => ({
+        creator_id: request.creator_id ?? 'ctr_a',
+        workspace_slug: request.workspace_slug,
+      }),
+    },
+  }, { apiKey });
+  t.after(() => server.close());
+  const lanHost = '192.168.50.7:8421';
+  const accepted = await request(`${server.url}/v1/daemon/workspace/active`, {
+    method: 'POST',
+    headers: { Host: lanHost, Origin: `http://${lanHost}`, 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ creator_id: 'ctr_a', workspace_slug: 'default' }),
+  });
+  assert.equal(accepted.status, 200, accepted.text);
+  assert.deepEqual(accepted.payload, { creator_id: 'ctr_a', workspace_slug: 'default' });
+});
+
+test('an API key does not admit a cross-authority Origin', async (t) => {
+  const apiKey = 'recovery-key';
+  const server = await startServer({}, { apiKey });
+  t.after(() => server.close());
+  const rejected = await request(`${server.url}/v1/daemon/workspace/active`, {
+    method: 'POST',
+    headers: { Host: '192.168.50.7:8421', Origin: 'http://192.168.50.8:8421', 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ creator_id: 'ctr_a', workspace_slug: 'default' }),
+  });
+  assert.equal(rejected.status, 403, rejected.text);
+  assert.equal(rejected.payload.error.code, 'forbidden');
+  assert.deepEqual(rejected.payload.error.details, { resource: 'origin' });
+});
+
+test('the service-served SPA is admitted same-origin on a LAN-style Host after bootstrap', async (t) => {
   const server = await startServer({
     workspaceInitialized: true,
     core: {
@@ -156,31 +215,38 @@ test('the service-served SPA is admitted same-origin on a LAN-style Host', async
       }),
     },
   });
+  t.after(() => server.close());
   const lanHost = '192.168.50.7:8421';
+  const bootstrap = await request(
+    `${server.url}/__bootstrap?token=${server.sessions.mintToken()}`,
+    { headers: { Host: lanHost } },
+  );
+  assert.equal(bootstrap.status, 302, bootstrap.text);
+  const cookie = bootstrap.headers['set-cookie'][0].split(';')[0];
+
   const body = JSON.stringify({ creator_id: 'ctr_a', workspace_slug: 'default' });
   const accepted = await request(`${server.url}/v1/daemon/workspace/active`, {
     method: 'POST',
-    headers: { Host: lanHost, Origin: `http://${lanHost}`, 'Content-Type': 'application/json' },
+    headers: { Host: lanHost, Origin: `http://${lanHost}`, Cookie: cookie, 'Content-Type': 'application/json' },
     body,
   });
   assert.equal(accepted.status, 200, accepted.text);
   assert.deepEqual(accepted.payload, { creator_id: 'ctr_a', workspace_slug: 'default' });
 
-  const foreign = await request(`${server.url}/v1/daemon/workspace/active`, {
+  const authorityMismatch = await request(`${server.url}/v1/daemon/workspace/active`, {
     method: 'POST',
-    headers: { Host: lanHost, Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+    headers: { Host: lanHost, Origin: 'http://192.168.50.8:8421', Cookie: cookie, 'Content-Type': 'application/json' },
     body,
   });
-  assert.equal(foreign.status, 403, foreign.text);
-  assert.equal(foreign.payload.error.code, 'forbidden');
-  assert.deepEqual(foreign.payload.error.details, { resource: 'origin' });
+  assert.equal(authorityMismatch.status, 403, authorityMismatch.text);
+  assert.equal(authorityMismatch.payload.error.code, 'forbidden');
+  assert.deepEqual(authorityMismatch.payload.error.details, { resource: 'origin' });
 
   const schemeMismatch = await request(`${server.url}/v1/daemon/workspace/active`, {
     method: 'POST',
-    headers: { Host: lanHost, Origin: `https://${lanHost}`, 'Content-Type': 'application/json' },
+    headers: { Host: lanHost, Origin: `https://${lanHost}`, Cookie: cookie, 'Content-Type': 'application/json' },
     body,
   });
   assert.equal(schemeMismatch.status, 403, schemeMismatch.text);
   assert.deepEqual(schemeMismatch.payload.error.details, { resource: 'origin' });
-  await server.close();
 });

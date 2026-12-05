@@ -1,7 +1,7 @@
 ---
 module: apps/nexus-service
 date: 2026-07-05
-last_updated: 2026-10-14
+last_updated: 2026-12-05
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: medium
@@ -11,48 +11,81 @@ tags:
   - auth
   - origin-allowlist
   - header-key
+  - session-cookie
+  - dns-rebinding
   - remote-bind
-  - local-first
 applies_when:
-  - considering adding a CSRF token framework (double-submit cookie / synchronizer token / SameSite session) to a Daemon API that authenticates remote clients via a custom request header
+  - changing Origin admission, browser session authentication, or CSRF defences for the Daemon API
+  - considering adding a CSRF token framework to an API that supports header-key and cookie/session authentication
 ---
 
-# Header-Key Auth Is Its Own CSRF Defence — Don't Add a Token Framework
+# Origin and Header-Key CSRF Defences — Keep Both Access Proofs Same-Origin
 
 ## Context
 
-V1.90 made the then-integrated `nexus42` daemon opt-in **remote-bind** capable (`NEXUS42_DAEMON_API_KEY` + `NEXUS_DAEMON_REMOTE_BIND=1` for non-loopback binds) — historical: that host was deleted in v1.193 P2, and `NEXUS_DAEMON_REMOTE_BIND=1` now gates the separate core Connect peer-tools bind, not this HTTP surface. `apps/nexus-service` requires `--allow-remote` + `--tls-cert`/`--tls-key` + `NEXUS42_DAEMON_API_KEY` for a non-loopback bind. V1.86 had already closed the localhost trust-boundary attack chain with an Origin allowlist + `require_allowed_origin` middleware, and explicitly deferred a CSRF token framework as a non-goal pending threat-model growth.
+`apps/nexus-service` supports two browser access proofs: the `X-API-Key` header and a bootstrap-derived `nexus_session` cookie. The header-key model remains CSRF-resistant without a token framework because custom headers force a CORS preflight. The cookie model is different: `SameSite=Lax` does not block same-site cross-origin requests, and simple requests can reach write routes without a preflight.
 
-The natural reflex once remote-bind shipped was: *"now that browsers can reach the daemon remotely, we need CSRF tokens."* V1.92 evaluated that reflex and rejected it — the existing model already covers CSRF without a token layer.
+The Origin gate therefore has two jobs. It must reject DNS rebinding, where the request's `Host` header is attacker-controlled, and it must keep browser writes on the exact service origin while still accepting either access proof. Issue `I-000636` closed the DNS-rebinding path, the follow-on regression where session proof alone admitted a cross-origin write, and the PR #837 recovery regression where an Origin gate that accepted only session proof blocked same-origin writes after a session expired and the client recovered with an API key.
 
 ## Guidance
 
-When the Daemon API authenticates **remote** clients via a **custom request header** (`X-API-Key`) rather than a cookie/session, **a separate CSRF token framework is redundant**. The defence is already complete:
+### Header-key requests
 
-1. A state-changing request must carry `X-API-Key` (a custom header).
-2. A cross-origin malicious page **cannot** set a custom header on a `fetch`/XHR without triggering a **CORS preflight** (`OPTIONS`).
-3. The V1.86 Origin allowlist is enforced by withholding permission, not by rejecting the preflight: `writeCors` in `apps/nexus-service/src/server.ts` sets `Access-Control-Allow-Origin` only when the request's `Origin` is in `config.allowedOrigins`, and the `OPTIONS` preflight path answers `204` before the auth gates run — so a preflight from a non-allowlisted origin gets **no CORS grant** and the browser withholds the real request. A non-`OPTIONS` request whose `Origin` is present and not allowlisted is rejected `403 forbidden` by `checkOrigin` in `apps/nexus-service/src/security.ts`, the successor to the retired `require_allowed_origin` middleware.
-4. Therefore a malicious site can neither read responses nor forge a state-changing request with the required header.
+A state-changing request that authenticates only through `X-API-Key` does not need a separate CSRF token:
 
-This is the complete CSRF defence for the header-key model. Adding a double-submit cookie or synchronizer token on top would add maintenance surface (cookie issuance, token storage, expiry, SameSite config) for **no incremental security** — those mechanisms exist to defend cookie-based auth, which the daemon does not use.
+1. The request must carry the custom `X-API-Key` header.
+2. A cross-origin page cannot set that header without a CORS preflight.
+3. `writeCors` grants `Access-Control-Allow-Origin` only for configured allowlist origins; a non-allowlisted preflight receives no grant, so the browser withholds the real request.
+4. A non-`OPTIONS` request with a non-allowlisted `Origin` reaches a route only when it is exactly same-origin and carries a valid access proof; any cross-origin request is rejected by `checkOrigin` before route dispatch, whatever its key.
 
-**The fingerprint endpoint** (`GET /v1/daemon/runtime/cert-fingerprint`) is deliberately **unauthenticated**: the cert fingerprint is a **public trust anchor** (like an SSH host key), not a secret. It is what clients pin via TOFU; it carries no session/key/path data. No auth on it is correct, not an oversight.
+### Cookie/session and header-key requests
+
+A valid `nexus_session` or `X-API-Key` proves access, not origin ownership. For a non-allowlisted browser Origin, `checkOrigin` must require both:
+
+- an independent access proof: a valid bootstrap-derived session cookie or a valid `X-API-Key`; and
+- an exact match between the parsed Origin and the service protocol plus the current request's `Host` header, including the port when present.
+
+`Host` alone never establishes trust. Access proof alone never waives Origin matching. CORS controls whether a browser can read a response; it is not write authorization, because simple cross-origin requests can still reach the server.
+
+The conjunction also covers recovery. After the session expires, the client's API key is the access proof, and the same exact-origin match keeps recovered-key writes confined. Checking Origin before `checkApiKey` is therefore safe only because the Origin gate consults the key header itself.
+
+This conjunction closes the normal-path attacks:
+
+- **DNS rebinding:** a rebound host receives neither the host-only session cookie issued for the real service host nor a header it can set without a preflight, so the request lacks the independent access proof.
+- **Same-site cross-origin write:** the cookie may be sent, but the Origin does not exactly match the current request's service origin, so the write is rejected before dispatch.
+- **Cross-origin key-bearing write:** the key is valid, but the Origin does not match, so the write is rejected before dispatch.
+
+A separate CSRF token framework remains unnecessary while both access proofs are restricted to the exact service origin. If a future feature needs cross-origin cookie-authenticated or key-authenticated writes, add a CSRF defence scoped to those routes instead of weakening the Origin gate.
+
+**The fingerprint endpoint** (`GET /v1/daemon/runtime/cert-fingerprint`) remains deliberately unauthenticated: the certificate fingerprint is a public trust anchor, not a secret. It carries no session, key, or path data.
 
 ## Why This Matters
 
-A future agent or reviewer seeing "no CSRF tokens" on a remotely-reachable API will reach for the familiar remedy. Recording the rationale here (and in the archived `daemon-runtime.md` §16.3) prevents a well-intentioned but redundant CSRF layer from being added — which would imply a session model the daemon deliberately does not have, and would muddy the auth boundary.
+The tempting shortcuts are both unsafe:
+
+- Comparing `Origin` to the request's `Host` treats attacker-controlled input as proof and reopens DNS rebinding.
+- Treating a valid session or a valid API key as sufficient Origin proof reopens same-site cross-origin writes, because `SameSite=Lax` and CORS do not block simple requests from reaching mutation routes.
+
+The access proof is independent of origin; the exact same-origin check confines where that proof may be used. Keeping those responsibilities separate prevents a future compatibility fix from silently collapsing them — including the reverse failure where the Origin gate accepts only one proof kind and blocks the other's legitimate same-origin writes.
 
 ## When to Apply
 
-- **Keep the non-goal**: as long as remote auth is header-key based and the Origin allowlist gates preflight, do not add CSRF tokens. Any future proposal to add them should engage with this rationale explicitly and name the concrete new threat — not " defence-in-depth" in the abstract.
-- **Re-open this decision only if**: the daemon adopts a cookie/session auth model (then CSRF tokens become relevant), OR the threat model grows to include a vector the header-key + Origin gate does not cover (name it).
-- **TOFU note**: the remote client's trust of the self-signed cert is a separate (transport) concern handled by certificate-fingerprint pinning, not by CSRF tokens. See `self-signed-tls-listener-integration.md`.
+- Keep the no-extra-token non-goal for header-key requests and cookie sessions while both proof types remain confined to exact-origin on the non-allowlist path.
+- Re-open the CSRF-token decision if cookie-authenticated cross-origin writes become a product requirement, or if a new browser threat bypasses both the preflight and exact-origin gates.
+- Treat TOFU certificate pinning as a separate transport concern; see `self-signed-tls-listener-integration.md`.
 
 ## Examples
 
-- **Sound (current model)**: remote web-app/desktop client stores the API key in client storage (localStorage / OS keychain), sends it as `X-API-Key` header to the remote daemon. Cross-origin attack blocked at preflight by Origin allowlist. No CSRF token needed.
-- **Would re-open the decision**: if a future "remote author session" feature issued a session cookie after login, the cookie path would re-introduce the CSRF surface this pattern does not cover — at that point a CSRF defence scoped to the cookie-auth routes would become relevant.
+- **Sound:** a browser completes `/__bootstrap?token=…`, receives the host-only `nexus_session`, and sends same-origin writes with matching `Host` and `Origin`.
+- **Sound:** the session has expired, so the client sends a same-origin write with its recovered `X-API-Key`; the key proves access and the exact match confines it.
+- **Rejected:** a request sends `Origin` equal to a spoofed `Host` but no valid session; DNS rebinding has no access proof.
+- **Rejected:** a request sends a valid session but a different Origin authority or scheme; session proof does not authorize cross-origin writes.
+- **Rejected:** a request sends a valid `X-API-Key` but a different Origin authority; the key proves access, not origin.
+- **Would re-open the decision:** a product requirement to accept cookie- or key-authenticated writes from another origin; that needs an explicit CSRF design, not a broader `checkOrigin` exception.
 
 ## Source
 
-V1.92 iteration (Remote-Access Hardening), grill-me direction-lock + `daemon-runtime.md` §16.3 (archived; CSRF defence by header-key). QC2 (security lens) independently confirmed: "Custom header triggers CORS preflight; `require_allowed_origin` runs before `require_api_key`; no state-changing mutation reachable without the header in KeyedAll mode."
+- V1.92 Remote-Access Hardening and archived `daemon-runtime.md` §16.3 for the header-key preflight rationale.
+- `I-000636` and commit `5c00f818e82e2359521b0aeb7c5d007ed05f2798` for the Host-only DNS-rebinding fix and the session-plus-same-origin conjunction.
+- PR #837 Greptile P1 (`Recovery leaves writes blocked`) for extending the conjunction to the recovered `X-API-Key` proof.
+- L2 review and QC tri-review for `i-000636-origin-trust`, which reproduced and rejected the session-only Origin exception.

@@ -21,7 +21,7 @@ Browser/dev entry: plain HTTP (local + LAN), tokenized startup URL → session c
 
 ### 2. Auth precedence
 
-`X-API-Key` (non-empty) wins; otherwise a valid `nexus_session` cookie; keyless loopback unchanged. Origin admission accepts the request's own Host-derived origin in addition to the allowlist (served SPA on a LAN bind), while foreign/mismatched/opaque origins still 403.
+`X-API-Key` (non-empty) wins; otherwise a valid `nexus_session` cookie; keyless loopback unchanged. Origin admission accepts configured allowlist origins, or a non-allowlisted origin only when it exactly matches the current request's protocol and `Host` header (port included) **and** the request carries an independent access proof — a valid bootstrap-derived `nexus_session` cookie or a valid `X-API-Key`. The two proofs are independent: after the session expires, a recovered API key restores same-origin writes. No proof stores or implies a host; `Host` alone never establishes Origin trust, and neither proof waives the exact match, so foreign/mismatched/opaque origins — an API key included — remain `403`. Keyless loopback is a transport property, not Origin trust.
 
 ### 3. First-run gate (derived, no client marker)
 

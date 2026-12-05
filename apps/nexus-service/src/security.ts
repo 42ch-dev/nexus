@@ -72,21 +72,27 @@ export function validateBindPolicy(
  * Origin admission for browser requests.
  *
  * The allowlist covers the desktop shell and the Vite dev origins. The service
- * also serves the SPA itself (`--web-dist`), and that document's requests are
- * same-origin: their `Origin` is exactly the Host the browser connected to — a
- * LAN address the allowlist cannot know ahead of time. Such a request is
- * admitted; every other origin is still refused.
+ * also serves the SPA itself (`--web-dist`), so the LAN bind's browser origin is
+ * unknown ahead of time. A non-allowlisted origin is admitted only when the
+ * origin exactly matches the current request (the service protocol plus this
+ * request's `Host` header, port included) *and* the request carries an
+ * independent access proof: a valid bootstrap session cookie or a valid
+ * `X-API-Key`. Neither proof stores a host; `Host` alone is attacker-controlled
+ * (DNS rebinding) and proves nothing; neither proof waives the exact match.
  */
 export function checkOrigin(
   req: IncomingMessage,
   allowedOrigins: readonly string[],
   protocol: 'http' | 'https',
+  sessions?: AuthSessionStore,
+  apiKey?: string | null,
 ): AuthFailure | null {
   if (req.method === 'OPTIONS') return null;
   const origin = req.headers.origin;
   if (!origin) return null;
   if (allowedOrigins.includes(origin)) return null;
-  if (isSameOrigin(origin, req.headers.host, protocol)) return null;
+  const proven = Boolean(sessions?.hasValidSession(req)) || hasValidApiKey(req, apiKey);
+  if (proven && isSameOrigin(origin, req.headers.host, protocol)) return null;
   return {
     ok: false,
     status: 403,
@@ -94,6 +100,13 @@ export function checkOrigin(
     message: `Origin '${origin}' is not allowed for this Daemon API`,
     details: { resource: 'origin' },
   };
+}
+
+function hasValidApiKey(req: IncomingMessage, apiKey: string | null | undefined): boolean {
+  if (!apiKey) return false;
+  const provided = req.headers['x-api-key'];
+  const key = Array.isArray(provided) ? provided[0] : provided;
+  return typeof key === 'string' && key.length > 0 && constantTimeEqual(key, apiKey);
 }
 
 function isSameOrigin(origin: string, host: string | undefined, protocol: string): boolean {
