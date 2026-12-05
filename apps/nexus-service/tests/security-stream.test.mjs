@@ -42,18 +42,17 @@ function destroyTrackedSockets() {
 async function closeServiceBounded(svc) {
   if (!svc?.close) return;
   destroyTrackedSockets();
+  let timer;
   try {
-    const report = await Promise.race([
+    await Promise.race([
       svc.close(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('service.close timeout')), SERVICE_CLOSE_TIMEOUT_MS)),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('service.close timeout')), SERVICE_CLOSE_TIMEOUT_MS);
+      }),
     ]);
-    if (!report?.cleanup_confirmed) {
-      await new Promise((r) => setTimeout(r, 1_500));
-    }
-  } catch {
-    await new Promise((r) => setTimeout(r, 1_500));
+  } finally {
+    clearTimeout(timer);
   }
-  await new Promise((r) => setTimeout(r, 300));
 }
 
 async function stopSharedService() {
