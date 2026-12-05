@@ -72,11 +72,13 @@ export function validateBindPolicy(
  * Origin admission for browser requests.
  *
  * The allowlist covers the desktop shell and the Vite dev origins. The service
- * also serves the SPA itself (`--web-dist`), so the LAN bind's browser origin
- * is unknown ahead of time. `Host` is attacker-controlled (DNS rebinding) and
- * never establishes trust on its own; a browser origin outside the allowlist is
- * admitted only when the browser proved access by completing the bootstrap
- * (`nexus_session`) *and* the origin exactly matches that session's own Host.
+ * also serves the SPA itself (`--web-dist`), so the LAN bind's browser origin is
+ * unknown ahead of time. A non-allowlisted origin is admitted only when the
+ * browser proved access by completing the bootstrap (`nexus_session`) *and* the
+ * origin exactly matches the current request: the service protocol plus this
+ * request's `Host` header, port included. The session proves access and stores
+ * no host; `Host` alone is attacker-controlled (DNS rebinding) and proves
+ * nothing; session proof never waives the exact match.
  */
 export function checkOrigin(
   req: IncomingMessage,

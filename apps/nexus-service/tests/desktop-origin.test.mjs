@@ -35,12 +35,15 @@ function request(url, { method = 'GET', headers = {}, body } = {}) {
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
-        resolveRequest({
-          status: res.statusCode,
-          headers: res.headers,
-          text,
-          payload: text.length > 0 ? JSON.parse(text) : null,
-        });
+        let payload = null;
+        if (text.length > 0) {
+          try {
+            payload = JSON.parse(text);
+          } catch {
+            payload = null;
+          }
+        }
+        resolveRequest({ status: res.statusCode, headers: res.headers, text, payload });
       });
     });
     req.on('error', rejectRequest);
@@ -112,19 +115,20 @@ test('the allowlist is exactly the desktop origin plus loopback/Vite origins', a
   }
 });
 
-test('exactly the desktop app origin is admitted, and the response is CORS-scoped to it', async () => {
+test('exactly the desktop app origin is admitted, and the response is CORS-scoped to it', async (t) => {
   const server = await startServer();
+  t.after(() => server.close());
   const allowed = await request(`${server.url}/v1/daemon/runtime/health`, {
     headers: { Origin: 'nexus://app' },
   });
   assert.equal(allowed.status, 200, allowed.text);
   assert.equal(allowed.headers['access-control-allow-origin'], 'nexus://app');
   assert.equal(allowed.headers.vary, 'Origin');
-  await server.close();
 });
 
-test('foreign, near-miss and null origins are denied before the handler', async () => {
+test('foreign, near-miss and null origins are denied before the handler', async (t) => {
   const server = await startServer();
+  t.after(() => server.close());
   const denied = [
     'https://evil.example',
     'http://localhost:9999',
@@ -138,32 +142,28 @@ test('foreign, near-miss and null origins are denied before the handler', async 
     assert.deepEqual(response.payload.error.details, { resource: 'origin' });
     assert.equal(response.headers['access-control-allow-origin'], undefined);
   }
-  await server.close();
 });
 
-test('a non-browser client without an Origin header keeps its retained access', async () => {
+test('a non-browser client without an Origin header keeps its retained access', async (t) => {
   const server = await startServer();
+  t.after(() => server.close());
   const response = await request(`${server.url}/v1/daemon/runtime/health`);
   assert.equal(response.status, 200, response.text);
   assert.equal(response.headers['access-control-allow-origin'], undefined);
-  await server.close();
 });
 
-test('a Host-only Origin is denied without bootstrap proof', async () => {
+test('a Host-only Origin is denied without bootstrap proof', async (t) => {
   const server = await startServer();
-  try {
-    const lanHost = '192.168.50.7:8421';
-    const response = await request(`${server.url}/v1/daemon/workspace/active`, {
-      method: 'POST',
-      headers: { Host: lanHost, Origin: `http://${lanHost}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ creator_id: 'ctr_a', workspace_slug: 'default' }),
-    });
-    assert.equal(response.status, 403, response.text);
-    assert.equal(response.payload.error.code, 'forbidden');
-    assert.deepEqual(response.payload.error.details, { resource: 'origin' });
-  } finally {
-    await server.close();
-  }
+  t.after(() => server.close());
+  const lanHost = '192.168.50.7:8421';
+  const response = await request(`${server.url}/v1/daemon/workspace/active`, {
+    method: 'POST',
+    headers: { Host: lanHost, Origin: `http://${lanHost}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ creator_id: 'ctr_a', workspace_slug: 'default' }),
+  });
+  assert.equal(response.status, 403, response.text);
+  assert.equal(response.payload.error.code, 'forbidden');
+  assert.deepEqual(response.payload.error.details, { resource: 'origin' });
 });
 
 test('the service-served SPA is admitted same-origin on a LAN-style Host after bootstrap', async (t) => {
@@ -194,14 +194,14 @@ test('the service-served SPA is admitted same-origin on a LAN-style Host after b
   assert.equal(accepted.status, 200, accepted.text);
   assert.deepEqual(accepted.payload, { creator_id: 'ctr_a', workspace_slug: 'default' });
 
-  const foreign = await request(`${server.url}/v1/daemon/workspace/active`, {
+  const authorityMismatch = await request(`${server.url}/v1/daemon/workspace/active`, {
     method: 'POST',
-    headers: { Host: lanHost, Origin: 'https://evil.example', Cookie: cookie, 'Content-Type': 'application/json' },
+    headers: { Host: lanHost, Origin: 'http://192.168.50.8:8421', Cookie: cookie, 'Content-Type': 'application/json' },
     body,
   });
-  assert.equal(foreign.status, 403, foreign.text);
-  assert.equal(foreign.payload.error.code, 'forbidden');
-  assert.deepEqual(foreign.payload.error.details, { resource: 'origin' });
+  assert.equal(authorityMismatch.status, 403, authorityMismatch.text);
+  assert.equal(authorityMismatch.payload.error.code, 'forbidden');
+  assert.deepEqual(authorityMismatch.payload.error.details, { resource: 'origin' });
 
   const schemeMismatch = await request(`${server.url}/v1/daemon/workspace/active`, {
     method: 'POST',
