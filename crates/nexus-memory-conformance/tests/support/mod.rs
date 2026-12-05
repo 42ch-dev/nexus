@@ -97,19 +97,17 @@ pub const PEER_SEED: [u8; 32] = [0x52; 32];
 /// The provider host's Connect identity.
 pub const HOST_SEED: [u8; 32] = [0x53; 32];
 
-/// The capabilities both ends negotiate. `spoke-baseline` is the shared
-/// non-memory floor (spoke-connect 0.20 rejects an empty negotiated
-/// intersection before the responder hello); the gated memory families stay
-/// unnegotiated on the capability-less session, so their refusal is the real
-/// dispatch denial.
-const MEMORY_CAPABILITIES: [&str; 2] = ["spoke-baseline", "spoke-memory"];
+/// The one capability both ends negotiate on a normal conformance session.
+/// The gated families stay unnegotiated, so their refusal is the real
+/// dispatch denial. (Only the capability-less raw session below negotiates a
+/// separate `spoke-baseline` floor with its own listener.)
+const MEMORY_CAPABILITIES: [&str; 1] = ["spoke-memory"];
 
 /// The families the advertised fixture matrix negotiates: the base family plus
 /// the reflection family the provider genuinely serves. The deliberately
 /// unadvertised shape keeps the memory-only set, so its reflection refusal is
 /// the real dispatch denial (C-003/C-073 remote continuity).
-const MEMORY_REFLECTION_CAPABILITIES: [&str; 3] =
-    ["spoke-baseline", "spoke-memory", "spoke-memory-reflection"];
+const MEMORY_REFLECTION_CAPABILITIES: [&str; 2] = ["spoke-memory", "spoke-memory-reflection"];
 
 /// Every wait in the harness is bounded.
 pub const BOUND: Duration = Duration::from_secs(20);
@@ -1267,15 +1265,16 @@ impl Matrix {
 
     /// A raw signed session whose client hello does not advertise
     /// `spoke-memory`, so the Connect dispatch gate answers memory ops with
-    /// `capability_missing` before any handler runs (protocol §13). It still
-    /// negotiates the shared `spoke-baseline` floor because spoke-connect 0.20
-    /// rejects an empty local/remote capability intersection before the
-    /// responder hello.
+    /// `capability_missing` before any handler runs (protocol §13). It starts
+    /// its own listener advertising the shared `spoke-baseline` floor (spoke
+    /// 0.20 rejects an empty negotiated intersection before the responder
+    /// hello); normal sessions keep the memory-only set above.
     pub async fn raw_admin_without_memory_capability(&self) -> RawSession {
-        RawSession::open(
+        RawSession::open_with(
             Arc::clone(&self.service),
             &self.host_id,
             ADMIN_SEED,
+            &["spoke-baseline"],
             &["spoke-baseline"],
         )
         .await
@@ -2014,6 +2013,7 @@ pub async fn prove_raw_setup_failure_settles() {
         "c-matrix-raw-setup-control",
         ADMIN_SEED,
         &MEMORY_CAPABILITIES,
+        &MEMORY_CAPABILITIES,
         pubkey(&PEER_SEED),
     )
     .await
@@ -2709,11 +2709,32 @@ impl RawSession {
         seed: [u8; 32],
         client_capabilities: &[&str],
     ) -> Self {
+        Self::open_with(
+            service,
+            host_id,
+            seed,
+            client_capabilities,
+            &MEMORY_CAPABILITIES,
+        )
+        .await
+    }
+
+    /// [`Self::open`] with an explicit listener capability set, so the
+    /// capability-less raw session can negotiate its own shared non-memory
+    /// floor without changing the memory-only normal sessions.
+    async fn open_with(
+        service: Arc<dyn RemoteMemoryService>,
+        host_id: &str,
+        seed: [u8; 32],
+        client_capabilities: &[&str],
+        listener_capabilities: &'static [&'static str],
+    ) -> Self {
         Self::open_expecting(
             service,
             host_id,
             seed,
             client_capabilities,
+            listener_capabilities,
             pubkey(&HOST_SEED),
         )
         .await
@@ -2730,10 +2751,11 @@ impl RawSession {
         host_id: &str,
         seed: [u8; 32],
         client_capabilities: &[&str],
+        listener_capabilities: &'static [&'static str],
         expected_host_pubkey: [u8; 32],
     ) -> Result<Self, RawSetupFailure> {
         let (addr, host) =
-            spawn_expected_endpoint_listener(service, host_id, seed, &MEMORY_CAPABILITIES).await;
+            spawn_expected_endpoint_listener(service, host_id, seed, listener_capabilities).await;
         let port = addr.port();
         let client_side = std::panic::AssertUnwindSafe(dial_raw_hello(
             addr,
