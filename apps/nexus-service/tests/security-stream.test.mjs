@@ -314,6 +314,9 @@ describe('security-stream (P4-T2)', () => {
     const previous = process.env.NEXUS42_DAEMON_API_KEY;
     process.env.NEXUS42_DAEMON_API_KEY = 'stream-secret';
     let local = await startProviderService(deniedHome.home, 0, 'stream-secret');
+    let localClosed = false;
+    let tlsStarted = false;
+    let tlsClosed = false;
     const logAfterReady = readFixtureLog(deniedHome.log).length;
     try {
       const missing = await jsonFetch(`${local.url}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
@@ -330,21 +333,30 @@ describe('security-stream (P4-T2)', () => {
       const sseDenied = await fetch(`${local.url}/v1/daemon/agent-host/sessions/${created.payload.session_id}/events?operation_id=00000000-0000-4000-8000-000000000099`);
       assert.equal(sseDenied.status, 401);
       const localToClose = local; local = undefined; await closeServiceBounded(localToClose);
+      localClosed = true;
       const tlsHome = seedHome();
       const tlsDir = mkdtempSync(join(tmpdir(), 'nexus-tls-'));
       const cert = join(tlsDir, 'cert.pem');
       const key = join(tlsDir, 'key.pem');
       execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1']);
       const tlsService = await startProviderService(tlsHome.home, 0, 'stream-secret', { cert, key });
+      tlsStarted = true;
       try {
         const tlsDenied = await jsonFetch(`${tlsService.url}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' }, ca: readFileSync(cert, 'utf8') });
         assert.equal(tlsDenied.status, 401);
-      } finally { await closeServiceBounded(tlsService); }
+      } finally {
+        await closeServiceBounded(tlsService);
+        tlsClosed = true;
+      }
       assert.ok(readFixtureLog(deniedHome.log).some((e) => e.event === 'session_new'));
     } finally {
       if (previous === undefined) delete process.env.NEXUS42_DAEMON_API_KEY; else process.env.NEXUS42_DAEMON_API_KEY = previous;
-      if (local) await closeServiceBounded(local);
-      await startSharedService(homeCtx.home, 0);
+      if (local) {
+        await closeServiceBounded(local);
+        localClosed = true;
+      }
+      // A shared fixture may only restart when every service this test owned is confirmed closed.
+      if (localClosed && (!tlsStarted || tlsClosed)) await startSharedService(homeCtx.home, 0);
     }
   });
 
