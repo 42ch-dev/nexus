@@ -2,7 +2,7 @@
 title: Fail closed when a probe cannot answer, and prove repairs from the product side
 category: testing-patterns
 track: knowledge
-last_updated: 2026-11-22
+last_updated: 2026-12-06
 created: 2026-11-22
 date: 2026-11-22
 status: active
@@ -13,6 +13,7 @@ symptoms:
   - "a test is 'fixed' but the negative control only changes the expectation, so a wrong product still passes"
   - "a guard silently disables itself when the tool it asks is missing, times out or errors"
   - "the same 'cannot determine X' branch is reused for 'X is absent' in five different places"
+  - "a race test returns green when its setup window misses"
 root_cause: "Two habits compound: a boolean probe collapses three outcomes (present, absent, unknown) into two, and a negative control perturbs the cheapest side — the expectation — instead of the product."
 resolution_type: workflow_improvement
 ---
@@ -57,6 +58,10 @@ Rules that follow:
 For a guard over source text, a product-side control means perturbing the environment the guard reads — a wrapper script presenting a sysroot without the target, a `chmod 000` on a covered file, a `git` shim that fails — and observing the guard stop, not pass.
 
 **State the guarantee's boundary where the guard is read.** A shell scanner matching declaration-shaped text cannot see `macro_rules!` expansion. Write that in the script header, next to the tracked-set and abort rules, so a reader does not infer a guarantee the tool cannot keep.
+
+## Test setup preconditions
+
+A test that must win a race or plant a lock cannot treat a missed setup as coverage. Keep the existing cleanup, then fail with a named precondition that says the race was not exercised. The negative control must disable the setup mechanism itself; setting a flag after the real setup has already occurred can fail earlier at a different assertion and never reach the guard. The live-lock regression in `apps/nexus-service/tests/discovery-lifecycle.test.mjs` uses this shape.
 
 ## Why This Matters
 
