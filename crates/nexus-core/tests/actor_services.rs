@@ -4437,10 +4437,7 @@ async fn retained_tom_derivative_source_anchor_keeps_event_id() {
             .expect("stored anchor is JSON");
     assert_eq!(anchor["schema_version"], serde_json::json!(1));
     assert_eq!(anchor["source_id"], "evt_anchor1");
-    assert_eq!(
-        anchor["extensions"]["nexus"]["event_id"],
-        "evt_anchor1"
-    );
+    assert_eq!(anchor["extensions"]["nexus"]["event_id"], "evt_anchor1");
 }
 
 /// Migrated `character_tom_api::foreign_carrier_alias_and_stale_revision_fail_closed`
