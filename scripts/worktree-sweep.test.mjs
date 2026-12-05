@@ -139,9 +139,23 @@ exec sh -c "$*"
  * would otherwise point a fixture Git command — or the engine it invokes — at the real checkout.
  * Every value here is either the fixture root or a constant; `PATH` is the one inherited input.
  */
+/** The last-resort search path when neither the fixture nor the caller supplies one. */
+const FIXTURE_PATH_FALLBACK = '/usr/local/bin:/usr/bin:/bin';
+
+/**
+ * The fixture subprocess search path: the fixture engine first, then the caller's PATH. Only
+ * defined components are joined, so an unset PATH can never build a literal `<engine>:undefined`.
+ * A missing caller PATH falls back to the constant below, which is what keeps `git` reachable when
+ * the whole suite is started with `env -u PATH`; an empty result is `undefined` so `fixtureEnv`
+ * applies the same fallback itself.
+ */
+function fixturePath(engineDirectory) {
+  return [engineDirectory, process.env.PATH ?? FIXTURE_PATH_FALLBACK].filter(Boolean).join(':') || undefined;
+}
+
 function fixtureEnv({ home, cache, temp, sshCommand, path = process.env.PATH } = {}) {
   const env = {
-    PATH: path ?? '/usr/local/bin:/usr/bin:/bin',
+    PATH: path ?? FIXTURE_PATH_FALLBACK,
     LANG: 'C',
     LC_ALL: 'C',
     GIT_CONFIG_NOSYSTEM: '1',
@@ -515,7 +529,7 @@ async function makeFixture(options = {}) {
     detachedTarget,
     // The fixture root is the temp root too, so a `tmpdir()` containment decision sees only this
     // fixture; the host's temp root would let a receipt there count as inside it.
-    env: fixtureEnv({ home, cache, temp: root, path: `${engineDirectory}:${process.env.PATH}` }),
+    env: fixtureEnv({ home, cache, temp: root, path: fixturePath(engineDirectory) }),
     git(args, cwd = main) {
       return git(args, cwd);
     },
@@ -1445,7 +1459,7 @@ async function makeNativeFixture() {
     }])),
   };
   const engineDirectory = await installFakeEngine(root, harness, engineSpec);
-  const env = fixtureEnv({ home, cache, temp: root, sshCommand: shim, path: `${engineDirectory}:${process.env.PATH}` });
+  const env = fixtureEnv({ home, cache, temp: root, sshCommand: shim, path: fixturePath(engineDirectory) });
   // Hermetic and clean: the fixture's own ssh transport, no user git config, no protocol override.
   const gitEnv = (args, cwd = root) => exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', ...args], { cwd, env, maxBuffer: 8 * 1024 * 1024 });
   const tolerant = async (args, cwd) => {
