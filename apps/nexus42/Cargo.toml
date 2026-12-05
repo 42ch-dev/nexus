@@ -346,4 +346,8 @@ memory-remote = [
     "nexus-core/memory-remote",
     "dep:nexus-connect",
     "nexus-connect/transport",
+    # The remote-memory integration test drives the fixture responder through
+    # the spoke ports (`spoke_operations` re-exports `spoke_schemas`), so this
+    # cohort needs the same optional edge `connect-host` enables.
+    "dep:spoke-operations",
 ]
