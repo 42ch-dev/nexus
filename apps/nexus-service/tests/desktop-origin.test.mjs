@@ -52,16 +52,19 @@ function request(url, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-async function startServer(overrides = {}) {
+async function startServer(overrides = {}, configOverrides = {}) {
   const { resolveServiceConfig } = await import(join(serviceRoot, 'dist/config.js'));
   const { AuthSessionStore } = await import(join(serviceRoot, 'dist/auth-session.js'));
   const { createServiceServer, listenServer } = await import(join(serviceRoot, 'dist/server.js'));
-  const config = resolveServiceConfig({
-    home: tempHome(),
-    host: '127.0.0.1',
-    port: 0,
-    allowRemote: false,
-  });
+  const config = {
+    ...resolveServiceConfig({
+      home: tempHome(),
+      host: '127.0.0.1',
+      port: 0,
+      allowRemote: false,
+    }),
+    ...configOverrides,
+  };
   const service = {
     startedAt: new Date().toISOString(),
     tlsFingerprint: null,
@@ -164,6 +167,42 @@ test('a Host-only Origin is denied without bootstrap proof', async (t) => {
   assert.equal(response.status, 403, response.text);
   assert.equal(response.payload.error.code, 'forbidden');
   assert.deepEqual(response.payload.error.details, { resource: 'origin' });
+});
+
+test('a recovered API key writes same-origin after the session expired', async (t) => {
+  const apiKey = 'recovery-key';
+  const server = await startServer({
+    workspaceInitialized: true,
+    core: {
+      selectWorkspace: async (request) => ({
+        creator_id: request.creator_id ?? 'ctr_a',
+        workspace_slug: request.workspace_slug,
+      }),
+    },
+  }, { apiKey });
+  t.after(() => server.close());
+  const lanHost = '192.168.50.7:8421';
+  const accepted = await request(`${server.url}/v1/daemon/workspace/active`, {
+    method: 'POST',
+    headers: { Host: lanHost, Origin: `http://${lanHost}`, 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ creator_id: 'ctr_a', workspace_slug: 'default' }),
+  });
+  assert.equal(accepted.status, 200, accepted.text);
+  assert.deepEqual(accepted.payload, { creator_id: 'ctr_a', workspace_slug: 'default' });
+});
+
+test('an API key does not admit a cross-authority Origin', async (t) => {
+  const apiKey = 'recovery-key';
+  const server = await startServer({}, { apiKey });
+  t.after(() => server.close());
+  const rejected = await request(`${server.url}/v1/daemon/workspace/active`, {
+    method: 'POST',
+    headers: { Host: '192.168.50.7:8421', Origin: 'http://192.168.50.8:8421', 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ creator_id: 'ctr_a', workspace_slug: 'default' }),
+  });
+  assert.equal(rejected.status, 403, rejected.text);
+  assert.equal(rejected.payload.error.code, 'forbidden');
+  assert.deepEqual(rejected.payload.error.details, { resource: 'origin' });
 });
 
 test('the service-served SPA is admitted same-origin on a LAN-style Host after bootstrap', async (t) => {
