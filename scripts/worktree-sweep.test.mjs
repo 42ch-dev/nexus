@@ -2960,6 +2960,11 @@ test('an unclaimed planted worktree is reported and never proposed or deleted', 
   const plantedBranch = 'feat/fixture-planted';
   await fixture.git(['worktree', 'add', '-b', plantedBranch, planted], fixture.main);
   await writeFile(join(planted, 'planted.txt'), 'planted bytes\n');
+  // Commit the sentinel so the planted checkout is clean: a dirty worktree would be refused by Git
+  // before the permissive engine row could ever remove it, which would weaken this control.
+  await fixture.git(['add', 'planted.txt'], planted);
+  await fixture.git(['commit', '-m', 'planted sentinel'], planted);
+  assert.equal((await fixture.git(['status', '--porcelain'], planted)).trim(), '', 'the planted checkout must be clean');
   const plantedReal = realpathSync(planted);
   const plantedBytes = directoryBytes(planted);
   // Both spellings the sweeper could hand over: the inventory-style lexical path and the canonical
@@ -3034,6 +3039,7 @@ test('an unclaimed planted worktree is reported and never proposed or deleted', 
     (await fixture.git(['for-each-ref', '--format=%(refname)'], fixture.main)).includes(`refs/heads/${plantedBranch}`),
     true,
   );
+  assert.match(await fixture.git(['log', '-1', '--format=%s', plantedBranch], fixture.main), /planted sentinel/);
 });
 
 // --- opt-in real-engine smoke ----------------------------------------------------------------
