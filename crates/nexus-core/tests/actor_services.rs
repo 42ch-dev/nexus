@@ -4395,7 +4395,7 @@ async fn retained_tom_l1_l2_order_and_subject_rules() {
     );
 }
 
-/// QC regression: the derivative MindState persists spoke 0.20's closed-shape
+/// QC regression: the derivative `MindState` persists spoke 0.20's closed-shape
 /// `source_anchor`, keeping the caller's non-empty event id in both
 /// `source_id` and the product extension bag.
 #[tokio::test]

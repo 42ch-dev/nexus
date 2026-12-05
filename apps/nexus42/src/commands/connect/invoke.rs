@@ -1465,10 +1465,6 @@ fn reject_settlement_payload(envelope: &ErrorEnvelope, effect_committed: bool) -
 /// fails fast with `invoke_deadline_exceeded` instead of holding its lane
 /// permit on an unbounded serializer backlog (Greptile P1).
 #[expect(clippy::result_large_err)]
-#[expect(
-    clippy::future_not_send,
-    reason = "polled only by run_in_lane's spawn_blocking + Handle::current().block_on block and exported only as the sync InvokeHandlerV2 closure, so no Send bound is applied to it"
-)]
 async fn route_orchestrator(
     route: Route,
     adapter: &NexusAdapter<'static>,

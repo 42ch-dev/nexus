@@ -3181,7 +3181,10 @@ async fn selection_requires_no_fake_profile_kinds(matrix: Matrix) {
     let host = serve_selection_host(
         Arc::clone(&fixture.service),
         &fixture.authority_host_id,
-        &[],
+        // Baseline-only: no memory family, but a non-empty intersection so the
+        // 0.20 handshake establishes and the client returns its classified
+        // `memory_remote_capability` refusal.
+        &["spoke-baseline"],
         SELECTION_CLIENT_SEED,
     )
     .await;

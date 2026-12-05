@@ -97,15 +97,19 @@ pub const PEER_SEED: [u8; 32] = [0x52; 32];
 /// The provider host's Connect identity.
 pub const HOST_SEED: [u8; 32] = [0x53; 32];
 
-/// The one capability both ends negotiate. The gated families stay
-/// unnegotiated, so their refusal is the real dispatch denial.
-const MEMORY_CAPABILITIES: [&str; 1] = ["spoke-memory"];
+/// The capabilities both ends negotiate. `spoke-baseline` is the shared
+/// non-memory floor (spoke-connect 0.20 rejects an empty negotiated
+/// intersection before the responder hello); the gated memory families stay
+/// unnegotiated on the capability-less session, so their refusal is the real
+/// dispatch denial.
+const MEMORY_CAPABILITIES: [&str; 2] = ["spoke-baseline", "spoke-memory"];
 
 /// The families the advertised fixture matrix negotiates: the base family plus
 /// the reflection family the provider genuinely serves. The deliberately
 /// unadvertised shape keeps the memory-only set, so its reflection refusal is
 /// the real dispatch denial (C-003/C-073 remote continuity).
-const MEMORY_REFLECTION_CAPABILITIES: [&str; 2] = ["spoke-memory", "spoke-memory-reflection"];
+const MEMORY_REFLECTION_CAPABILITIES: [&str; 3] =
+    ["spoke-baseline", "spoke-memory", "spoke-memory-reflection"];
 
 /// Every wait in the harness is bounded.
 pub const BOUND: Duration = Duration::from_secs(20);
@@ -1263,9 +1267,18 @@ impl Matrix {
 
     /// A raw signed session whose client hello does not advertise
     /// `spoke-memory`, so the Connect dispatch gate answers memory ops with
-    /// `capability_missing` before any handler runs (protocol §13).
+    /// `capability_missing` before any handler runs (protocol §13). It still
+    /// negotiates the shared `spoke-baseline` floor because spoke-connect 0.20
+    /// rejects an empty local/remote capability intersection before the
+    /// responder hello.
     pub async fn raw_admin_without_memory_capability(&self) -> RawSession {
-        RawSession::open(Arc::clone(&self.service), &self.host_id, ADMIN_SEED, &[]).await
+        RawSession::open(
+            Arc::clone(&self.service),
+            &self.host_id,
+            ADMIN_SEED,
+            &["spoke-baseline"],
+        )
+        .await
     }
 
     /// The operator controls of this run's Local provider, or `None` on the

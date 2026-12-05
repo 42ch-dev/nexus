@@ -24,11 +24,11 @@ These are the architecture bedrock — do not re-litigate.
 #### 1.1 Consume spoke packages directly
 
 nexus depends on spoke's published packages directly:
-- **Rust:** `spoke-schemas` + `spoke-operations` (crates.io, lockstep minor-line pin on the **pinned upstream lockstep release** (`0.19` — patches float; the lockfile owns the resolved patch) — version SSOT: the workspace manifest)
+- **Rust:** `spoke-schemas` + `spoke-operations` (crates.io, lockstep minor-line pin on the **pinned upstream lockstep release** (resolved at `0.20.0` on the `0.20` minor line — patches float; the lockfile owns the resolved patch) — version SSOT: the workspace manifest)
 - **TypeScript:** `@42ch/spoke-schemas` + `@42ch/spoke-operations` (npm, lockstep minor-line pin on the same release — the two root `package.json` pins)
 - **Rust (opt-in Connect Host and Memory Client):** `spoke-connect` (crates.io, lockstep minor-line pin on the same release) is consumed behind `connect-host` on `apps/nexus42` and behind the independent `memory-remote` client feature on `nexus-core`. The ordinary `nexus42` (`cli`) build and default `nexus-core` build MUST NOT link `spoke-connect`; `memory-remote` enables no host, execution, peer-control, rmcp, or cloud cohort. See §10 and [spoke-memory-provider-binding.md](spoke-memory-provider-binding.md#7-feature-and-dependency-boundary).
 
-**Lockstep cutover:** all three Rust and both root npm pins move together in one custodian checkpoint (`tooling/check-wire-drift.sh` derives its pin from `Cargo.toml`, so it needs no edit). The `libp2p` companion pin stays at `=0.57.1` through the `spoke-connect` 0.19 lockstep (upstream's workspace pin is unchanged) and is verified against the integrated lock graph. Both `connect-host` and `connect-client` feature consumers are covered; no default-build linkage expansion is introduced.
+**Lockstep cutover:** all three Rust and both root npm pins move together in one custodian checkpoint (`tooling/check-wire-drift.sh` derives its pin from `Cargo.toml`, so it needs no edit). The `libp2p` companion pin stays at `=0.57.1` through the `spoke-connect` 0.20 lockstep (upstream's workspace pin is unchanged) and is verified against the integrated lock graph. Both `connect-host` and `connect-client` feature consumers are covered; no default-build linkage expansion is introduced.
 
 `schemas/domain/key-block.schema.json` does not exist, and no nexus-local copy of spoke schemas exists. The atomic KB wire type is `KnowledgeEntry` from spoke.
 
@@ -51,7 +51,7 @@ Where spoke already provides a type, field, op, or lifecycle invariant, nexus us
 
 #### 1.5 Full operations delegation
 
-All standard lifecycle invariants (promote gate, status transitions, AssemblePacket builder, extension merge) are delegated to `spoke-operations`. **Every spoke-operations invocation takes only spoke standard objects** (`KnowledgeEntry`, `Finding`, `Scope`, `PromoteRequest`, `AssemblePacket`). Nexus wrapper types never reach a `spoke-operations` function signature. The `nexus-spoke-adapter` is the sole boundary that crosses this line.
+All standard lifecycle invariants (promote gate, status transitions, AssemblePacket builder, extension merge) are delegated to `spoke-operations`. **Every spoke-operations invocation takes only spoke standard objects** (`KnowledgeEntry`, `Finding`, `Scope`, `PromoteRequest`, `AssemblePacket`). Nexus wrapper types never reach a `spoke-operations` function signature. The `nexus-spoke-adapter` is the sole boundary that crosses this line. The mind-state wire gate (`validate_and_store_mind_state`) is part of this delegation: it calls `spoke_operations::validate_mind_state(value, None)`. The spoke 0.20 cutover is **not purely additive** at this gate — `SourceAnchor` is a closed shape (required `schema_version` + `source_id`, no unknown members) and structured narrative-slot deltas require an `item_key`, so payloads 0.19 accepted can be rejected and the derivative producer emits `{"schema_version": 1, "source_id": <event id>, "extensions": {"nexus": {"event_id": <event id>}}}`.
 
 #### 1.6 Author-facing product label (Q11)
 
@@ -1038,11 +1038,11 @@ These are the architecture bedrock — do not re-litigate.
 #### 1.1 Consume spoke packages directly
 
 nexus depends on spoke's published packages directly:
-- **Rust:** `spoke-schemas` + `spoke-operations` (crates.io, lockstep minor-line pin on the **pinned upstream lockstep release** (`0.19` — patches float; the lockfile owns the resolved patch) — version SSOT: the workspace manifest)
+- **Rust:** `spoke-schemas` + `spoke-operations` (crates.io, lockstep minor-line pin on the **pinned upstream lockstep release** (resolved at `0.20.0` on the `0.20` minor line — patches float; the lockfile owns the resolved patch) — version SSOT: the workspace manifest)
 - **TypeScript:** `@42ch/spoke-schemas` + `@42ch/spoke-operations` (npm, lockstep minor-line pin on the same release — the two root `package.json` pins)
 - **Rust (opt-in Connect Host and Memory Client):** `spoke-connect` (crates.io, lockstep minor-line pin on the same release) is consumed behind `connect-host` on `apps/nexus42` and behind the independent `memory-remote` client feature on `nexus-core`. The ordinary `nexus42` (`cli`) build and default `nexus-core` build MUST NOT link `spoke-connect`; `memory-remote` enables no host, execution, peer-control, rmcp, or cloud cohort. See §10 and [spoke-memory-provider-binding.md](spoke-memory-provider-binding.md#7-feature-and-dependency-boundary).
 
-**Lockstep cutover:** all three Rust and both root npm pins move together in one custodian checkpoint (`tooling/check-wire-drift.sh` derives its pin from `Cargo.toml`, so it needs no edit). The `libp2p` companion pin stays at `=0.57.1` through the `spoke-connect` 0.19 lockstep (upstream's workspace pin is unchanged) and is verified against the integrated lock graph. Both `connect-host` and `connect-client` feature consumers are covered; no default-build linkage expansion is introduced.
+**Lockstep cutover:** all three Rust and both root npm pins move together in one custodian checkpoint (`tooling/check-wire-drift.sh` derives its pin from `Cargo.toml`, so it needs no edit). The `libp2p` companion pin stays at `=0.57.1` through the `spoke-connect` 0.20 lockstep (upstream's workspace pin is unchanged) and is verified against the integrated lock graph. Both `connect-host` and `connect-client` feature consumers are covered; no default-build linkage expansion is introduced.
 
 `schemas/domain/key-block.schema.json` does not exist, and no nexus-local copy of spoke schemas exists. The atomic KB wire type is `KnowledgeEntry` from spoke.
 
@@ -1065,7 +1065,7 @@ Where spoke already provides a type, field, op, or lifecycle invariant, nexus us
 
 #### 1.5 Full operations delegation
 
-All standard lifecycle invariants (promote gate, status transitions, AssemblePacket builder, extension merge) are delegated to `spoke-operations`. **Every spoke-operations invocation takes only spoke standard objects** (`KnowledgeEntry`, `Finding`, `Scope`, `PromoteRequest`, `AssemblePacket`). Nexus wrapper types never reach a `spoke-operations` function signature. The `nexus-spoke-adapter` is the sole boundary that crosses this line.
+All standard lifecycle invariants (promote gate, status transitions, AssemblePacket builder, extension merge) are delegated to `spoke-operations`. **Every spoke-operations invocation takes only spoke standard objects** (`KnowledgeEntry`, `Finding`, `Scope`, `PromoteRequest`, `AssemblePacket`). Nexus wrapper types never reach a `spoke-operations` function signature. The `nexus-spoke-adapter` is the sole boundary that crosses this line. The mind-state wire gate (`validate_and_store_mind_state`) is part of this delegation: it calls `spoke_operations::validate_mind_state(value, None)`. The spoke 0.20 cutover is **not purely additive** at this gate — `SourceAnchor` is a closed shape (required `schema_version` + `source_id`, no unknown members) and structured narrative-slot deltas require an `item_key`, so payloads 0.19 accepted can be rejected and the derivative producer emits `{"schema_version": 1, "source_id": <event id>, "extensions": {"nexus": {"event_id": <event id>}}}`.
 
 #### 1.6 Author-facing product label (Q11)
 

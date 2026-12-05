@@ -2586,9 +2586,12 @@ async fn n_c2_check_and_assemble_wrong_world_and_absent_scope_denied() {
         .await
     {
         Err(InvokeError::Wire(envelope)) => {
+            // spoke 0.20 validates the raw AssembleRequest shape first:
+            // `Scope.scope_id` is required, so a malformed scope is refused
+            // `INVALID_INPUT` before admission/provider dispatch.
             assert_eq!(
-                envelope.code, "op_unsupported",
-                "assemble without scope_id must be denied"
+                envelope.code, "INVALID_INPUT",
+                "assemble without scope_id must fail shape validation"
             );
         }
         other => panic!("assemble without scope_id must be denied, got {other:?}"),
