@@ -330,9 +330,11 @@ CLI install, no live harness store, no workspace dependencies.
 **Fixture-local engine boundary.** `worktree-sweep.test.mjs` installs a fixture-owned `mstar-harness` on the
 fixture `PATH`. It replays only the contract the sweeper consumes — the `verdict | kind | ref | reason` rows,
 declared refusal reasons, `--apply` removal/branch behaviour and exit codes — from rows the fixture declares.
-It never decides protection: every proposal, refusal and deletion in the assertions is produced by
-`scripts/worktree-sweep.mjs`. The installed `mstar-harness` is therefore neither required nor exercised by the
-default suites.
+Ownership and protection remain the sweeper's: `scripts/worktree-sweep.mjs` reconciles the fixture facts, owns
+every protection rule, and decides which operations (if any) to delegate. The fixture engine only supplies the
+declared outcomes and performs the fixture operations the sweeper delegates to it, so the assertions test the
+sweeper's decisions and delegation, not the engine's judgement. The installed `mstar-harness` is therefore
+neither required nor exercised by the default suites.
 
 **Opt-in real-engine smoke.** To probe an installed `mstar-harness` against the native submodule topology:
 

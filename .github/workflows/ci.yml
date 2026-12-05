@@ -134,6 +134,7 @@ jobs:
               - 'scripts/worktree-sweep.test.mjs'
               - 'scripts/init-worktree-submodules.mjs'
               - 'scripts/init-worktree-submodules.test.mjs'
+              - 'package.json'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
             service-native:
