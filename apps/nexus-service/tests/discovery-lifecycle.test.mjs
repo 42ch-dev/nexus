@@ -407,7 +407,7 @@ describe('discovery-lifecycle (P5-T4)', () => {
     }
     if (!planted) {
       await closeServiceBounded(await attempt);
-      return;
+      assert.fail('live-lock plant window never opened; the race was not exercised');
     }
     await assert.rejects(attempt, (error) => {
       assert.equal(error.status, 503, 'the planted live lock holds the start off');
