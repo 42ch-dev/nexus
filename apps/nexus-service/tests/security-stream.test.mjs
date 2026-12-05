@@ -43,8 +43,9 @@ async function closeServiceBounded(svc) {
   if (!svc?.close) return;
   destroyTrackedSockets();
   let timer;
+  let report;
   try {
-    await Promise.race([
+    report = await Promise.race([
       svc.close(),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('service.close timeout')), SERVICE_CLOSE_TIMEOUT_MS);
@@ -52,6 +53,9 @@ async function closeServiceBounded(svc) {
     ]);
   } finally {
     clearTimeout(timer);
+  }
+  if (report?.state !== 'closed' || report?.cleanup_confirmed !== true) {
+    throw new Error(`service.close cleanup not confirmed: ${report?.state ?? 'unknown'}`);
   }
 }
 
