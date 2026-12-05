@@ -170,8 +170,7 @@ const GIT_ENV = fixtureEnv();
  * `<harness>/fixture-engine.json`. It never inspects the snapshot or the repository to decide
  * whether a worktree is protected: protection is the sweeper's fact to produce and assert.
  */
-const FAKE_ENGINE = `#!${process.execPath}
-'use strict';
+const FAKE_ENGINE = `'use strict';
 const { execFileSync } = require('node:child_process');
 const { existsSync, readFileSync, realpathSync } = require('node:fs');
 const { join, resolve } = require('node:path');
@@ -229,16 +228,31 @@ if (action.action === 'refuse-submodule') {
 }
 const reason = action.reason ?? 'cleanup.refuse.non-terminal';
 write(\`workflow: \${workflow}\`);
-write(\`\${reason} | worktree | \${shown(worktree)} | \${reason}\`);
+write(\`refuse | worktree | \${shown(worktree)} | \${reason}\`);
 process.exit(1);
 `;
+
+/**
+ * A POSIX-shell single-quoted word. The launcher below must survive an executable path that
+ * contains spaces or quotes; a `#!` line cannot, because the kernel splits its interpreter on
+ * whitespace.
+ */
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", "'\\''")}'`;
+}
 
 /** Install the fake engine first on the fixture PATH and publish the rows it must replay. */
 async function installFakeEngine(root, harness, spec) {
   const directory = join(root, 'engine-bin');
   await mkdir(directory, { recursive: true });
   await mkdir(harness, { recursive: true });
-  await writeFile(join(directory, 'mstar-harness'), FAKE_ENGINE, { mode: 0o755 });
+  const engineScript = join(directory, 'fixture-engine.cjs');
+  await writeFile(engineScript, FAKE_ENGINE);
+  await writeFile(
+    join(directory, 'mstar-harness'),
+    `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(engineScript)} "$@"\n`,
+    { mode: 0o755 },
+  );
   await writeFile(join(harness, 'fixture-engine.json'), `${JSON.stringify(spec, null, 2)}\n`);
   return directory;
 }
@@ -2975,8 +2989,6 @@ test('an unclaimed planted worktree is reported and never proposed or deleted', 
     dry: { verdict: 'remove', reason: 'cleanup.remove.merged' },
     apply: { action: 'remove', branch: plantedBranch },
   });
-  const armed = JSON.parse(readFileSync(join(fixture.harness, 'fixture-engine.json'), 'utf8')).worktrees[planted];
-  assert.deepEqual(armed, { dry: { verdict: 'remove', reason: 'cleanup.remove.merged' }, apply: { action: 'remove', branch: plantedBranch } });
   const before = await fixture.fingerprint();
 
   const dry = await fixture.run();

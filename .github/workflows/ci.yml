@@ -622,6 +622,7 @@ jobs:
   scripts-hermetic:
     name: Hermetic repository script guards
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs['scripts-hermetic'] == 'true'
     steps:
