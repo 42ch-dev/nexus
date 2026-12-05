@@ -143,14 +143,12 @@ exec sh -c "$*"
 const FIXTURE_PATH_FALLBACK = '/usr/local/bin:/usr/bin:/bin';
 
 /**
- * The fixture subprocess search path: the fixture engine first, then the caller's PATH. Only
- * defined components are joined, so an unset PATH can never build a literal `<engine>:undefined`.
- * A missing caller PATH falls back to the constant below, which is what keeps `git` reachable when
- * the whole suite is started with `env -u PATH`; an empty result is `undefined` so `fixtureEnv`
- * applies the same fallback itself.
+ * The fixture subprocess search path: the fixture engine first, then the caller's PATH. An unset
+ * PATH appends `FIXTURE_PATH_FALLBACK`, which is what keeps `git` reachable when the whole suite is
+ * started with `env -u PATH`, instead of building a literal `<engine>:undefined`.
  */
 function fixturePath(engineDirectory) {
-  return [engineDirectory, process.env.PATH ?? FIXTURE_PATH_FALLBACK].filter(Boolean).join(':') || undefined;
+  return [engineDirectory, process.env.PATH ?? FIXTURE_PATH_FALLBACK].join(':');
 }
 
 function fixtureEnv({ home, cache, temp, sshCommand, path = process.env.PATH } = {}) {
