@@ -286,11 +286,14 @@ regress = "0.12"
 # `KnowledgeEntry.adoption_anchor` arrives with the `spoke-knowledge-adoption`
 # family (UNCONSUMED — emitted absent) and `MemoryPort::create_space` becomes a
 # required port item (refused terminally: spaces stay operator-provisioned).
-# 0.19.1 → 0.20.0: additive schema families only (knowledge hydrate,
-# history revisions, narrative packs, knowledge view). nexus consumes none of
-# them: no operation rows, dispatch, or port surface in use changes, so this is
-# a version-only round (no capability adoption). The pins sit on the `0.20`
-# minor line so patches float; libp2p stays =0.57.1.
+# 0.19.1 → 0.20.0: no capability adoption — nexus consumes none of the new
+# knowledge-hydrate / history-revision / narrative-pack / knowledge-view
+# families (no operation rows, dispatch, or port surface in use changes).
+# The wire is NOT purely additive: spoke's MindState validation gains the
+# structured-narrative-slot item_key rule and source-anchor closed-shape
+# checks, so nexus's mind-state producer emits the 0.20 source_anchor shape
+# (schema_version + source_id + extensions.nexus.event_id). The pins sit on
+# the `0.20` minor line so patches float; libp2p stays =0.57.1.
 spoke-schemas = "0.20"
 spoke-operations = "0.20"
 # V1.148 P3 N-C0 (DF-72): spoke-connect — Connect Host facade (signed
