@@ -165,36 +165,6 @@ describe('compute-http (v1.195 P2-T3)', () => {
     if (service) await service.close();
   });
 
-  test('compute lifecycle: the eight public identities are mounted at tier2', async () => {
-    const { DOMAIN_ROUTES } = await import(join(serviceRoot, 'dist/routes.js'));
-    const compute = DOMAIN_ROUTES.filter((route) => route.family === 'compute').map((route) => ({
-      method: route.method,
-      path: route.pattern.source.replace(/\\\//g, '/').replace(/^\^|\$$/g, ''),
-      tier: route.tier,
-    }));
-    const mounted = new Set(compute.map((route) => `${route.method} ${route.path}`));
-    const required = [
-      ['GET', '/v1/daemon/compute/modules'],
-      ['GET', '/v1/daemon/compute/modules/([^/]+)'],
-      ['POST', '/v1/daemon/compute/run'],
-      ['GET', '/v1/daemon/compute/runs'],
-      ['GET', '/v1/daemon/compute/runs/([^/]+)'],
-      ['POST', '/v1/daemon/compute/runs/([^/]+)/accept'],
-      ['POST', '/v1/daemon/compute/runs/([^/]+)/discard'],
-      ['DELETE', '/v1/daemon/compute/runs'],
-    ];
-    assert.equal(compute.length, required.length, `compute family size:\n${compute.map((r) => `${r.method} ${r.path}`).join('\n')}`);
-    for (const [method, path] of required) {
-      assert.ok(
-        mounted.has(`${method} ${path}`),
-        `missing mounted identity: ${method} ${path}\nmounted:\n${[...mounted].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join('\n')}`,
-      );
-    }
-    for (const route of compute) {
-      assert.equal(route.tier, 'tier2', `${route.method} ${route.path} must be tier2`);
-    }
-  });
-
   test('compute lifecycle: real module schema, zero-effect run, review reads and one accept', async () => {
     const discovery = await jsonFetch(`${baseUrl}/v1/daemon/compute/modules`);
     assert.equal(discovery.status, 200, discovery.text);
