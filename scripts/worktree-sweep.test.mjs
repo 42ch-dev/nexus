@@ -4,9 +4,12 @@
  *
  * Scope: the sweeper's own observable contracts, exercised through its real CLI against
  * disposable fixtures this file creates and owns. Every fixture is an isolated temporary Git
- * repository with its own linked worktrees, an isolated `HOME`/`XDG_CACHE_HOME`, a fixture
- * snapshot document (never the live workflow snapshot) and a fixture cache root. No product
- * state, no network, no live harness write and no credential is involved.
+ * repository with its own linked worktrees, an isolated `HOME`/`XDG_CACHE_HOME`/`TMPDIR`, a
+ * fixture snapshot document (never the live workflow snapshot) and a fixture cache root. The
+ * installed `mstar-harness` is replaced by a fixture-local engine that replays only the contract
+ * the sweeper consumes (rows, refusal reasons, `--apply` behaviour, exit codes); the real CLI runs
+ * only in the `MSTAR_REAL_ENGINE=1` smoke. No product state, no network, no live harness store and
+ * no credential is involved.
  *
  *   node --test scripts/worktree-sweep.test.mjs
  *
@@ -14,7 +17,10 @@
  *   * the canonical shared target (and the active peer's footprint) must never be proposed for
  *     reclamation, while a completed track's own target still is;
  *   * the engine's raw dry-run rows decide the proposal: a recorded `remove` row proposes, and a
- *     recorded `refuse` row is reported as a refusal, never as permission;
+ *     recorded `refuse` row is reported as a refusal, never as permission — and the fixture-local
+ *     engine replays only declared rows, so it never infers protection for the sweeper;
+ *   * an unclaimed linked worktree inside the fixture root is reported as an unknown leftover and
+ *     stays outside every proposal, prune and deletion, even while other tracks are reclaimed;
  *   * an own exit check must pass for a clean completed track while a peer is still active, and
  *     the same run must fail convergence because the global footprint is incomplete;
  *   * the watermark gate must admit zero new tracks whenever reclamation is required;
@@ -126,13 +132,102 @@ done
 exec sh -c "$*"
 `;
 
-const GIT_ENV = {
-  ...process.env,
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_SYSTEM: '/dev/null',
-  GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
-  GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
+/**
+ * The only environment a fixture subprocess sees: an allowlist, never the ambient environment. A
+ * live `MSTAR_*`/`NEXUS_*` variable or a `GIT_DIR`/`GIT_WORK_TREE` override in the caller's shell
+ * would otherwise point a fixture Git command — or the engine it invokes — at the real checkout.
+ * Every value here is either the fixture root or a constant; `PATH` is the one inherited input.
+ */
+function fixtureEnv({ home, cache, temp, sshCommand, path = process.env.PATH } = {}) {
+  const env = {
+    PATH: path ?? '/usr/local/bin:/usr/bin:/bin',
+    LANG: 'C',
+    LC_ALL: 'C',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_SYSTEM: '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_AUTHOR_NAME: 'fixture',
+    GIT_AUTHOR_EMAIL: 'fixture@example.com',
+    GIT_COMMITTER_NAME: 'fixture',
+    GIT_COMMITTER_EMAIL: 'fixture@example.com',
+    GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
+    GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
+  };
+  for (const [key, value] of Object.entries({ HOME: home, TMPDIR: temp, XDG_CACHE_HOME: cache, GIT_SSH_COMMAND: sshCommand })) {
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+}
+
+const GIT_ENV = fixtureEnv();
+
+/**
+ * The fixture-local stand-in for the installed engine. It reproduces ONLY the contract
+ * `worktree cleanup` exposes to the sweeper — the `verdict | kind | ref | reason` rows, the
+ * `--apply` removal/branch/prune behaviour and the exit codes — from rows this fixture declares in
+ * `<harness>/fixture-engine.json`. It never inspects the snapshot or the repository to decide
+ * whether a worktree is protected: protection is the sweeper's fact to produce and assert.
+ */
+const FAKE_ENGINE = `#!${process.execPath}
+'use strict';
+const { execFileSync } = require('node:child_process');
+const { existsSync, readFileSync, realpathSync } = require('node:fs');
+const { join, resolve } = require('node:path');
+
+const argv = process.argv.slice(2);
+const value = name => {
+  const index = argv.indexOf(name);
+  return index === -1 ? null : argv[index + 1];
 };
+const shown = path => {
+  if (path === null) return null;
+  try { return realpathSync(path); } catch { return resolve(path); }
+};
+const apply = argv.includes('--apply');
+const harness = value('--harness');
+const worktree = value('--worktree');
+const workflow = value('--workflow') ?? '';
+let spec = { repo: null, worktrees: {} };
+if (harness !== null) {
+  try { spec = JSON.parse(readFileSync(join(harness, 'fixture-engine.json'), 'utf8')); } catch { spec = { repo: null, worktrees: {} }; }
+}
+const entry = Object.entries(spec.worktrees ?? {}).find(([path]) => shown(path) === shown(worktree))?.[1] ?? null;
+const write = text => process.stdout.write(\`\${text}\\n\`);
+
+if (!apply) {
+  const dry = entry?.dry ?? { verdict: 'refuse', reason: 'cleanup.refuse.non-terminal' };
+  write(\`workflow: \${workflow}\`);
+  write(\`\${dry.verdict} | worktree | \${shown(worktree)} | \${dry.reason}\`);
+  process.exit(0);
+}
+const action = entry?.apply ?? { action: 'refuse', reason: 'cleanup.refuse.non-terminal' };
+if (action.action === 'remove') {
+  if (worktree !== null && existsSync(worktree)) execFileSync('git', ['-C', spec.repo, 'worktree', 'remove', worktree], { stdio: 'ignore' });
+  if (action.branch) execFileSync('git', ['-C', spec.repo, 'branch', '-D', action.branch], { stdio: 'ignore' });
+  write(\`workflow: \${workflow}\`);
+  write(\`apply: removed worktree \${shown(worktree)}\`);
+  if (action.branch) write(\`apply: deleted branch \${action.branch}\`);
+  process.exit(0);
+}
+if (action.action === 'refuse-submodule') {
+  process.stderr.write(\`apply: failed worktree \${shown(worktree)}: fatal: working trees containing submodules cannot be moved or removed\\n\`);
+  process.exit(1);
+}
+write(\`workflow: \${workflow}\`);
+write(\`\${action.reason} | worktree | \${shown(worktree)} | \${action.reason}\`);
+process.exit(1);
+`;
+
+/** Install the fake engine first on the fixture PATH and publish the rows it must replay. */
+async function installFakeEngine(root, harness, spec) {
+  const directory = join(root, 'engine-bin');
+  await mkdir(directory, { recursive: true });
+  await mkdir(harness, { recursive: true });
+  await writeFile(join(directory, 'mstar-harness'), FAKE_ENGINE, { mode: 0o755 });
+  await writeFile(join(harness, 'fixture-engine.json'), `${JSON.stringify(spec, null, 2)}\n`);
+  return directory;
+}
 
 async function git(args, cwd) {
   const { stdout } = await exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', ...args], { cwd, env: GIT_ENV });
@@ -350,6 +445,22 @@ async function makeFixture(options = {}) {
   }
   if (shape === 'reclaimed') await rm(ownerTarget, { recursive: true, force: true });
 
+  // The engine rows this fixture declares. They follow the shape under test, never the sweeper's
+  // own protection decision: the sweeper still has to read these rows and produce its verdicts.
+  const engineSpec = { repo: main, worktrees: {} };
+  if (shape === 'leased' || leased) {
+    engineSpec.worktrees[ownerWorktree] = { dry: { verdict: 'refuse', reason: 'cleanup.refuse.active-lease' } };
+  } else if (options.unmerged === true) {
+    engineSpec.worktrees[ownerWorktree] = { dry: { verdict: 'refuse', reason: 'cleanup.refuse.unmerged' } };
+  } else if (options.dirty === true || options.ignoredOutputs === true || (options.ignoredPatterns ?? []).length > 0) {
+    engineSpec.worktrees[ownerWorktree] = { dry: { verdict: 'refuse', reason: 'cleanup.refuse.dirty-worktree' }, apply: { action: 'refuse-dirty' } };
+  } else if (options.submodule === true) {
+    engineSpec.worktrees[ownerWorktree] = { dry: { verdict: 'remove', reason: 'cleanup.remove.merged' }, apply: { action: 'refuse-submodule' } };
+  } else {
+    engineSpec.worktrees[ownerWorktree] = { dry: { verdict: 'remove', reason: 'cleanup.remove.merged' }, apply: { action: 'remove', branch: 'feat/fixture-owner' } };
+  }
+  const engineDirectory = await installFakeEngine(root, harness, engineSpec);
+
   const fixture = {
     root,
     main,
@@ -369,7 +480,9 @@ async function makeFixture(options = {}) {
     integrationTarget,
     detachedWorktree,
     detachedTarget,
-    env: { ...process.env, HOME: home, XDG_CACHE_HOME: cache },
+    // The fixture root is the temp root too, so a `tmpdir()` containment decision sees only this
+    // fixture; the host's temp root would let a receipt there count as inside it.
+    env: fixtureEnv({ home, cache, temp: root, path: `${engineDirectory}:${process.env.PATH}` }),
     git(args, cwd = main) {
       return git(args, cwd);
     },
@@ -536,7 +649,7 @@ exit $status
 async function gitShim(root, { when, mutate }) {
   const directory = join(root, 'git-shim');
   const marker = join(root, 'git-shim-fired');
-  const git = (await exec('sh', ['-c', 'command -v git'], { env: process.env })).stdout.trim();
+  const git = (await exec('sh', ['-c', 'command -v git'], { env: fixtureEnv() })).stdout.trim();
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, 'git'), `#!/bin/sh
 fire=0
@@ -566,7 +679,7 @@ exit $status
 async function engineApplyWrapper(root, { mutate, after = false }) {
   const directory = join(root, 'engine-wrapper');
   const marker = join(root, 'engine-wrapper-fired');
-  const engine = (await exec('sh', ['-c', 'command -v mstar-harness'], { env: process.env })).stdout.trim();
+  const engine = join(root, 'engine-bin', 'mstar-harness');
   await mkdir(directory, { recursive: true });
   const injection = `( ${mutate} ) >/dev/null 2>&1`;
   const invoke = after
@@ -595,7 +708,7 @@ async function signalShim(root, { name, when }) {
   const kill = 'kill -TERM $$';
   let body = `${kill}\n`;
   if (when !== undefined) {
-    const real = (await exec('sh', ['-c', `command -v ${name}`], { env: process.env })).stdout.trim();
+    const real = (await exec('sh', ['-c', `command -v ${name}`], { env: fixtureEnv() })).stdout.trim();
     body = `for arg in "$@"; do
   if [ "$arg" = ${JSON.stringify(when)} ]; then ${kill}; fi
 done
@@ -620,13 +733,25 @@ function nodeCommand(script, path) {
   return `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)} ${JSON.stringify(path)}`;
 }
 
-/** Run the sweeper itself, outside any fixture, so a usage/contract probe keeps its exit code. */
+/**
+ * Run the sweeper itself, from a throwaway cwd so a usage/contract probe never sees this checkout
+ * as its working directory and never inherits the caller's harness environment.
+ */
 async function runScript(args, script = SCRIPT) {
+  const cwd = await mkdtemp(join(tmpdir(), 'nexus-sweep-probe-'));
   try {
-    const { stdout, stderr } = await exec(process.execPath, [script, ...args], { cwd: process.cwd(), env: process.env, maxBuffer: 8 * 1024 * 1024 });
+    await mkdir(join(cwd, 'home'), { recursive: true });
+    await mkdir(join(cwd, 'cache'), { recursive: true });
+    const { stdout, stderr } = await exec(process.execPath, [script, ...args], {
+      cwd,
+      env: fixtureEnv({ home: join(cwd, 'home'), cache: join(cwd, 'cache'), temp: cwd }),
+      maxBuffer: 8 * 1024 * 1024,
+    });
     return { code: 0, stdout, stderr };
   } catch (error) {
     return { code: error.code, stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') };
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
   }
 }
 
@@ -1269,7 +1394,17 @@ async function makeNativeFixture() {
   const targets = { 'fixture-a': join(cache, 'nexus-target-feature-a'), 'fixture-b': join(cache, 'nexus-target-feature-b') };
   const integration = join(main, '.worktrees', 'iteration-fixture');
   const canonicalTarget = join(cache, 'nexus-target');
-  const env = { ...GIT_ENV, HOME: home, XDG_CACHE_HOME: cache, GIT_SSH_COMMAND: shim };
+  // This topology's worktrees hold real submodule gitlinks: the engine row declares a removal and
+  // the `--apply` contract refuses it with the measured submodule message.
+  const engineSpec = {
+    repo: main,
+    worktrees: Object.fromEntries(Object.entries(worktrees).map(([, path]) => [path, {
+      dry: { verdict: 'remove', reason: 'cleanup.remove.merged' },
+      apply: { action: 'refuse-submodule' },
+    }])),
+  };
+  const engineDirectory = await installFakeEngine(root, harness, engineSpec);
+  const env = fixtureEnv({ home, cache, temp: root, sshCommand: shim, path: `${engineDirectory}:${process.env.PATH}` });
   // Hermetic and clean: the fixture's own ssh transport, no user git config, no protocol override.
   const gitEnv = (args, cwd = root) => exec('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com', ...args], { cwd, env, maxBuffer: 8 * 1024 * 1024 });
   const tolerant = async (args, cwd) => {
@@ -1641,12 +1776,12 @@ test('retry observes partial cleanup and does not touch peers', async t => {
   assert.equal(checkExit.code, 0);
 });
 
-test('actual cleanup dry-run enumerates initialized worktrees', async t => {
+test('cleanup dry-run enumerates initialized worktrees through the engine contract', async t => {
   const fixture = await makeNativeFixture();
   t.after(() => fixture.teardown());
   const paths = [['fixture-a', fixture.worktrees['fixture-a']], ['fixture-b', fixture.worktrees['fixture-b']]];
 
-  // Phase 1 — the ACTUAL installed engine, driven by the sweeper's dry run, enumerates both freshly
+  // Phase 1 — the declared engine contract, driven by the sweeper's dry run, enumerates both freshly
   // initialized linked worktrees as removable without the historic gitdir traversal fatal.
   const dry = await fixture.run();
   assert.equal(dry.code, 0, dry.stdout);
@@ -1705,20 +1840,19 @@ test('actual cleanup dry-run enumerates initialized worktrees', async t => {
     assert.equal(track.target.exists, false);
   }
   // The branch rows are truthful for the moment each track's own re-observation measured them, and
-  // this tool deletes no branch itself (no branch command is ever run). Measured engine side effect
-  // worth naming: the engine's later workflow-scoped `--apply` for the sibling deletes the merged
-  // branch it can now reach once this track's worktree record is pruned, so only the last track's
-  // branch survives to the end of the run.
+  // this tool deletes no branch itself (no branch command is ever run). The declared engine refuses
+  // a submodule removal without releasing the branch, so both definitions survive and both tracks
+  // report the residual.
   assert.deepEqual(
     (await fixture.git(['for-each-ref', '--format=%(refname)'], fixture.main)).trim().split('\n').sort(),
-    ['refs/heads/feat/fixture-b', 'refs/heads/iteration/fixture', 'refs/heads/main'],
+    ['refs/heads/feat/fixture-a', 'refs/heads/feat/fixture-b', 'refs/heads/iteration/fixture', 'refs/heads/main'],
   );
   assert.equal(apply.document.commands.some(record => record.argv.includes('branch')), false);
 
-  // The refusal is never suppressed: both `--apply` invocations failed with the measured message,
-  // and the fallback ran only after that refusal.
+  // The refusal is never suppressed: each track's handover and its post-prune release attempt fail
+  // with the measured message, and the fallback ran only after that refusal.
   const refused = apply.document.commands.filter(record => record.argv.includes('--apply') && record.exit_code === 1);
-  assert.equal(refused.length, 2);
+  assert.equal(refused.length, 4);
   for (const record of refused) {
     assert.match(record.stderr, /apply: failed worktree .*: fatal: working trees containing submodules cannot be moved or removed/);
   }
@@ -1771,7 +1905,8 @@ test('actual cleanup dry-run enumerates initialized worktrees', async t => {
   assert.match(checkExit.document.checks.reasons[0].detail, /feat\/fixture-b still exists/);
   const convergence = await fixture.run(['--check-convergence']);
   assert.equal(convergence.code, 1, JSON.stringify(convergence.document.checks));
-  assert.deepEqual(convergence.document.checks.reasons.map(reason => reason.code), ['sweeper.check.branch-present']);
+  assert.deepEqual(convergence.document.checks.reasons.map(reason => reason.code), ['sweeper.check.branch-present', 'sweeper.check.branch-present'],
+    'both refused worktrees leave their branch as the residual');
 
   // No fixture orphan remains, and teardown reports rather than masks a leftover.
   await fixture.teardown();
@@ -1839,7 +1974,7 @@ test('the re-verification gate stops the receipt removal on a changed worktree f
     after: fixture.ownerTarget,
     mutate: `git -C ${JSON.stringify(fixture.ownerWorktree)} checkout --quiet --detach`,
   });
-  fixture.env.PATH = `${shim.directory}:${process.env.PATH}`;
+  fixture.env.PATH = `${shim.directory}:${fixture.env.PATH}`;
 
   const apply = await fixture.run(['--apply']);
   assert.equal(apply.code, 1, apply.stdout);
@@ -1880,7 +2015,7 @@ test('the re-verification gate stops the non-force fallback on a changed fact', 
   const wrapper = await engineApplyWrapper(native.root, {
     mutate: `/bin/rm -rf ${JSON.stringify(native.targets['fixture-a'])} && ln -s ${JSON.stringify(decoy)} ${JSON.stringify(native.targets['fixture-a'])}`,
   });
-  native.env.PATH = `${wrapper.directory}:${process.env.PATH}`;
+  native.env.PATH = `${wrapper.directory}:${native.env.PATH}`;
 
   const injected = await native.run(['--apply']);
   assert.equal(existsSync(wrapper.marker), true, 'the injected fact change must have fired');
@@ -2068,7 +2203,7 @@ test('the first refusing step stops every later mutation of the track', async t 
     after: fixture.ownerTarget,
     mutate: `/bin/rm -rf ${JSON.stringify(receipts.first)} && /bin/ln -s ${JSON.stringify(fixture.ownerWorktree)} ${JSON.stringify(receipts.first)}`,
   });
-  fixture.env.PATH = `${shim.directory}:${process.env.PATH}`;
+  fixture.env.PATH = `${shim.directory}:${fixture.env.PATH}`;
 
   const apply = await fixture.run(['--apply']);
   assert.equal(apply.code, 1, apply.stdout);
@@ -2125,7 +2260,7 @@ test('dirt that arrives after the ignored-only classification aborts the fallbac
     const fixture = await makeFixture({ shape: 'released', orphans: false, ignoredOutputs: true });
     t.after(() => fixture.teardown());
     const wrapper = await engineApplyWrapper(fixture.root, { mutate: mutateOf(fixture.ownerWorktree) });
-    fixture.env.PATH = `${wrapper.directory}:${process.env.PATH}`;
+    fixture.env.PATH = `${wrapper.directory}:${fixture.env.PATH}`;
 
     const apply = await fixture.run(['--apply']);
     assert.equal(existsSync(wrapper.marker), true, `${name}: the injected dirt must have been created`);
@@ -2227,7 +2362,7 @@ test('a vanished enumerated path fails the ignored-only route closed', async t =
   const gone = join(vanished.ownerWorktree, 'gone.log');
   writeFileSync(gone, 'gone\n');
   const shim = await gitShim(vanished.root, { when: '--ignored=traditional', mutate: `/bin/rm -f ${JSON.stringify(gone)}` });
-  vanished.env.PATH = `${shim.directory}:${process.env.PATH}`;
+  vanished.env.PATH = `${shim.directory}:${vanished.env.PATH}`;
 
   const apply = await vanished.run(['--apply']);
   assert.equal(existsSync(shim.marker), true, 'the injected vanish must have fired');
@@ -2435,7 +2570,7 @@ test('authorization facts are re-read immediately before every deletion', async 
   // The lease is re-acquired while the target removal runs: after the planning proof, before the
   // receipt removal — the exact window the finding names.
   const leaseShim = await rmShim(leased.root, { after: leased.ownerTarget, mutate: nodeCommand(leaseReacquired, leased.snapshot) });
-  leased.env.PATH = `${leaseShim.directory}:${process.env.PATH}`;
+  leased.env.PATH = `${leaseShim.directory}:${leased.env.PATH}`;
 
   const apply = await leased.run(['--apply']);
   assert.equal(existsSync(leaseShim.marker), true, 'the injected lease re-acquisition must have fired');
@@ -2473,7 +2608,7 @@ test('authorization facts are re-read immediately before every deletion', async 
     after: withdrawn.ownerTarget,
     mutate: nodeCommand(rewriteDocument('doc.tracks[0].producer_stopped=false'), withdrawn.inventory),
   });
-  withdrawn.env.PATH = `${producerShim.directory}:${process.env.PATH}`;
+  withdrawn.env.PATH = `${producerShim.directory}:${withdrawn.env.PATH}`;
 
   const withdrawnApply = await withdrawn.run(['--apply']);
   assert.equal(existsSync(producerShim.marker), true, 'the injected producer withdrawal must have fired');
@@ -2490,7 +2625,7 @@ test('authorization facts are re-read immediately before every deletion', async 
   const handover = await makeFixture({ shape: 'released', orphans: false });
   t.after(() => handover.teardown());
   const handoverShim = await rmShim(handover.root, { after: handover.ownerTarget, mutate: nodeCommand(leaseReacquired, handover.snapshot) });
-  handover.env.PATH = `${handoverShim.directory}:${process.env.PATH}`;
+  handover.env.PATH = `${handoverShim.directory}:${handover.env.PATH}`;
 
   const handoverApply = await handover.run(['--apply']);
   assert.equal(existsSync(handoverShim.marker), true, 'the injected lease re-acquisition must have fired');
@@ -2518,7 +2653,7 @@ test('an already absent branch is reported as an idempotent absent row', async t
     after: native.worktrees['fixture-a'],
     mutate: `git -C ${JSON.stringify(native.main)} update-ref -d refs/heads/feat/fixture-a`,
   });
-  native.env.PATH = `${shim.directory}:${process.env.PATH}`;
+  native.env.PATH = `${shim.directory}:${native.env.PATH}`;
 
   const apply = await native.run(['--apply']);
   assert.equal(existsSync(shim.marker), true, 'the injected branch deletion must have fired');
@@ -2576,7 +2711,7 @@ test('symlink invocation runs the same CLI while imports remain silent', async t
   const invalid = await runScript(['--unknown'], link);
   assert.equal(invalid.code, 2);
   assert.equal(invalid.stdout, '');
-  const imported = await exec(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(link)})`]);
+  const imported = await exec(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(link)})`], { env: fixtureEnv() });
   assert.equal(imported.stdout, '');
   assert.equal(imported.stderr, '');
 });
@@ -2588,7 +2723,7 @@ test('a killed child is classified as a timeout, not a spawn failure', async t =
   const engineDeath = await makeFixture({ shape: 'released', orphans: false });
   t.after(() => engineDeath.teardown());
   const engineShim = await signalShim(engineDeath.root, { name: 'mstar-harness' });
-  engineDeath.env.PATH = `${engineShim.directory}:${process.env.PATH}`;
+  engineDeath.env.PATH = `${engineShim.directory}:${engineDeath.env.PATH}`;
 
   const dry = await engineDeath.run();
   assert.equal(dry.code, 1, dry.stdout);
@@ -2604,7 +2739,7 @@ test('a killed child is classified as a timeout, not a spawn failure', async t =
   const gitDeath = await makeFixture({ shape: 'leased' });
   t.after(() => gitDeath.teardown());
   const gitShimDir = await signalShim(gitDeath.root, { name: 'git', when: '--untracked-files=no' });
-  gitDeath.env.PATH = `${gitShimDir.directory}:${process.env.PATH}`;
+  gitDeath.env.PATH = `${gitShimDir.directory}:${gitDeath.env.PATH}`;
 
   const gitRun = await gitDeath.run();
   assert.equal(gitRun.code, 1, gitRun.stdout);
@@ -2650,7 +2785,7 @@ test('a sibling claim that arrives after the planning pass stops the deletion it
     when: '--verify',
     mutate: `mkdir -p ${JSON.stringify(siblingDir)} && cp ${JSON.stringify(stagedClaim)} ${JSON.stringify(siblingPath)}`,
   });
-  fixture.env.PATH = `${shim.directory}:${process.env.PATH}`;
+  fixture.env.PATH = `${shim.directory}:${fixture.env.PATH}`;
 
   const apply = await fixture.run(['--apply']);
   assert.equal(existsSync(shim.marker), true, 'the injected peer claim must have fired');
@@ -2688,7 +2823,7 @@ test('the submodule fallback re-measures the checkout before its own removal', a
     // between the refusal the engine measured on this exact checkout and the fallback removal that
     // follows it — so the engine's decision is untouched and only the re-measurement can stop it.
     const wrapper = await engineApplyWrapper(native.root, { after: true, mutate: mutate(worktree) });
-    native.env.PATH = `${wrapper.directory}:${process.env.PATH}`;
+    native.env.PATH = `${wrapper.directory}:${native.env.PATH}`;
 
     const apply = await native.run(['--apply']);
     assert.equal(existsSync(wrapper.marker), true, `${name}: the injected change must have fired`);
@@ -2767,3 +2902,96 @@ test('an unclaimed iteration-named cache is a leftover the convergence check rep
   assert.equal(existsSync(orphan), true);
   assert.equal(directoryBytes(orphan), orphanBytes);
 });
+
+test('an unclaimed planted worktree is reported and never proposed or deleted', async t => {
+  // A linked worktree neither the inventory nor the snapshot declares. Git lists it, but no track
+  // owns it, so it is a fact gap: the sweeper must report it as an unclaimed leftover — outside
+  // every proposal and every deletion path — instead of inferring ownership from the Git record.
+  const fixture = await makeFixture({ shape: 'released', orphans: false });
+  t.after(() => fixture.teardown());
+  const planted = join(fixture.worktreesRoot, 'fixture-planted');
+  await fixture.git(['worktree', 'add', '-b', 'feat/fixture-planted', planted], fixture.main);
+  await writeFile(join(planted, 'planted.txt'), 'planted bytes\n');
+  const plantedReal = realpathSync(planted);
+  const plantedBytes = directoryBytes(planted);
+  const before = await fixture.fingerprint();
+
+  const dry = await fixture.run();
+  assert.equal(dry.code, 0, dry.stdout);
+  const entry = dry.document.unknown_paths.find(candidate => candidate.path === plantedReal);
+  assert.ok(entry, JSON.stringify(dry.document.unknown_paths));
+  assert.equal(entry.kind, 'worktree');
+  assert.equal(entry.verdict, 'unknown');
+  assert.equal(entry.leftover, true);
+  assert.equal(entry.reason, 'sweeper.unknown.unclaimed-worktree');
+  assert.equal(proposedRefs(dry.document).includes(planted), false);
+  assert.equal(await fixture.fingerprint(), before);
+
+  // The convergence check counts it as a leftover rather than passing over it.
+  const convergence = await fixture.run(['--check-convergence']);
+  assert.equal(convergence.code, 1, convergence.stdout);
+  assert.equal(
+    convergence.document.checks.reasons.some(reason => reason.code === 'sweeper.check.unknown-path' && reason.detail.includes(plantedReal)),
+    true,
+    JSON.stringify(convergence.document.checks.reasons),
+  );
+
+  // `--apply` reclaims this fixture's own completed track in the same run and still never reaches
+  // the planted checkout: no command carries its path, and its bytes and Git record survive.
+  const apply = await fixture.run(['--apply']);
+  assert.equal(apply.code, 0, apply.stdout);
+  assert.equal(
+    apply.document.unknown_paths.find(candidate => candidate.path === plantedReal)?.reason,
+    'sweeper.unknown.unclaimed-worktree',
+  );
+  assert.deepEqual(apply.document.commands.filter(record => record.argv.includes(planted) || record.argv.includes(plantedReal)), []);
+  assert.equal(directoryBytes(planted), plantedBytes);
+  assert.equal(
+    (await fixture.git(['worktree', 'list', '--porcelain'], fixture.main)).includes('fixture-planted'),
+    true,
+  );
+  assert.equal(
+    (await fixture.git(['for-each-ref', '--format=%(refname)'], fixture.main)).includes('refs/heads/feat/fixture-planted'),
+    true,
+  );
+});
+
+// --- opt-in real-engine smoke ----------------------------------------------------------------
+
+/**
+ * The installed `mstar-harness` on the developer's PATH, exercised against the native topology. The
+ * default suite uses the declared engine contract above, so this is the one case that depends on
+ * the real CLI and its environment (a store-backed CLI answers `store.not-initialized`, not by a
+ * fake). It is never the CI path: set `MSTAR_REAL_ENGINE=1` to run it.
+ */
+test(
+  'real installed engine smoke (opt-in)',
+  { skip: process.env.MSTAR_REAL_ENGINE === '1' ? false : 'set MSTAR_REAL_ENGINE=1 to probe the installed mstar-harness' },
+  async t => {
+    const native = await makeNativeFixture();
+    t.after(() => native.teardown());
+    // The installed engine, not the fixture's declared stand-in.
+    native.env.PATH = process.env.PATH;
+
+    const dry = await native.run();
+    assert.equal(dry.code, 0, dry.stdout);
+    assert.deepEqual(dry.document.refusals, []);
+    for (const path of Object.values(native.worktrees)) {
+      const record = dry.document.commands.find(candidate => candidate.argv.includes(path));
+      assert.ok(record, `the engine was probed for ${path}`);
+      assert.equal(record.exit_code, 0, record.stderr);
+      assert.equal(
+        record.stdout.split('\n').some(line => line === `remove | worktree | ${path} | cleanup.remove.merged`),
+        true,
+        record.stdout,
+      );
+    }
+
+    const apply = await native.run(['--apply']);
+    const refused = apply.document.commands.filter(record => record.argv.includes('--apply') && record.exit_code === 1);
+    assert.equal(refused.length, 2, apply.stdout);
+    for (const record of refused) {
+      assert.match(record.stderr, /apply: failed worktree .*: fatal: working trees containing submodules cannot be moved or removed/);
+    }
+  },
+);
