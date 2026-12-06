@@ -74,7 +74,7 @@ Codegen adoption is **not** done when generated files are byte-identical to the 
 | Gate | Command / artifact | What it proves |
 | --- | --- | --- |
 | Consumer compile | `cargo check --all`, `pnpm run typecheck` | Downstream crates and `@42ch/nexus-contracts` compile against new shapes |
-| Lint | `cargo clippy --all --all-targets -- -D warnings` | Typify clippy allows are scoped to `generated/` only; hand-written code stays clean |
+| Lint | `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings` | Typify clippy allows are scoped to `generated/` only; hand-written code stays clean |
 | Wire drift | `./tooling/check-wire-drift.sh` | Every registered schema still round-trips through its generated Rust type (`schema_drift_detection`) |
 | Schema validity | `pnpm run validate-schemas` | Input schemas are well-formed before codegen |
 

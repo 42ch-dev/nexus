@@ -9,7 +9,7 @@ Before merging, run the same checks as CI (`.github/workflows/ci.yml`):
 3. `./tooling/check-wire-drift.sh` — wire schema drift detection (runs `cargo test --test schema_drift_detection`)
 4. `bash tooling/check-codegen-callsite-coverage.sh` — compile every generated-contract callsite
 5. `cargo +nightly fmt --all -- --check` — nightly rustfmt required
-6. `cargo clippy --all --all-targets -- -D warnings` — lint warnings fail CI
+6. `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings` — lint warnings fail CI
 7. `pnpm run typecheck` — TypeScript contract package
 
 ## Wire Schema Drift Detection
