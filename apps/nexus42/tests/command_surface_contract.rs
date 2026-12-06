@@ -29,12 +29,12 @@ mod cli_help;
 //   - Plan 2–4 together: `v2_only_five_visible_command_groups`
 
 /// The shared parser reads only `Commands:` rows: description words, wrapped
-/// description lines, sibling rows and the `Options:` section never satisfy a
-/// name contract.
+/// description lines, sibling rows, a prose `Commands:` mention and the
+/// `Options:` section never satisfy a name contract.
 #[test]
 fn help_parser_reads_only_commands_rows() {
     let help = "\
-A page whose description mentions the registry and agent surfaces.
+A page whose description mentions the registry, the agent surfaces and the Commands: heading.
 
 Usage: fake [OPTIONS] [COMMAND]
 
@@ -801,7 +801,7 @@ fn platform_retains_cloud_groups_without_local_launcher() {
     let auth_help = String::from_utf8_lossy(&auth.stdout).into_owned();
     for leaf in ["login", "logout", "status"] {
         assert!(
-            auth_help.contains(leaf),
+            cli_help::advertises(&auth_help, leaf),
             "v1.193 P1-T5: `platform auth` must retain the '{leaf}' leaf: {auth_help}"
         );
     }
@@ -825,7 +825,7 @@ fn platform_retains_cloud_groups_without_local_launcher() {
     let sync_help = String::from_utf8_lossy(&sync.stdout).into_owned();
     for leaf in ["push", "pull", "status", "resolve", "world", "retry"] {
         assert!(
-            sync_help.contains(leaf),
+            cli_help::advertises(&sync_help, leaf),
             "v1.193 P1-T5: `platform sync` must retain the '{leaf}' leaf: {sync_help}"
         );
     }
@@ -841,7 +841,7 @@ fn platform_retains_cloud_groups_without_local_launcher() {
         .clone();
     let context_help = String::from_utf8_lossy(&context.stdout).into_owned();
     assert!(
-        context_help.contains("assemble-moment"),
+        cli_help::advertises(&context_help, "assemble-moment"),
         "v1.193 P1-T5: `platform context` must retain the local assemble-moment SSOT: {context_help}"
     );
 

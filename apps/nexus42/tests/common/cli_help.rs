@@ -11,9 +11,12 @@
 #![allow(dead_code)]
 
 /// The `Commands:` block of a clap `--help` page: everything after the
-/// `Commands:` heading and before the following `Options:` heading.
+/// `Commands:` heading line and before the following `Options:` heading.
+///
+/// The heading is matched as a whole line, so prose that merely mentions
+/// `Commands:` cannot start the block.
 pub fn help_commands_section(help: &str) -> &str {
-    let Some((_, rest)) = help.split_once("Commands:") else {
+    let Some((_, rest)) = help.split_once("\nCommands:\n") else {
         return "";
     };
     rest.split_once("\nOptions:")
