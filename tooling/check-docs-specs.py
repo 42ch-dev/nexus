@@ -12,10 +12,10 @@ more — a general Markdown linter belongs elsewhere:
   plan slugs (`v1220-harness-profile`), plan task ids (`P4-T1`), merge/PR
   references (`PR #12`, a `github.com/.../pull/12` URL, `post-merge <sha>`),
   harness-internal `.mstar/` paths, or process phrases — `pending plan`,
-  `plan QC`, `iteration integration`, `iteration draft|package|compass`,
-  `plan artifacts`, `Draft overlay`, `future plan|iteration`,
-  `next iteration`. The Index section is scanned too; the rule declarations
-  above it are not.
+  `plan QC`, `iteration integration`, `iteration draft|drafts|package|packages|compass`,
+  `plan artifacts`, `Draft overlay`, `future plan|plans|iteration|iterations`,
+  `next iteration|iterations`. The Index section is scanned too; the rule
+  declarations above it are not.
 - **Listed in the index** (change obligation "Adding a page … add it to the
   index"): every page is linked from `docs/specs/README.md`, and every
   relative link in the index resolves to an existing Markdown page under
@@ -84,6 +84,9 @@ PATTERN_CASES = [
     ("a future plan follows", True),
     ("a future iteration follows", True),
     ("future iterations may add it", True),
+    ("two future plans follow", True),
+    ("iteration drafts moved", True),
+    ("iteration packages moved", True),
     ("next iteration work", True),
     ("next iterations work", True),
     ("tests/v179_dr67_acceptance.rs", False),
