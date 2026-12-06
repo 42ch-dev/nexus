@@ -44,6 +44,17 @@ pub fn help_command_names(help: &str) -> Vec<String> {
         .collect()
 }
 
+/// [`help_command_names`] for a contract that proves a row is absent: an empty
+/// parse cannot support absence, so a page with no rows panics instead.
+pub fn help_command_names_checked(help: &str) -> Vec<String> {
+    let names = help_command_names(help);
+    assert!(
+        !names.is_empty(),
+        "help page has no `Commands:` rows to check: {help}"
+    );
+    names
+}
+
 /// Whether `name` is one of the advertised row names (exact, not a substring).
 pub fn advertises(help: &str, name: &str) -> bool {
     help_command_names(help).iter().any(|row| row == name)

@@ -270,9 +270,10 @@ fn ops_group_is_hidden_from_root_help() {
         .stdout
         .clone();
     let help = String::from_utf8(output).unwrap();
+    let names = cli_help::help_command_names_checked(&help);
     assert!(
-        !cli_help::advertises(&help, "ops"),
-        "top-level 'ops' must be hidden from the Commands list:\n{help}"
+        !names.iter().any(|name| name == "ops"),
+        "top-level 'ops' must be hidden from the Commands list: {names:?}"
     );
 }
 

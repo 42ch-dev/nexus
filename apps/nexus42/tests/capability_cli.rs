@@ -75,9 +75,10 @@ fn capability_group_is_hidden_from_root_help() {
         .stdout
         .clone();
     let help_text = String::from_utf8(output).unwrap();
+    let names = cli_help::help_command_names_checked(&help_text);
     assert!(
-        !cli_help::advertises(&help_text, "capability"),
-        "top-level 'capability' must be hidden from the Commands list"
+        !names.iter().any(|name| name == "capability"),
+        "top-level 'capability' must be hidden from the Commands list: {names:?}"
     );
 }
 

@@ -38,6 +38,8 @@ A page whose description mentions the registry, the agent surfaces and the Comma
 
 Usage: fake [OPTIONS] [COMMAND]
 
+  early   Row-shaped decoy before the Commands heading
+
 Commands:
   probe   Probe the registry and agent handshake; does not set anything
           registry agent
@@ -46,6 +48,8 @@ Commands:
 
 Options:
   -v, --verbose  Include debug-level detail
+
+  late    Row-shaped decoy after the Options section
 ";
 
     assert_eq!(
@@ -58,10 +62,18 @@ Options:
             "row '{name}' must be advertised"
         );
     }
-    for word in ["registry", "agent", "handshake", "set", "--verbose"] {
+    for word in [
+        "registry",
+        "agent",
+        "handshake",
+        "set",
+        "--verbose",
+        "early",
+        "late",
+    ] {
         assert!(
             !cli_help::advertises(help, word),
-            "'{word}' is description or Options text, not a row name"
+            "'{word}' is description, decoy or Options text, not a row name"
         );
     }
 }
@@ -1109,7 +1121,7 @@ fn daemon_tree_is_unknown() {
         .get_output()
         .clone();
     let root_help = String::from_utf8_lossy(&root.stdout).into_owned();
-    let root_names = cli_help::help_command_names(&root_help);
+    let root_names = cli_help::help_command_names_checked(&root_help);
     assert!(
         !root_names.iter().any(|name| name == "daemon"),
         "v1.193 P2-T2: root help must not advertise the 'daemon' group: {root_names:?}"
