@@ -313,18 +313,29 @@ fn pid_alive(pid: i32) -> bool {
 
 /// Process-table lines (`pid stat args`) whose command line carries `token`,
 /// zombies included: diagnostics must distinguish an already-dead unreaped
-/// process from a live token-bearing survivor.
+/// process from a live token-bearing survivor. `None` when the probe itself
+/// failed (spawn error or nonzero `ps` exit) so cleanup paths can skip
+/// without panicking.
 #[cfg(unix)]
-fn token_process_lines(token: &str) -> Vec<String> {
+fn try_token_process_lines(token: &str) -> Option<Vec<String>> {
     let out = Command::new("ps")
         .args(["-eo", "pid=,stat=,args="])
         .output()
-        .expect("ps process scan");
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|line| line.contains(token))
-        .map(str::to_string)
-        .collect()
+        .ok()?;
+    out.status.success().then(|| {
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|line| line.contains(token))
+            .map(str::to_string)
+            .collect()
+    })
+}
+
+/// Loud `try_token_process_lines` for assertion paths: a process-table probe
+/// that cannot answer must fail the proof, never be read as "absent".
+#[cfg(unix)]
+fn token_process_lines(token: &str) -> Vec<String> {
+    try_token_process_lines(token).expect("ps process scan")
 }
 
 /// Whether a `ps -eo pid=,stat=,args=` line belongs to a zombie.
@@ -343,14 +354,24 @@ fn hostile_token_alive(token: &str) -> bool {
     !live_token_pids(token).is_empty()
 }
 
-/// Pids of the live (non-zombie) processes whose command line carries `token`.
+/// Pids of the live (non-zombie) processes whose command line carries
+/// `token`. `None` when the probe itself failed; callers that must not panic
+/// (cleanup) log and skip, assertion paths use [`live_token_pids`].
+#[cfg(unix)]
+fn try_live_token_pids(token: &str) -> Option<Vec<i32>> {
+    try_token_process_lines(token).map(|lines| {
+        lines
+            .iter()
+            .filter(|line| !is_zombie_line(line))
+            .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+            .collect()
+    })
+}
+
+/// Loud [`try_live_token_pids`] for assertion paths.
 #[cfg(unix)]
 fn live_token_pids(token: &str) -> Vec<i32> {
-    token_process_lines(token)
-        .iter()
-        .filter(|line| !is_zombie_line(line))
-        .filter_map(|line| line.split_whitespace().next()?.parse().ok())
-        .collect()
+    try_live_token_pids(token).expect("ps process scan")
 }
 
 /// Boundedly wait for a live token-bearing process to appear after spawn
@@ -964,6 +985,14 @@ fn kill_and_reap(pid: i32) -> bool {
     !pid_alive(pid)
 }
 
+/// Signal one pid; never panics (`Drop` calls it while unwinding).
+#[cfg(unix)]
+fn signal_pid(pid: i32, signal: rustix::process::Signal) {
+    if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+        let _ = rustix::process::kill_process(pid, signal);
+    }
+}
+
 /// Signal the whole process group led by `pgid`; an already-empty group is
 /// ignored. Never panics: `Drop` calls it while unwinding.
 #[cfg(unix)]
@@ -1071,8 +1100,18 @@ impl Drop for SpawnedTokenGuard {
             let _ = wait_for_process_group_exit(self.pgid, LIVE_TOKEN_WAIT);
         }
         // A descendant that escaped the group is still caught by the token.
-        for pid in live_token_pids(&self.token) {
-            let _ = kill_and_reap(pid);
+        // The process-group TERM/KILL above already ran; if the token probe
+        // itself is unavailable, log and skip rather than panic in Drop.
+        match try_live_token_pids(&self.token) {
+            Some(pids) => {
+                for pid in pids {
+                    signal_pid(pid, rustix::process::Signal::KILL);
+                }
+            }
+            None => eprintln!(
+                "token fallback skipped for {:?}: ps probe unavailable; the process-group TERM/KILL already ran",
+                self.token
+            ),
         }
     }
 }
