@@ -2053,7 +2053,10 @@ test('truncated engine output fails closed in dry-run and apply', async t => {
   const apply = await fixture.run(['--apply']);
   assert.equal(apply.code, 1, apply.stdout);
   const owner = trackOf(apply.document, 'fixture-owner');
-  assert.equal(owner.actions.some(action => action.kind === 'reclaim-footprint' && action.reason === 'sweeper.refuse.engine-output-truncated'), true, JSON.stringify(owner.actions));
+  const truncated = owner.actions.find(action => action.kind === 'reclaim-footprint' && action.reason === 'sweeper.refuse.engine-output-truncated');
+  assert.ok(truncated, JSON.stringify(owner.actions));
+  assert.equal(truncated.detail, `engine cleanup probe output for ${fixture.ownerWorktree} was truncated; no fallback is taken`);
+  assert.equal(truncated.detail.includes('does not permit removing'), false);
   assert.equal(owner.actions.some(action => action.kind === 'fallback-worktree-removal'), false);
   assert.equal(apply.document.commands.some(record => record.argv.includes('--apply')), false);
   assert.equal(await fixture.fingerprint(), before, 'truncated dry-run output must not mutate the fixture');
