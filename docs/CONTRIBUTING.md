@@ -304,14 +304,14 @@ Formatting uses the **pinned** nightly rustfmt (`FMT_NIGHTLY` in the workflow):
 ```bash
 cargo +nightly-2026-06-26 fmt --all -- --check
 SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings
-SQLX_OFFLINE=true cargo clippy -p nexus-config-metadata -p nexus-preset --target x86_64-pc-windows-msvc --no-deps --all-targets --features blake3/pure -- -D warnings
+SQLX_OFFLINE=true cargo clippy -p nexus-config-metadata -p nexus-preset --target x86_64-pc-windows-msvc --no-deps --all-targets --features nexus-preset/windows-cross-lint -- -D warnings
 node -e 'for (const { manifest } of require("./tooling/release/version-brackets.json").contract) console.log(manifest)' \
   | while read -r manifest; do cargo fetch --manifest-path "$manifest"; done
 node tooling/release/check-contract-packageability.mjs --require-clean
 node --test 'tooling/release/*.test.mjs'
 ```
 
-The second clippy line is the Windows-target gate: the host clippy never compiles `cfg(windows)` code. Its opt-in set is exactly `nexus-config-metadata` and `nexus-preset`; `--no-deps` keeps third-party crates out of the lint set, and `--features blake3/pure` builds `nexus-preset`'s `blake3` dependency as pure Rust so the Linux runner needs no MSVC assembler or archiver. `nexus-core` is excluded because its default dependency graph needs an MSVC C toolchain; the native `windows-latest` platform leg already compiles and tests its Windows surface. Do not broaden the crate set into a workspace-wide Windows cross-lint.
+The second clippy line is the Windows-target gate: the host clippy never compiles `cfg(windows)` code. Its opt-in set is exactly `nexus-config-metadata` and `nexus-preset`; `--no-deps` keeps third-party crates out of the lint set, and `--features nexus-preset/windows-cross-lint` enables that crate's opt-in feature, which builds `nexus-preset`'s `blake3` dependency as pure Rust so the Linux runner needs no MSVC assembler or archiver. `nexus-core` is excluded because its default dependency graph needs an MSVC C toolchain; the native `windows-latest` platform leg already compiles and tests its Windows surface. Do not broaden the crate set into a workspace-wide Windows cross-lint.
 
 To apply formatting locally (instead of check-only):
 
