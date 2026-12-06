@@ -22,6 +22,7 @@
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::Path;
 
 use nexus_contracts::generated::daemon_api::patterns::pattern_manifest::{
@@ -401,7 +402,35 @@ fn check_manifest(
 
 fn read_text(directory: &Path, file: &'static str) -> Result<String, Unavailable> {
     let path = directory.join(file);
-    let metadata = std::fs::metadata(&path).map_err(|source| Unavailable::Read { file, source })?;
+    #[cfg(unix)]
+    let member = {
+        use rustix::fs::{Mode, OFlags};
+
+        rustix::fs::open(
+            &path,
+            OFlags::RDONLY
+                .union(OFlags::NOFOLLOW)
+                .union(OFlags::NONBLOCK)
+                .union(OFlags::CLOEXEC),
+            Mode::empty(),
+        )
+        .map(std::fs::File::from)
+        .map_err(|source| match source {
+            rustix::io::Errno::LOOP => Unavailable::NotRegularFile { file },
+            source => Unavailable::Read {
+                file,
+                source: source.into(),
+            },
+        })?
+    };
+    #[cfg(not(unix))]
+    let member = std::fs::File::open(&path)
+        .map_err(|source| Unavailable::Read { file, source })?;
+
+    // Inspect the opened descriptor rather than re-resolving the path.
+    let metadata = member
+        .metadata()
+        .map_err(|source| Unavailable::Read { file, source })?;
     if !metadata.is_file() {
         return Err(Unavailable::NotRegularFile { file });
     }
@@ -413,7 +442,21 @@ fn read_text(directory: &Path, file: &'static str) -> Result<String, Unavailable
             limit: MAX_MEMBER_BYTES,
         });
     }
-    std::fs::read_to_string(&path).map_err(|source| Unavailable::Read { file, source })
+
+    let mut text = String::new();
+    member
+        .take(MAX_MEMBER_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|source| Unavailable::Read { file, source })?;
+    let bytes = text.len() as u64;
+    if bytes > MAX_MEMBER_BYTES {
+        return Err(Unavailable::Oversized {
+            file,
+            bytes,
+            limit: MAX_MEMBER_BYTES,
+        });
+    }
+    Ok(text)
 }
 
 const fn document_effect(class: PatternManifestEffectClass) -> WorkflowDocumentEffectSummary {
