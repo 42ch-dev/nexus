@@ -138,14 +138,22 @@ pub fn bounded_ps(args: &[&str]) -> Option<Output> {
 /// preserved (after quiescence) for the caller to judge.
 #[cfg(unix)]
 pub fn bounded_probe(program: &str, args: &[&str]) -> Option<Output> {
-    run_probe(program, args, true)
+    let deadline = Instant::now() + PROBE_DEADLINE;
+    run_probe(program, args, deadline, true)
 }
 
-/// [`bounded_probe`] body. `wait_for_group` is `false` only for the trusted
-/// group scanner itself: it must not wait on a group of its own, which would
-/// recurse into a scan of its own scan.
+/// [`bounded_probe`] body under ONE absolute `deadline`, shared by the owner
+/// wait and the quiescence wait (the group scans reuse it, so no scan can
+/// extend the caller's budget). `wait_for_group` is `false` only for the
+/// trusted group scanner itself: it must not wait on a group of its own,
+/// which would recurse into a scan of its own scan.
 #[cfg(unix)]
-fn run_probe(program: &str, args: &[&str], wait_for_group: bool) -> Option<Output> {
+fn run_probe(
+    program: &str,
+    args: &[&str],
+    deadline: Instant,
+    wait_for_group: bool,
+) -> Option<Output> {
     let dir = tempfile::tempdir().ok()?;
     let stdout_path = dir.path().join("stdout");
     let stderr_path = dir.path().join("stderr");
@@ -165,7 +173,6 @@ fn run_probe(program: &str, args: &[&str], wait_for_group: bool) -> Option<Outpu
         status: None,
         reaped: false,
     };
-    let deadline = Instant::now() + PROBE_DEADLINE;
     let exited = loop {
         match probe.exited() {
             Some(true) => break true,
@@ -385,13 +392,14 @@ pub fn signal_group(pgid: i32, signal: rustix::process::Signal) {
 }
 
 /// Whether any LIVE (non-zombie) process remains in process group `pgid`,
-/// read through the trusted [`GROUP_SCAN_TOOL`]. The scan runs as a leaf
-/// probe: it never waits for its own group, so a group scan cannot recurse
-/// into itself. `None` means the scan failed; cleanup must treat the group
-/// as possibly live and escalate, never panic while unwinding.
+/// read through the trusted [`GROUP_SCAN_TOOL`] within the caller's absolute
+/// `deadline`. The scan runs as a leaf probe: it never waits for its own
+/// group, so a group scan cannot recurse into itself. `None` means the scan
+/// failed; cleanup must treat the group as possibly live and escalate, never
+/// panic while unwinding.
 #[cfg(unix)]
-fn live_process_group(pgid: i32) -> Option<bool> {
-    let out = match run_probe(GROUP_SCAN_TOOL, &["-eo", "pgid=,stat="], false) {
+fn live_process_group(pgid: i32, deadline: Instant) -> Option<bool> {
+    let out = match run_probe(GROUP_SCAN_TOOL, &["-eo", "pgid=,stat="], deadline, false) {
         Some(out) if out.status.success() => out,
         Some(out) => {
             cleanup_note(&format!(
@@ -400,9 +408,10 @@ fn live_process_group(pgid: i32) -> Option<bool> {
             ));
             return None;
         }
+        None if Instant::now() >= deadline => return None,
         None => {
             cleanup_note(&format!(
-                "process-group probe failed for pgid {pgid}: ps unavailable or past its deadline; treating the group as possibly live"
+                "process-group probe failed for pgid {pgid}: ps unavailable; treating the group as possibly live"
             ));
             return None;
         }
@@ -416,16 +425,21 @@ fn live_process_group(pgid: i32) -> Option<bool> {
 }
 
 /// Bounded wait until no live member of process group `pgid` remains (the
-/// unreaped leader's zombie does not count). `false` when the deadline
-/// passes or a scan fails, so callers escalate to KILL instead of polling a
-/// broken probe.
+/// unreaped leader's zombie does not count). Every scan reuses the same
+/// absolute `deadline`, so no scan can extend the caller's budget; no scan is
+/// even started once the budget is gone. `false` when the deadline passes or
+/// a scan fails, so callers escalate to KILL instead of polling a broken
+/// probe.
 #[cfg(unix)]
 fn wait_for_group_quiescence(pgid: i32, deadline: Instant) -> bool {
     loop {
-        match live_process_group(pgid) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        match live_process_group(pgid, deadline) {
             Some(false) => return true,
-            Some(true) if Instant::now() < deadline => std::thread::sleep(PROCESS_POLL),
-            _ => return false,
+            Some(true) => std::thread::sleep(PROCESS_POLL),
+            None => return false,
         }
     }
 }
