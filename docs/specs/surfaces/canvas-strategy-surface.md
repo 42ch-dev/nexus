@@ -307,7 +307,7 @@ The Timeline surface adds **only** a frontend `CanvasSurfaceKind = "timeline"` e
 
 V1.123 deepens Timeline into **three zoom layers** — **Brief** (world-global era markers), **Narrative** (event-level, V1.122 reframed — the Timeline layer, distinct from prose-craft narrative writing), **Moment** (scene/beat precision — the Timeline layer, distinct from Moment Context Assembly). Both surfaces render all three layers (3×2 matrix complete). Cross-layer navigation is **within one Timeline surface** (Brief↔Narrative↔Moment) — not cross-surface (World Timeline ↔ Work Timeline cross-surface jump uses explicit jump affordances per §3.3.3 cross-layer rules, not the layer switcher).
 
-##### Layer composition (LOCKED — product semantics; carrier implementation per iteration architecture)
+##### Layer composition (LOCKED — product semantics; carrier implementation in the Carrier contract rows below)
 
 ```
 World Timeline (`CanvasSurfaceKind = "timeline"` — V1.122 + V1.123 + V1.156):
@@ -379,14 +379,14 @@ The Work Timeline is a peer surface on the Work Canvas shell (alongside Outline,
 |----------|----------|
 | **Surface kind** | `CanvasSurfaceKind = "work-timeline"` (V1.123 additive enum value) |
 | **Layer set** | **Brief** + Narrative + Moment. Brief on the Work Timeline is a **read-only projection** of the bound World's Brief — Work does not gain an independently authored Brief. |
-| **Default layer** | **Narrative** (architect UX-risk override — see iteration architecture §7.3). Brief and Moment are each one click away. |
+| **Default layer** | **Narrative** — Work entry defaults to Narrative so the author sees story events first; Brief and Moment are each one click away. |
 | **Layer switcher placement** | Work Timeline canvas header (layer chrome + breadcrumbs) |
 | **Switcher modes** | Explicit segmented control (Brief \| Narrative \| Moment) AND optional semantic zoom past thresholds (P4) |
 | **One-click rule** | Each layer is one click from the other two (three-way segmented control) |
 | **Carrier contract** | Narrative = `WorkOutline.timeline_events[]` projection (V1.72 preserved); optional client-side composition with bound World's `WorldKbGraphResponse.entities[block_type=event]` for cross-surface navigation binding. Moment = projection of the persisted `WorkOutline.scenes[]` / `beats[]` carrier (V1.200 — the canonical snake_case wire arrays, mapped to the camelCase projection payload at the adapter boundary; honest empty-state only when those arrays are genuinely empty; the `sceneBeatFixture` slot is an explicit Design Studio / test injection mode, never a production empty-data fallback). **Brief (V1.156) = projection of the bound World's `WorldKbGraphResponse.entities[block_type=era]`** — the same carrier as World Timeline Brief (V1.123), composed client-side from the bound World. Brief is read-only on the Work Timeline (no Work-owned Brief authoring — PD-2). |
 | **Read path** | Narrative + Moment compose from `GET /v1/daemon/works/{work_id}/outline` (V1.72, single graph source — V1.123 §5.2 preserved). **Brief (V1.156) composes from the bound World's `GET /v1/daemon/worlds/{world_id}/kb/graph`** (V1.73) — the orchestrator resolves the bound World via `Work.world_id` (`useWork` query, already wired in the V1.123 P3 orchestrator). No new daemon route in V1.156. |
 | **Filter rule** | **Full bound-World Brief** (default): the Work Timeline Brief layer projects all `block_type=era` entities from the bound World's graph, with source-World attribution. No Work-relevant filtering currently (avoid over-engineering; tighten later if dogfood shows noise). |
-| **Adapter contract** | `WorkTimelineLayerAdapter` TypeScript signature — see iteration architecture §7.1 (full signature) + §7.2 (conformance rules). V1.156 extends `WorkTimelineLayer` from `'narrative' | 'moment'` to `'brief' | 'narrative' | 'moment'`. Mirrors the V1.122 `TimelineCanvasAdapter` stable-factory pattern (`createWorkTimelineCanvasAdapter(ctxRef)`). |
+| **Adapter contract** | `WorkTimelineLayerAdapter` signature and conformance follow the §3.3.1 `CanvasSurfaceAdapter` recipe; the production adapter is `apps/web/src/components/canvas/work-timeline-canvas/work-timeline-canvas-adapter.tsx`. V1.156 extends `WorkTimelineLayer` from `'narrative' | 'moment'` to `'brief' | 'narrative' | 'moment'`. Mirrors the V1.122 `TimelineCanvasAdapter` stable-factory pattern (`createWorkTimelineCanvasAdapter(ctxRef)`). |
 | **Write boundary** | Narrative writes route through `POST /v1/daemon/works/{work_id}/timeline/patch` (`timeline.patch_event`, V1.72). **V1.200 adds the two cross-surface binding operations** (`bind_world_event` / `unbind_world_event`, optional `world_event_id`) on the same route — authored on the **Outline** surface (this Work Timeline inspector stays read-only; the control there is a navigation CTA). Moment is read-only (edits route through Outline). **Brief is read-only on the Work Timeline** (Brief is World spine; Work-Brief = projection). No new write route. |
 | **Conflict policy** | Narrative writes reuse V1.72 `OutlineConflictError` (409) + `OutlineValidationError` (422). Moment + Brief have no direct writes (read-only projections). No new conflict DTO. |
 | **Empty-state honesty** | Moment empty → default to Narrative (V1.123 preserved). Brief empty (no bound-World era data, or no bound World) → honest empty-state explaining the world-shape context comes from the bound World's Brief and offering a CTA toward the World Timeline / World KB. Narrative empty → honest empty-state (V1.123 preserved). |
@@ -427,7 +427,7 @@ The adapter MUST NOT fabricate Brief eras from `updated_at` / `canonical_name` /
 | **Preferred encoding** | URL query `?layer=brief\|narrative\|moment` on the Timeline route (shareable, refresh-safe) |
 | **Secondary** | React context / session store for in-shell switches without full navigation |
 | **Invalid layer** | All three layer values (`brief` / `narrative` / `moment`) are valid on **both** surfaces. Unknown layer values (`?layer=foo`) fall back to the surface default. |
-| **Default when absent** | World: Brief-if-`era`-data-else-Narrative (Moment never default — read-only projection); Work Timeline: Narrative (architect UX-risk override — see iteration architecture §7.3) |
+| **Default when absent** | World: Brief-if-`era`-data-else-Narrative (Moment never default — read-only projection); Work Timeline: Narrative (Work entry defaults to Narrative) |
 | **Test** | AC-V1123-23 layer-state-persistence test (P4) asserts all three layers persist on both surfaces |
 
 ##### `wire_contracts_changed: false` verification (3×2 matrix)

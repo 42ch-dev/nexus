@@ -84,6 +84,9 @@ PATTERN_CASES = [
     ("a future plan follows", True),
     ("a future iteration follows", True),
     ("future iterations may add it", True),
+    ("future\niterations may add it", True),
+    ("deferred until a pending\nplan lands", True),
+    ("notes from the iteration\ndraft", True),
     ("two future plans follow", True),
     ("iteration drafts moved", True),
     ("iteration packages moved", True),
@@ -176,16 +179,38 @@ def check_name(path: Path) -> list[str]:
     return out
 
 
-def plan_text_hits(line: str) -> bool:
-    return any(pat.search(line) for pat in PLAN_TEXT)
+def plan_text_hits(text: str) -> bool:
+    return any(pat.search(text) for pat in PLAN_TEXT)
+
+
+def paragraphs(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Group lines into blank-line-separated paragraphs.
+
+    Returns `(start_line, joined_text)` so a phrase wrapped across source lines
+    is evaluated as one block and reported at the paragraph's first line.
+    """
+    out: list[tuple[int, str]] = []
+    block: list[str] = []
+    start = 0
+    for lineno, line in lines:
+        if line.strip():
+            if not block:
+                start = lineno
+            block.append(line)
+        elif block:
+            out.append((start, "\n".join(block)))
+            block = []
+    if block:
+        out.append((start, "\n".join(block)))
+    return out
 
 
 def plan_text_violations(label: str, lines: list[tuple[int, str]]) -> list[str]:
     out: list[str] = []
-    for lineno, line in lines:
+    for start, text in paragraphs(lines):
         for pat in PLAN_TEXT:
-            if pat.search(line):
-                out.append(f"{label}:{lineno}: plan text / merge reference: {pat.pattern}")
+            if pat.search(text):
+                out.append(f"{label}:{start}: plan text / merge reference: {pat.pattern}")
                 break
     return out
 
@@ -306,10 +331,16 @@ def self_test() -> list[str]:
         if bool(FILENAME_BAD.search(name)) != should_match:
             out.append(f"expected filename {'rejected' if should_match else 'accepted'}: {name}")
     index_lines = index_section(SELF_TEST_README)
-    marked_line = next((lineno for lineno, line in index_lines if "`I-000064`" in line), None)
+    marked_start = next(
+        (start for start, text in paragraphs(index_lines) if "`I-000064`" in text),
+        None,
+    )
     plan_hits = plan_text_violations("README", index_lines)
-    if len(plan_hits) != 1 or not plan_hits[0].startswith(f"README:{marked_line}:"):
+    if len(plan_hits) != 1 or not plan_hits[0].startswith(f"README:{marked_start}:"):
         out.append(f"a marked index row must be the only plan-text hit, got: {plan_hits}")
+    wrapped = plan_text_violations("W", [(5, "future"), (6, "iterations may add")])
+    if len(wrapped) != 1 or not wrapped[0].startswith("W:5:"):
+        out.append(f"a wrapped phrase must report its paragraph start, got: {wrapped}")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "page.md").write_text("# Page\n", encoding="utf-8")
