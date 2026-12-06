@@ -15,8 +15,9 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
-/// Q2: at most three unexpanded nest levels. v0 represents no expansion, so every nest binding
-/// counts as one level.
+/// Q2: at most three nest levels. Every binding remaining in `WorkflowDocument::nests` counts one
+/// level regardless of `expansion` or whether the child body is resolved. `unnest_slot` materializes
+/// a pattern body and removes its binding from that count.
 pub const MAX_NEST_DEPTH: usize = 3;
 
 /// A pattern body a document's pattern pins may reach.

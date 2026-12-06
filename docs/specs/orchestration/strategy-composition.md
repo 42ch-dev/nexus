@@ -55,8 +55,11 @@ otherwise. It never creates a row.
 - **`bind_slot`** validates the value's kind against the pinned manifest's slot declaration.
 
 Depth and cycle rules come from `nexus-workflow-ir` (`MAX_NEST_DEPTH = 3`), and resolved pattern fragments
-participate in that walk — a compose-local depth constant or cycle algorithm is a defect. Effects join by
-worst case over `pure < read < write_candidate < external`, so nesting can never lower a parent's class or
+participate in that walk — a compose-local depth constant or cycle algorithm is a defect. Every binding
+remaining in `WorkflowDocument::nests` counts one level regardless of its `expansion` value or whether
+its child body is resolvable; `unnest_slot` materializes a pattern body and removes that binding from
+the count. See the [nest-depth ADR](../../../.agents/adr/implemented/architecture/2026-12-07-workflow-ir-nest-depth-counts-every-binding.md).
+Effects join by worst case over `pure < read < write_candidate < external`, so nesting can never lower a parent's class or
 hide `write_candidate`/`external`.
 
 **Recorded pins are verified before use.** An operation resolves the pins it consumes and refuses when a
