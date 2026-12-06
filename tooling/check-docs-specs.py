@@ -18,7 +18,9 @@ more — a general Markdown linter belongs elsewhere:
   above it are not.
 - **Listed in the index** (change obligation "Adding a page … add it to the
   index"): every page is linked from `docs/specs/README.md`, and every
-  relative link in the index resolves to an existing page.
+  relative link in the index resolves to an existing Markdown page under
+  `docs/specs/` — a link that leaves the corpus or names a non-page file is
+  a violation.
 
 Not checked: the "disjoint layers" and "registry is the catalog" invariants —
 the first is judgement about content, the second is explicitly local-only.
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -68,7 +71,8 @@ PATTERN_CASES = [
     ("Task P4-T1 closes the gap", True),
     ("merge PR #12", True),
     ("see .mstar/plans/x.md", True),
-    ("receipts remain pending plan QC", True),
+    ("deferred until a pending plan lands", True),
+    ("receipts await plan QC", True),
     ("tests/v179_dr67_acceptance.rs", False),
     ("## Design iteration logs", False),
     ("`grill-me` is the product entry", False),
@@ -77,7 +81,7 @@ PATTERN_CASES = [
 ]
 
 # The rule declarations above the Index name every prohibited marker; they
-# must not be scanned as index text.
+# must not be scanned as index text, while the marked index row must be.
 SELF_TEST_README = """\
 # Corpus
 
@@ -89,8 +93,11 @@ SELF_TEST_README = """\
 
 ## Index
 
-| [`agents/agent-host.md`](agents/agent-host.md) | Agent Host |
-| [`agents/missing.md`](agents/missing.md) | Missing |
+| [`page.md`](page.md) | Existing page |
+| [`leak.md`](leak.md#section) | `I-000064` origin |
+| [`missing.md`](missing.md) | Missing |
+| [`outside.md`](../outside.md) | Outside the corpus |
+| [`notes.txt`](notes.txt) | Not a page |
 | [`site`](https://example.com/spec) | External |
 | [`mail`](mailto:specs@example.com) | Mail |
 | [`anchor`](#agents) | Anchor |
@@ -178,22 +185,24 @@ def check_index(path: Path, targets: set[str]) -> list[str]:
     return []
 
 
-def check_index_links(index_text: str) -> list[str]:
-    """Every index link that points into docs/specs/ names an existing page."""
-    specs_root = SPECS.resolve()
+def check_index_links(index_text: str, root: Path = SPECS, label: str | None = None) -> list[str]:
+    """Every relative index link names an existing Markdown page under the root."""
+    root = root.resolve()
+    label = label or ("docs/specs/README.md" if root == SPECS.resolve() else "README")
     out: list[str] = []
     for lineno, line in index_section(index_text):
         for raw in LINK.findall(line):
             target = link_target(raw)
             if not target or "://" in target or target.startswith(("mailto:", "#")):
                 continue
-            resolved = (SPECS / target).resolve()
+            resolved = (root / target).resolve()
             try:
-                resolved.relative_to(specs_root)
+                resolved.relative_to(root)
             except ValueError:
+                out.append(f"{label}:{lineno}: index link leaves the corpus: {raw}")
                 continue
-            if not resolved.is_file():
-                out.append(f"{rel(INDEX)}:{lineno}: index link target missing: {raw}")
+            if resolved.suffix != ".md" or not resolved.is_file():
+                out.append(f"{label}:{lineno}: index link is not an existing page: {raw}")
     return out
 
 
@@ -202,13 +211,24 @@ def self_test() -> list[str]:
     for line, should_match in PATTERN_CASES:
         if plan_text_hits(line) != should_match:
             out.append(f"expected {'a match' if should_match else 'no match'} for: {line}")
-    if plan_text_violations("README", index_section(SELF_TEST_README)):
-        out.append("README rule declarations must not be scanned as index text")
-    links = check_index_links(SELF_TEST_README)
-    if len(links) != 1 or "missing.md" not in links[0]:
-        out.append(f"index link validation expected one missing target, got: {links}")
-    if "agents/agent-host.md" not in index_targets(SELF_TEST_README):
-        out.append("index target collection dropped an existing page")
+    index_lines = index_section(SELF_TEST_README)
+    marked_line = next((lineno for lineno, line in index_lines if "`I-000064`" in line), None)
+    plan_hits = plan_text_violations("README", index_lines)
+    if len(plan_hits) != 1 or not plan_hits[0].startswith(f"README:{marked_line}:"):
+        out.append(f"a marked index row must be the only plan-text hit, got: {plan_hits}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "page.md").write_text("# Page\n", encoding="utf-8")
+        (root / "leak.md").write_text("# Leak\n", encoding="utf-8")
+        (root / "notes.txt").write_text("notes\n", encoding="utf-8")
+        links = check_index_links(SELF_TEST_README, root=root, label="README")
+    expected = {"missing.md", "../outside.md", "notes.txt"}
+    if len(links) != len(expected) or any(not any(raw in link for link in links) for raw in expected):
+        out.append(f"index link validation expected {sorted(expected)}, got: {links}")
+    if any("page.md" in link for link in links):
+        out.append("index link validation rejected an existing page")
+    if "page.md" not in index_targets(SELF_TEST_README):
+        out.append("index target collection dropped a linked page")
     return out
 
 
