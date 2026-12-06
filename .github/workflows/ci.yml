@@ -630,20 +630,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           filter: blob:none
-      # Both suites own their fixtures and need no workspace dependencies; the
-      # fixture-local engine replaces the harness CLI, so this job installs no
-      # engine and never touches a live store.
+      # Both suites own disposable fixtures. Default cases use a fixture-local
+      # engine; the real-engine smoke uses the pinned CLI and a disposable store.
       - uses: ./.github/actions/setup-monorepo
         with:
-          node-version: "22"
+          node-version: "24.18"
           rust-toolchain: ""
           install-deps: "false"
+      - name: Install pinned harness CLI
+        run: npm install --global @mstar-harness/cli@5.4.1
       - name: Record toolchain versions
         run: |
           node --version
           git --version
           pnpm --version
+          mstar-harness --version
       - name: Test hermetic repository script guards
+        env:
+          MSTAR_REAL_ENGINE: "1"
         run: pnpm run test:scripts
 
   design-tokens:
