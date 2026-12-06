@@ -193,6 +193,12 @@ def paragraphs(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     block: list[str] = []
     start = 0
     for lineno, line in lines:
+        if HEADING.match(line):
+            if block:
+                out.append((start, "\n".join(block)))
+                block = []
+            out.append((lineno, line))
+            continue
         if line.strip():
             if not block:
                 start = lineno
@@ -338,9 +344,15 @@ def self_test() -> list[str]:
     plan_hits = plan_text_violations("README", index_lines)
     if len(plan_hits) != 1 or not plan_hits[0].startswith(f"README:{marked_start}:"):
         out.append(f"a marked index row must be the only plan-text hit, got: {plan_hits}")
-    wrapped = plan_text_violations("W", [(5, "future"), (6, "iterations may add")])
+    wrapped = plan_text_violations("W", [(5, "Lead-in line"), (6, "future"), (7, "iterations may add")])
     if len(wrapped) != 1 or not wrapped[0].startswith("W:5:"):
         out.append(f"a wrapped phrase must report its paragraph start, got: {wrapped}")
+    heading_bound = plan_text_violations("H", [(1, "## future"), (2, "iterations may add")])
+    if heading_bound:
+        out.append(f"a heading must not join the following paragraph, got: {heading_bound}")
+    blank_bound = plan_text_violations("B", [(1, "future"), (2, ""), (3, "iterations may add")])
+    if blank_bound:
+        out.append(f"a blank line must separate paragraphs, got: {blank_bound}")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "page.md").write_text("# Page\n", encoding="utf-8")
