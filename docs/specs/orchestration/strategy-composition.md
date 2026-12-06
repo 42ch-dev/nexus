@@ -32,29 +32,37 @@ validate would emit spurious nest violations for fragments meant to be nested.
 #### 1.1 The reader boundary
 
 The registry root is canonicalized once before enumeration, and each package directory is canonicalized
-before any of its members is read. A package directory is available only when that canonical target is
-the root itself or a directory under it; one that resolves outside the root, or cannot be resolved, is
-unavailable with a fixed reason that carries no filesystem path, and its peers still list. A
-package-directory symlink whose target resolves inside the root remains usable. Canonicalizing and then
-opening is not a sealed traversal: replacing a directory component between the two steps can still
-redirect the read, but that writer already holds write access to registry content.
+before any of its members is read. Discovery is separate from refusal: an entry that is not a directory,
+a dangling package symlink included, is skipped and produces no row, so a package whose link target is
+missing disappears from the listing. A discovered directory that resolves outside the canonical root, or
+fails to canonicalize, is listed unavailable with a fixed reason that carries no filesystem path, and its
+peers still list. A package-directory symlink whose target resolves inside the root remains usable.
 
-This is the one shipped breakage for an existing layout: a package directory symlinked to a location
-outside the canonical root becomes unavailable, and the remedy is to materialize the package under the
-root instead.
+**Canonical package-directory containment** is what is enforced: the package directory's canonical target
+is the root itself or a directory under it, and that check precedes any member read. It is not sealed
+traversal — replacing a directory component between canonicalize and open can still redirect the read,
+but that writer already holds write access to registry content — and it says nothing about member
+targets, which the Unix member rules below refuse.
 
 On Unix every member is opened read-only with no-follow, non-blocking and close-on-exec before any type
 or size check, and the checks then read the opened descriptor rather than the path. A member that is a
 final-component symlink, a FIFO or another non-regular file is one unavailable package — the symlink is
 refused instead of followed, and the FIFO is refused without waiting for a writer. A member larger than
 `MAX_MEMBER_BYTES` (1 MiB) is unavailable, and the read is capped at one byte over that limit so a file
-that grows after the metadata check is still refused. A member that is a symlink used to be followed; on
-Unix it now must be a regular file.
+that grows after the metadata check is still refused. This refuses a member symlink even when its target
+is an in-root regular file: on Unix a member must itself be a regular file.
+
+Two layouts that used to load stop loading. A package directory symlinked to a location outside the
+canonical root becomes unavailable; materialize the package under the root. A member that is a symlink
+becomes unavailable on Unix, including one whose target is in-root; replace the link with a regular file
+or an in-package copy. In-root package-directory symlinks keep working.
 
 Non-Unix platforms open with the portable `File::open` and check the same descriptor afterwards. They
-have neither guarantee above: a member symlink is followed to its target, and a blocking member such as a
-FIFO can stall the listing instead of being refused. Containment, the type check and the read bound hold
-on every platform; only final-component no-follow and FIFO non-stall are Unix-only.
+have neither guarantee above: a member symlink is followed to its target — which may be outside the
+canonical root, since only the package directory is containment-checked — and a blocking member such as a
+FIFO can stall the listing instead of being refused. **Canonical package-directory containment**, the
+type check and the read bound hold on every platform; only final-component no-follow and FIFO non-stall
+are Unix-only.
 
 ### 2. The candidate
 
@@ -360,9 +368,11 @@ current pins is the trust decision. Registry presence is not provenance: `availa
 directory was readable and manifest-valid (§1), never that a package was published, signed, came from a
 trusted author, or may be trusted. No publishing channel ships, and adding one needs its own policy.
 
-The guarantees are platform-scoped (§1.1): containment, member type and the read bound hold everywhere,
-while final-component no-follow and FIFO non-stall hold only on Unix. A package symlinked outside the
-canonical root is the one broken layout; the remedy is materializing it under the root.
+The guarantees are platform-scoped (§1.1): **canonical package-directory containment**, member type and
+the read bound hold everywhere, while final-component no-follow and FIFO non-stall hold only on Unix — so
+on a non-Unix platform a member symlink may point outside the root. Two layouts that used to load no
+longer do: an external package-directory symlink (materialize the package under the root) and a Unix
+member symlink, in-root targets included (replace it with a regular file).
 
 #### 7.1 Repository samples
 
