@@ -34,10 +34,22 @@ overrides:
   # undici 7.x scoped to @electron/get@5 (GHSA-xjj6-f33q-929c /
   # GHSA-4qv8-2p9j-2685 / GHSA-f72v-6w45-q472). undici MUST stay scoped: a
   # blanket floor would downgrade jsdom's undici 8.x.
+  # 2026-12-06 Dependabot remediation: @electron/asar >=4.3.4 <5 declares
+  # glob ^14.0.2 / minimatch ^11.0.1, replacing the vulnerable glob 13 /
+  # minimatch 10 pair behind @electron/packager. glob floor is scoped to
+  # @electron/asar@4 (GHSA-qxr8-q827-836c / GHSA-c6wh-w8c3-cv3g) so codegen
+  # keeps glob 15; minimatch >=11.0.8 <12 (GHSA-g3hv-75wg-m249 /
+  # GHSA-hqmv-qgp3-jx75 / GHSA-cf2h-pxjq-68xw / GHSA-c859-jr93-m5j4) and
+  # cross-spawn >=7.1.1 <8 (GHSA-ghv9-86vm-4v8m / GHSA-m6qr-m48x-3xhh /
+  # GHSA-w3gc-668g-rf8f).
   fast-uri: '>=4.2.3'
   # Scoped on purpose: @electron/get@5 is the only undici 7.x consumer;
   # jsdom@30 declares undici ^8.11.2 and must not be downgraded.
   '@electron/get@5>undici': '>=7.30.1 <8'
+  '@electron/asar': '>=4.3.4 <5'
+  '@electron/asar@4>glob': '>=14.0.6 <15'
+  minimatch: '>=11.0.8 <12'
+  cross-spawn: '>=7.1.1 <8'
   # Major for Tailwind 3 / postcss-nested 6, which both declare ^6.1.x.
   # D6-gated: reverted if any build/test gate reds.
   postcss-selector-parser: '>=7.1.6 <8'
