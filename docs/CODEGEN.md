@@ -24,6 +24,8 @@ Write JSON Schema under `schemas/<scope>/` — `common/`, `core/`, `daemon-api/`
 
 **Schema URIs:** committed files use `https://nexus42.invalid/schemas/...` (valid URI placeholder, RFC 6761). In documentation for a future public deployment, the same path is written as **`{NEXUS42_BASE_URL}/schemas/...`** (origin only, no trailing slash). Layout: [schemas/README.md](../schemas/README.md).
 
+**Illustrative and abridged:** the object below quotes the file's real header, its full 13-key `required` list, and three of its 18 property definitions (`schema_version`, `bundle_id`, `world_id`). It is a reading aid, not a standalone validating schema — the reduced `properties` object does not declare the other required keys. The remaining properties are the identity/attribution fields (`command_id`, `workspace_id`, `creator_id`, `submitting_creator_id`), `bundle_type`/`manuscript_phase`/`output_manuscript`, payload fields (`idempotency_key`, `canonical_hash`, `base_versions`, `last_confirmed_delta_sequence`, `deltas`), server write-back fields (`bundle_apply_status`, `delta_results`), and `created_at`.
+
 ```json
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -58,8 +60,6 @@ Write JSON Schema under `schemas/<scope>/` — `common/`, `core/`, `daemon-api/`
   "additionalProperties": false
 }
 ```
-
-**Abridged:** the excerpt quotes the real header and two real property definitions only. The file declares 18 properties in total — the remaining identity/attribution fields (`command_id`, `workspace_id`, `creator_id`, `submitting_creator_id`), `bundle_type`/`manuscript_phase`/`output_manuscript`, payload fields (`idempotency_key`, `canonical_hash`, `base_versions`, `last_confirmed_delta_sequence`, `deltas`), server write-back fields (`bundle_apply_status`, `delta_results`), and `created_at`.
 
 ### Run Codegen
 
@@ -145,7 +145,8 @@ pub struct BundleSchemaVersion(i64);
 - A `$ref` to a named string definition (e.g. `common.schema.json#/definitions/BundleId`) becomes `string` in TypeScript and a transparent Rust newtype named after its enclosing type plus field (`BundleBundleId`) whose `TryFrom<&str>` enforces the definition's `pattern`.
 - Nested objects and array items become sibling structs prefixed by the enclosing type name (`BundleBaseVersions`, `BundleDeltaResultsItem`); each generated struct gets a `builder()` in its module's `builder` submodule.
 - String enums become TypeScript string-literal unions and Rust enums with one `#[serde(rename = "...")]` per variant (no `rename_all`), plus generated `Display` and `FromStr`.
-- Optional fields become `Option<T>` with `#[serde(skip_serializing_if = "Option::is_none")]`; optional arrays also get `#[serde(default, ...)]`; object structs get `#[serde(deny_unknown_fields)]`.
+- Optional scalars, enums, and struct-valued fields become `Option<T>` with `#[serde(skip_serializing_if = "Option::is_none")]`; optional arrays become plain `Vec<T>` with `#[serde(default, skip_serializing_if = "Vec::is_empty")]` (e.g. `Bundle.delta_results`), so a missing array deserializes to empty rather than `None`.
+- `#[serde(deny_unknown_fields)]` is emitted only when the schema sets `additionalProperties: false` — so the `Bundle` envelope and `NexusDelta` have it, while `BundleBaseVersions` and `BundleDeltaResultsItem` do not, and their TypeScript counterparts admit extra keys through an index signature.
 - Reserved words (`r#`) and `$`-prefixed keys do not appear in generated wire types. That pattern exists only in the hand-written local meta schema (`crates/nexus-contracts/src/local/meta.rs`: `dollar_schema`, `dollar_id`, `r#type`) — do not copy it into wire contracts.
 - `SourceAnchor` is generated from `schemas/common/source-anchor.schema.json`: TypeScript emits `SourceAnchor` inside the bundled `generated/common/CommonTypes.ts`, Rust emits `NexusSourceAnchor` in the consuming module.
 
@@ -183,7 +184,7 @@ Edit schemas instead, then regenerate.
 
 CI ensures generated types match schemas:
 1. `validate-schemas`: `pnpm run validate-schemas` validates JSON Schema syntax
-2. `verify-codegen` (after `validate-schemas`, when codegen-relevant files change):
+2. `verify-codegen` — runs when the `codegen` path filter matches (`schemas/**`, `tooling/codegen/**`, either generated tree, `tooling/check-codegen-callsite-coverage.sh`, or `ci.yml`) **and** its prerequisite `validate-schemas` ran. `validate-schemas` is gated by the separate `typescript` filter, so a pull request touching only `crates/nexus-contracts/src/generated/**` or only `tooling/check-codegen-callsite-coverage.sh` skips both jobs; such branches need a manual `workflow_dispatch` run — a skipped `verify-codegen` is not proof of freshness.
    - `pnpm run codegen` regenerates both trees
    - `pnpm --filter nexus-codegen test` runs the generator's tests
    - `git diff --exit-code packages/nexus-contracts/src/generated/` fails when the committed TypeScript tree is stale
@@ -193,6 +194,6 @@ CI ensures generated types match schemas:
    - `bash tooling/check-wire-drift.sh` fails when the regenerated Rust no longer matches the JSON Schemas (it also asserts the spoke version pins)
    - `bash tooling/check-codegen-callsite-coverage.sh` runs `SQLX_OFFLINE=true cargo check --workspace` so struct-literal callsites compile against regenerated fields
 3. `rust-checks`: cargo fmt + clippy
-4. `typescript-checks`: tsc --noEmit
+4. `typescript-checks`: builds `@42ch/nexus-contracts`, runs `pnpm run typecheck`, builds the type-dependency chain (`@42ch/nexus-native`, `@42ch/nexus-provider-acp`, `@42ch/nexus-service`), then runs `pnpm run lint` plus a pre-push-hook lint-scoping regression test.
 
 If codegen fails, CI fails — no drift allowed.
