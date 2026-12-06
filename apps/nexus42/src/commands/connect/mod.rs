@@ -798,6 +798,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn host_capability_holder_reserves_user_capability_names() {
+        let home = temp_home();
+        let capability_dir =
+            nexus_home_layout::user_capabilities_dir(home.path()).join("demo.pull");
+        std::fs::create_dir_all(&capability_dir).expect("create user capability dir");
+        let wasm = nexus_wasm_host::embedded_module_bytes("basic-combat")
+            .expect("embedded basic-combat module bytes");
+        let manifest = nexus_wasm_host::embedded_module_manifest("basic-combat")
+            .expect("embedded basic-combat manifest");
+        std::fs::write(capability_dir.join("basic-combat.wasm"), wasm)
+            .expect("write user capability wasm");
+        std::fs::write(capability_dir.join("manifest.json"), manifest)
+            .expect("write user capability manifest");
+        let manifest: serde_json::Value =
+            serde_json::from_str(manifest).expect("parse embedded module manifest");
+        let sha = manifest["wasm_sha256"]
+            .as_str()
+            .expect("embedded manifest has wasm_sha256");
+        std::fs::write(
+            capability_dir.join("capability.json"),
+            serde_json::json!({
+                "name": "demo.pull",
+                "inputSchema": "{\"type\":\"object\"}",
+                "outputSchema": "{\"type\":\"object\"}",
+                "wasm": { "moduleId": "basic-combat", "wasmSha256": sha },
+            })
+            .to_string(),
+        )
+        .expect("write user capability descriptor");
+
+        let holder = host_capability_holder(home.path());
+        assert!(
+            holder.reserved_names().any(|name| name == "demo.pull"),
+            "boot holder reserves installed user capability names"
+        );
+        let builtin_only = CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        assert!(
+            !builtin_only.reserved_names().any(|name| name == "demo.pull"),
+            "builtin-only registry would fail the user-capability reservation assertion"
+        );
+    }
+
     fn write_config(home: &Path, body: &str) {
         let dir = home.join(".nexus42").join("connect");
         std::fs::create_dir_all(&dir).expect("create connect dir");
