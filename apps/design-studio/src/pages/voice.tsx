@@ -175,7 +175,7 @@ export function VoicePage() {
       <p className="text-copy-16 text-gray-700 mb-6">
         Labeled writing-pattern specimens from the{' '}
         <a
-          href="https://github.com/42ch/nexus/blob/main/DESIGN.md#voice--content"
+          href="https://github.com/42ch-dev/nexus/blob/main/DESIGN.md#voice--content"
           target="_blank"
           rel="noopener noreferrer"
           className="text-brand-deep-blue underline hover:opacity-80 dark:text-blue-700"
