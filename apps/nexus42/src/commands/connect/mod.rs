@@ -54,6 +54,7 @@ pub mod token;
 use crate::errors::{CliError, Result};
 use clap::Subcommand;
 use libp2p::Multiaddr;
+use nexus_capability::{CapabilityRegistry, CapabilityRegistryHolder, CapabilityRuntimeDeps};
 use nexus_home_layout::device_id::get_or_create_device_id;
 use nexus_spoke_adapter::manifest::build_connect_hello_manifest;
 use nexus_spoke_adapter::{NexusAdapter, ObservedPeerHost, SpokeResult};
@@ -287,7 +288,7 @@ async fn start(allow_peer: Vec<String>, listen: Vec<String>) -> Result<()> {
     let peer_tools_lane = match nexus_connect::start_peer_tools_lane(
         &home,
         std::sync::Arc::clone(&peer_tools_shutdown),
-        None,
+        Some(host_capability_holder(&home)),
         builtin_tool_ids,
     )
     .await
@@ -554,6 +555,23 @@ pub async fn build_host_config(
     Ok((config, host_id, allowlist_len, host_adapter))
 }
 
+/// Build the boot-time, name-only capability holder shared by Connect hosts.
+pub fn host_capability_holder(home: &Path) -> CapabilityRegistryHolder {
+    let deps = CapabilityRuntimeDeps {
+        pool: None,
+        prompt_executor: None,
+        session_cancels: Arc::new(std::sync::RwLock::new(HashMap::new())),
+        daemon_tool_dispatch: None,
+        cdn_config: None,
+        workspace_executor: None,
+    };
+    let (registry, _) = CapabilityRegistry::with_runtime_deps_and_user_caps(
+        &deps,
+        &nexus_home_layout::user_capabilities_dir(home),
+    );
+    CapabilityRegistryHolder::with_registry(Arc::new(registry))
+}
+
 /// N-C3 (V1.155 P0): record the dialed peer at `SpokeConnectNode::connect()`
 /// return — the outbound observation point (iteration spec
 /// `fl-r-w3-n-c3-multi-host.md` §Design lock #1).
@@ -763,6 +781,21 @@ mod tests {
 
     fn temp_home() -> tempfile::TempDir {
         tempfile::tempdir().expect("tempdir")
+    }
+
+    #[test]
+    fn host_capability_holder_reserves_builtin_names() {
+        let home = temp_home();
+        let holder = host_capability_holder(home.path());
+        assert!(
+            holder.with_live_reservation(|reserved| reserved.contains("sync.pull")),
+            "boot holder reserves canonical builtin capability names"
+        );
+        assert!(
+            !CapabilityRegistryHolder::new()
+                .with_live_reservation(|reserved| reserved.contains("sync.pull")),
+            "an empty holder would fail the reservation assertion"
+        );
     }
 
     fn write_config(home: &Path, body: &str) {
