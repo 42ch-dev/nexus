@@ -974,27 +974,46 @@ fn signal_group(pgid: i32, signal: rustix::process::Signal) {
 }
 
 /// Whether any LIVE (non-zombie) process remains in process group `pgid`.
+/// `None` means the probe itself failed: cleanup must treat the group as
+/// possibly live and escalate, never panic while unwinding.
 #[cfg(unix)]
-fn live_process_group(pgid: i32) -> bool {
-    let out = Command::new("ps")
-        .args(["-eo", "pgid=,stat="])
-        .output()
-        .expect("ps process scan");
-    String::from_utf8_lossy(&out.stdout).lines().any(|line| {
+fn live_process_group(pgid: i32) -> Option<bool> {
+    let out = match Command::new("ps").args(["-eo", "pgid=,stat="]).output() {
+        Ok(out) if out.status.success() => out,
+        Ok(out) => {
+            eprintln!(
+                "process-group probe failed for pgid {pgid}: ps exited with {}; treating the group as possibly live",
+                out.status
+            );
+            return None;
+        }
+        Err(error) => {
+            eprintln!(
+                "process-group probe failed for pgid {pgid}: could not run ps: {error}; treating the group as possibly live"
+            );
+            return None;
+        }
+    };
+    Some(String::from_utf8_lossy(&out.stdout).lines().any(|line| {
         line.split_whitespace()
             .next()
             .is_some_and(|group| group.parse::<i32>().is_ok_and(|group| group == pgid))
             && !is_zombie_line(line)
-    })
+    }))
 }
 
 /// Bounded wait for every live member of process group `pgid` to exit.
+/// `true` only when a successful probe observes no live member; a failed
+/// probe returns `false` immediately so `Drop` escalates to KILL instead of
+/// polling a broken probe.
 #[cfg(unix)]
 fn wait_for_process_group_exit(pgid: i32, timeout: Duration) -> bool {
     let started = Instant::now();
     loop {
-        if !live_process_group(pgid) {
-            return true;
+        match live_process_group(pgid) {
+            Some(false) => return true,
+            Some(true) => {}
+            None => return false,
         }
         if started.elapsed() >= timeout {
             return false;
