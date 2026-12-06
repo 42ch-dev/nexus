@@ -135,7 +135,7 @@ Releases are a **standalone process, fully decoupled from development**:
 
 **Formatting:** `cargo fmt` must use a **pinned nightly** toolchain so local matches CI exactly (rustfmt formatting rules drift across nightly versions; CI's `Rust fmt & clippy` job pins `FMT_NIGHTLY` in `.github/workflows/ci.yml`). Current pin: **`nightly-2026-06-26`**. Install + use it: `rustup toolchain install nightly-2026-06-26 --component rustfmt` then `cargo +nightly-2026-06-26 fmt --all` (and `--check` to verify). Stable `cargo fmt` ignores `.rustfmt.toml`'s `ignore` field and will **incorrectly reformat** generated code under `crates/nexus-contracts/src/generated/`. When bumping the pin, update both CI and this line.
 
-**Clippy:** Workspace-level config in root `Cargo.toml` enables `pedantic` + `nursery` as `warn`, inherited by all crates. CI runs `cargo clippy --all -- -D warnings`. When fixing clippy errors, auto-fix first (`cargo clippy --fix --allow-dirty --allow-staged`), then handle residual manually. **Do not suppress** with `#[allow(...)]` without a brief justification comment. **Do not change runtime behavior** when fixing lint errors.
+**Clippy:** Workspace-level config in root `Cargo.toml` enables `pedantic` + `nursery` as `warn`, inherited by all crates. CI runs `cargo clippy --all --all-targets -- -D warnings`. When fixing clippy errors, auto-fix first (`cargo clippy --fix --allow-dirty --allow-staged`), then handle residual manually. **Do not suppress** with `#[allow(...)]` without a brief justification comment. **Do not change runtime behavior** when fixing lint errors.
 
 **TypeScript / Oxlint:** Workspace TypeScript packages pin **`typescript@7.0.2`**. Lint SSOT is root **Oxlint** (`.oxlintrc.json`, type-aware via `oxlint-tsgolint`) — run `pnpm lint` locally; CI `typescript-checks` runs it alongside `pnpm run typecheck`. **`pnpm run lint` must exit 0 with zero warnings** (warning-clean is enforced in CI). No ESLint in this repo.
 
@@ -164,7 +164,7 @@ Workspace `Cargo.toml` keeps the `dev` profile lean: `debug = 1` (line-limited) 
 | Phase | Command scope |
 |-------|----------------|
 | **Daily iteration** (default) | `cargo check -p <crate>`, `cargo test -p <crate>`, `cargo clippy -p <crate> -- -D warnings` for the crate you are editing |
-| **Pre-commit / gate** | `cargo clippy --all -- -D warnings`, `cargo test --all` (matches CI) |
+| **Pre-commit / gate** | `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings`, `cargo test --all` (matches CI) |
 | **After codegen or large contract/workspace graph changes** | Prefer `cargo clean` once, then rebuild scoped or `--all` as needed — avoids piling orphan artifacts (including legacy `nexus42d` names) |
 
 **Cleanup (repo root; with direnv this is `$CARGO_TARGET_DIR` → `~/.cache/nexus-target`):**

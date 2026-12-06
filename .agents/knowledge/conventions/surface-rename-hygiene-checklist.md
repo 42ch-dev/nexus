@@ -4,7 +4,7 @@ problem_type: convention
 category: conventions
 severity: medium
 date: 2026-07-05
-last_updated: 2026-10-12
+last_updated: 2026-12-06
 tags:
   - rename
   - hygiene
@@ -80,7 +80,7 @@ Review every hit. Allowed exceptions:
 - [ ] Check smoke scripts (`scripts/*.sh`) for hard-coded paths.
 
 ### 5. Verification gates
-- [ ] `cargo clippy --all -- -D warnings`
+- [ ] `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings`
 - [ ] `cargo test --all`
 - [ ] `pnpm --filter web run typecheck && pnpm --filter web run test`
 - [ ] `pnpm --filter @42ch/nexus-contracts run build`
