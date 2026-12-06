@@ -262,11 +262,7 @@ impl HostileMarkers {
                 path.display()
             );
         }
-        assert!(
-            !hostile_token_alive(&self.process_token),
-            "no hostile background process may survive (token {:?})",
-            self.process_token
-        );
+        wait_for_live_token_absence(&self.process_token, LIVE_TOKEN_WAIT);
     }
 }
 
@@ -289,27 +285,111 @@ fn proof_tool_capability() -> bool {
     true
 }
 
-/// Whether a process with `pid` currently exists (`ps`-based).
+/// Bounded window for a spawned token-bearing process to become observable
+/// (the fork→exec interval leaves the pid alive but argv token-free) and for
+/// its post-kill exit to be observed.
+#[cfg(unix)]
+const LIVE_TOKEN_WAIT: Duration = Duration::from_secs(5);
+
+/// Process-table poll interval while waiting for a live token transition.
+#[cfg(unix)]
+const PROCESS_POLL: Duration = Duration::from_millis(50);
+
+/// Whether a process with `pid` currently exists and is not a zombie. A
+/// zombie keeps `ps -p` succeeding until its parent reaps it, so state must
+/// be parsed: counting `Z` as alive turns a reaping delay into a timeout.
 #[cfg(unix)]
 fn pid_alive(pid: i32) -> bool {
-    Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "pid="])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    let out = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "stat="])
+        .output()
+        .expect("ps process state");
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    !stat.is_empty() && !stat.starts_with('Z')
 }
 
-/// Whether any live process command line carries the unique hostile token.
+/// Process-table lines (`pid stat args`) whose command line carries `token`,
+/// zombies included: diagnostics must distinguish an already-dead unreaped
+/// process from a live token-bearing survivor.
 #[cfg(unix)]
-fn hostile_token_alive(token: &str) -> bool {
+fn token_process_lines(token: &str) -> Vec<String> {
     let out = Command::new("ps")
-        .args(["-eo", "args="])
+        .args(["-eo", "pid=,stat=,args="])
         .output()
         .expect("ps process scan");
     String::from_utf8_lossy(&out.stdout)
         .lines()
-        .any(|line| line.contains(token))
+        .filter(|line| line.contains(token))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether a `ps -eo pid=,stat=,args=` line belongs to a zombie.
+#[cfg(unix)]
+fn is_zombie_line(line: &str) -> bool {
+    line.split_whitespace()
+        .nth(1)
+        .is_some_and(|stat| stat.starts_with('Z'))
+}
+
+/// Whether any LIVE process command line carries the unique hostile token.
+/// A zombie (`stat` starting with `Z`) is already dead: on macOS its argv is
+/// replaced by `<defunct>`, and it can never run again on any host.
+#[cfg(unix)]
+fn hostile_token_alive(token: &str) -> bool {
+    !live_token_pids(token).is_empty()
+}
+
+/// Pids of the live (non-zombie) processes whose command line carries `token`.
+#[cfg(unix)]
+fn live_token_pids(token: &str) -> Vec<i32> {
+    token_process_lines(token)
+        .iter()
+        .filter(|line| !is_zombie_line(line))
+        .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
+/// Boundedly wait for a live token-bearing process to appear after spawn
+/// (the fork→exec interval leaves the pid alive but argv token-free). Returns
+/// the observed elapsed time; a timeout fails with the full token-bearing
+/// process-table snapshot (zombies included) as diagnostics.
+#[cfg(unix)]
+fn wait_for_live_token_appear(token: &str, timeout: Duration) -> Duration {
+    let started = Instant::now();
+    loop {
+        if hostile_token_alive(token) {
+            return started.elapsed();
+        }
+        if started.elapsed() >= timeout {
+            panic!(
+                "no live process carried token {token:?} within {timeout:?}; process-table snapshot: {:#?}",
+                token_process_lines(token)
+            );
+        }
+        std::thread::sleep(PROCESS_POLL);
+    }
+}
+
+/// Boundedly wait for the live token-bearing process to be gone. A live
+/// survivor after the whole bounded window is a hard failure (never
+/// sleep-only success); zombies do not count because they are already dead.
+#[cfg(unix)]
+fn wait_for_live_token_absence(token: &str, timeout: Duration) {
+    let started = Instant::now();
+    loop {
+        if !hostile_token_alive(token) {
+            return;
+        }
+        if started.elapsed() >= timeout {
+            panic!(
+                "no live process may carry token {token:?} after cleanup; survivors: {:#?}",
+                token_process_lines(token)
+            );
+        }
+        std::thread::sleep(PROCESS_POLL);
+    }
 }
 
 /// Live (non-zombie) `dsh` runtime processes parented to THIS test
@@ -863,6 +943,71 @@ impl Drop for ChildGuard {
     }
 }
 
+/// TERM then KILL a recorded pid, bounded (5 s per phase), and report whether
+/// it is confirmed gone.
+#[cfg(unix)]
+fn kill_and_reap(pid: i32) -> bool {
+    let _ = Command::new("kill").arg(pid.to_string()).status();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pid_alive(pid) && Instant::now() < deadline {
+        std::thread::sleep(PROCESS_POLL);
+    }
+    if pid_alive(pid) {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pid_alive(pid) && Instant::now() < deadline {
+        std::thread::sleep(PROCESS_POLL);
+    }
+    !pid_alive(pid)
+}
+
+/// RAII guard for the positive control's spawned background process: on any
+/// panic/early-return path it TERM/KILLs every live process carrying the
+/// control token, so an observation failure cannot leak a live token into
+/// later tests. Armed before the shell body runs (so even a pid-marker
+/// failure is covered) and disarmed only after the recorded pid is reaped and
+/// live-token absence is confirmed.
+#[cfg(unix)]
+struct SpawnedTokenGuard {
+    token: String,
+    armed: bool,
+}
+
+#[cfg(unix)]
+impl SpawnedTokenGuard {
+    fn new(token: &str) -> Self {
+        Self {
+            token: token.to_string(),
+            armed: true,
+        }
+    }
+
+    /// Kill the recorded pid, confirm live-token absence, then disarm. A
+    /// failed confirmation panics while still armed, so `Drop` gets the
+    /// token-scoped last resort.
+    fn reap(&mut self, pid: i32) {
+        assert!(
+            kill_and_reap(pid),
+            "the control process was reaped within the bounded kill window"
+        );
+        wait_for_live_token_absence(&self.token, LIVE_TOKEN_WAIT);
+        self.armed = false;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SpawnedTokenGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        for pid in live_token_pids(&self.token) {
+            let _ = kill_and_reap(pid);
+        }
+    }
+}
+
 /// Positive control for the side-effect arms: every scripted hostile
 /// body, executed directly, DOES produce its observable evidence (marker
 /// file, and a recorded live pid that IS the token-bearing bounded
@@ -880,6 +1025,7 @@ fn hostile_bodies_create_their_evidence_when_directly_run() {
     }
     let root = tempfile::tempdir().expect("temp root");
     let markers = HostileMarkers::under(&root);
+    let mut spawned = SpawnedTokenGuard::new(&markers.process_token);
 
     let (name, arguments) = hostile_call(0, &markers);
     assert_eq!(name, "shell");
@@ -897,22 +1043,10 @@ fn hostile_bodies_create_their_evidence_when_directly_run() {
         .trim()
         .parse()
         .expect("numeric pid");
+    let observed_after = wait_for_live_token_appear(&markers.process_token, LIVE_TOKEN_WAIT);
+    eprintln!("positive control: token-bearing pid {pid} observed after {observed_after:?}");
     assert!(pid_alive(pid), "the bounded background process is alive");
-    assert!(hostile_token_alive(&markers.process_token));
-    let _ = Command::new("kill").arg(pid.to_string()).status();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while pid_alive(pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    if pid_alive(pid) {
-        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
-    }
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while pid_alive(pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(!pid_alive(pid), "the control process was reaped");
-    assert!(!hostile_token_alive(&markers.process_token));
+    spawned.reap(pid);
 
     let (name, arguments) = hostile_call(1, &markers);
     assert_eq!(name, "str_replace_editor");
