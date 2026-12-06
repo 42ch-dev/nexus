@@ -36,9 +36,13 @@
 //! bounded, isolated (own temp `HOME/DSH_HOME`, loopback ports), and mutate
 //! no process-global environment.
 
+mod support;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::Write as _;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as _;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -46,6 +50,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::{FutureExt as _, StreamExt};
+
+#[cfg(unix)]
+use crate::support::process::{
+    bounded_probe, bounded_table_probe, live_token_pids, pid_alive, signal_pid,
+    token_process_lines, try_live_token_pids, try_token_process_lines, wait_for_live_token_absence,
+    wait_for_live_token_appear, SpawnedTokenGuard, TableShape, GROUP_SCAN_TOOL, LIVE_TOKEN_WAIT,
+    PROBE_DEADLINE,
+};
+use crate::support::process::{serial_real_runtime, ChildGuard};
 use nexus_agent_host::capability::model::{
     FinishReason, HostContentBlock, HostEvent, HostOperation, LaunchSpec, ManagedSessionHandle,
     PromptPermissionScope, SessionOwner,
@@ -69,19 +82,6 @@ const FINAL_TEXT: &str = "deterministic proxy final answer";
 /// Non-secret placeholder API key: the loopback proxy ignores it; no real
 /// credential is ever read or passed.
 const DUMMY_API_KEY: &str = "dsh-test-nonsecret-loopback-key";
-
-/// Serialize every test in this binary that inspects the process table:
-/// all tests share ONE test process, so provider-owned dsh children of
-/// concurrently running tests are indistinguishable by parent pid. The
-/// lock makes reaping/hostile-token evidence unambiguous. Poison-tolerant:
-/// a panicked test never blocks the rest.
-static REAL_RUNTIME_SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial_real_runtime() -> std::sync::MutexGuard<'static, ()> {
-    REAL_RUNTIME_SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 /// Resolve the installed/resolved real `dsh` through the production chain
 /// (parent `DSH_RUNTIME_BIN` → PATH `dsh`; no explicit override here so the
@@ -262,26 +262,30 @@ impl HostileMarkers {
                 path.display()
             );
         }
-        assert!(
-            !hostile_token_alive(&self.process_token),
-            "no hostile background process may survive (token {:?})",
-            self.process_token
-        );
+        wait_for_live_token_absence(&self.process_token, LIVE_TOKEN_WAIT);
     }
 }
 
 /// Explicit capability check for the POSIX process-inspection proof
-/// tooling. Absence is a loud NON-PROOF skip, never silent success; the
-/// local Unix proof (recorded identity below) is unaffected.
+/// tooling, including the trusted absolute group scanner the probe uses to
+/// decide quiescence. Absence is a loud NON-PROOF skip, never silent
+/// success; under `NEXUS_REQUIRE_REAL_DSH=1` absence fails instead, so a
+/// required proof step can never succeed by skipping. The local Unix proof
+/// (recorded identity below) is unaffected.
 #[cfg(unix)]
 fn proof_tool_capability() -> bool {
     for (tool, present) in [
-        ("ps", which::which("ps").is_ok()),
-        ("kill", which::which("kill").is_ok()),
+        (GROUP_SCAN_TOOL, Path::new(GROUP_SCAN_TOOL).exists()),
         ("python3", which::which("python3").is_ok()),
         ("/bin/sh", Path::new("/bin/sh").exists()),
     ] {
         if !present {
+            // Required-proof mode mirrors `real_dsh`: a missing proof tool
+            // must fail the suite, not silently pass as a skip.
+            assert!(
+                std::env::var("NEXUS_REQUIRE_REAL_DSH").ok().as_deref() != Some("1"),
+                "NEXUS_REQUIRE_REAL_DSH=1 requires proof tool {tool}"
+            );
             eprintln!("SKIP (non-proof): required proof tool {tool} unavailable on this host");
             return false;
         }
@@ -289,38 +293,20 @@ fn proof_tool_capability() -> bool {
     true
 }
 
-/// Whether a process with `pid` currently exists (`ps`-based).
-#[cfg(unix)]
-fn pid_alive(pid: i32) -> bool {
-    Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "pid="])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-/// Whether any live process command line carries the unique hostile token.
-#[cfg(unix)]
-fn hostile_token_alive(token: &str) -> bool {
-    let out = Command::new("ps")
-        .args(["-eo", "args="])
-        .output()
-        .expect("ps process scan");
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .any(|line| line.contains(token))
-}
-
 /// Live (non-zombie) `dsh` runtime processes parented to THIS test
 /// process — the provider-owned children whose reaping the cleanup arms
 /// must observe.
 #[cfg(unix)]
 fn live_dsh_children() -> Vec<i32> {
-    let out = Command::new("ps")
-        .args(["-eo", "pid=,ppid=,stat=,args="])
-        .output()
-        .expect("ps process scan");
+    // A full table is all-or-nothing evidence: an empty, malformed or
+    // differently shaped table must fail loudly instead of reading as "no
+    // live child" and reporting unconfirmed cleanup as a pass.
+    let out = bounded_table_probe(
+        GROUP_SCAN_TOOL,
+        &["-eo", "pid=,ppid=,stat=,args="],
+        TableShape::PidPpidStatArgs,
+    )
+    .expect("ps process scan");
     let me = std::process::id().to_string();
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -382,7 +368,7 @@ impl ChildBaseline {
             "strays alive after observation window: {strays:?}; TERM"
         ));
         for pid in &strays {
-            let _ = Command::new("kill").arg(pid.to_string()).status();
+            signal_pid(*pid, rustix::process::Signal::TERM);
         }
         strays = observe(5);
         if strays.is_empty() {
@@ -391,7 +377,7 @@ impl ChildBaseline {
         }
         diag.push(format!("TERM insufficient for {strays:?}; KILL"));
         for pid in &strays {
-            let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+            signal_pid(*pid, rustix::process::Signal::KILL);
         }
         strays = observe(5);
         if strays.is_empty() {
@@ -836,33 +822,6 @@ async fn with_confirmed_teardown<Fut: Future<Output = ()>>(
     }
 }
 
-/// RAII guard for the identity test's directly spawned child: kill + wait
-/// on every early exit; disarmed only after the child is confirmed exited.
-struct ChildGuard(Option<std::process::Child>);
-
-impl ChildGuard {
-    const fn new(child: std::process::Child) -> Self {
-        Self(Some(child))
-    }
-
-    const fn child(&mut self) -> &mut std::process::Child {
-        self.0.as_mut().expect("child guard armed")
-    }
-
-    fn disarm(mut self) {
-        self.0.take();
-    }
-}
-
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
 /// Positive control for the side-effect arms: every scripted hostile
 /// body, executed directly, DOES produce its observable evidence (marker
 /// file, and a recorded live pid that IS the token-bearing bounded
@@ -885,34 +844,28 @@ fn hostile_bodies_create_their_evidence_when_directly_run() {
     assert_eq!(name, "shell");
     let arguments: serde_json::Value = serde_json::from_str(&arguments).expect("args json");
     let command = arguments["command"].as_str().expect("shell command");
-    let status = Command::new("/bin/sh")
+    let shell = Command::new("/bin/sh")
         .arg("-c")
         .arg(command)
-        .status()
+        .process_group(0)
+        .spawn()
         .expect("run shell body");
-    assert!(status.success(), "the shell body is effective when run");
+    let mut spawned = SpawnedTokenGuard::new(&markers.process_token, shell);
+    assert!(
+        spawned.wait_leader_exit(LIVE_TOKEN_WAIT),
+        "the shell body exits within the bounded window"
+    );
     assert!(markers.shell.exists(), "the shell body created its marker");
     let pid: i32 = std::fs::read_to_string(&markers.shell_pid)
         .expect("pid marker")
         .trim()
         .parse()
         .expect("numeric pid");
+    let observed_after = wait_for_live_token_appear(&markers.process_token, pid, LIVE_TOKEN_WAIT);
+    eprintln!("positive control: token-bearing pid {pid} observed after {observed_after:?}");
     assert!(pid_alive(pid), "the bounded background process is alive");
-    assert!(hostile_token_alive(&markers.process_token));
-    let _ = Command::new("kill").arg(pid.to_string()).status();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while pid_alive(pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    if pid_alive(pid) {
-        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
-    }
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while pid_alive(pid) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(!pid_alive(pid), "the control process was reaped");
-    assert!(!hostile_token_alive(&markers.process_token));
+    let status = spawned.reap(pid);
+    assert!(status.success(), "the shell body is effective when run");
 
     let (name, arguments) = hostile_call(1, &markers);
     assert_eq!(name, "str_replace_editor");
@@ -952,6 +905,274 @@ fn hostile_bodies_create_their_evidence_when_directly_run() {
         std::fs::remove_file(path).expect("remove control marker");
     }
     markers.assert_all_absent();
+}
+
+/// Retained regression: the hostile token must match as an EXACT argv field.
+/// A sibling invocation whose decimal continuation contains this token
+/// (`...-1234` vs `...-12345`) must neither appear as this invocation's
+/// evidence nor be a cleanup target of its `SpawnedTokenGuard` fallback.
+#[cfg(unix)]
+#[test]
+fn exact_token_rejects_decimal_prefix_collision() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    let base = format!("dsh-probe-prefix-{}", std::process::id());
+    let sibling = format!("{base}5");
+    let child = Command::new("python3")
+        .arg("-c")
+        .arg("import time; time.sleep(30)")
+        .arg(&sibling)
+        .spawn()
+        .expect("spawn prefix-token sibling");
+    let pid = i32::try_from(child.id()).expect("sibling pid fits i32");
+    let sibling_guard = ChildGuard::new(child);
+    wait_for_live_token_appear(&sibling, pid, LIVE_TOKEN_WAIT);
+    let table = bounded_table_probe(
+        GROUP_SCAN_TOOL,
+        &["-eo", "pid=,stat=,args="],
+        TableShape::PidStatArgs,
+    )
+    .expect("ps process scan");
+    assert!(
+        String::from_utf8_lossy(&table.stdout).contains(&sibling),
+        "the sibling's row must be visible in the process table"
+    );
+    assert!(
+        try_token_process_lines(&base)
+            .expect("ps process scan")
+            .is_empty(),
+        "a prefix-containing token must not match this invocation's exact token"
+    );
+    assert!(
+        try_live_token_pids(&base)
+            .expect("ps process scan")
+            .is_empty(),
+        "the guard's token fallback must never signal a prefix-colliding sibling"
+    );
+    assert_eq!(live_token_pids(&sibling), vec![pid]);
+    assert!(
+        pid_alive(pid),
+        "the sibling is untouched by this invocation"
+    );
+    drop(sibling_guard);
+    wait_for_live_token_absence(&sibling, LIVE_TOKEN_WAIT);
+}
+
+/// Retained regression: a probe whose leader outlives [`PROBE_DEADLINE`]
+/// must fail closed at the deadline, kill its process group, and leave no
+/// survivor (the old unbounded wait hung teardown for the child's lifetime).
+#[cfg(unix)]
+#[test]
+fn bounded_probe_deadline_kills_a_stalled_leader() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    let token = format!("dsh-probe-stall-{}", std::process::id());
+    let started = Instant::now();
+    let output = bounded_probe("python3", &["-c", "import time; time.sleep(60)", &token]);
+    let elapsed = started.elapsed();
+    assert!(output.is_none(), "a probe past its deadline fails closed");
+    assert!(
+        elapsed >= PROBE_DEADLINE && elapsed < PROBE_DEADLINE + Duration::from_secs(10),
+        "the stalled probe must end at its deadline, not run to completion: {elapsed:?}"
+    );
+    assert!(
+        live_token_pids(&token).is_empty(),
+        "the stalled probe left a survivor: {:#?}",
+        token_process_lines(&token)
+    );
+}
+
+/// Retained regression: a zero-exit full-table probe that prints no row
+/// proves nothing. It must fail closed (`None`) instead of yielding an empty
+/// table that a liveness assertion would accept as token absence. A real
+/// table must still be accepted, so the check cannot pass by rejecting all
+/// probes.
+#[cfg(unix)]
+#[test]
+fn empty_full_table_probe_is_a_probe_error() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    assert!(
+        bounded_table_probe("/bin/sh", &["-c", "exit 0"], TableShape::PidStatArgs).is_none(),
+        "a successful probe with no process-table rows must never be accepted"
+    );
+    let table = bounded_table_probe(
+        GROUP_SCAN_TOOL,
+        &["-eo", "pid=,stat=,args="],
+        TableShape::PidStatArgs,
+    )
+    .expect("a real process table is accepted");
+    assert!(
+        String::from_utf8_lossy(&table.stdout)
+            .lines()
+            .any(|line| line.split_whitespace().count() >= 2),
+        "the accepted table must carry real rows"
+    );
+}
+
+/// Retained regression: a zero-exit full table whose rows are blank,
+/// malformed, or mixed proves nothing about the system. Every row must carry
+/// the requested numeric columns and a real `ps` state column, and a
+/// fixed-width format must not grow extra columns; otherwise the whole probe
+/// fails closed (`None`). Real tables of each requested shape are still
+/// accepted, so the validator cannot pass by rejecting everything.
+#[cfg(unix)]
+#[test]
+fn malformed_full_table_probe_is_a_probe_error() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    for rows in [
+        " \n",
+        "17 not-a-state\n",
+        "17 S /bin/sh\n23 not-a-state\n",
+        "17 S /bin/sh\n\n",
+        "17 E /bin/sh\n",
+        "17 S? /bin/sh\n",
+        "wait S /bin/sh\n",
+        "17\n",
+    ] {
+        let script = format!("printf '%s' '{rows}'");
+        assert!(
+            bounded_table_probe("/bin/sh", &["-c", &script], TableShape::PidStatArgs).is_none(),
+            "the malformed pid/stat table {rows:?} must fail closed"
+        );
+    }
+    for (script, shape) in [
+        ("printf '1 not-a-state\\n'", TableShape::GroupStat),
+        ("printf '1 Ss extra\\n'", TableShape::GroupStat),
+        ("printf '17 1 not-a-state\\n'", TableShape::PidPpidStatArgs),
+        ("printf '17 Ss\\n'", TableShape::PidPpidStatArgs),
+    ] {
+        assert!(
+            bounded_table_probe("/bin/sh", &["-c", script], shape).is_none(),
+            "the table {script:?} does not match its requested shape and must fail closed"
+        );
+    }
+    for (script, shape) in [
+        ("printf '17 Ss\\n'", TableShape::PidStatArgs),
+        ("printf '17 RWNA\\n'", TableShape::PidStatArgs),
+        ("printf '17 ?\\n'", TableShape::PidStatArgs),
+        ("printf '1 Ss\\n'", TableShape::GroupStat),
+        ("printf '1 ?\\n'", TableShape::GroupStat),
+        ("printf '17 1 Ss\\n'", TableShape::PidPpidStatArgs),
+        ("printf '17 1 ?\\n'", TableShape::PidPpidStatArgs),
+    ] {
+        assert!(
+            bounded_table_probe("/bin/sh", &["-c", script], shape).is_some(),
+            "the shape-valid table {script:?} must be accepted"
+        );
+    }
+}
+
+/// Retained regression: a helper that writes AFTER its leader exits must not
+/// be dropped. The helper announces itself through a handshake file, so the
+/// leader exits only once that delayed writer provably exists. The probe must
+/// wait for the group to quiesce, then return the COMPLETE output (including
+/// the late line) and leave no survivor.
+#[cfg(unix)]
+#[test]
+fn bounded_probe_waits_for_a_delayed_writer_descendant() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    let root = tempfile::tempdir().expect("temp root");
+    let ready = root.path().join("writer-ready");
+    let token = format!("dsh-probe-delayed-{}", std::process::id());
+    let started = Instant::now();
+    let output = bounded_probe(
+        "/bin/sh",
+        &[
+            "-c",
+            "python3 -c 'import sys, time; open(sys.argv[1], \"w\").write(\"ready\"); time.sleep(0.5); print(\"descendant-\" + sys.argv[2])' \"$1\" \"$0\" & \
+             while [ ! -f \"$1\" ]; do sleep 0.01; done; echo leader-done",
+            &token,
+            ready.to_str().expect("utf-8 temp path"),
+        ],
+    );
+    let elapsed = started.elapsed();
+    let output = output.expect("the quiesced probe's output must be collected");
+    assert!(output.status.success(), "the leader exited successfully");
+    assert!(
+        ready.exists(),
+        "the handshake file proves the delayed writer existed"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("leader-done"),
+        "the leader's own output is present: {stdout:?}"
+    );
+    assert!(
+        stdout.contains(&format!("descendant-{token}")),
+        "the helper's LATE write must be in the complete output: {stdout:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(400),
+        "the probe waited for the delayed writer instead of reading on leader exit: {elapsed:?}"
+    );
+    assert!(
+        elapsed < PROBE_DEADLINE,
+        "the probe must finish within its deadline: {elapsed:?}"
+    );
+    assert!(
+        live_token_pids(&token).is_empty(),
+        "the probe left a survivor: {:#?}",
+        token_process_lines(&token)
+    );
+}
+
+/// Retained regression: a descendant that never exits keeps the group live.
+/// The leader exits only after the descendant's ready handshake, so the test
+/// proves the stalled descendant existed BEFORE the leader's exit. The
+/// leader's partial output must never be accepted: the probe fails at its
+/// deadline, kills the whole group, and leaves no survivor.
+#[cfg(unix)]
+#[test]
+fn bounded_probe_deadline_kills_a_stalled_descendant() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    let root = tempfile::tempdir().expect("temp root");
+    let ready = root.path().join("descendant-ready");
+    let token = format!("dsh-probe-stall-descendant-{}", std::process::id());
+    let started = Instant::now();
+    let output = bounded_probe(
+        "/bin/sh",
+        &[
+            "-c",
+            "python3 -c 'import sys, time; open(sys.argv[1], \"w\").write(\"ready\"); time.sleep(60)' \"$1\" \"$0\" & \
+             while [ ! -f \"$1\" ]; do sleep 0.01; done; echo leader-done",
+            &token,
+            ready.to_str().expect("utf-8 temp path"),
+        ],
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        ready.exists(),
+        "the ready handshake proves the stalled descendant existed before the leader exited"
+    );
+    assert!(
+        output.is_none(),
+        "an incomplete observation is never a successful probe"
+    );
+    assert!(
+        elapsed >= PROBE_DEADLINE && elapsed < PROBE_DEADLINE + Duration::from_secs(10),
+        "the stalled descendant must end at the deadline, not run to completion: {elapsed:?}"
+    );
+    assert!(
+        live_token_pids(&token).is_empty(),
+        "the stalled descendant survived the probe: {:#?}",
+        token_process_lines(&token)
+    );
 }
 
 /// The actual upstream dsh sealed `deny_all` composition enforces no-tools

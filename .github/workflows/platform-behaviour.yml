@@ -198,7 +198,7 @@ jobs:
         env:
           DSH_RUNTIME_BIN: ${{ steps.dsh_runtime.outputs.DSH_RUNTIME_BIN }}
           NEXUS_REQUIRE_REAL_DSH: "1"
-        run: cargo test -p nexus-agent-host --test dsh_real_runtime
+        run: cargo test -p nexus-agent-host --test dsh_real_runtime -- --nocapture
 
   desktop-clean-home:
     name: Desktop clean-home tests
