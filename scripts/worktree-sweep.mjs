@@ -104,6 +104,7 @@ const ENGINE_TIMEOUT_MS = 30_000;
 const ENGINE_SUBMODULE_REFUSAL = 'working trees containing submodules cannot be moved or removed';
 const ENGINE_SUBMODULE_GIT_REFUSAL = 'is a working tree containing submodules; cannot move or remove it';
 const ENGINE_DIRTY_REFUSAL = 'cleanup.refuse.dirty-worktree';
+const ENGINE_OUTPUT_TRUNCATED = 'sweeper.refuse.engine-output-truncated';
 const CAPTURE_LIMIT = 64 * 1024;
 const GIT_BUFFER = 4 * 1024 * 1024;
 const SIZE_WALK_CONCURRENCY = 64;
@@ -962,6 +963,7 @@ async function invokeEngine({ mainRoot, workflowId, harnessDir, worktreePath, en
 
 /** The engine emits either legacy rows or a store-era JSON envelope; both decide by exact worktree ref. */
 async function engineDecision(record, worktreeKey) {
+  if (record.truncated) return { verdict: 'refuse', reason: ENGINE_OUTPUT_TRUNCATED };
   let envelope = null;
   try {
     envelope = JSON.parse(record.stdout);
@@ -1126,10 +1128,14 @@ async function mergeProof(track, declaration, repoRoot, environment) {
   return { merged: false, code: 'sweeper.refuse.merge-unresolvable', detail: `git merge-base could not decide ${track.branch} against ${evidenceBase} (${ancestry.spawn_error ?? ancestry.stderr.trim()})` };
 }
 
-/** Legacy stderr and the store-era error envelope must both name the exact argv worktree. */
+/**
+ * Exact argv attributes pathless store-era refusals. Legacy stderr and the newer-git envelope form
+ * also name a path, which must canonicalise to this track before it can authorize the fallback.
+ */
 async function engineSubmoduleRefusal(record, worktreePath, worktreeKey) {
   const worktreeIndex = record.argv.indexOf('--worktree');
   if (worktreeIndex === -1 || record.argv[worktreeIndex + 1] !== worktreePath || !record.argv.includes('--apply')) return null;
+  if (record.truncated) return { truncated: true };
 
   for (const line of `${record.stdout}\n${record.stderr}`.split('\n')) {
     let envelope = null;
@@ -1610,6 +1616,10 @@ async function applyTrack(fact, context) {
   }
   if (!afterEngine.absent) {
     const refusal = await engineSubmoduleRefusal(applied, track.worktree_path, track.worktree_key);
+    if (refusal?.truncated === true) {
+      addAction(actions, 'engine-worktree-removal', track.worktree_path, 'refuse', ENGINE_OUTPUT_TRUNCATED, `engine cleanup --apply output for ${track.worktree_path} was truncated; no fallback is taken`);
+      return { actions, engineRecords, applied: true };
+    }
     if (refusal !== null && fact.worktree.submodule_gitlinks > 0) {
       await nonForceWorktreeRemoval({
         track,
