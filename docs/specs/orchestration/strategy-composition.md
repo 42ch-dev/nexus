@@ -426,6 +426,7 @@ keeps `preset.yaml` supported, and names `nexus42 preset import <dir>` as the co
 
 A change to a refusal, a status code, the totals order backing the applied and approval reads, the
 composition flag's audience default, or the reader's containment and member-open guarantees updates this
-page and its schema in the same change. A second write
-authority, a current pointer, or an in-place update of an apply row contradicts this page and needs its
-own decision record first.
+page in the same change. A change that alters a wire shape also updates the matching schema; a reader
+guarantee that leaves the listing's `available` and `reason` fields unchanged needs no schema edit. A
+second write authority, a current pointer, or an in-place update of an apply row contradicts this page and
+needs its own decision record first.

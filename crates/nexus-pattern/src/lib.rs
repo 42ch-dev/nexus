@@ -14,9 +14,14 @@
 //! content hash was computed; it does not mean the fragment is structurally valid, which is the
 //! validate and compose stage's check.
 //!
-//! Only a regular `pattern.toml` and `workflow.ir.json` no larger than [`MAX_MEMBER_BYTES`] are
-//! read, so a FIFO, a device node or an oversized member is reported as one unavailable package
-//! instead of stalling or exhausting the scan.
+//! A `pattern.toml` or `workflow.ir.json` member is read only when the descriptor opened for it is a
+//! regular file no larger than [`MAX_MEMBER_BYTES`], and the read is capped at one byte past that
+//! ceiling. How the open behaves is platform-specific: on Unix it is read-only with no-follow,
+//! non-blocking and close-on-exec before any check, so a FIFO or a device node is one unavailable
+//! package instead of a stalled scan and a symlinked member is refused rather than followed; that
+//! non-stall guarantee is Unix-only. Elsewhere the member is opened portably and the type and size
+//! checks are post-open, so a blocking member such as a FIFO can stall the scan and a member symlink
+//! is followed.
 //!
 //! see docs/specs/orchestration/strategy-composition.md.
 
