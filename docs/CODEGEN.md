@@ -200,7 +200,7 @@ CI ensures generated types match schemas:
    Steps:
    - `pnpm run codegen` regenerates both trees
    - `pnpm --filter nexus-codegen test` runs the generator's tests
-   - `git diff --exit-code packages/nexus-contracts/src/generated/` fails when the committed TypeScript tree is stale — the only byte-for-byte committed-output check. It compares tracked files only, so it catches modifications to committed generated files and does not detect untracked generated output (a new generated file that was never staged)
+   - `git diff --exit-code packages/nexus-contracts/src/generated/` fails when the committed TypeScript tree is stale — the only byte-for-byte committed-output check. It compares tracked files only and does not enumerate an untracked generated file directly; a new generated module still fails it indirectly, because the same pass rewrites the tracked `index.ts` barrels (root and per-directory) that list every module, and that barrel change is reported. Only an untracked file that no barrel references escapes this check
    - compiles the regenerated declarations through the dependency chain: `@42ch/nexus-native`, `@42ch/nexus-provider-acp`, `@42ch/nexus-service`, then `apps/desktop-electron`
    - `pnpm run typecheck` typechecks the remaining TypeScript consumers
    - presence checks for `packages/nexus-contracts/src/generated/index.ts` and `crates/nexus-contracts/src/generated/mod.rs`
@@ -211,4 +211,4 @@ CI ensures generated types match schemas:
 3. `rust-checks`: cargo fmt + clippy
 4. `typescript-checks`: builds `@42ch/nexus-contracts`, runs `pnpm run typecheck`, builds the type-dependency chain (`@42ch/nexus-native`, `@42ch/nexus-provider-acp`, `@42ch/nexus-service`), then runs `pnpm run lint` plus a pre-push-hook lint-scoping regression test.
 
-Within a `verify-codegen` run, a regeneration failure, stale tracked TypeScript, or Rust semantic drift in a schema registered in `build_schema_map()` fails CI; untracked generated files in the TypeScript tree and schemas missing from `build_schema_map()` are outside that coverage.
+Within a `verify-codegen` run, a regeneration failure, stale tracked TypeScript, or Rust semantic drift in a schema registered in `build_schema_map()` fails CI. Untracked files are not enumerated directly: a new generated module still fails through its rewritten tracked `index.ts` barrel, an untracked file that no barrel references stays outside this check, and schemas missing from `build_schema_map()` stay outside the drift gate.
