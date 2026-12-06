@@ -50,7 +50,7 @@ version = "0.1.0"
 edition = "2021"
 authors = ["42ch"]
 license = "Apache-2.0"
-repository = "https://github.com/42ch/nexus"
+repository = "https://github.com/42ch-dev/nexus"
 
 # --- Lint configuration ---
 # All workspace crates inherit these via [lints] workspace = true, with one
