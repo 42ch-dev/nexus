@@ -81,6 +81,7 @@ fn main() {
     // does not propagate to dependents.
     println!("cargo::rustc-check-cfg=cfg(nexus42_no_wasm_target)");
     println!("cargo:rerun-if-env-changed=RUSTC");
+    println!("cargo:rerun-if-changed=../../crates/nexus-wasm-host/wasm_target_probe.rs");
     // The requirement toggle must re-run this script when it changes (shell
     // env is otherwise not a build-script input).
     println!("cargo:rerun-if-env-changed=NEXUS42_REQUIRE_WASM_TARGET");
