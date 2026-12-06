@@ -118,9 +118,12 @@ SELF_TEST_README = """\
 | [`ref.md`][ref] | Existing full reference page |
 | [collapsedpage][] | Existing collapsed reference page |
 | [shortcutpage] | Existing shortcut reference page |
+| [Old spec][OLD   SPEC] | Normalized full reference page |
+| [old   spec] | Normalized shortcut reference page |
 | [`gone.md`][gone] | Broken full reference page |
 | [brokencollapsed][] | Broken collapsed reference page |
 | [brokenshortcut] | Broken shortcut reference page |
+| [Broken ref][broken ref] | Broken normalized reference page |
 | [plain bracket text] | Ordinary bracketed text, not a link |
 | [`gone-angle.md`](<gone-angle.md>) | Broken angle page |
 | [`leak.md`](leak.md#section) | `I-000064` origin |
@@ -137,6 +140,8 @@ SELF_TEST_README = """\
 [brokencollapsed]: gone-collapsed.md
 [shortcutpage]: shortcut.md
 [brokenshortcut]: gone-shortcut.md
+[old   spec]: ref.md
+[broken   ref]: gone-normalized.md
 """
 
 
@@ -211,11 +216,16 @@ def link_target(raw: str) -> str:
     return target[2:] if target.startswith("./") else target
 
 
+def ref_label(label: str) -> str:
+    """Markdown reference label: trimmed, whitespace-collapsed, case-insensitive."""
+    return " ".join(label.split()).casefold()
+
+
 def reference_defs(text: str) -> dict[str, str]:
-    """Reference-style link definitions (`[id]: target`), keyed case-insensitively."""
+    """Reference-style link definitions (`[id]: target`) keyed by normalized label."""
     defs: dict[str, str] = {}
     for match in REF_DEF.finditer(text):
-        defs.setdefault(match.group(1).strip().lower(), match.group(2) or match.group(3))
+        defs.setdefault(ref_label(match.group(1)), match.group(2) or match.group(3))
     return defs
 
 
@@ -230,12 +240,11 @@ def line_link_targets(line: str, defs: dict[str, str]) -> list[str]:
         return []
     out = [match.group(1) or match.group(2) for match in LINK_INLINE.finditer(line)]
     for match in LINK_REF.finditer(line):
-        label = (match.group(2) or match.group(1)).strip().lower()
-        target = defs.get(label)
+        target = defs.get(ref_label(match.group(2) or match.group(1)))
         if target:
             out.append(target)
     for match in LINK_SHORTCUT.finditer(line):
-        target = defs.get(match.group(1).strip().lower())
+        target = defs.get(ref_label(match.group(1)))
         if target:
             out.append(target)
     return out
@@ -316,6 +325,7 @@ def self_test() -> list[str]:
             "gone-angle.md",
             "gone-collapsed.md",
             "gone-shortcut.md",
+            "gone-normalized.md",
         }
     if len(links) != len(expected) or any(not any(raw in link for link in links) for raw in expected):
         out.append(f"index link validation expected {sorted(expected)}, got: {links}")
