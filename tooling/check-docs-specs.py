@@ -8,15 +8,22 @@ more — a general Markdown linter belongs elsewhere:
   `Invariants`, `Where it lives`, `Change obligations`.
 - **No version, date or iteration identifier in a filename** (invariant
   "Updated in place, no version suffixes"), and no `-vN` sibling of a page.
-- **No plan text** (invariant "No plan text"): no merge/PR references
-  (`PR #12`, `PR [#12]`, a `github.com/.../pull/12` URL, `post-merge <sha>`),
-  no harness-internal `.mstar/` paths, no `i-NNNNNN` iteration ids.
-- **Listed in the index**: every page is linked from `docs/specs/README.md`
-  (change obligation "Adding a page … add it to the index").
+- **No plan text** (invariant "No plan text"): no issue ids (`I-000064`),
+  plan slugs (`v1220-harness-profile`), plan task ids (`P4-T1`), merge/PR
+  references (`PR #12`, a `github.com/.../pull/12` URL, `post-merge <sha>`),
+  harness-internal `.mstar/` paths, or process phrases — `pending plan`,
+  `plan QC`, `iteration integration`, `iteration draft|package|compass`,
+  `plan artifacts`, `Draft overlay`, `future plan|iteration`,
+  `next iteration`. The Index section is scanned too; the rule declarations
+  above it are not.
+- **Listed in the index** (change obligation "Adding a page … add it to the
+  index"): every page is linked from `docs/specs/README.md`, and every
+  relative link in the index resolves to an existing page.
 
 Not checked: the "disjoint layers" and "registry is the catalog" invariants —
 the first is judgement about content, the second is explicitly local-only.
 
+The self-test runs before the corpus scan, so CI needs no extra command.
 Exit 0 when clean; 1 with one line per violation.
 """
 
@@ -39,9 +46,55 @@ PLAN_TEXT = [
     re.compile(r"github\.com/42ch-dev/nexus/pull/\d+"),
     re.compile(r"post-merge\s+`?[0-9a-f]{7,}`?(?![\w`])", re.IGNORECASE),
     re.compile(r"(?<![\w])\.mstar/"),
-    re.compile(r"(?<![\w-])i-\d{6}(?![\w-])"),
+    re.compile(r"(?<![\w-])[iI]-\d{6}(?![\w-])"),
+    re.compile(r"(?<![\w-])v\d{4}-[a-z][a-z0-9-]*\b"),
+    re.compile(r"\bP\d+-T\d+\b"),
+    re.compile(r"\biteration\s+(?:draft|package|compass)\b", re.IGNORECASE),
+    re.compile(r"\bpending\s+plan\b", re.IGNORECASE),
+    re.compile(r"\bplan\s+QC\b", re.IGNORECASE),
+    re.compile(r"\biteration\s+integration\b", re.IGNORECASE),
+    re.compile(r"\bplan\s+artifacts\b", re.IGNORECASE),
+    re.compile(r"\bDraft\s+overlay\b", re.IGNORECASE),
+    re.compile(r"\bfuture\s+(?:plan|iteration)\b", re.IGNORECASE),
+    re.compile(r"\bnext\s+iteration\b", re.IGNORECASE),
 ]
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
+
+# (line, expected to match) — proves every rule fires and the allowed
+# vocabulary stays allowed.
+PATTERN_CASES = [
+    ("Origin: I-000064", True),
+    ("plan v1220-harness-profile promoted", True),
+    ("Task P4-T1 closes the gap", True),
+    ("merge PR #12", True),
+    ("see .mstar/plans/x.md", True),
+    ("receipts remain pending plan QC", True),
+    ("tests/v179_dr67_acceptance.rs", False),
+    ("## Design iteration logs", False),
+    ("`grill-me` is the product entry", False),
+    ("Grill #19 domain revision", False),
+    ("The daemon serves chapter content over the local API.", False),
+]
+
+# The rule declarations above the Index name every prohibited marker; they
+# must not be scanned as index text.
+SELF_TEST_README = """\
+# Corpus
+
+## Invariants
+
+- **No plan text.** No `I-000064`, plan slug `v1220-harness-profile`, task
+  `P4-T1`, `.mstar/` path, `pending plan`, `plan QC`, `next iteration`, or
+  `Draft overlay` in a page.
+
+## Index
+
+| [`agents/agent-host.md`](agents/agent-host.md) | Agent Host |
+| [`agents/missing.md`](agents/missing.md) | Missing |
+| [`site`](https://example.com/spec) | External |
+| [`mail`](mailto:specs@example.com) | Mail |
+| [`anchor`](#agents) | Anchor |
+"""
 
 
 def pages() -> list[Path]:
@@ -72,17 +125,42 @@ def check_name(path: Path) -> list[str]:
     return out
 
 
-def check_plan_text(path: Path) -> list[str]:
+def plan_text_hits(line: str) -> bool:
+    return any(pat.search(line) for pat in PLAN_TEXT)
+
+
+def plan_text_violations(label: str, lines: list[tuple[int, str]]) -> list[str]:
     out: list[str] = []
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for lineno, line in lines:
         for pat in PLAN_TEXT:
             if pat.search(line):
-                out.append(f"{rel(path)}:{lineno}: plan text / merge reference: {pat.pattern}")
+                out.append(f"{label}:{lineno}: plan text / merge reference: {pat.pattern}")
                 break
     return out
 
 
+def check_plan_text(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    lines = list(enumerate(text.splitlines(), 1))
+    return plan_text_violations(rel(path), lines)
+
+
+def index_section(text: str) -> list[tuple[int, str]]:
+    """The `## Index` section, 1-based line numbers, subsections included."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == "## Index"), None)
+    if start is None:
+        return []
+    end = next((j for j in range(start + 1, len(lines)) if HEADING.match(lines[j])), len(lines))
+    return [(i + 1, lines[i]) for i in range(start + 1, end)]
+
+
 LINK = re.compile(r"\]\(([^)\s]+)")
+
+
+def link_target(raw: str) -> str:
+    target = raw.split("#", 1)[0]
+    return target[2:] if target.startswith("./") else target
 
 
 def index_targets(index_text: str) -> set[str]:
@@ -91,13 +169,7 @@ def index_targets(index_text: str) -> set[str]:
     Accepts `path`, `./path` and `path#anchor`, so a correct index row is not
     rejected for its spelling; the obligation is reachability, not one form.
     """
-    out: set[str] = set()
-    for raw in LINK.findall(index_text):
-        target = raw.split("#", 1)[0]
-        if target.startswith("./"):
-            target = target[2:]
-        out.add(target)
-    return out
+    return {link_target(raw) for _, line in index_section(index_text) for raw in LINK.findall(line)}
 
 
 def check_index(path: Path, targets: set[str]) -> list[str]:
@@ -106,17 +178,61 @@ def check_index(path: Path, targets: set[str]) -> list[str]:
     return []
 
 
+def check_index_links(index_text: str) -> list[str]:
+    """Every index link that points into docs/specs/ names an existing page."""
+    specs_root = SPECS.resolve()
+    out: list[str] = []
+    for lineno, line in index_section(index_text):
+        for raw in LINK.findall(line):
+            target = link_target(raw)
+            if not target or "://" in target or target.startswith(("mailto:", "#")):
+                continue
+            resolved = (SPECS / target).resolve()
+            try:
+                resolved.relative_to(specs_root)
+            except ValueError:
+                continue
+            if not resolved.is_file():
+                out.append(f"{rel(INDEX)}:{lineno}: index link target missing: {raw}")
+    return out
+
+
+def self_test() -> list[str]:
+    out: list[str] = []
+    for line, should_match in PATTERN_CASES:
+        if plan_text_hits(line) != should_match:
+            out.append(f"expected {'a match' if should_match else 'no match'} for: {line}")
+    if plan_text_violations("README", index_section(SELF_TEST_README)):
+        out.append("README rule declarations must not be scanned as index text")
+    links = check_index_links(SELF_TEST_README)
+    if len(links) != 1 or "missing.md" not in links[0]:
+        out.append(f"index link validation expected one missing target, got: {links}")
+    if "agents/agent-host.md" not in index_targets(SELF_TEST_README):
+        out.append("index target collection dropped an existing page")
+    return out
+
+
 def rel(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
 def main() -> int:
+    failures = self_test()
+    if failures:
+        print("docs/specs corpus guard self-test failed:", file=sys.stderr)
+        for failure in failures:
+            print(f"  {failure}", file=sys.stderr)
+        return 1
     if not INDEX.is_file():
         print(f"FAIL: {rel(INDEX)} is missing", file=sys.stderr)
         return 1
-    targets = index_targets(INDEX.read_text(encoding="utf-8"))
+    index_text = INDEX.read_text(encoding="utf-8")
+    targets = index_targets(index_text)
     violations: list[str] = []
-    for page in pages():
+    violations += plan_text_violations(rel(INDEX), index_section(index_text))
+    violations += check_index_links(index_text)
+    corpus = pages()
+    for page in corpus:
         violations += check_name(page)
         violations += check_sections(page)
         violations += check_plan_text(page)
@@ -126,7 +242,7 @@ def main() -> int:
         for v in violations:
             print(f"  {v}", file=sys.stderr)
         return 1
-    print(f"docs/specs corpus guard: {len(pages())} pages clean")
+    print(f"docs/specs corpus guard: {len(corpus)} pages clean")
     return 0
 
 
