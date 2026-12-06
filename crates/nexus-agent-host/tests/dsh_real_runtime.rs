@@ -269,17 +269,24 @@ impl HostileMarkers {
 }
 
 /// Explicit capability check for the POSIX process-inspection proof
-/// tooling. Absence is a loud NON-PROOF skip, never silent success; the
-/// local Unix proof (recorded identity below) is unaffected.
+/// tooling. Absence is a loud NON-PROOF skip, never silent success; under
+/// `NEXUS_REQUIRE_REAL_DSH=1` absence fails instead, so a required proof
+/// step can never succeed by skipping. The local Unix proof (recorded
+/// identity below) is unaffected.
 #[cfg(unix)]
 fn proof_tool_capability() -> bool {
     for (tool, present) in [
         ("ps", which::which("ps").is_ok()),
-        ("kill", which::which("kill").is_ok()),
         ("python3", which::which("python3").is_ok()),
         ("/bin/sh", Path::new("/bin/sh").exists()),
     ] {
         if !present {
+            // Required-proof mode mirrors `real_dsh`: a missing proof tool
+            // must fail the suite, not silently pass as a skip.
+            assert!(
+                std::env::var("NEXUS_REQUIRE_REAL_DSH").ok().as_deref() != Some("1"),
+                "NEXUS_REQUIRE_REAL_DSH=1 requires proof tool {tool}"
+            );
             eprintln!("SKIP (non-proof): required proof tool {tool} unavailable on this host");
             return false;
         }
@@ -297,35 +304,67 @@ const LIVE_TOKEN_WAIT: Duration = Duration::from_secs(5);
 #[cfg(unix)]
 const PROCESS_POLL: Duration = Duration::from_millis(50);
 
+/// Per-probe deadline for every process-table read. A `ps` that stalls must
+/// become a probe failure so cleanup still escalates to KILL instead of
+/// blocking teardown while it waits for the external command.
+#[cfg(unix)]
+const PROBE_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Run `ps` with `args`, bounded by [`PROBE_DEADLINE`]. `None` when the probe
+/// could not be started, failed, or missed its deadline: a stalled `ps` is a
+/// failed probe, never an unbounded wait. An abandoned probe thread owns its
+/// child and holds no lock, so it cannot block cleanup.
+#[cfg(unix)]
+fn bounded_ps(args: &[&str]) -> Option<std::process::Output> {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let out = Command::new("ps").args(&args).output().ok();
+            let _ = sender.send(out);
+        })
+        .ok()?;
+    receiver.recv_timeout(PROBE_DEADLINE).ok().flatten()
+}
+
+/// Best-effort stderr note for destructor-reachable paths: a failed write
+/// must not panic before the owed cleanup (KILL) runs.
+#[cfg(unix)]
+fn cleanup_note(message: &str) {
+    let _ = writeln!(std::io::stderr(), "{message}");
+}
+
 /// Whether a process with `pid` currently exists and is not a zombie. A
 /// zombie keeps `ps -p` succeeding until its parent reaps it, so state must
 /// be parsed: counting `Z` as alive turns a reaping delay into a timeout.
 #[cfg(unix)]
 fn pid_alive(pid: i32) -> bool {
-    let out = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "stat="])
-        .output()
-        .expect("ps process state");
+    let out = bounded_ps(&["-p", &pid.to_string(), "-o", "stat="]).expect("ps process state");
     let stat = String::from_utf8_lossy(&out.stdout);
     let stat = stat.trim();
     !stat.is_empty() && !stat.starts_with('Z')
 }
 
+/// Whether a `ps -eo pid=,stat=,args=` line carries `token` as an EXACT argv
+/// field. Substring matching would also accept another test invocation whose
+/// runner pid has this one as a decimal prefix (`...-123` vs `...-1234`).
+#[cfg(unix)]
+fn line_carries_token(line: &str, token: &str) -> bool {
+    line.split_whitespace().any(|field| field == token)
+}
+
 /// Process-table lines (`pid stat args`) whose command line carries `token`,
 /// zombies included: diagnostics must distinguish an already-dead unreaped
 /// process from a live token-bearing survivor. `None` when the probe itself
-/// failed (spawn error or nonzero `ps` exit) so cleanup paths can skip
-/// without panicking.
+/// failed (spawn error, nonzero `ps` exit, or missed deadline) so cleanup
+/// paths can skip without panicking.
 #[cfg(unix)]
 fn try_token_process_lines(token: &str) -> Option<Vec<String>> {
-    let out = Command::new("ps")
-        .args(["-eo", "pid=,stat=,args="])
-        .output()
-        .ok()?;
+    let out = bounded_ps(&["-eo", "pid=,stat=,args="])?;
     out.status.success().then(|| {
         String::from_utf8_lossy(&out.stdout)
             .lines()
-            .filter(|line| line.contains(token))
+            .filter(|line| line_carries_token(line, token))
             .map(str::to_string)
             .collect()
     })
@@ -374,20 +413,22 @@ fn live_token_pids(token: &str) -> Vec<i32> {
     try_live_token_pids(token).expect("ps process scan")
 }
 
-/// Boundedly wait for a live token-bearing process to appear after spawn
-/// (the fork→exec interval leaves the pid alive but argv token-free). Returns
-/// the observed elapsed time; a timeout fails with the full token-bearing
-/// process-table snapshot (zombies included) as diagnostics.
+/// Boundedly wait until `pid` is itself observed as a live process carrying
+/// `token` after spawn (the fork→exec interval leaves the pid alive but argv
+/// token-free). Appearance is tied to the recorded marker PID: another
+/// process carrying the token cannot satisfy it. Returns the observed elapsed
+/// time; a timeout fails with the full token-bearing process-table snapshot
+/// (zombies included) as diagnostics.
 #[cfg(unix)]
-fn wait_for_live_token_appear(token: &str, timeout: Duration) -> Duration {
+fn wait_for_live_token_appear(token: &str, pid: i32, timeout: Duration) -> Duration {
     let started = Instant::now();
     loop {
-        if hostile_token_alive(token) {
+        if live_token_pids(token).contains(&pid) {
             return started.elapsed();
         }
         if started.elapsed() >= timeout {
             panic!(
-                "no live process carried token {token:?} within {timeout:?}; process-table snapshot: {:#?}",
+                "pid {pid} was not observed as a live process carrying token {token:?} within {timeout:?}; process-table snapshot: {:#?}",
                 token_process_lines(token)
             );
         }
@@ -420,10 +461,7 @@ fn wait_for_live_token_absence(token: &str, timeout: Duration) {
 /// must observe.
 #[cfg(unix)]
 fn live_dsh_children() -> Vec<i32> {
-    let out = Command::new("ps")
-        .args(["-eo", "pid=,ppid=,stat=,args="])
-        .output()
-        .expect("ps process scan");
+    let out = bounded_ps(&["-eo", "pid=,ppid=,stat=,args="]).expect("ps process scan");
     let me = std::process::id().to_string();
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -485,7 +523,7 @@ impl ChildBaseline {
             "strays alive after observation window: {strays:?}; TERM"
         ));
         for pid in &strays {
-            let _ = Command::new("kill").arg(pid.to_string()).status();
+            signal_pid(*pid, rustix::process::Signal::TERM);
         }
         strays = observe(5);
         if strays.is_empty() {
@@ -494,7 +532,7 @@ impl ChildBaseline {
         }
         diag.push(format!("TERM insufficient for {strays:?}; KILL"));
         for pid in &strays {
-            let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+            signal_pid(*pid, rustix::process::Signal::KILL);
         }
         strays = observe(5);
         if strays.is_empty() {
@@ -970,13 +1008,13 @@ impl Drop for ChildGuard {
 /// it is confirmed gone.
 #[cfg(unix)]
 fn kill_and_reap(pid: i32) -> bool {
-    let _ = Command::new("kill").arg(pid.to_string()).status();
+    signal_pid(pid, rustix::process::Signal::TERM);
     let deadline = Instant::now() + Duration::from_secs(5);
     while pid_alive(pid) && Instant::now() < deadline {
         std::thread::sleep(PROCESS_POLL);
     }
     if pid_alive(pid) {
-        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+        signal_pid(pid, rustix::process::Signal::KILL);
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     while pid_alive(pid) && Instant::now() < deadline {
@@ -1007,19 +1045,19 @@ fn signal_group(pgid: i32, signal: rustix::process::Signal) {
 /// possibly live and escalate, never panic while unwinding.
 #[cfg(unix)]
 fn live_process_group(pgid: i32) -> Option<bool> {
-    let out = match Command::new("ps").args(["-eo", "pgid=,stat="]).output() {
-        Ok(out) if out.status.success() => out,
-        Ok(out) => {
-            eprintln!(
+    let out = match bounded_ps(&["-eo", "pgid=,stat="]) {
+        Some(out) if out.status.success() => out,
+        Some(out) => {
+            cleanup_note(&format!(
                 "process-group probe failed for pgid {pgid}: ps exited with {}; treating the group as possibly live",
                 out.status
-            );
+            ));
             return None;
         }
-        Err(error) => {
-            eprintln!(
-                "process-group probe failed for pgid {pgid}: could not run ps: {error}; treating the group as possibly live"
-            );
+        None => {
+            cleanup_note(&format!(
+                "process-group probe failed for pgid {pgid}: ps unavailable or past its deadline; treating the group as possibly live"
+            ));
             return None;
         }
     };
@@ -1108,10 +1146,10 @@ impl Drop for SpawnedTokenGuard {
                     signal_pid(pid, rustix::process::Signal::KILL);
                 }
             }
-            None => eprintln!(
+            None => cleanup_note(&format!(
                 "token fallback skipped for {:?}: ps probe unavailable; the process-group TERM/KILL already ran",
                 self.token
-            ),
+            )),
         }
     }
 }
@@ -1156,7 +1194,7 @@ fn hostile_bodies_create_their_evidence_when_directly_run() {
         .trim()
         .parse()
         .expect("numeric pid");
-    let observed_after = wait_for_live_token_appear(&markers.process_token, LIVE_TOKEN_WAIT);
+    let observed_after = wait_for_live_token_appear(&markers.process_token, pid, LIVE_TOKEN_WAIT);
     eprintln!("positive control: token-bearing pid {pid} observed after {observed_after:?}");
     assert!(pid_alive(pid), "the bounded background process is alive");
     spawned.reap(pid);
