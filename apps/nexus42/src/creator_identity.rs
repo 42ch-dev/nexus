@@ -10,21 +10,21 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 use std::sync::{Arc, Barrier, Mutex};
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 static TEST_WRITE_BARRIER: Mutex<Option<Arc<Barrier>>> = Mutex::new(None);
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 std::thread_local! {
-    static TEST_WRITER_ARMED: std::cell::Cell<bool> = std::cell::Cell::new(false);
-    static TEST_LOCK_HELD: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static TEST_WRITER_ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TEST_LOCK_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 fn wait_after_cache_read_for_test() {
-    let armed = TEST_WRITER_ARMED.with(|armed| armed.get());
+    let armed = TEST_WRITER_ARMED.with(std::cell::Cell::get);
     if !armed || TEST_LOCK_HELD.with(std::cell::Cell::get) {
         return;
     }
@@ -38,19 +38,19 @@ fn wait_after_cache_read_for_test() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 fn install_creator_identity_test_barrier(barrier: Arc<Barrier>) {
     *TEST_WRITE_BARRIER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(barrier);
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 fn set_creator_identity_test_lock_held(held: bool) {
     TEST_LOCK_HELD.with(|lock_held| lock_held.set(held));
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 fn reset_creator_identity_test_hooks() {
     *TEST_WRITE_BARRIER
         .lock()
@@ -96,23 +96,21 @@ pub fn cache_path() -> Result<PathBuf> {
 /// Returns an empty cache if the file is missing or cannot be parsed.
 #[must_use]
 pub fn load_creator_identity_cache() -> CreatorIdentityCache {
-    let Ok(path) = cache_path() else {
-        return CreatorIdentityCache::default();
+    cache_path()
+        .and_then(|path| load_creator_identity_cache_for_mutation(&path))
+        .unwrap_or_default()
+}
+
+// Mutation callers must distinguish a missing cache from an existing cache
+// that cannot be read or parsed, so failures never erase prior identities.
+fn load_creator_identity_cache_for_mutation(path: &Path) -> Result<CreatorIdentityCache> {
+    let mut cache: CreatorIdentityCache = match std::fs::read_to_string(path) {
+        Ok(content) => serde_json::from_str(&content)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            CreatorIdentityCache::default()
+        }
+        Err(error) => return Err(error.into()),
     };
-
-    if !path.exists() {
-        return CreatorIdentityCache::default();
-    }
-
-    let Ok(content) = std::fs::read_to_string(&path) else {
-        return CreatorIdentityCache::default();
-    };
-
-    if content.trim().is_empty() {
-        return CreatorIdentityCache::default();
-    }
-
-    let mut cache: CreatorIdentityCache = serde_json::from_str(&content).unwrap_or_default();
 
     // A corrupt cache may contain entries with unsafe IDs (path traversal, etc.)
     // that bypass the write-time validate_creator_id_safe() check.
@@ -128,7 +126,9 @@ pub fn load_creator_identity_cache() -> CreatorIdentityCache {
         cache.creators.remove(id);
     }
 
-    cache
+    #[cfg(all(test, not(windows)))]
+    wait_after_cache_read_for_test();
+    Ok(cache)
 }
 
 /// Save the creator identity cache to disk atomically under an exclusive file lock.
@@ -154,13 +154,13 @@ fn save_creator_identity_cache_unlocked(path: &Path, cache: &CreatorIdentityCach
         .map_or(0, |d| d.as_nanos());
     let tmp_path = path.with_extension(format!("json.tmp.{unique}"));
     std::fs::write(&tmp_path, &json)?;
-    std::fs::rename(&tmp_path, &path)?;
+    std::fs::rename(&tmp_path, path)?;
     Ok(())
 }
 
 /// Exclusive OS file lock using a persistent sibling `.lock` file.
 struct CacheLock {
-    _lock_file: File,
+    lock_file: File,
 }
 
 impl CacheLock {
@@ -176,19 +176,19 @@ impl CacheLock {
             .truncate(false)
             .open(lock_path)?;
         file.lock()?;
-        #[cfg(test)]
+        #[cfg(all(test, not(windows)))]
         set_creator_identity_test_lock_held(true);
 
-        Ok(Self { _lock_file: file })
+        Ok(Self { lock_file: file })
     }
 }
 
 impl Drop for CacheLock {
     fn drop(&mut self) {
         // Clear the marker before another thread can acquire the lock.
-        #[cfg(test)]
+        #[cfg(all(test, not(windows)))]
         set_creator_identity_test_lock_held(false);
-        let _ = self._lock_file.unlock();
+        let _ = self.lock_file.unlock();
     }
 }
 
@@ -209,9 +209,7 @@ pub fn get_creator_identity<'a>(
 pub fn set_creator_identity(entry: CreatorIdentityEntry) -> Result<()> {
     let path = cache_path()?;
     let _lock_guard = CacheLock::acquire(&path)?;
-    let mut cache = load_creator_identity_cache();
-    #[cfg(test)]
-    wait_after_cache_read_for_test();
+    let mut cache = load_creator_identity_cache_for_mutation(&path)?;
     cache.creators.insert(entry.creator_id.clone(), entry);
     save_creator_identity_cache_unlocked(&path, &cache)
 }
@@ -441,6 +439,47 @@ mod tests {
     }
 
     #[test]
+    fn cache_lock_owns_os_lock_until_drop() {
+        let home = tempfile::tempdir().expect("create lock-test home");
+        let path = home.path().join(FILENAME);
+        let lock = CacheLock::acquire(&path).expect("acquire cache lock");
+        let lock_path = path.with_extension("json.lock");
+        let contender = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)
+            .expect("open separate lock handle");
+
+        assert!(
+            contender.try_lock().is_err(),
+            "a separate handle must not acquire an already-held cache lock"
+        );
+        drop(lock);
+        contender
+            .try_lock()
+            .expect("the lock must be available after CacheLock is dropped");
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn set_preserves_corrupt_cache_and_returns_error() {
+        let _home = crate::testutil::isolated_home();
+        let path = cache_path().expect("cache path");
+        std::fs::create_dir_all(path.parent().expect("cache parent")).expect("create cache dir");
+        let corrupt = "not valid json{{{";
+        std::fs::write(&path, corrupt).expect("write corrupt cache");
+
+        let result = set_creator_identity(sample_entry("ctr_new", None, None));
+        assert!(result.is_err(), "mutating a corrupt cache must fail");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read preserved cache"),
+            corrupt,
+            "a failed mutation must not overwrite the existing corrupt cache"
+        );
+    }
+
+    #[test]
     #[cfg(not(windows))]
     fn concurrent_writes_dont_corrupt_file() {
         use std::process::Command;
@@ -484,9 +523,81 @@ mod tests {
     }
 
     #[cfg(not(windows))]
+    fn collect_writer_results(
+        receiver: &std::sync::mpsc::Receiver<Result<()>>,
+    ) -> Vec<Result<()>> {
+        use std::time::{Duration, Instant};
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut write_results = Vec::with_capacity(8);
+        for _ in 0..8 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let result = receiver.recv_timeout(remaining).unwrap_or_else(|error| {
+                panic!("concurrent writers did not complete within 10 seconds: {error}");
+            });
+            write_results.push(result);
+        }
+        write_results
+    }
+
+    #[cfg(not(windows))]
+    fn assert_stale_read_barrier_detects_late_lock() {
+        use std::sync::{mpsc, Arc, Barrier};
+
+        let path = cache_path().expect("cache path");
+        let mut initial = CreatorIdentityCache::default();
+        initial
+            .creators
+            .insert("ctr_base".to_string(), sample_entry("ctr_base", None, None));
+        save_creator_identity_cache(&initial).expect("seed negative-control cache");
+
+        let barrier = Arc::new(Barrier::new(8));
+        install_creator_identity_test_barrier(Arc::clone(&barrier));
+        let (sender, receiver) = mpsc::channel();
+        for i in 0..8 {
+            let writer_sender = sender.clone();
+            let writer_path = path.clone();
+            std::thread::spawn(move || {
+                TEST_WRITER_ARMED.with(|armed| armed.set(true));
+                let result = (|| {
+                    let mut cache = load_creator_identity_cache_for_mutation(&writer_path)?;
+                    let _lock_guard = CacheLock::acquire(&writer_path)?;
+                    let entry = CreatorIdentityEntry {
+                        creator_id: format!("ctr_thread_{i}"),
+                        handle: None,
+                        display_name: Some(format!("Thread {i}")),
+                    };
+                    cache.creators.insert(entry.creator_id.clone(), entry);
+                    save_creator_identity_cache_unlocked(&writer_path, &cache)
+                })();
+                let _ = writer_sender.send(result);
+            });
+        }
+
+        for result in collect_writer_results(&receiver) {
+            result.expect("late-lock negative-control write should succeed");
+        }
+        let final_cache = load_creator_identity_cache();
+        assert_eq!(
+            final_cache.creators.len(),
+            2,
+            "late lock acquisition must leave all eight writers with the same stale snapshot"
+        );
+        assert!(final_cache.creators.contains_key("ctr_base"));
+        assert_eq!(
+            final_cache
+                .creators
+                .keys()
+                .filter(|id| id.starts_with("ctr_thread_"))
+                .count(),
+            1
+        );
+        reset_creator_identity_test_hooks();
+    }
+
+    #[cfg(not(windows))]
     fn run_concurrent_writes_scenario() {
         use std::sync::{mpsc, Arc, Barrier};
-        use std::time::{Duration, Instant};
 
         struct ResetHooks;
         impl Drop for ResetHooks {
@@ -495,6 +606,8 @@ mod tests {
             }
         }
         let _reset_hooks = ResetHooks;
+        reset_creator_identity_test_hooks();
+        assert_stale_read_barrier_detects_late_lock();
         reset_creator_identity_test_hooks();
 
         let mut initial = CreatorIdentityCache::default();
@@ -523,15 +636,7 @@ mod tests {
             });
         }
 
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut write_results = Vec::with_capacity(8);
-        for _ in 0..8 {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            let result = receiver.recv_timeout(remaining).unwrap_or_else(|error| {
-                panic!("concurrent writers did not complete within 10 seconds: {error}");
-            });
-            write_results.push(result);
-        }
+        let write_results = collect_writer_results(&receiver);
 
         let final_cache = load_creator_identity_cache();
         let mut actual_ids: Vec<_> = final_cache.creators.keys().cloned().collect();
