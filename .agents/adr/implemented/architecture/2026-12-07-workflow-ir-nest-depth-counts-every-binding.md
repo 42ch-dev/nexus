@@ -1,6 +1,6 @@
 # ADR: Workflow IR Nest Depth Counts Every Binding
 
-Status: implemented — nexus_workflow_ir::structure::nest_depth enforces MAX_NEST_DEPTH = 3 for every child-bearing nest binding.
+Status: implemented — nexus_workflow_ir::structure::validate rejects child-bearing nest-binding chains deeper than MAX_NEST_DEPTH = 3.
 Date: 2026-12-07
 Scope: Workflow IR structural validation and Canvas composition.
 
@@ -12,7 +12,7 @@ Canvas makes that bypass concrete: its compose hook writes `expand_in_candidate`
 
 ## Decision
 
-Every child-bearing `WorkflowNestBinding` contributes one level to nest depth, regardless of its `expansion` value, child kind, or whether the child body is currently resolvable. `nexus_workflow_ir::structure::nest_depth` computes the longest binding chain with a leaf at zero, and `validate` rejects a root whose depth exceeds `MAX_NEST_DEPTH = 3`.
+Every child-bearing `WorkflowNestBinding` contributes one level to nest depth, regardless of its `expansion` value, child kind, or whether the child body is currently resolvable. `nexus_workflow_ir::structure::nest_depth` computes the longest binding chain with a leaf at zero, and `nexus_workflow_ir::structure::validate` rejects a root whose depth exceeds `MAX_NEST_DEPTH = 3`.
 
 `NestGraph::new` builds one edge for each valid child label. An unresolved workflow or unavailable pattern remains a leaf in that graph, so its binding still counts as one unexpanded level; a resolved pattern fragment contributes its own nests to the same walk. Malformed bindings are rejected separately by nest validation.
 
