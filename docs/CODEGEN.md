@@ -7,7 +7,7 @@ Nexus uses **JSON Schema as single truth source** for wire contracts.
 **One schema, two languages:**
 
 ```
-schemas/*.schema.json → TypeScript + Rust types
+schemas/<scope>/<name>.schema.json → TypeScript + Rust types
 ```
 
 All wire types are **generated**, not handwritten. This ensures:
@@ -20,23 +20,44 @@ All wire types are **generated**, not handwritten. This ensures:
 
 ### Define Schema
 
-Write JSON Schema in `schemas/domain/*.schema.json`.
+Write JSON Schema under `schemas/<scope>/` — `common/`, `core/`, `daemon-api/`, `domain/`, or `platform/` — nested further where the domain needs it (e.g. `platform/sync/`). A concrete file is [`schemas/platform/sync/bundle.schema.json`](../schemas/platform/sync/bundle.schema.json):
 
 **Schema URIs:** committed files use `https://nexus42.invalid/schemas/...` (valid URI placeholder, RFC 6761). In documentation for a future public deployment, the same path is written as **`{NEXUS42_BASE_URL}/schemas/...`** (origin only, no trailing slash). Layout: [schemas/README.md](../schemas/README.md).
+
+**Illustrative and abridged:** the object below quotes the file's real header, its full 13-key `required` list, and three of its 18 property definitions (`schema_version`, `bundle_id`, `world_id`). It is a reading aid, not a standalone validating schema — the reduced `properties` object does not declare the other required keys. The remaining properties are the identity/attribution fields (`command_id`, `workspace_id`, `creator_id`, `submitting_creator_id`), `bundle_type`/`manuscript_phase`/`output_manuscript`, payload fields (`idempotency_key`, `canonical_hash`, `base_versions`, `last_confirmed_delta_sequence`, `deltas`), server write-back fields (`bundle_apply_status`, `delta_results`), and `created_at`.
 
 ```json
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://nexus42.invalid/schemas/domain/bundle.schema.json",
+  "$id": "https://nexus42.invalid/schemas/platform/sync/bundle.schema.json",
   "schema_version": 1,
-  "title": "Nexus Bundle Envelope",
+  "title": "Nexus DeltaBundle Envelope",
   "type": "object",
-  "required": ["schema_version", "bundle_id", "world_id"],
+  "required": [
+    "schema_version",
+    "bundle_id",
+    "command_id",
+    "workspace_id",
+    "world_id",
+    "creator_id",
+    "submitting_creator_id",
+    "bundle_type",
+    "idempotency_key",
+    "canonical_hash",
+    "base_versions",
+    "deltas",
+    "created_at"
+  ],
   "properties": {
     "schema_version": { "type": "integer", "const": 1 },
-    "bundle_id": { "type": "string" },
-    "world_id": { "$ref": "https://nexus42.invalid/schemas/common/common.schema.json#/definitions/WorldId" }
-  }
+    "bundle_id": {
+      "$ref": "https://nexus42.invalid/schemas/common/common.schema.json#/definitions/BundleId"
+    },
+    "world_id": {
+      "$ref": "https://nexus42.invalid/schemas/common/common.schema.json#/definitions/WorldId"
+    }
+  },
+  "additionalProperties": false
 }
 ```
 
@@ -46,41 +67,93 @@ Write JSON Schema in `schemas/domain/*.schema.json`.
 pnpm run codegen
 ```
 
+This builds `nexus-codegen`, regenerates both language trees, then builds `@42ch/nexus-contracts`.
+
 ### Generated Output
 
-**TypeScript:** `packages/nexus-contracts/src/generated/Bundle.ts`
+**TypeScript:** `packages/nexus-contracts/src/generated/platform/sync/bundle.ts`
 
 ```typescript
-import type { SchemaVersion } from './CommonTypes';
+/**
+ * @generated AUTO-GENERATED FROM JSON SCHEMA — DO NOT MODIFY MANUALLY
+ * Source: schemas/ (JSON Schema wire contracts)
+ * Generator: json-schema-to-typescript (tooling/codegen/src/ts-gen.ts)
+ */
 
 export interface Bundle {
-  schema_version: number;
+  /**
+   * Envelope schema version
+   */
+  schema_version: 1;
+  /**
+   * Unique bundle instance ID
+   */
   bundle_id: string;
+  /**
+   * Attributing SyncCommand ID
+   */
+  command_id: string;
+  /**
+   * Local workspace binding
+   */
+  workspace_id: string;
+  /**
+   * Target world
+   */
   world_id: string;
+  // … omitted: creator/submitting_creator_id, bundle_type and manuscript_phase,
+  // output_manuscript, idempotency_key, canonical_hash, base_versions,
+  // last_confirmed_delta_sequence, deltas, bundle_apply_status, delta_results, created_at
 }
 ```
 
-**Rust:** `crates/nexus-contracts/src/generated/bundle.rs`
+**Abridged:** the excerpt shows the five leading fields verbatim. `Bundle` continues with `creator_id: string`, `submitting_creator_id: string`, `bundle_type: "world_sync" | "memory_sync" | "publish_metadata"`, `manuscript_phase?`, `output_manuscript?`, `idempotency_key`, `canonical_hash`, a `base_versions` object, `last_confirmed_delta_sequence?`, `deltas: NexusDelta[]`, `bundle_apply_status?`, `delta_results?`, and `created_at: string`.
+
+**Rust:** `crates/nexus-contracts/src/generated/platform/sync/bundle.rs`
 
 ```rust
-use serde::{Deserialize, Serialize};
+//! @generated AUTO-GENERATED FROM JSON SCHEMA - DO NOT MODIFY
+//! Source: platform/sync/bundle.schema.json
+//! Generated by: pnpm run codegen
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
+///DeltaBundle envelope containing delta operations for world synchronization. Aligned with bundle-envelope-schema-v1.md §5.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct Bundle {
-    pub schema_version: u32,
-    pub bundle_id: String,
-    pub world_id: String,
+    pub base_versions: BundleBaseVersions,
+    pub bundle_id: BundleBundleId,
+    // … omitted: bundle_apply_status, bundle_type, canonical_hash, command_id,
+    // created_at, creator_id, delta_results, deltas, idempotency_key,
+    // last_confirmed_delta_sequence, manuscript_phase, output_manuscript,
+    // submitting_creator_id, workspace_id
+    pub schema_version: BundleSchemaVersion,
+    pub world_id: BundleWorldId,
 }
+
+///Envelope schema version
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct BundleSchemaVersion(i64);
 ```
+
+**Abridged:** the struct excerpt keeps the real header, derive/`deny_unknown_fields` attributes, and the fields `base_versions`, `bundle_id`, `schema_version`, `world_id` in generated (alphabetical) order; per-field doc comments are elided from the excerpt. `BundleSchemaVersion` accepts only `1`: its generated `TryFrom<i64>` rejects any other value and its `Deserialize` impl goes through that conversion.
 
 ## Key Design Decisions
 
-- `schema_version` is always `integer` → TypeScript `number`, Rust `u32`
-- Common enums use `#[serde(rename_all = "snake_case")]` in Rust
-- Rust reserved words (e.g., `type`) use `r#` prefix + serde rename
-- `$`-prefixed fields use `dollar_` prefix + serde rename in Rust
-- SourceAnchor is embedded in CommonTypes (not a standalone struct)
+- Integer and default shapes depend on the complete schema, so read the committed artifact instead of extrapolating a bound-to-type table:
+  - `Bundle.schema_version` (integer, `const: 1`) → TypeScript literal `1`; Rust const newtype `BundleSchemaVersion(i64)`.
+  - `CoreChangesRequest.limit` (integer, `minimum: 1`, `maximum: 256`, `default: 64`, not required) → `NonZeroU64` with `#[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 64>")]`. This example uses `default_nzu64`, but the same helper appears in many generated files, so it does not establish a general default shape.
+  - `ReadingProgressRequest.scroll_progress` (integer, `minimum: 0`, `maximum: 10000`, required) → plain `i64`.
+  - `NativeOpenOptions.allow_uninitialized` (boolean, `default: false`, not required) → plain `bool` with bare `#[serde(default)]`.
+  No general `minimum`/`maximum` rule predicts another field's Rust type or default from these examples.
+- A `$ref` to a pattern-constrained string definition (e.g. `common.schema.json#/definitions/BundleId`) becomes `string` in TypeScript and a transparent Rust newtype named after its enclosing type plus field (`BundleBundleId`) whose `TryFrom<&str>` enforces the definition's `pattern`. Not every named string is wrapped: `Timestamp` (`format: date-time`) maps to TypeScript `string` and Rust `::chrono::DateTime<::chrono::offset::Utc>` — as in `Bundle.created_at`.
+- Nested objects and array items become sibling structs prefixed by the enclosing type name (`BundleBaseVersions`, `BundleDeltaResultsItem`). In typify-generated files the object structs expose `Bundle::builder()`, which returns the `builder::Bundle` type defined in that module's `builder` submodule.
+- In typify-generated files, string enums become TypeScript string-literal unions and Rust enums with one `#[serde(rename = "...")]` per variant (no `rename_all`), plus generated `Display` and `FromStr`.
+- `core/provider-host-event` is the exception: it is written by a hand-written emitter in `tooling/codegen/rust-gen` (skipped by typify), uses `#[serde(rename_all = "snake_case")]`, and exposes no `builder`, `Display`, or `FromStr`.
+- Optional scalars, enums, and struct-valued fields without a schema default become `Option<T>` with `#[serde(skip_serializing_if = "Option::is_none")]` (e.g. `Bundle.manuscript_phase`, `Bundle.output_manuscript`); optional arrays become plain `Vec<T>` with `#[serde(default, skip_serializing_if = "Vec::is_empty")]` (e.g. `Bundle.delta_results`), so a missing array deserializes to empty rather than `None`.
+- `#[serde(deny_unknown_fields)]` is emitted only when the schema sets `additionalProperties: false` — so the `Bundle` envelope and `NexusDelta` have it, while `BundleBaseVersions` and `BundleDeltaResultsItem` do not, and their TypeScript counterparts admit extra keys through an index signature.
+- Reserved words (`r#`) and `$`-prefixed keys do not appear in generated wire types. That pattern exists only in the hand-written local meta schema (`crates/nexus-contracts/src/local/meta.rs`: `dollar_schema`, `dollar_id`, `r#type`) — do not copy it into wire contracts.
+- `SourceAnchor` is generated from `schemas/common/source-anchor.schema.json`: TypeScript emits `SourceAnchor` inside the bundled `generated/common/CommonTypes.ts`, Rust emits `NexusSourceAnchor` in the consuming module.
 
 ## Versioning
 
@@ -90,6 +163,8 @@ Schema version (`schema_version`) is embedded in generated types.
 - **Major**: Breaking field changes
 - **Minor**: New optional fields
 - **Patch**: Documentation only
+
+Field changes must also account for the closed-object contract: when the schema sets `additionalProperties: false`, the generated Rust has `#[serde(deny_unknown_fields)]` and the generated TypeScript has no index signature, so wire payloads reject unknown keys and every added field must appear in Rust struct literals — do not classify a change from optionality alone.
 
 ## Development Workflow
 
@@ -101,18 +176,39 @@ Schema version (`schema_version`) is embedded in generated types.
 6. Implement features using generated types
 7. Commit schema + generated changes together
 
+`pnpm run codegen:verify` runs codegen followed by `bash tooling/check-codegen-callsite-coverage.sh` for a local check of the Rust callsite gate.
+
 ## Never Edit Generated Files
 
-Generated files have header: `AUTO-GENERATED - DO NOT MODIFY`
+Generated files start with a language-specific header:
+
+- TypeScript: `@generated AUTO-GENERATED FROM JSON SCHEMA — DO NOT MODIFY MANUALLY`
+- Rust: `//! @generated AUTO-GENERATED FROM JSON SCHEMA - DO NOT MODIFY`
 
 Edit schemas instead, then regenerate.
 
 ## CI Pipeline
 
 CI ensures generated types match schemas:
-1. `validate-schemas`: Validate JSON Schema syntax
-2. `verify-codegen`: Run codegen and verify output
-3. `rust-checks`: cargo fmt + clippy
-4. `typescript-checks`: tsc --noEmit
+1. `validate-schemas`: `pnpm run validate-schemas` validates JSON Schema syntax
+2. `verify-codegen` — an automatic run needs **both** path filters and both prerequisite jobs:
+   - the `codegen` filter must match (`schemas/**`, `tooling/codegen/**`, either generated tree, `tooling/check-codegen-callsite-coverage.sh`, `ci.yml`);
+   - the `typescript` filter must match too, because `validate-schemas` is gated by it and is a `needs` prerequisite with no failure/skip override, so `changes` and `validate-schemas` must both succeed;
+   - both filters exclude Markdown (`!**/*.md`), so a Markdown-only change under `tooling/codegen/` runs neither job, and a pull request touching only `crates/nexus-contracts/src/generated/**` or only `tooling/check-codegen-callsite-coverage.sh` matches `codegen` but not `typescript` — both jobs are skipped on that path.
+   A manual `workflow_dispatch` bypasses both path filters, not the prerequisite jobs: `changes` and `validate-schemas` still must succeed. Either way, a skipped `verify-codegen` proves nothing about freshness.
 
-If codegen fails, CI fails — no drift allowed.
+   Steps:
+   - `pnpm run codegen` regenerates both trees
+   - `pnpm --filter nexus-codegen test` runs the generator's tests
+   - `git diff --exit-code packages/nexus-contracts/src/generated/` fails when the committed TypeScript tree is stale — the only byte-for-byte committed-output check
+   - compiles the regenerated declarations through the dependency chain: `@42ch/nexus-native`, `@42ch/nexus-provider-acp`, `@42ch/nexus-service`, then `apps/desktop-electron`
+   - `pnpm run typecheck` typechecks the remaining TypeScript consumers
+   - presence checks for `packages/nexus-contracts/src/generated/index.ts` and `crates/nexus-contracts/src/generated/mod.rs`
+   - `bash tooling/check-wire-drift.sh` fails when the regenerated Rust no longer matches the JSON Schemas (it also asserts the spoke version pins)
+   - `bash tooling/check-codegen-callsite-coverage.sh` runs `SQLX_OFFLINE=true cargo check --workspace` so struct-literal callsites compile against regenerated fields
+
+   Rust freshness is therefore semantic, not a literal diff: the run proves the regenerated Rust compiles and still matches the schemas, not that the committed Rust is byte-identical.
+3. `rust-checks`: cargo fmt + clippy
+4. `typescript-checks`: builds `@42ch/nexus-contracts`, runs `pnpm run typecheck`, builds the type-dependency chain (`@42ch/nexus-native`, `@42ch/nexus-provider-acp`, `@42ch/nexus-service`), then runs `pnpm run lint` plus a pre-push-hook lint-scoping regression test.
+
+Within a `verify-codegen` run, a regeneration failure, stale committed TypeScript, or Rust semantic drift fails CI.
