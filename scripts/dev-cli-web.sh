@@ -95,11 +95,20 @@ else
   nohup node "${SERVICE_ROOT}/dist/main.js" "${SERVICE_ARGS[@]}" \
     > "${REPO_ROOT}/.dev/nexus-service.log" 2>&1 &
   SERVICE_PID=$!
-  for _ in $(seq 1 50); do
-    if health_ok; then break; fi
+  WAIT_STARTED_AT=${SECONDS}
+  PROGRESS_SHOWN=0
+  while ! health_ok; do
+    if ! kill -0 "${SERVICE_PID}" 2>/dev/null; then
+      scrub_bootstrap_token_line
+      echo "    service exited before becoming healthy (pid ${SERVICE_PID}); see .dev/nexus-service.log" >&2
+      exit 1
+    fi
+    if [ "${PROGRESS_SHOWN}" = "0" ] && [ "$((SECONDS - WAIT_STARTED_AT))" -ge 10 ]; then
+      echo "    service still starting (pid ${SERVICE_PID}); waiting; log: .dev/nexus-service.log"
+      PROGRESS_SHOWN=1
+    fi
     sleep 0.2
   done
-  health_ok || { scrub_bootstrap_token_line; echo "    service failed to become healthy; see .dev/nexus-service.log" >&2; exit 1; }
   echo "    service healthy (pid ${SERVICE_PID})"
 fi
 
