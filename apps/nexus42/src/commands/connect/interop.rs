@@ -204,7 +204,6 @@ fn combat_entry_fixture(
 /// store (`~/.nexus42/modules/<id>/<id>.wasm` + `manifest.json`) — the
 /// operator-install step the P2 compute route requires (spec §2.1: the peer
 /// can name only a module already installed under `~/.nexus42/modules/`).
-#[cfg(not(nexus42_no_wasm_target))]
 fn install_test_module(home: &std::path::Path, module_id: &str) {
     install_test_module_as(home, module_id, module_id);
 }
@@ -213,7 +212,9 @@ fn install_test_module(home: &std::path::Path, module_id: &str) {
 /// embedded bytes of `source_id` into `<store>/<module_id>/`. Used to prove
 /// the module-id pin denies an unrelated INSTALLED module (only the store
 /// id differs — the bytes are the embedded `basic-combat` ones).
-#[cfg(not(nexus42_no_wasm_target))]
+///
+/// Callers must check `embedded_module_bytes(source_id).is_some()` first;
+/// these helpers panic only if that embedded-byte precondition is ignored.
 fn install_test_module_as(home: &std::path::Path, module_id: &str, source_id: &str) {
     let dir = nexus_home_layout::user_modules_dir(home).join(module_id);
     std::fs::create_dir_all(&dir).expect("mkdir module store dir");
@@ -1923,7 +1924,6 @@ async fn n_c1_mixed_payload_missing_world_id_denies_whole_payload() {
 /// growing `SERVED_OPS` without a matching arm) makes the op fall through
 /// to the `op_unsupported` refusal and this loop fails — drift the honesty
 /// check alone cannot see, because it only compares manifest ⇔ const.
-#[cfg(not(nexus42_no_wasm_target))]
 #[tokio::test(flavor = "multi_thread")]
 #[expect(clippy::too_many_lines)] // one routing sweep over SERVED_OPS; the per-op payload fixtures stay linear
 async fn n_c1_every_served_op_advertised_by_the_const_actually_routes() {
