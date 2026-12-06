@@ -164,7 +164,7 @@ Workspace `Cargo.toml` keeps the `dev` profile lean: `debug = 1` (line-limited) 
 | Phase | Command scope |
 |-------|----------------|
 | **Daily iteration** (default) | `cargo check -p <crate>`, `cargo test -p <crate>`, `cargo clippy -p <crate> -- -D warnings` for the crate you are editing |
-| **Pre-commit / gate** | `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings`, `cargo test --all` (matches CI) |
+| **Pre-commit / gate** | `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings`, `SQLX_OFFLINE=true cargo test --all` (matches CI) |
 | **After codegen or large contract/workspace graph changes** | Prefer `cargo clean` once, then rebuild scoped or `--all` as needed — avoids piling orphan artifacts (including legacy `nexus42d` names) |
 
 **Cleanup (repo root; with direnv this is `$CARGO_TARGET_DIR` → `~/.cache/nexus-target`):**
