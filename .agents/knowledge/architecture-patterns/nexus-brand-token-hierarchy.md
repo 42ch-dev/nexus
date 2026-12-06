@@ -73,7 +73,7 @@ A Tailwind utility class only emits a CSS rule if its scale step is **registered
 
 ### Audit pattern (the shape to copy)
 
-When introducing the rule or changing any button token: write a vitest test that captures the rendered `className` for every variant in both themes, plus explicit assertions encoding the background-driven rule. A regression that flips the dark primary label back to white will fail the assertions. Existing references: `packages/nexus-ui/src/components/button.test.tsx` and the consumer-side `apps/web/src/components/ui/button.test.tsx`. Assert the observable recipe contract, not incidental neighbouring classes — see [behavior-first-assertions-shared-ui.md](../testing-patterns/behavior-first-assertions-shared-ui.md).
+When introducing the rule or changing any button token: write a vitest test that captures the rendered `className` for every variant in both themes, plus explicit assertions encoding the background-driven rule. A regression that flips the dark primary label back to white will fail the assertions. Existing reference: `packages/nexus-ui/src/components/button.test.tsx`. Assert the observable recipe contract, not incidental neighbouring classes — see [behavior-first-assertions-shared-ui.md](../testing-patterns/behavior-first-assertions-shared-ui.md).
 
 ### Prebuild chain
 
