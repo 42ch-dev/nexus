@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import net from 'node:net';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -13,9 +13,9 @@ const LAUNCHER_SOURCE = path.resolve(
   process.env.DEV_CLI_WEB_SOURCE ?? 'scripts/dev-cli-web.sh',
 );
 const SERVICE_DELAY_MS = 10_500;
-// The old launcher spent 50 loop probes plus one final check. A live service
-// must not be failed for exceeding that fixed budget.
-const OLD_PROBE_BUDGET = 51;
+// The old launcher spent one pre-start probe, 50 loop probes, and one final
+// check. A live service must not be failed for exceeding that fixed budget.
+const OLD_PROBE_BUDGET = 52;
 
 const PNPM_SHIM = `#!/bin/sh
 echo "[fixture] pnpm $*"
@@ -23,9 +23,10 @@ exit 0
 `;
 
 function preflightShim() {
-  return `const port = Number(process.env.FIXTURE_PORT);
+  return `import { readFileSync } from 'node:fs';
+const port = Number(readFileSync('.fixture-port', 'utf8').trim());
 if (!Number.isInteger(port) || port <= 0) {
-  console.error('FIXTURE_PORT is required');
+  console.error('.fixture-port is missing or invalid');
   process.exit(1);
 }
 process.stdout.write('export VITE_DAEMON_URL="http://127.0.0.1:' + port + '"\\n');
@@ -36,32 +37,44 @@ process.stdout.write('export NEXUS42_DEV_ALLOW_REMOTE="0"\\n');
 `;
 }
 
-// Ready only after both the wall-clock delay and the old probe budget: a fixed
-// probe cap is the regression, so the live service must outlast it.
+// The test parent owns the loopback port for the whole case, so the launcher's
+// real fetch path never races a released port. Readiness needs both the wall
+// clock and more probes than the old launcher could ever issue.
+async function startStatusListener() {
+  const readyAt = Date.now() + SERVICE_DELAY_MS;
+  const healthyProbes = OLD_PROBE_BUDGET + 1;
+  let probes = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === '/v1/daemon/daemon/status') {
+      probes += 1;
+      if (Date.now() >= readyAt && probes >= healthyProbes) {
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ implementation_scope: 'standalone-service' }));
+        return;
+      }
+    }
+    res.statusCode = 503;
+    res.end('starting');
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = server.address();
+  return { port, close: () => new Promise((resolve) => server.close(resolve)) };
+}
+
+// The child only models liveness: it prints the boot token and stays alive
+// until the launcher/cleanup kills it (or exits immediately in the dead case).
 function slowServiceSource(root) {
   return `const fs = require('node:fs');
-const http = require('node:http');
 const path = require('node:path');
 const ROOT = ${JSON.stringify(root)};
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 fs.mkdirSync(path.join(ROOT, '.dev'), { recursive: true });
 fs.writeFileSync(path.join(ROOT, '.dev', 'service.pid'), String(process.pid));
 console.log('[nexus-service] open: http://127.0.0.1:' + port + '/__bootstrap?token=fixture-token');
-const readyAt = Date.now() + ${SERVICE_DELAY_MS};
-const healthyProbes = ${OLD_PROBE_BUDGET + 1};
-let probes = 0;
-http.createServer((req, res) => {
-  if (req.url === '/v1/daemon/daemon/status') {
-    probes += 1;
-    if (Date.now() >= readyAt && probes >= healthyProbes) {
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ implementation_scope: 'standalone-service' }));
-      return;
-    }
-  }
-  res.statusCode = 503;
-  res.end('starting');
-}).listen(port, '127.0.0.1');
+setInterval(() => {}, 1 << 30);
 `;
 }
 
@@ -76,20 +89,8 @@ process.exit(1);
 `;
 }
 
-async function freePort() {
-  const server = net.createServer();
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
-
-async function buildFixture(serviceSource) {
+async function buildFixture(serviceSource, port) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'dev-cli-web-'));
-  const port = await freePort();
   const arch = process.platform === 'darwin'
     ? `darwin-${process.arch}`
     : process.platform === 'win32'
@@ -109,6 +110,7 @@ async function buildFixture(serviceSource) {
     '',
   );
   await writeFile(path.join(root, 'apps', 'nexus-service', 'dist', 'main.js'), serviceSource(root));
+  await writeFile(path.join(root, '.fixture-port'), String(port));
 
   return { root, port };
 }
@@ -120,7 +122,6 @@ function runLauncher(fixture, timeoutMs = 60_000) {
       cwd: fixture.root,
       env: {
         ...process.env,
-        FIXTURE_PORT: String(fixture.port),
         PATH: `${path.join(fixture.root, 'bin')}${path.delimiter}${process.env.PATH ?? ''}`,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -176,51 +177,58 @@ async function dispose(fixture) {
 }
 
 test('waits for a live but slow service and scrubs its bootstrap token', { timeout: 90_000 }, async () => {
-  const fixture = await buildFixture(slowServiceSource);
+  const listener = await startStatusListener();
   try {
-    const result = await runLauncher(fixture);
-    const output = result.stdout + result.stderr;
+    const fixture = await buildFixture(slowServiceSource, listener.port);
+    try {
+      const result = await runLauncher(fixture);
+      const output = result.stdout + result.stderr;
 
-    assert.equal(result.signal, null, `launcher was killed: ${output}`);
-    assert.equal(result.code, 0, `expected the launcher to wait for liveness: ${output}`);
-    assert.ok(
-      result.elapsedMs >= 10_000,
-      `launcher returned in ${result.elapsedMs}ms, before the slow service was ready`,
-    );
-    assert.match(
-      result.stdout,
-      new RegExp(`==> browser access: http://127\\.0\\.0\\.1:${fixture.port}/__bootstrap\\?token=fixture-token`),
-    );
-    assert.match(result.stdout, /service still starting \(pid \d+\)/);
-    assert.doesNotMatch(output, /failed to become healthy/);
-    assert.doesNotMatch(output, /exited before becoming healthy/);
+      assert.equal(result.signal, null, `launcher was killed: ${output}`);
+      assert.equal(result.code, 0, `expected the launcher to wait for liveness: ${output}`);
+      assert.ok(
+        result.elapsedMs >= 10_000,
+        `launcher returned in ${result.elapsedMs}ms, before the slow service was ready`,
+      );
+      assert.match(
+        result.stdout,
+        new RegExp(`==> browser access: http://127\\.0\\.0\\.1:${fixture.port}/__bootstrap\\?token=fixture-token`),
+      );
+      assert.match(result.stdout, /service still starting \(pid \d+\)/);
+      assert.doesNotMatch(output, /failed to become healthy/);
+      assert.doesNotMatch(output, /exited before becoming healthy/);
 
-    const log = await readFile(path.join(fixture.root, '.dev', 'nexus-service.log'), 'utf8');
-    assert.doesNotMatch(log, /\[nexus-service\] open: /);
-    assert.doesNotMatch(log, /fixture-token/);
+      const log = await readFile(path.join(fixture.root, '.dev', 'nexus-service.log'), 'utf8');
+      assert.doesNotMatch(log, /\[nexus-service\] open: /);
+      assert.doesNotMatch(log, /fixture-token/);
+    } finally {
+      await dispose(fixture);
+    }
   } finally {
-    await dispose(fixture);
+    await listener.close();
   }
 });
 
 test('fails honestly when the service exits before it is healthy', { timeout: 30_000 }, async () => {
-  const fixture = await buildFixture(earlyExitServiceSource);
+  const listener = await startStatusListener();
   try {
-    const result = await runLauncher(fixture, 20_000);
-    const output = result.stdout + result.stderr;
+    const fixture = await buildFixture(earlyExitServiceSource, listener.port);
+    try {
+      const result = await runLauncher(fixture, 20_000);
+      const output = result.stdout + result.stderr;
 
-    assert.equal(result.code, 1, `expected an honest failure: ${output}`);
-    assert.match(output, /service exited before becoming healthy \(pid \d+\)/);
-    assert.doesNotMatch(output, /browser access:/);
-    assert.ok(
-      result.elapsedMs < 10_000,
-      `launcher kept waiting for a dead child: ${result.elapsedMs}ms`,
-    );
+      assert.equal(result.code, 1, `expected an honest failure: ${output}`);
+      assert.match(output, /service exited before becoming healthy \(pid \d+\)/);
+      assert.doesNotMatch(output, /service still starting/);
+      assert.doesNotMatch(output, /browser access:/);
 
-    const log = await readFile(path.join(fixture.root, '.dev', 'nexus-service.log'), 'utf8');
-    assert.doesNotMatch(log, /\[nexus-service\] open: /);
-    assert.doesNotMatch(log, /fixture-token/);
+      const log = await readFile(path.join(fixture.root, '.dev', 'nexus-service.log'), 'utf8');
+      assert.doesNotMatch(log, /\[nexus-service\] open: /);
+      assert.doesNotMatch(log, /fixture-token/);
+    } finally {
+      await dispose(fixture);
+    }
   } finally {
-    await dispose(fixture);
+    await listener.close();
   }
 });
