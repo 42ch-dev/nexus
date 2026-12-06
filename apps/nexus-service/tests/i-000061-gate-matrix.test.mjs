@@ -50,7 +50,6 @@ function config(overrides = {}) {
     transport: 'http',
     apiKey: null,
     allowedOrigins: [],
-    embeddedMcp: false,
     webDist: null,
     ...overrides,
   };

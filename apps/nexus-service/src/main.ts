@@ -37,7 +37,6 @@ async function main(): Promise<void> {
     transport: args.transport,
     socketPath: args.socketPath,
     cdnUrl: args.cdnUrl,
-    embeddedMcp: args.embeddedMcp,
     webDist: args.webDist,
   });
 
