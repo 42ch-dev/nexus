@@ -1542,6 +1542,8 @@ async function applyTrack(fact, context) {
             `the installed engine does not permit removing ${track.worktree_path} and the dirt it reports is not an ignored-only footprint (raw row reason ${decision.reason}; ${measured.detail}); nothing is reclaimed`,
           );
         }
+      } else if (decision.reason === ENGINE_OUTPUT_TRUNCATED) {
+        return refuseAll(decision.reason, `engine cleanup probe output for ${track.worktree_path} was truncated; no fallback is taken`);
       } else {
         return refuseAll(decision.reason, `the installed engine does not permit removing ${track.worktree_path} (raw row reason ${decision.reason})`);
       }
