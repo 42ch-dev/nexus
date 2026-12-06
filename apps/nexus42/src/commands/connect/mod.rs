@@ -556,6 +556,7 @@ pub async fn build_host_config(
 }
 
 /// Build the boot-time, name-only capability holder shared by Connect hosts.
+#[must_use]
 pub fn host_capability_holder(home: &Path) -> CapabilityRegistryHolder {
     let deps = CapabilityRuntimeDeps {
         pool: None,
@@ -835,11 +836,12 @@ mod tests {
             holder.reserved_names().any(|name| name == "demo.pull"),
             "boot holder reserves installed user capability names"
         );
-        let builtin_only = CapabilityRegistryHolder::with_registry(Arc::new(
-            CapabilityRegistry::with_builtins(),
-        ));
+        let builtin_only =
+            CapabilityRegistryHolder::with_registry(Arc::new(CapabilityRegistry::with_builtins()));
         assert!(
-            !builtin_only.reserved_names().any(|name| name == "demo.pull"),
+            !builtin_only
+                .reserved_names()
+                .any(|name| name == "demo.pull"),
             "builtin-only registry would fail the user-capability reservation assertion"
         );
     }
