@@ -4,6 +4,24 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
+
+/// Run `<args> --help` and decode its stdout, so contracts can read the
+/// advertised `Commands:` rows instead of the whole page.
+fn help_text(args: &[&str]) -> String {
+    let output = Command::cargo_bin("nexus42")
+        .unwrap()
+        .args(args)
+        .arg("--help")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    String::from_utf8_lossy(&output).into_owned()
+}
+
 /// `system debug dump-workspace` is a local-only dump (v1.193 P2-T12): the
 /// retired daemon probe contributes no `daemon_status` block, so the dump
 /// reports the config snapshot verbatim — including a `daemon_url` the retired
@@ -63,15 +81,21 @@ fn debug_dump_reports_local_state_without_daemon_status() {
 /// groups (v1.193 P2-T12: the `daemon` group is no longer a top-level command).
 #[test]
 fn cli_shows_help() {
-    Command::cargo_bin("nexus42")
-        .unwrap()
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("nexus42"))
-        .stdout(predicate::str::contains("creator"))
-        .stdout(predicate::str::contains("platform"))
-        .stdout(predicate::str::contains("daemon").not());
+    let help = help_text(&[]);
+    assert!(
+        help.contains("nexus42"),
+        "root help must name the binary: {help}"
+    );
+    for group in ["creator", "platform"] {
+        assert!(
+            cli_help::advertises(&help, group),
+            "root help must advertise '{group}': {help}"
+        );
+    }
+    assert!(
+        !cli_help::advertises(&help, "daemon"),
+        "the retired daemon group must not be advertised: {help}"
+    );
 }
 
 #[test]
@@ -230,16 +254,13 @@ fn auth_logout() {
 
 #[test]
 fn creator_help() {
-    Command::cargo_bin("nexus42")
-        .unwrap()
-        .arg("creator")
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("register"))
-        .stdout(predicate::str::contains("status"))
-        .stdout(predicate::str::contains("pair"))
-        .stdout(predicate::str::contains("credentials"));
+    let help = help_text(&["creator"]);
+    for subcmd in ["register", "status", "pair", "credentials"] {
+        assert!(
+            cli_help::advertises(&help, subcmd),
+            "creator help must advertise '{subcmd}': {help}"
+        );
+    }
 }
 
 #[test]
@@ -336,17 +357,13 @@ fn retired_platform_context_assemble_is_unknown() {
 
 #[test]
 fn soul_help() {
-    Command::cargo_bin("nexus42")
-        .unwrap()
-        .arg("creator")
-        .arg("soul")
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("init"))
-        .stdout(predicate::str::contains("show"))
-        .stdout(predicate::str::contains("edit-personality"))
-        .stdout(predicate::str::contains("validate"));
+    let help = help_text(&["creator", "soul"]);
+    for subcmd in ["init", "show", "edit-personality", "validate"] {
+        assert!(
+            cli_help::advertises(&help, subcmd),
+            "creator soul help must advertise '{subcmd}': {help}"
+        );
+    }
 }
 
 #[test]
@@ -450,29 +467,25 @@ fn retired_creator_workspace_clone_is_unknown() {
     let help_text = String::from_utf8_lossy(&help.stdout);
     for retained in ["list", "create", "use", "init"] {
         assert!(
-            help_text.contains(retained),
+            cli_help::advertises(&help_text, retained),
             "`creator workspace` must keep '{retained}': {help_text}"
         );
     }
     assert!(
-        !help_text.contains("clone"),
+        !cli_help::advertises(&help_text, "clone"),
         "`creator workspace` must not advertise the removed clone leaf: {help_text}"
     );
 }
 
 #[test]
 fn config_help() {
-    Command::cargo_bin("nexus42")
-        .unwrap()
-        .arg("system")
-        .arg("config")
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("get"))
-        .stdout(predicate::str::contains("set"))
-        .stdout(predicate::str::contains("unset"))
-        .stdout(predicate::str::contains("path"));
+    let help = help_text(&["system", "config"]);
+    for subcmd in ["get", "set", "unset", "path"] {
+        assert!(
+            cli_help::advertises(&help, subcmd),
+            "config help must advertise '{subcmd}': {help}"
+        );
+    }
 }
 
 /// Test config get existing key (`runtime_mode` has default)
@@ -582,15 +595,15 @@ fn config_path_shows_location() {
 /// `replay-delta` leaf is gone, so help must not advertise it.
 #[test]
 fn debug_help() {
-    Command::cargo_bin("nexus42")
-        .unwrap()
-        .arg("system")
-        .arg("debug")
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("dump-workspace"))
-        .stdout(predicate::str::contains("replay-delta").not());
+    let help = help_text(&["system", "debug"]);
+    assert!(
+        cli_help::advertises(&help, "dump-workspace"),
+        "system debug help must keep 'dump-workspace': {help}"
+    );
+    assert!(
+        !cli_help::advertises(&help, "replay-delta"),
+        "system debug help must not advertise the removed 'replay-delta': {help}"
+    );
 }
 
 #[test]
@@ -767,18 +780,13 @@ fn doctor_check_shows_version_compatibility() {
 
 #[test]
 fn identity_help() {
-    Command::cargo_bin("nexus42")
-        .unwrap()
-        .arg("system")
-        .arg("identity")
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("list"))
-        .stdout(predicate::str::contains("create"))
-        .stdout(predicate::str::contains("use"))
-        .stdout(predicate::str::contains("link"))
-        .stdout(predicate::str::contains("unlink"));
+    let help = help_text(&["system", "identity"]);
+    for subcmd in ["list", "create", "use", "link", "unlink"] {
+        assert!(
+            cli_help::advertises(&help, subcmd),
+            "identity help must advertise '{subcmd}': {help}"
+        );
+    }
 }
 
 #[test]

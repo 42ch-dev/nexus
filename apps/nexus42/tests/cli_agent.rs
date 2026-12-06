@@ -9,6 +9,9 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
+
 /// Agent id the seeded registry cache advertises.
 const CACHED_AGENT_ID: &str = "fixture-agent";
 /// Version of that agent in the seeded manifest.
@@ -128,19 +131,30 @@ fn acp_probe_shows_help() {
 /// from the group; the local ACP parser groups survive.
 #[test]
 fn acp_command_group_shows_subcommands() {
-    Command::cargo_bin("nexus42")
+    let output = Command::cargo_bin("nexus42")
         .unwrap()
         .arg("acp")
         .arg("--help")
         .assert()
         .success()
-        .stdout(predicate::str::contains("probe"))
-        .stdout(predicate::str::contains("registry"))
-        .stdout(predicate::str::contains("agent"))
-        .stdout(predicate::str::contains("session"))
-        .stdout(predicate::str::contains("policy"))
-        .stdout(predicate::str::contains("permission"))
-        .stdout(predicate::str::contains("run"));
+        .get_output()
+        .stdout
+        .clone();
+    let help = String::from_utf8_lossy(&output);
+    for subcmd in [
+        "probe",
+        "registry",
+        "agent",
+        "session",
+        "policy",
+        "permission",
+        "run",
+    ] {
+        assert!(
+            cli_help::advertises(&help, subcmd),
+            "acp help must advertise '{subcmd}': {help}"
+        );
+    }
 }
 
 #[test]

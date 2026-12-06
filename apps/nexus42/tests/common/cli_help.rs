@@ -1,0 +1,47 @@
+//! Shared parser for the `Commands:` rows of a clap `--help` page.
+//!
+//! A whole-page substring match lets a description word or a sibling row
+//! satisfy a deleted-subcommand contract (`unset` contains `set`), so the
+//! contracts read only the row names clap advertises:
+//!
+//! ```ignore
+//! #[path = "common/cli_help.rs"]
+//! mod cli_help;
+//! ```
+#![allow(dead_code)]
+
+/// The `Commands:` block of a clap `--help` page: everything after the
+/// `Commands:` heading and before the following `Options:` heading.
+pub fn help_commands_section(help: &str) -> &str {
+    let Some((_, rest)) = help.split_once("Commands:") else {
+        return "";
+    };
+    rest.split_once("\nOptions:")
+        .map_or(rest, |(section, _)| section)
+}
+
+/// Subcommand names the `Commands:` block advertises.
+///
+/// An entry line is `  <name>  <description>`; a wrapped description line is
+/// indented past the name column and the description gap is two spaces, so
+/// only a line whose remainder after the name is empty or starts with two
+/// spaces is a row.
+pub fn help_command_names(help: &str) -> Vec<String> {
+    help_commands_section(help)
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("  ")?;
+            if rest.starts_with(' ') {
+                return None;
+            }
+            let name = rest.split_whitespace().next()?;
+            let after = &rest[name.len()..];
+            (after.is_empty() || after.starts_with("  ")).then(|| name.to_string())
+        })
+        .collect()
+}
+
+/// Whether `name` is one of the advertised row names (exact, not a substring).
+pub fn advertises(help: &str, name: &str) -> bool {
+    help_command_names(help).iter().any(|row| row == name)
+}
