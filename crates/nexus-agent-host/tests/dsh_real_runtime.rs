@@ -310,21 +310,59 @@ const PROCESS_POLL: Duration = Duration::from_millis(50);
 #[cfg(unix)]
 const PROBE_DEADLINE: Duration = Duration::from_secs(5);
 
+/// Read one probe pipe to EOF on a helper thread. `ps -eo` output can exceed
+/// the OS pipe buffer, so the pipes must be drained while the probe runs.
+#[cfg(unix)]
+fn drain_pipe<P: std::io::Read + Send + 'static>(mut pipe: P) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
+        buf
+    })
+}
+
 /// Run `ps` with `args`, bounded by [`PROBE_DEADLINE`]. `None` when the probe
-/// could not be started, failed, or missed its deadline: a stalled `ps` is a
-/// failed probe, never an unbounded wait. An abandoned probe thread owns its
-/// child and holds no lock, so it cannot block cleanup.
+/// could not be started, failed, or missed its deadline. The child is owned:
+/// a stalled probe is killed and reaped before returning, so it can never
+/// survive as an orphan past cleanup.
 #[cfg(unix)]
 fn bounded_ps(args: &[&str]) -> Option<std::process::Output> {
-    let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .spawn(move || {
-            let out = Command::new("ps").args(&args).output().ok();
-            let _ = sender.send(out);
-        })
+    let mut child = Command::new("ps")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .ok()?;
-    receiver.recv_timeout(PROBE_DEADLINE).ok().flatten()
+    let (Some(stdout_pipe), Some(stderr_pipe)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let stdout = drain_pipe(stdout_pipe);
+    let stderr = drain_pipe(stderr_pipe);
+    let deadline = Instant::now() + PROBE_DEADLINE;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Some(std::process::Output {
+                    status,
+                    stdout: stdout.join().ok()?,
+                    stderr: stderr.join().ok()?,
+                });
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => {
+                // Deadline or wait error: kill and reap the probe's child so
+                // a stalled probe leaves no orphan; its pipes then close.
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
 }
 
 /// Best-effort stderr note for destructor-reachable paths: a failed write
