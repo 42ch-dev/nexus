@@ -29,6 +29,33 @@ carries an escaped identity so two such entries stay distinct. **Availability me
 manifest-valid, not structurally valid** — structural validation is composition's job, and a per-fragment
 validate would emit spurious nest violations for fragments meant to be nested.
 
+#### 1.1 The reader boundary
+
+The registry root is canonicalized once before enumeration, and each package directory is canonicalized
+before any of its members is read. A package directory is available only when that canonical target is
+the root itself or a directory under it; one that resolves outside the root, or cannot be resolved, is
+unavailable with a fixed reason that carries no filesystem path, and its peers still list. A
+package-directory symlink whose target resolves inside the root remains usable. Canonicalizing and then
+opening is not a sealed traversal: replacing a directory component between the two steps can still
+redirect the read, but that writer already holds write access to registry content.
+
+This is the one shipped breakage for an existing layout: a package directory symlinked to a location
+outside the canonical root becomes unavailable, and the remedy is to materialize the package under the
+root instead.
+
+On Unix every member is opened read-only with no-follow, non-blocking and close-on-exec before any type
+or size check, and the checks then read the opened descriptor rather than the path. A member that is a
+final-component symlink, a FIFO or another non-regular file is one unavailable package — the symlink is
+refused instead of followed, and the FIFO is refused without waiting for a writer. A member larger than
+`MAX_MEMBER_BYTES` (1 MiB) is unavailable, and the read is capped at one byte over that limit so a file
+that grows after the metadata check is still refused. A member that is a symlink used to be followed; on
+Unix it now must be a regular file.
+
+Non-Unix platforms open with the portable `File::open` and check the same descriptor afterwards. They
+have neither guarantee above: a member symlink is followed to its target, and a blocking member such as a
+FIFO can stall the listing instead of being refused. Containment, the type check and the read bound hold
+on every platform; only final-component no-follow and FIFO non-stall are Unix-only.
+
 ### 2. The candidate
 
 A strategy's draft lives in one `strategy_candidates` row: `strategy_id` is the primary key, `document_json`
@@ -322,10 +349,20 @@ entry out of that view opens Compose.
 Compose, approve and apply ship. IR-primary authoring for the daemon surfaces and retirement of the
 hand-authored YAML path do not: under the default `ir-only` intake, §5.1 refuses a user bundle with no
 current apply before graph construction instead of falling back to its YAML manifest, and the bundle format
-is not retired — only its hand-authored form stops being the main path. Who may write the pattern registry
-is not defined here: local presence is not a trust claim, and a publishing channel needs its own policy.
-A followed symlink target and the member check/open window are the trust-boundary work that
-policy owns.
+is not retired — only its hand-authored form stops being the main path.
+
+The registry is local, operator-owned state, not a publication channel. Only the local operator/owner may
+place, edit, replace or retarget a package directory, its members, its symlinks or their resolved targets,
+and the product adds no writer that could do so: the authority is the filesystem write access on that
+machine, not a role or capability the daemon checks. Candidate approval is the same authority — the
+recorded approver is the local principal that performed it (§4), and approving a candidate at its exact
+current pins is the trust decision. Registry presence is not provenance: `available` means a local
+directory was readable and manifest-valid (§1), never that a package was published, signed, came from a
+trusted author, or may be trusted. No publishing channel ships, and adding one needs its own policy.
+
+The guarantees are platform-scoped (§1.1): containment, member type and the read bound hold everywhere,
+while final-component no-follow and FIFO non-stall hold only on Unix. A package symlinked outside the
+canonical root is the one broken layout; the remedy is materializing it under the root.
 
 #### 7.1 Repository samples
 
@@ -355,6 +392,9 @@ keeps `preset.yaml` supported, and names `nexus42 preset import <dir>` as the co
   `document.revision` mirrors it in the same transaction.
 - **One structural authority.** The Canvas writes structure only through Compose; the legacy YAML
   structural controls are deleted, so neither flag value reaches them.
+- **One reader boundary.** The registry root and every package directory are canonicalized before reads,
+  every member is checked on its opened descriptor, and a Unix member open never follows a
+  final-component symlink. A listing's `available` is readability and manifest validity, never trust.
 - **Nothing refuses after a write.** Every refusal in compose, approve and apply is decided before the
   row exists — the stale-revision check, the already-current guard and the insert are one statement each.
 - **Append, never mutate.** `strategy_applies` and `strategy_approvals` are read-only after write; the
@@ -366,6 +406,7 @@ keeps `preset.yaml` supported, and names `nexus42 preset import <dir>` as the co
 
 - Core: `crates/nexus-core/src/apply.rs` (apply, current-apply read), the strategy candidate and approval
   services beside it.
+- Reader: `crates/nexus-pattern/src/lib.rs` (registry scan, package containment, member reads).
 - Storage: `strategy_candidates`, `strategy_approvals`, `strategy_applies` in `crates/nexus-local-db`.
 - Contracts: `schemas/daemon-api/orchestration/strategy-{apply-request,applied-status,approvals}.schema.json`.
 - Service: `apps/nexus-service/src/presets.ts` (routes), `apps/nexus-service/src/errors.ts` (status mapping).
@@ -373,7 +414,8 @@ keeps `preset.yaml` supported, and names `nexus42 preset import <dir>` as the co
 
 ## Change obligations
 
-A change to a refusal, a status code, the totals order backing the applied and approval reads, or the
-composition flag's audience default updates this page and its schema in the same change. A second write
+A change to a refusal, a status code, the totals order backing the applied and approval reads, the
+composition flag's audience default, or the reader's containment and member-open guarantees updates this
+page and its schema in the same change. A second write
 authority, a current pointer, or an in-place update of an apply row contradicts this page and needs its
 own decision record first.
