@@ -194,7 +194,8 @@ test('waits for a live but slow service and scrubs its bootstrap token', { timeo
         result.stdout,
         new RegExp(`==> browser access: http://127\\.0\\.0\\.1:${fixture.port}/__bootstrap\\?token=fixture-token`),
       );
-      assert.match(result.stdout, /service still starting \(pid \d+\)/);
+      const progressLines = result.stdout.match(/service still starting \(pid \d+\)/g) ?? [];
+      assert.equal(progressLines.length, 1, `expected exactly one progress line: ${output}`);
       assert.doesNotMatch(output, /failed to become healthy/);
       assert.doesNotMatch(output, /exited before becoming healthy/);
 
