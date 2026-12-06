@@ -501,9 +501,7 @@ When a consumer calls an optional orchestrator (`orchestrate_project`, `orchestr
 
 **General rule:** if the consumer already has a transaction open and the mutation is a single helper call, Surface A is simpler. If the mutation composes multiple helpers across port families and OCC is required, Surface B encapsulates the sequencing.
 
-**Surface B production storage boundary:** wiring nexus SQLite tables behind the seven `BaselinePorts` families is roadmap. The adapter ships the port traits, orchestration re-exports, a reference in-memory mock, and adoption tests — sufficient to prove the boundary works; production `KnowledgeEntryPort` implementations against `nexus-local-db` ship with the write-path cutover. See the coordinated roadmap for the staged cutover plan.
-
-**Production adapter:** the production `BaselinePorts` implementation (`NexusAdapter`) replaces the reference in-memory mock for the four storage-backed families; the mock remains the reference shape for tests. See §7.4 for the production adapter home, family matrix, and CAS contract reuse.
+**Surface B production storage boundary:** four of the seven `BaselinePorts` families are storage-backed and are served in production by `NexusAdapter` over `nexus-local-db`; the production `KnowledgeEntryPort` is that adapter over `SqliteKbStore` ([world-kb-runtime-architecture.md §2.2](world-kb-runtime-architecture.md#22-single-durable-writer-normative)). The adapter also ships the port traits, orchestration re-exports, a reference in-memory mock for the test shape, and adoption tests. See §7.4 for the production adapter home, family matrix, and CAS contract reuse.
 
 #### 7.4 Production Adapter Home — `NexusAdapter` in `nexus-spoke-adapter`
 

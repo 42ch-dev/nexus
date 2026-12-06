@@ -253,12 +253,14 @@ it returns `E_LOCK` (exit 75, `EX_TEMPFAIL`); on I/O failure it returns
 This is the same lock `creator world kb adopt`, `creator works cron set`, and
 `creator run` acquire; lock ordering is file-lock-before-DB, never reversed.
 
-**CAS hook.** The versioned CAS pattern used by `set_schedule_json_tx` extends
-to `kb_extract_jobs` (`version` column + `cas_update` helper). The work-scoped
-upsert still uses the non-versioned `upsert_pending_candidate`; migrating it to
-the versioned CAS path is a single call-site swap (see the `TODO` marker
-in `kb_rescan_work_hermetic`). The advisory lock acquired here is the
-cross-process guard; CAS is the per-row optimistic guard; both compose.
+**CAS guards by path.** `kb_extract_jobs` carries a `version` column with the
+`cas_update` helper used by the adopt path (§6.1). The work-scoped rescan does
+not use version CAS: it upserts through `upsert_pending_candidate`, which treats
+a confirmed row as terminal and refreshes only a changed pending payload, and it
+holds the workspace advisory lock as its cross-process guard. Both paths must
+never overwrite a fresher `proposed_payload` / `promotion_status`; the version
+preimage is the per-row optimistic guard for adopt, and the file lock serializes
+the rescan writers.
 
 ---
 
@@ -278,9 +280,10 @@ TOCTOU window between promotion-row reads and `mark_confirmed` writes in the
    `E_VERSION` (exit 76) to the CLI and advise retry.
 
 Cross-chapter rescan and missing-KB detection also write to
-`kb_extract_jobs` and **must** pass the read-preimage version through
-`upsert_pending_candidate` to avoid overwriting fresher `proposed_payload` /
-`promotion_status` values.
+`kb_extract_jobs` through `upsert_pending_candidate`, under the same advisory
+lock; that upsert treats a confirmed row as terminal and refreshes only a changed
+pending payload, so a fresher `proposed_payload` / `promotion_status` is not
+overwritten.
 
 ```text
 ┌────────────────────────────────────────────────┐

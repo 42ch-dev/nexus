@@ -240,7 +240,7 @@ The `stale` flag is **informational** — the caller cannot break another proces
 
 #### 6.4 Stale Lock Recovery
 
-The only safe recovery for a zombie lock is to kill the holder process (SIGTERM) so the OS releases `flock`. The `stale` flag in `Locked` enables automated recovery (e.g., a daemon supervisor that kills stale holders).
+The only safe recovery for a zombie lock is to kill the holder process (SIGTERM) so the OS releases `flock`. The `stale` flag in `Locked` is informational only; the documented action is to terminate the holder (SIGTERM) so the OS releases the lock.
 
 ---
 

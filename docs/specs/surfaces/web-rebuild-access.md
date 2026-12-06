@@ -43,7 +43,7 @@ The browser gate reads the unguarded `GET /v1/daemon/runtime/status`: `workspace
 ### 6. Current limitations
 
 - Workspace creation is not exposed: no route, no core create, and the `＋ 新建工作区` chip stays disabled.
-- Electron `ensure_setup_bootstrap` IPC has no renderer consumer; the desktop contract either retires or documents it.
+- Electron `ensure_setup_bootstrap` IPC has no renderer consumer; the desktop contract lists it in [desktop-shell.md §4](desktop-shell.md#4-ipc-and-sender-boundary).
 
 ## Invariants
 
