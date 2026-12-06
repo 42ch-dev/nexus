@@ -280,5 +280,9 @@ async fn inspector_hidden_from_creator_help_but_usable() {
         hidden.status.success(),
         "creator inspector --help must work"
     );
-    assert!(stdout(&hidden).contains("moment"));
+    let hidden_help = stdout(&hidden);
+    assert!(
+        cli_help::advertises(&hidden_help, "moment"),
+        "inspector --help must list 'moment': {hidden_help}"
+    );
 }

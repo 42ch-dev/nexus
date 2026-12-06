@@ -68,8 +68,8 @@ fn works_completion_lock_help_shows_subcommands() {
     let help_text = String::from_utf8(output).unwrap();
 
     assert!(
-        help_text.contains("release"),
-        "completion-lock --help must list 'release' subcommand"
+        cli_help::advertises(&help_text, "release"),
+        "completion-lock --help must list 'release' subcommand: {help_text}"
     );
 }
 
