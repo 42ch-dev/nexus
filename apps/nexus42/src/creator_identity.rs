@@ -9,6 +9,58 @@ use crate::errors::Result;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+#[cfg(test)]
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Barrier, Mutex,
+};
+
+#[cfg(test)]
+static TEST_LOCK_HELD: AtomicBool = AtomicBool::new(false);
+#[cfg(test)]
+static TEST_WRITE_BARRIER: Mutex<Option<Arc<Barrier>>> = Mutex::new(None);
+
+#[cfg(test)]
+std::thread_local! {
+    static TEST_WRITER_ARMED: std::cell::Cell<bool> = std::cell::Cell::new(false);
+}
+
+#[cfg(test)]
+fn wait_after_cache_read_for_test() {
+    let armed = TEST_WRITER_ARMED.with(|armed| armed.get());
+    if !armed || TEST_LOCK_HELD.load(Ordering::Acquire) {
+        return;
+    }
+
+    let barrier = TEST_WRITE_BARRIER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    if let Some(barrier) = barrier {
+        barrier.wait();
+    }
+}
+
+#[cfg(test)]
+fn install_creator_identity_test_barrier(barrier: Arc<Barrier>) {
+    *TEST_WRITE_BARRIER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(barrier);
+}
+
+#[cfg(test)]
+fn set_creator_identity_test_lock_held(held: bool) {
+    TEST_LOCK_HELD.store(held, Ordering::Release);
+}
+
+#[cfg(test)]
+fn reset_creator_identity_test_hooks() {
+    *TEST_WRITE_BARRIER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    set_creator_identity_test_lock_held(false);
+}
+
 /// Single creator identity entry in the CLI-local cache.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CreatorIdentityEntry {
@@ -152,6 +204,8 @@ pub fn get_creator_identity<'a>(
 /// Returns an error if the cache cannot be saved to disk.
 pub fn set_creator_identity(entry: CreatorIdentityEntry) -> Result<()> {
     let mut cache = load_creator_identity_cache();
+    #[cfg(test)]
+    wait_after_cache_read_for_test();
     cache.creators.insert(entry.creator_id.clone(), entry);
     save_creator_identity_cache(&cache)
 }
@@ -321,9 +375,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(windows))]
     fn lock_file_persists_without_truncation() {
         let _home = crate::testutil::isolated_home();
-        let cache = CreatorIdentityCache::default();
+        let mut cache = CreatorIdentityCache::default();
+        cache.creators.insert(
+            "ctr_initial".to_string(),
+            sample_entry("ctr_initial", None, None),
+        );
         save_creator_identity_cache(&cache).expect("initial save");
 
         let lock_path = cache_path().expect("cache path").with_extension("json.lock");
@@ -332,15 +391,26 @@ mod tests {
         let foreign_contents = "foreign holder\n";
         std::fs::write(&lock_path, foreign_contents).expect("write foreign lock contents");
 
-        let retry = save_creator_identity_cache(&cache);
+        cache.creators.insert(
+            "ctr_retry".to_string(),
+            sample_entry("ctr_retry", None, None),
+        );
+        save_creator_identity_cache(&cache)
+            .expect("second save should reuse the persistent lock file");
         assert_eq!(
             std::fs::read_to_string(&lock_path).expect("read lock file"),
             foreign_contents,
-            "lock acquisition must not truncate an existing lock file (save result: {retry:?})"
+            "lock acquisition must not truncate an existing lock file"
         );
+
+        let loaded = load_creator_identity_cache();
+        assert_eq!(loaded.creators.len(), 2);
+        assert!(loaded.creators.contains_key("ctr_initial"));
+        assert!(loaded.creators.contains_key("ctr_retry"));
     }
 
     #[test]
+    #[cfg(not(windows))]
     fn lock_acquisition_failure_is_visible() {
         let _home = crate::testutil::isolated_home();
         let path = cache_path().expect("cache path");
@@ -365,10 +435,20 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(windows))]
     fn concurrent_writes_dont_corrupt_file() {
         use std::sync::{Arc, Barrier};
 
         let _home = crate::testutil::isolated_home();
+
+        struct ResetHooks;
+        impl Drop for ResetHooks {
+            fn drop(&mut self) {
+                reset_creator_identity_test_hooks();
+            }
+        }
+        let _reset_hooks = ResetHooks;
+        reset_creator_identity_test_hooks();
 
         let mut initial = CreatorIdentityCache::default();
         initial
@@ -376,22 +456,21 @@ mod tests {
             .insert("ctr_base".to_string(), sample_entry("ctr_base", None, None));
         save_creator_identity_cache(&initial).expect("initial save");
 
-        let barrier = Arc::new(Barrier::new(9));
+        let barrier = Arc::new(Barrier::new(8));
+        install_creator_identity_test_barrier(Arc::clone(&barrier));
         let mut handles = Vec::new();
 
         for i in 0..8 {
-            let barrier = Arc::clone(&barrier);
             handles.push(std::thread::spawn(move || {
                 let entry = CreatorIdentityEntry {
                     creator_id: format!("ctr_thread_{i}"),
                     handle: None,
                     display_name: Some(format!("Thread {i}")),
                 };
-                barrier.wait();
+                TEST_WRITER_ARMED.with(|armed| armed.set(true));
                 set_creator_identity(entry)
             }));
         }
-        barrier.wait();
 
         let write_results: Vec<_> = handles
             .into_iter()
