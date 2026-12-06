@@ -5,16 +5,17 @@
 //! package never hides its peers, and nothing here writes to disk. Presence in the listing is a
 //! local readability fact, never publication, provenance or trust.
 //!
-//! Package-directory symlinks are canonicalized and must resolve beneath the canonical registry
-//! root. An in-root symlink remains compatible; an out-of-root symlink is listed as unavailable with
-//! a fixed path-free reason. Entries that are not directories, including dangling symlinks, are
-//! skipped. `package_dir` is a directory name's cursor identity, not its lossy rendering: valid
+//! Eligible package-directory symlinks are canonicalized and must resolve at or beneath the
+//! canonical registry root. An eligible entry whose resolved target is outside the root is reported
+//! unavailable with the fixed path-free reason; an in-root symlink remains compatible. Hidden and
+//! `_`-prefixed entries and entries that are not directories, including dangling symlinks, are
+//! skipped before containment is checked. Non-UTF-8 names are reported unavailable before containment
+//! is checked. `package_dir` is a directory name's cursor identity, not its lossy rendering: valid
 //! UTF-8 is kept verbatim and `%` and every byte outside valid UTF-8 are percent-escaped, so two
 //! distinct directories never share one identity and every entry stays addressable by its own
-//! cursor. A name that is not UTF-8 is reported as unavailable instead of being loaded. Availability
-//! means the manifest was readable and valid, the fragment parsed and its content hash was computed;
-//! it does not mean the fragment is structurally valid, which is the validate and compose stage's
-//! check.
+//! cursor. Availability means the manifest was readable and valid, the fragment parsed and its
+//! content hash was computed; it does not mean the fragment is structurally valid, which is the
+//! validate and compose stage's check.
 //!
 //! A `pattern.toml` or `workflow.ir.json` member is read only when the descriptor opened for it is a
 //! regular file no larger than [`MAX_MEMBER_BYTES`], and the read is capped at one byte past that
