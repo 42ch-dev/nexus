@@ -9,6 +9,9 @@
 
 #![cfg(feature = "connect-host")]
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
+
 use assert_cmd::Command;
 use serde_json::Value;
 use std::path::Path;
@@ -283,9 +286,16 @@ fn token_issue_creates_issuer_key_0600() {
 #[test]
 fn connect_token_help_lists_issue() {
     let tmp = TempDir::new().expect("tempdir");
-    cmd_with_home(tmp.path())
+    let output = cmd_with_home(tmp.path())
         .args(["connect", "token", "--help"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("issue"));
+        .get_output()
+        .stdout
+        .clone();
+    let help = String::from_utf8(output).expect("help output is UTF-8");
+    assert!(
+        cli_help::advertises(&help, "issue"),
+        "connect token --help must list 'issue': {help}"
+    );
 }

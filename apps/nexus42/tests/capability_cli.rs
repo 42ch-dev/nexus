@@ -5,6 +5,9 @@
 //! `~/.nexus42/capabilities/<name>/` (AR-35). The daemon-backed `list` leaf
 //! is retired (v1.193 P1) — its scenarios left with it.
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
+
 use assert_cmd::Command;
 use predicates::prelude::PredicateBooleanExt;
 use serde_json::json;
@@ -72,13 +75,10 @@ fn capability_group_is_hidden_from_root_help() {
         .stdout
         .clone();
     let help_text = String::from_utf8(output).unwrap();
-    let commands_section = help_text
-        .split("Commands:")
-        .nth(1)
-        .expect("Commands: section present in --help");
+    let names = cli_help::help_command_names_checked(&help_text);
     assert!(
-        !commands_section.contains("\n  capability"),
-        "top-level 'capability' must be hidden from the Commands list"
+        !names.iter().any(|name| name == "capability"),
+        "top-level 'capability' must be hidden from the Commands list: {names:?}"
     );
 }
 
@@ -92,28 +92,18 @@ fn capability_group_help_lists_only_validate_install() {
         .stdout
         .clone();
     let help = String::from_utf8(output).unwrap();
-    let commands_section = help
-        .split("Commands:")
-        .nth(1)
-        .expect("Commands: section present");
     for sub in ["validate", "install"] {
         assert!(
-            commands_section.contains(sub),
+            cli_help::advertises(&help, sub),
             "capability --help must list '{sub}'"
         );
     }
-    assert!(
-        !commands_section.contains("list"),
-        "no `list` subcommand — the daemon-backed leaf is retired (v1.193 P1)"
-    );
-    assert!(
-        !commands_section.contains("run"),
-        "no `run` subcommand (PL-7)"
-    );
-    assert!(
-        !commands_section.contains("scaffold"),
-        "no `scaffold` subcommand (PL-7)"
-    );
+    for retired in ["list", "run", "scaffold"] {
+        assert!(
+            !cli_help::advertises(&help, retired),
+            "no `{retired}` subcommand in the capability Commands list"
+        );
+    }
 }
 
 #[test]
