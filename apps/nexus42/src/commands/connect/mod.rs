@@ -798,6 +798,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(nexus42_no_wasm_target))]
     #[test]
     fn host_capability_holder_reserves_user_capability_names() {
         let home = temp_home();
