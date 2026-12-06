@@ -80,7 +80,7 @@ Review every hit. Allowed exceptions:
 - [ ] Check smoke scripts (`scripts/*.sh`) for hard-coded paths.
 
 ### 5. Verification gates
-- [ ] `cargo clippy --all -- -D warnings`
+- [ ] `cargo clippy --all --all-targets -- -D warnings`
 - [ ] `cargo test --all`
 - [ ] `pnpm --filter web run typecheck && pnpm --filter web run test`
 - [ ] `pnpm --filter @42ch/nexus-contracts run build`

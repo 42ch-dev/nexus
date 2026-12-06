@@ -172,7 +172,7 @@ pub fn reserve(&self, …) -> CoreResult<()> {
 
 ## Evidence
 
-- Repo rule — root `AGENTS.md` §Development Policy: clippy `pedantic` + `nursery` as `warn`, CI runs `--all -- -D warnings`, and "do not suppress with `#[allow(...)]` without a brief justification comment".
+- Repo rule — root `AGENTS.md` §Development Policy: clippy `pedantic` + `nursery` as `warn`, CI runs `--all --all-targets -- -D warnings`, and "do not suppress with `#[allow(...)]` without a brief justification comment".
 - Observed behaviour — clippy 0.1.98 (`48a229ceae`, 2026-09-01): statement-level `#[allow(clippy::significant_drop_tightening)]` on the guard binding does not suppress the finding; the equivalent fn-level attribute does. Reproduced on two minimal crates with `significant_drop_tightening = "warn"` in `[lints.clippy]`.
 - Sweep outcome — the v1.190 lint rounds removed the finding wherever a real fix existed and reserved the fn-level allow for the guards that intentionally span their operation; `cargo clippy --all --all-targets -- -D warnings` reached 0 errors with `cargo check --all --all-targets` at 0 errors and `cargo +nightly-2026-06-26 fmt --all --check` clean.
 - Related guard-lifetime semantics — [typed-authority-carriers-and-fences.md](../architecture-patterns/typed-authority-carriers-and-fences.md) covers *why* those particular guards must span the operation (fence leases and owner reservations).
