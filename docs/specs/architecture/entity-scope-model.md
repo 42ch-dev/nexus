@@ -674,7 +674,7 @@ Invalid transitions return `422` with stable error code on Daemon API.
 
 ##### 5.5.4 Rejected retention
 
-Rejected promotion candidates are retained in `Logs/kb/rejected/<YYYY-MM-DD>-<extract_job_id>.md` for audit. Retention is **indefinite** by default (no TTL); future iterations may add a `--prune-rejected` CLI — **durable roadmap:** DR-18 (`creator world kb` rejected-candidate `--prune-rejected`).
+Rejected promotion candidates are retained in `Logs/kb/rejected/<YYYY-MM-DD>-<extract_job_id>.md` for audit. Retention is **indefinite** by default (no TTL); a `--prune-rejected` CLI may be added — **durable roadmap:** DR-18 (`creator world kb` rejected-candidate `--prune-rejected`).
 
 ##### 5.5.5 Relationship to existing World KB taxonomy
 

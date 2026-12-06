@@ -90,7 +90,7 @@ Game-bible Works do not create or read `work_chapters`. Any code path that assum
 | `Works/<work_ref>/Logs/design/` | No | Design iteration logs |
 | `Works/<work_ref>/Logs/review/` | No | Review evidence and feedback |
 
-Game-bible profiles **must not** use `Stories/`, `Outlines/`, or `Drafts/` unless a future plan explicitly changes the profile. Those directories remain novel- and essay-specific.
+Game-bible profiles **must not** use `Stories/`, `Outlines/`, or `Drafts/` unless the profile is explicitly changed. Those directories remain novel- and essay-specific.
 
 **Not scaffolded in V1.54**: `work_chapters` rows, `volume-outline.md`, `foreshadowing.md`, `event-index.md`, `Stories/`, `Outlines/` — these are novel-specific.
 

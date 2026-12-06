@@ -10,8 +10,7 @@ The service-owned agent-profile persistence surface: `GET/PUT /v1/daemon/agent-h
 | --- | --- |
 | **Status** | Active |
 | **Owner** | Daemon API (agent-host family) + web client seam |
-| **Origin** | I-000064, delivered in iteration v1.220-developer-shell (plan `v1220-harness-profile`); promoted from the iteration package by its Phase 3 compound round |
-| **Related** | [schemas-directory-layout.md](schemas-directory-layout.md), [schemas-external-consumer-boundary.md](schemas-external-consumer-boundary.md), compass decision D6 (single additive daemon-api exception of the web rebuild IA) |
+| **Related** | [schemas-directory-layout.md](schemas-directory-layout.md), [schemas-external-consumer-boundary.md](schemas-external-consumer-boundary.md), web rebuild IA decision D6 (single additive daemon-api exception) |
 | **Invariants** | Desktop IPC path unchanged; browser path persists on the service; one daemon-global profile |
 
 ### 1. Problem
@@ -86,20 +85,14 @@ response object).
   `config.toml.lock` for their whole read, merge and publish, and publish
   through the same rename, so a reader never sees a partial document.
 
-#### Risk acceptance (cross-writer race) — superseded
+#### Cross-writer race resolution
 
 The TypeScript service is a second writer of `<user_home>/.nexus42/config.toml`
 alongside the Rust core, and both do whole-document read-modify-write. A lost
-update was accepted on 2026-10-23 under that condition, tracked as issue
-I-000065 with its own migration trigger (a lost update observed in practice, or
-any third writer added → move to a file lock or a core-owned write).
-
-That acceptance is **superseded**, and I-000065 stays recorded as the history of
-the decision rather than an open exposure: both writers now hold the same
+update is prevented rather than accepted: both writers hold the same
 `config.toml.lock` for their whole read-modify-write and publish through the same
-policy-preserving rename. The migration trigger has fired and its remedy is
-shipped — the lock protects the read-modify-write window, and the rename means a
-reader never observes a half-written document. The mechanism is
+policy-preserving rename. The lock protects the read-modify-write window, and the
+rename means a reader never observes a half-written document. The mechanism is
 [rust-core-service-boundary.md §7.2](rust-core-service-boundary.md#72-config-publication-one-normative-home).
 
 ### 4. Browser migration read (legacy localStorage)

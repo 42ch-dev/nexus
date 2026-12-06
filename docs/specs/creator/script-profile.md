@@ -75,7 +75,7 @@ Script Works do not create or read `work_chapters`. Any code path that assumes a
 | `Works/<work_ref>/Logs/write/` | No | Writing iteration logs |
 | `Works/<work_ref>/Logs/review/` | No | Review evidence and feedback |
 
-Script profiles **must not** use `Stories/`, `Outlines/`, `Drafts/`, or `Design/` unless a future plan explicitly changes the profile. Those directories remain specific to other profiles.
+Script profiles **must not** use `Stories/`, `Outlines/`, `Drafts/`, or `Design/` unless the profile is explicitly changed. Those directories remain specific to other profiles.
 
 **Not scaffolded in V1.55 P3**: full script writing run-loop, `work_chapters` rows, platform screenplay export, formatting normalization.
 

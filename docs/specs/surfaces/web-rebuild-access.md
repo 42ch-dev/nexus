@@ -8,10 +8,10 @@ Browser/dev entry: plain HTTP (local + LAN), tokenized startup URL → session c
 
 | Attribute | Value |
 | --- | --- |
-| **Status** | **Shipped** — iteration v1.219-web-rebuild (2026-10-22), plans `v1219-shell-and-access` T1/T4 + `v1219-onboarding` |
+| **Status** | **Shipped** — browser/dev entry, tokenized startup, first-run gate, 401 recovery, workspace family exposure and in-process promotion |
 | **Scope** | Browser/dev entry: plain HTTP (local + LAN), tokenized startup URL → session cookie, derived first-run gate, 401 recovery, workspace family exposure + in-process promotion |
 | **Owners** | `apps/nexus-service` (transport/auth), `crates/nexus-core-node` (admission/promotion), `apps/web` (gate/recovery UI) |
-| **Related** | [web-rebuild-ia.md](../../../.agents/adr/implemented/feature/2026-10-22-web-rebuild-ia.md) (IA), I-000059/I-000060/I-000061/I-000062 (entry gaps), I-000063 (workspace create deferred) |
+| **Related** | [web-rebuild-ia.md](../../../.agents/adr/implemented/feature/2026-10-22-web-rebuild-ia.md) (IA) |
 
 ### 1. Entry and transport
 
@@ -29,7 +29,7 @@ The browser gate reads the unguarded `GET /v1/daemon/runtime/status`: `workspace
 
 ### 4. Workspace family and promotion
 
-- Exposed (frozen contracts, no new schema): `GET /v1/daemon/workspaces`, `GET /v1/daemon/workspace`, `POST /v1/daemon/workspace/active`. `POST /v1/daemon/workspaces` (create) remains unexposed — I-000063.
+- Exposed (frozen contracts, no new schema): `GET /v1/daemon/workspaces`, `GET /v1/daemon/workspace`, `POST /v1/daemon/workspace/active`. `POST /v1/daemon/workspaces` (create) remains unexposed.
 - A fresh home opens service-only; creator/workspace home control is admitted via `CoreHomeService::open(user_home)`, while full-domain operations stay denied.
 - A successful first selection promotes the process in-process (same publication sequence as startup) and only then sets `workspace_initialized`. Selection + promotion are serialized per service so concurrent requests cannot double-open the core.
 - The bootstrap-precreated `default` workspace is materialized on first select (`meta.json` + `<creative_root>/.nexus42/workspace.json`, display name `默认工作区`); `creative_root` derives server-side (legacy `workspace_path_by_creator` → `workspace_path` → `~/Nexus`). No user-facing copy claims an absolute path.
@@ -40,11 +40,10 @@ The browser gate reads the unguarded `GET /v1/daemon/runtime/status`: `workspace
 - Degraded service → one instance (wizard full-screen, shell top banner): `Nexus 服务暂不可用：{reason}。请确认本地服务正在运行后重试。` + `重试`; transport failures map to `无法连接本地服务`; stale probe responses are discarded by a monotonic generation guard. A fresh, not-yet-initialized home is **not** reported as degraded.
 - Workspace selection failure and gate re-probe failure report separately (`无法选择默认工作区` vs `状态刷新失败`).
 
-### 6. Deferred (tracked)
+### 6. Current limitations
 
-- Workspace creation (route + core create + re-enable the `＋ 新建工作区` chip) — I-000063.
-- Service-owned agent-profile persistence for browser clients (v1.219 uses `nexus-agent-profile:<creator_id>` in localStorage) — I-000064.
-- Electron `ensure_setup_bootstrap` IPC has no renderer consumer; retire or document it in the desktop contract.
+- Workspace creation is not exposed: no route, no core create, and the `＋ 新建工作区` chip stays disabled.
+- Electron `ensure_setup_bootstrap` IPC has no renderer consumer; the desktop contract either retires or documents it.
 
 ## Invariants
 

@@ -47,12 +47,12 @@ badge is a defect.
 These five elements are what the shipped surface renders
 (`apps/web/src/components/canvas/strategy-canvas/approve-disclosure.tsx`). **They do not yet say that
 a stubbed judge bounds the wait list**: a reader who sees predicted waits and a stubbed-judge count
-still has to know the §Levels rule to know the list is partial (I-000450).
+still has to know the §Levels rule to know the list is partial.
 
 ### Upgrade path
 
-Deeper levels are tracked, not promised: judge-branch exploration (I-000416), a budgeted model-call
-mode (I-000417), and signal-conditioned waits (I-000418). Each carries its trigger; none is implied by
+Deeper levels are not promised: judge-branch exploration, a budgeted model-call
+mode, and signal-conditioned waits. Each carries its trigger; none is implied by
 this document.
 
 ## Invariants
@@ -67,7 +67,7 @@ this document.
   body is not walked. An effect that only happens on a collapsed branch is still reported.
 - **The wait list is not exhaustive.** Because a node whose `exit_when` is `llm_judge` is left only
   along its `default` edge, a wait behind any other branch of that node is never predicted. Neither
-  the trajectory nor the shipped disclosure marks the list as partial (I-000450), so a consumer
+  the trajectory nor the shipped disclosure marks the list as partial, so a consumer
   applies the §Levels rule rather than reading the list as complete — an obligation on the consumer,
   not a claim that the surface states it.
 

@@ -68,7 +68,7 @@ Essay Works do not create or read `work_chapters`. Any code path that assumes a 
 | `Works/<work_ref>/Drafts/draft.md` | Yes, if manuscript sync is explicitly enabled | Canonical essay正文 artifact |
 | `Works/<work_ref>/Logs/**` | No | Process logs and review evidence |
 
-Essay profiles **must not** use `Stories/` unless a future plan explicitly changes the profile. That directory remains novel-specific.
+Essay profiles **must not** use `Stories/` unless the profile is explicitly changed. That directory remains novel-specific.
 
 ---
 
@@ -167,7 +167,7 @@ AND works.intake_status == complete
 → works.status = completed
 ```
 
-Completion does not enqueue a next chapter, next volume, or new Work. Reopening an essay Work follows the generic Work reopen path, not the novel completion-lock path unless a future plan explicitly generalizes that lock.
+Completion does not enqueue a next chapter, next volume, or new Work. Reopening an essay Work follows the generic Work reopen path, not the novel completion-lock path unless that lock is explicitly generalized.
 
 **Shipped implementation anchors:** [`202606190004_work_profile_essay.sql`](../../../crates/nexus-local-db/migrations/202606190004_work_profile_essay.sql) added `essay` to the stored profile constraint; [`crates/nexus-local-db/src/works.rs`](../../../crates/nexus-local-db/src/works.rs) provides `is_essay_profile`; [`crates/nexus-local-db/src/work_chapters.rs`](../../../crates/nexus-local-db/src/work_chapters.rs) provides `is_essay_complete` (intake complete + finalized draft, not novel chapter completion). [`crates/nexus-core/src/works.rs`](../../../crates/nexus-core/src/works.rs) invokes that completion check for essay Works and promotes `works.status` to `completed` on its writable path.
 

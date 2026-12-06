@@ -2,13 +2,13 @@
 
 ## Scope
 
-Former `nexus.reference.refresh` capability and the refreshable reference-body pipeline — retired V1.231
+Former `nexus.reference.refresh` capability and the refreshable reference-body pipeline — retired.
 
 ## Current state
 
 | Attribute | Value |
 | --- | --- |
-| **Status** | **Retired (V1.231)** — no live surface. Kept only as the retirement pointer. |
+| **Status** | **Retired** — no live surface. Kept only as the retirement pointer. |
 | **Document class** | Master (retired) |
 | **Scope** | The former reference refresh policy model, `reference_sources` refresh columns, `nexus.reference.refresh` capability and its scheduler hook |
 | **Retired by** | [ADR K1 — Data handling](../../../.agents/adr/implemented/architecture/2026-11-10-retire-user-scope-and-references.md#data-handling); [local-db-schema.md](local-db-schema.md) §4.1.1 |
