@@ -17,8 +17,6 @@ export interface ServiceOptions {
   socketPath?: string;
   /** ACP registry CDN base; must pass the legacy public-HTTPS validation. */
   cdnUrl?: string;
-  /** Enable the embedded MCP lane for peers that request it. */
-  embeddedMcp?: boolean;
   webDist?: string | null;
 }
 
@@ -30,7 +28,6 @@ export interface ResolvedServiceConfig extends ServiceOptions {
   transport: 'http' | 'unix';
   socketPath?: string;
   cdnUrl?: string;
-  embeddedMcp: boolean;
   webDist: string | null;
 }
 export const MAX_REQUEST_BYTES = 1024 * 1024;
@@ -358,7 +355,6 @@ export function resolveServiceConfig(options: ServiceOptions): ResolvedServiceCo
     transport,
     socketPath,
     cdnUrl,
-    embeddedMcp: options.embeddedMcp === true,
     webDist: resolveWebDist(options.webDist),
   };
 }
@@ -374,7 +370,6 @@ export interface CliArgs {
   transport: 'http' | 'unix';
   socketPath?: string;
   cdnUrl?: string;
-  embeddedMcp: boolean;
   webDist?: string;
   /** Suppresses the startup browser auto-open (access spec §3.1). */
   noOpen: boolean;
@@ -392,7 +387,6 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let transport: 'http' | 'unix' = 'http';
   let socketPath: string | undefined;
   let cdnUrl: string | undefined;
-  let embeddedMcp = false;
   let webDist: string | undefined;
   let noOpen = false;
   let hostGiven = false;
@@ -441,9 +435,6 @@ export function parseCliArgs(argv: string[]): CliArgs {
       case '--web-dist':
         webDist = resolve(args[++i] ?? '');
         break;
-      case '--embedded-mcp':
-        embeddedMcp = true;
-        break;
       case '--no-open':
         noOpen = true;
         break;
@@ -487,7 +478,6 @@ export function parseCliArgs(argv: string[]): CliArgs {
     transport,
     socketPath,
     cdnUrl,
-    embeddedMcp,
     webDist,
     noOpen,
   };
