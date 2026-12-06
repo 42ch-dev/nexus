@@ -109,7 +109,7 @@ cargo test -p <crate>
 cargo clippy -p <crate> -- -D warnings
 ```
 
-Before opening a PR, run the **full** gates in [Local checks (mirror CI)](#local-checks-mirror-ci) below (`cargo clippy --all`, `cargo test --all`, workspace `pnpm run typecheck`, etc.).
+Before opening a PR, run the gates in [Local checks (mirror CI)](#local-checks-mirror-ci) below for the jobs your change can trigger.
 
 See [`AGENTS.md`](../AGENTS.md) for `target/` disk hygiene and when to run `cargo clean`.
 
@@ -260,32 +260,53 @@ For wire-type changes, also run `bash tooling/check-wire-drift.sh` before pushin
 
 ## Local checks (mirror CI)
 
-Run these before requesting review. Order follows the main pipeline in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Stop and fix at the first failure.
+Run these before requesting review. [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) is the authoritative, path-filtered definition: every job below is gated on its own `changes` filter, so run only the jobs your change can trigger. Each `### <job-id>` heading is a CI job id, in workflow order, and lists the local equivalent of every blocking `run:` step. Setup, cache and version-recording steps are not gates and are omitted.
 
-### 1. Schemas and codegen
+Toolchains these jobs use:
+
+- **Node 22 + pnpm 11** — every `pnpm` and `node --test` step.
+- **Rust stable with `clippy`**, plus the **pinned nightly `rustfmt`** installed above — every `cargo` step.
+- **`wasm32-unknown-unknown`** — jobs that compile `nexus-wasm-host` or a compute module, whose `build.rs` builds the embedded modules from source: `rustup target add wasm32-unknown-unknown`.
+- **Python 3** — `tooling/check-docs-specs.py` and the inline workspace-version read in the cargo-cache steps.
+
+Rust jobs run under `SQLX_OFFLINE=true`; export it once or prefix each command. Stop and fix at the first failure.
+
+### validate-schemas
 
 ```bash
 pnpm run validate-schemas
-pnpm run codegen
-git diff --exit-code packages/nexus-contracts/src/generated/ crates/nexus-contracts/src/generated/
 ```
 
-### 2. Schema consistency and wire drift
+### verify-codegen
+
+Proves the committed generated trees match the schemas, that every consumer compiles against regenerated output, and that generated wire types and callsites still line up with the real tree. Needs Rust and the wasm32 target, because callsite coverage compiles the workspace.
 
 ```bash
-bash tooling/check-schema-drift.sh
+pnpm run codegen
+pnpm --filter nexus-codegen test
+git diff --exit-code packages/nexus-contracts/src/generated/
+pnpm --filter @42ch/nexus-native run build
+pnpm --filter @42ch/nexus-provider-acp run build
+pnpm --filter @42ch/nexus-service run build
+pnpm --dir apps/desktop-electron run build
+pnpm run typecheck
+test -d packages/nexus-contracts/src/generated && test -f packages/nexus-contracts/src/generated/index.ts
+test -d crates/nexus-contracts/src/generated && test -f crates/nexus-contracts/src/generated/mod.rs
 bash tooling/check-wire-drift.sh
+bash tooling/check-codegen-callsite-coverage.sh
 ```
 
-### 3. Rust: format, lint, sqlx offline check, tests
+### rust-checks
 
-Formatting uses the **pinned** nightly rustfmt:
+Formatting uses the **pinned** nightly rustfmt (`FMT_NIGHTLY` in the workflow):
 
 ```bash
 cargo +nightly-2026-06-26 fmt --all -- --check
 cargo clippy --all -- -D warnings
-SQLX_OFFLINE=true cargo check --all --all-targets
-SQLX_OFFLINE=true cargo test --all
+node -e 'for (const { manifest } of require("./tooling/release/version-brackets.json").contract) console.log(manifest)' \
+  | while read -r manifest; do cargo fetch --manifest-path "$manifest"; done
+node tooling/release/check-contract-packageability.mjs --require-clean
+node --test 'tooling/release/*.test.mjs'
 ```
 
 To apply formatting locally (instead of check-only):
@@ -294,27 +315,78 @@ To apply formatting locally (instead of check-only):
 cargo +nightly-2026-06-26 fmt --all
 ```
 
-### 4. TypeScript
+### verify-sqlx-offline
 
-`pnpm run codegen` already builds `@42ch/nexus-contracts`. Then:
+Proves the committed `.sqlx/` metadata is *sufficient* for every query macro. Freshness is not this gate: `cargo sqlx prepare --check` needs a live database that can describe every query, so it never runs in CI.
 
 ```bash
-pnpm run typecheck
-pnpm run build
-pnpm run test
+SQLX_OFFLINE=true cargo check --all --all-targets
 ```
 
-When you only touch `apps/web` or UI guardrails:
+### rust-clippy-connect-host
+
+The opt-in Connect graph is a second, differently feature-unified dependency graph that the default Clippy graph never sees.
+
+```bash
+SQLX_OFFLINE=true cargo clippy -p nexus42 --features connect-host --all-targets -- -D warnings
+```
+
+### provider-conformance
+
+Spawns the neutral stream-conformance runner against the real native provider adapters; needs `python3` for its scripted speakers.
+
+```bash
+SQLX_OFFLINE=true cargo test -p nexus-provider-conformance
+```
+
+### typescript-checks
+
+Contracts are built first; the type-aware lint pass resolves workspace imports through each package's built declarations, so native, provider-acp and service are built in dependency order before `lint`.
+
+```bash
+pnpm --filter @42ch/nexus-contracts run build
+pnpm run typecheck
+pnpm --filter @42ch/nexus-native run build
+pnpm --filter @42ch/nexus-provider-acp run build
+pnpm --filter @42ch/nexus-service run build
+pnpm run lint
+node --test tooling/check-pre-push-hook.test.mjs
+```
+
+### nexus-service-regressions
+
+The boot and bind-gate regressions spawn a real `dist/main.js` that loads the gitignored native addon, so the addon must be staged and the CLI built. CI also asserts its platform's staged `.node`/`compatibility.json` pair.
+
+```bash
+pnpm --filter @42ch/nexus-contracts run build
+pnpm --filter @42ch/nexus-native run build
+pnpm --filter @42ch/nexus-provider-acp run build
+node packages/nexus-native/scripts/build.mjs
+cargo build --locked -p nexus42 --bin nexus42
+pnpm --filter @42ch/nexus-service run test
+node apps/nexus-service/tooling/run-service-tests.mjs --self-test
+node apps/nexus-service/tooling/check-service-test-discovery.mjs --self-test
+node apps/nexus-service/tooling/check-service-test-discovery.mjs
+node --test packages/nexus-native/tests/config-publication.test.mjs
+```
+
+### web-build
 
 ```bash
 pnpm run build:web
-pnpm run test:web
-bash tooling/check-ui-guardrails.sh
+node --test scripts/workspace-build.test.mjs
+pnpm --filter web test
+pnpm --filter design-studio test
+node --test \
+  scripts/public-first-workflow.test.mjs \
+  scripts/public-first-workflow-request-guard.test.mjs \
+  scripts/dev-backend-manifest.test.mjs \
+  scripts/dev-cli-web.test.mjs \
+  scripts/proof-rft-dx.test.mjs \
+  scripts/rft-inventory.test.mjs
 ```
 
-CI also runs dedicated `web` and `@42ch/nexus-ui` jobs; match those when your change is limited to those packages.
-
-### 5. Repository script guards (hermetic)
+### scripts-hermetic
 
 The worktree sweeper and the submodule initializer own destructive or metadata-rewriting paths, so their guard
 suites run against disposable fixtures only. Run both through the same wrapper CI uses:
@@ -346,6 +418,208 @@ This path is opt-in and never runs in CI. It provisions its own fixture store th
 `mstar-harness store upgrade` flow (after writing a fixture `.mstarc`) and asserts the installed CLI's own
 output contract. A store-era CLI answers a JSON envelope rather than the row shape above, so do not treat the
 smoke as a test of the sweeper's row parser.
+
+### design-tokens
+
+```bash
+node --test tooling/design-tokens/scripts/project-tokens.test.mjs
+```
+
+### nexus-ui
+
+```bash
+pnpm --filter @42ch/nexus-ui run build
+pnpm --filter @42ch/nexus-ui run typecheck
+pnpm --filter @42ch/nexus-ui run test
+```
+
+### schema-consistency-check
+
+Schema and wire drift, the knowledge-entry seam scan and its self-test, the graph-pin matrix plus every cohort run against the real workspace, the authoring consumer in both selections, and the work-artifact write guards. The `Authoring cohort lock follows its own manifest` step only runs when the cohort's own manifest changed.
+
+```bash
+bash tooling/check-schema-drift.sh
+bash tooling/check-wire-drift.sh
+bash tooling/check-kb-stub-surface.sh
+bash tooling/check-kb-stub-surface.sh --selftest
+bash tooling/check-graph-pins.sh
+bash tooling/check-graph-pins.sh --cohort domain
+bash tooling/check-graph-pins.sh --cohort policy
+bash tooling/check-graph-pins.sh --cohort catalog
+bash tooling/check-graph-pins.sh --cohort capability
+bash tooling/check-graph-pins.sh --cohort connect
+cargo fetch --manifest-path tooling/fixtures/authoring-cohorts/Cargo.toml
+git diff --exit-code -- tooling/fixtures/authoring-cohorts/Cargo.lock
+bash tooling/check-graph-pins.sh --cohort authoring
+cargo run --locked --offline --manifest-path tooling/fixtures/authoring-cohorts/Cargo.toml
+cargo run --locked --offline --manifest-path tooling/fixtures/authoring-cohorts/Cargo.toml --features authoring
+node --test tooling/check-graph-pins.test.mjs
+bash tooling/check-work-artifact-writes.sh
+bash tooling/check-work-artifact-writes.test.sh
+```
+
+The synthetic negative controls (`Work artifact write guard — synthetic direct write must fail`) exist only as an inline CI step that builds throwaway fixtures and asserts each one is rejected; there is no standalone local command for them. The scan itself is `bash tooling/check-work-artifact-writes.sh`, and the cfg-classification fixtures are `bash tooling/check-work-artifact-writes.test.sh` above.
+
+### module-dx
+
+Needs the wasm32 target. Both module validators assert the built artifact pair exists, because the conformance test skips (fail-open) when its env pair is unset.
+
+```bash
+cargo test --manifest-path modules/nexus-module-sdk/Cargo.toml
+cargo test --manifest-path modules/nexus-module-test/Cargo.toml
+bash tooling/check-module-sdk-drift.sh
+cargo build --release --target wasm32-unknown-unknown --manifest-path modules/basic-combat/Cargo.toml
+cd modules/basic-combat
+WASM="${PWD}/target/wasm32-unknown-unknown/release/basic_combat.wasm"
+NEXUS_MODULE_TEST_WASM="${WASM}" NEXUS_MODULE_TEST_MANIFEST="${PWD}/manifest.json" \
+  cargo test --manifest-path ../nexus-module-test/Cargo.toml \
+    --test fixture_conformance real_basic_combat_artifact_conformance
+cd ../..
+cargo build --release --target wasm32-unknown-unknown --manifest-path modules/_template/Cargo.toml
+cd modules/_template
+WASM="${PWD}/target/wasm32-unknown-unknown/release/template_dice.wasm"
+NEXUS_MODULE_TEST_WASM="${WASM}" NEXUS_MODULE_TEST_MANIFEST="${PWD}/manifest.json" \
+  cargo test --manifest-path ../nexus-module-test/Cargo.toml \
+    --test fixture_conformance real_template_artifact_conformance
+cd ../..
+cargo test -p nexus-wasm-host --test basic_combat
+```
+
+### docs-specs
+
+```bash
+python3 tooling/check-docs-specs.py
+```
+
+### ui-guardrails
+
+The promoted-wrapper forbidden-import and Studio-boundary guard. Run it whenever you touch UI packages or their wrappers:
+
+```bash
+bash tooling/check-ui-guardrails.sh
+```
+
+### rust-tests
+
+The product test matrix, one row per group. Rows expand to their exact package set; the `capability` row additionally needs `--features nexus-capability/wasm`, because its wasm-gated half is compiled out under default features.
+
+```bash
+SQLX_OFFLINE=true cargo test -p nexus-contracts -p nexus-home-layout -p nexus-local-db \
+  -p nexus-cloud-domain -p nexus-config-metadata -p nexus-memory-conformance \
+  -p nexus-spoke-adapter
+SQLX_OFFLINE=true cargo test -p nexus-orchestration -p nexus-creator -p nexus-creator-memory -p nexus-cloud-sync
+SQLX_OFFLINE=true cargo test -p nexus-knowledge -p nexus-narrative -p nexus-moment-context-assembly -p nexus-wasm-host
+SQLX_OFFLINE=true cargo test -p nexus-capability --features nexus-capability/wasm
+SQLX_OFFLINE=true cargo test -p nexus-workflow-ir
+SQLX_OFFLINE=true cargo test -p nexus-execution
+SQLX_OFFLINE=true cargo test -p nexus42
+SQLX_OFFLINE=true cargo test -p nexus-acp-host -p nexus-agent-host
+```
+
+The `orchestration-core` row also carries the named preset suites, which the package set above cannot select on its own:
+
+```bash
+cargo test -p nexus-orchestration --test sample_self_check
+cargo test -p nexus-preset
+cargo test -p nexus-workflow-simulate --lib
+cargo test -p nexus-orchestration --lib preset_runtime::tests::parity
+cargo test -p nexus-orchestration --test embedded_preset_trajectory --test sample_trajectory
+```
+
+The `cli` and `hosts` rows spawn a provider-acp test peer, so build its package chain first:
+
+```bash
+pnpm --filter @42ch/nexus-contracts run build
+pnpm --filter @42ch/nexus-provider-acp build
+```
+
+### rust-connect-host
+
+The Connect-only runtime bin and its supported verification shape. Needs the wasm32 target; CI sets `NEXUS42_REQUIRE_WASM_TARGET=1` so a host without it fails as a named build error.
+
+```bash
+cargo check -p nexus42 --no-default-features --features connect-host --bin nexus-runtime
+cargo build -p nexus42 --features connect-host --example runtime_smoke_probe
+cargo test -p nexus42 --features connect-host --test nexus_runtime_smoke \
+  headless_runtime_prints_readiness_serves_connect_and_has_no_http_listener -- --exact
+cargo test -p nexus42 --no-default-features --features connect-host --lib commands::connect::
+cargo test -p nexus42 --features connect-host --test connect_token_issue
+cargo test -p nexus42 --features connect-host --test command_surface_contract \
+  v1193_connect_help_describes_served_compute_surface -- --exact
+```
+
+### rust-memory-remote
+
+The memory-remote cohorts, each compiled as its own feature graph. `nexus-memory-conformance`'s twelve targets are `required-features = ["dev-graph-memory-remote"]`, so they are skipped by the `rust-tests` core row.
+
+```bash
+cargo test -p nexus42 --features memory-remote --test creator_memory_remote
+cargo test -p nexus-memory-conformance --features dev-graph-memory-remote
+cargo test -p nexus-core --features memory-remote --lib
+```
+
+### rust-core-feature-cohorts
+
+Library-only checks, no dev-target unification and no `--all-targets`: `cargo test` would unify dev-dependencies and could hide an uncompilable library cohort.
+
+```bash
+cargo check -p nexus-core --lib --no-default-features --locked
+cargo check -p nexus-core --lib --no-default-features --features execution --locked
+cargo check -p nexus-core --lib --no-default-features --features connect-client --locked
+cargo check -p nexus-core --lib --no-default-features --features connect-client,embedded-mcp --locked
+cargo check -p nexus-connect --no-default-features --locked
+cargo test -p nexus-connect --features connect-client,embedded-mcp --test retained_peer_contracts
+cargo test -p nexus-core --features connect-client,embedded-mcp --test peer_control
+```
+
+### rust-core-domain-owners
+
+The migrated domain owners, no optional features, non-actor owners at two test threads:
+
+```bash
+cargo test -p nexus-core \
+  --test world_services --test world_kb_contract --test world_pack_services \
+  --test work_services --test home_services --test preset_services \
+  --test reading_knowledge_services --test context_services \
+  --test content_services --test timeline_services --test memory_services \
+  --test memory_review_port \
+  --test local_memory_provider --test memory_receipts --test memory_reconcile \
+  --test memory_profile_admission --test memory_provider_config \
+  --test memory_provider_binding --test readonly_config_open \
+  --test legacy_content_migration \
+  --test creator_capture \
+  --test compose_ops --test strategy_candidate_store \
+  -- --test-threads=2
+```
+
+### rust-core-host-execution
+
+Each target names the feature set its crate-level `#![cfg]` needs; an `--exact` filter that matches nothing exits `0`, so assert the `1 passed` line rather than trusting the exit code alone.
+
+```bash
+cargo test -p nexus-core --features provider-host,compute \
+  --test retained_execution_contracts --test execution_lifecycle \
+  --test handle_ops --test approve_route \
+  -- --test-threads=2
+cargo test -p nexus-core --features execution --test simulation_services
+cargo test -p nexus-core --features execution --test work_artifact_production_shape \
+  simulated_scaffold_records_without_touching_work_tree -- --exact
+cargo test -p nexus-core --features execution --test work_artifact_production_shape \
+  a_failed_simulated_scaffold_leaves_the_work_tree_alone -- --exact
+cargo test -p nexus-core --features execution --lib \
+  owner::capabilities::tests::simulated_fs_write_records_and_preserves_an_existing_chapter -- --exact
+```
+
+### rust-core-host-state
+
+```bash
+cargo test -p nexus-core --features provider-host,compute \
+  --test workspace_commit --test capability_compute --test host_actor_lifecycle \
+  -- --test-threads=2
+cargo test -p nexus-core --features provider-host,compute \
+  --test actor_services \
+  -- --test-threads=4
+```
 
 ## Code style
 
