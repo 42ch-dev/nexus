@@ -140,6 +140,7 @@ SELF_TEST_README = """\
 | [`notes.txt`](notes.txt) | Not a page |
 | [`site`](https://example.com/spec) | External |
 | [`mail`](mailto:specs@example.com) | Mail |
+| [`MAIL`](MAILTO:SPECS@EXAMPLE.COM) | Upper-case mail |
 | [`anchor`](#agents) | Anchor |
 | [`self`](<>) | Empty angle target |
 
@@ -320,7 +321,12 @@ def check_index_links(index_text: str, root: Path = SPECS, label: str | None = N
     out: list[str] = []
     for lineno, line in index_section(index_text):
         for target in line_link_targets(line, defs):
-            if not target or "://" in target or target.startswith(("mailto:", "#")):
+            if (
+                not target
+                or "://" in target
+                or target.lower().startswith("mailto:")
+                or target.startswith("#")
+            ):
                 continue
             resolved = (root / target).resolve()
             try:
@@ -384,6 +390,8 @@ def self_test() -> list[str]:
         out.append(f"index link validation expected {sorted(expected)}, got: {links}")
     if any("<>" in link for link in links):
         out.append(f"an empty angle target must be skipped, got: {links}")
+    if any("MAILTO" in link.upper() for link in links):
+        out.append(f"a mail target must be exempt regardless of case, got: {links}")
     valid = {"page.md", "angle.md", "ref.md", "collapsed.md", "shortcut.md", "leak.md"}
     rejected = [link for link in links if link.rsplit(": ", 1)[-1] in valid]
     if rejected:
