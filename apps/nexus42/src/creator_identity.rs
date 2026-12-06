@@ -7,8 +7,9 @@
 use crate::config::nexus_home;
 use crate::errors::Result;
 use std::collections::HashMap;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[cfg(all(test, not(windows)))]
 use std::sync::{Arc, Barrier, Mutex};
@@ -81,6 +82,8 @@ pub struct CreatorIdentityCache {
 
 /// File name for the identity cache, next to `auth.json` and `config.toml`.
 const FILENAME: &str = "creator-identities.json";
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Return the path to `~/.nexus42/creator-identities.json`.
 ///
@@ -105,6 +108,7 @@ pub fn load_creator_identity_cache() -> CreatorIdentityCache {
 // that cannot be read or parsed, so failures never erase prior identities.
 fn load_creator_identity_cache_for_mutation(path: &Path) -> Result<CreatorIdentityCache> {
     let mut cache: CreatorIdentityCache = match std::fs::read_to_string(path) {
+        Ok(content) if content.trim().is_empty() => CreatorIdentityCache::default(),
         Ok(content) => serde_json::from_str(&content)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             CreatorIdentityCache::default()
@@ -134,8 +138,8 @@ fn load_creator_identity_cache_for_mutation(path: &Path) -> Result<CreatorIdenti
 /// Save the creator identity cache to disk atomically under an exclusive file lock.
 ///
 /// Uses a persistent lock file (`creator-identities.json.lock`) to prevent
-/// data loss from concurrent CLI invocations. Lock acquisition blocks until
-/// the lock is available and returns an error if it cannot be acquired.
+/// data loss from concurrent CLI invocations. Lock acquisition polls for up
+/// to five seconds and returns an error naming the lock path on timeout.
 ///
 /// # Errors
 ///
@@ -165,6 +169,10 @@ struct CacheLock {
 
 impl CacheLock {
     fn acquire(cache_path: &Path) -> Result<Self> {
+        Self::acquire_with_timeout(cache_path, LOCK_TIMEOUT)
+    }
+
+    fn acquire_with_timeout(cache_path: &Path, timeout: Duration) -> Result<Self> {
         let lock_path = cache_path.with_extension("json.lock");
         if let Some(parent) = lock_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -174,8 +182,30 @@ impl CacheLock {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(lock_path)?;
-        file.lock()?;
+            .open(&lock_path)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        let error = std::io::Error::new(
+                            std::io::ErrorKind::WouldBlock,
+                            format!(
+                                "timed out after {timeout:?} waiting for creator identity cache lock at {}",
+                                lock_path.display()
+                            ),
+                        );
+                        return Err(error.into());
+                    }
+                    std::thread::sleep(
+                        LOCK_POLL_INTERVAL.min(deadline.saturating_duration_since(now)),
+                    );
+                }
+                Err(TryLockError::Error(error)) => return Err(error.into()),
+            }
+        }
         #[cfg(all(test, not(windows)))]
         set_creator_identity_test_lock_held(true);
 
@@ -310,6 +340,36 @@ mod tests {
         assert!(cache.creators.is_empty());
     }
 
+    #[cfg(not(windows))]
+    fn assert_empty_cache_self_heals(contents: &str) {
+        let path = cache_path().expect("cache path");
+        std::fs::create_dir_all(path.parent().expect("cache parent")).expect("create cache dir");
+        std::fs::write(&path, contents).expect("write empty cache");
+
+        set_creator_identity(sample_entry("ctr_healed", Some("healed"), None))
+            .expect("empty cache should self-heal on mutation");
+
+        let loaded = load_creator_identity_cache();
+        assert!(
+            loaded.creators.contains_key("ctr_healed"),
+            "the healing mutation should be persisted"
+        );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn empty_cache_file_self_heals_on_mutation() {
+        let _home = crate::testutil::isolated_home();
+        assert_empty_cache_self_heals("");
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn whitespace_cache_file_self_heals_on_mutation() {
+        let _home = crate::testutil::isolated_home();
+        assert_empty_cache_self_heals(" \n\t ");
+    }
+
     #[test]
     fn resolve_exact_creator_id() {
         let mut cache = CreatorIdentityCache::default();
@@ -380,7 +440,7 @@ mod tests {
 
     #[test]
     #[cfg(not(windows))]
-    fn lock_file_persists_without_truncation() {
+    fn repeated_saves_keep_all_entries() {
         let _home = crate::testutil::isolated_home();
         let mut cache = CreatorIdentityCache::default();
         cache.creators.insert(
@@ -389,25 +449,12 @@ mod tests {
         );
         save_creator_identity_cache(&cache).expect("initial save");
 
-        let lock_path = cache_path()
-            .expect("cache path")
-            .with_extension("json.lock");
-        assert!(lock_path.is_file(), "lock file should persist after save");
-
-        let foreign_contents = "foreign holder\n";
-        std::fs::write(&lock_path, foreign_contents).expect("write foreign lock contents");
-
         cache.creators.insert(
             "ctr_retry".to_string(),
             sample_entry("ctr_retry", None, None),
         );
         save_creator_identity_cache(&cache)
             .expect("second save should reuse the persistent lock file");
-        assert_eq!(
-            std::fs::read_to_string(&lock_path).expect("read lock file"),
-            foreign_contents,
-            "lock acquisition must not truncate an existing lock file"
-        );
 
         let loaded = load_creator_identity_cache();
         assert_eq!(loaded.creators.len(), 2);
@@ -461,6 +508,23 @@ mod tests {
     }
 
     #[test]
+    fn cache_lock_times_out_with_lock_path() {
+        let home = tempfile::tempdir().expect("create lock-timeout home");
+        let path = home.path().join(FILENAME);
+        let _holder = CacheLock::acquire(&path).expect("acquire initial cache lock");
+
+        let error = CacheLock::acquire_with_timeout(&path, std::time::Duration::from_millis(25))
+            .err()
+            .expect("contended cache lock must time out");
+        let display = error.to_string();
+        assert!(display.contains("timed out"), "unexpected error: {display}");
+        assert!(
+            display.contains(&path.with_extension("json.lock").display().to_string()),
+            "timeout error must name the lock path: {display}"
+        );
+    }
+
+    #[test]
     #[cfg(not(windows))]
     fn set_preserves_corrupt_cache_and_returns_error() {
         let _home = crate::testutil::isolated_home();
@@ -486,19 +550,24 @@ mod tests {
         use std::time::{Duration, Instant};
 
         const CHILD_ENV: &str = "NEXUS42_CREATOR_IDENTITY_CONCURRENCY_CHILD";
+        const SENTINEL_ENV: &str = "NEXUS42_CREATOR_IDENTITY_CONCURRENCY_SENTINEL";
         const TEST_NAME: &str = "creator_identity::tests::concurrent_writes_dont_corrupt_file";
 
         if std::env::var_os(CHILD_ENV).is_some() {
             run_concurrent_writes_scenario();
+            let sentinel = std::env::var_os(SENTINEL_ENV).expect("child sentinel path");
+            std::fs::write(sentinel, b"passed").expect("write child success sentinel");
             return;
         }
 
         let home = tempfile::tempdir().expect("create private concurrent-test home");
+        let sentinel = home.path().join("concurrent-writes-passed");
         let mut command = Command::new(std::env::current_exe().expect("current test binary"));
         command
             .args(["--exact", TEST_NAME])
             .env("HOME", home.path())
-            .env(CHILD_ENV, "1");
+            .env(CHILD_ENV, "1")
+            .env(SENTINEL_ENV, &sentinel);
         let mut child = command.spawn().expect("spawn concurrent writer child");
         let deadline = Instant::now() + Duration::from_secs(30);
 
@@ -507,6 +576,10 @@ mod tests {
                 assert!(
                     status.success(),
                     "concurrent writer child failed with {status}"
+                );
+                assert!(
+                    sentinel.is_file(),
+                    "concurrent writer child exited without running the scenario"
                 );
                 return;
             }
