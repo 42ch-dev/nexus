@@ -53,9 +53,9 @@ use futures_util::{FutureExt as _, StreamExt};
 
 #[cfg(unix)]
 use crate::support::process::{
-    bounded_probe, bounded_ps, bounded_table_probe, live_token_pids, pid_alive, signal_pid,
+    bounded_probe, bounded_table_probe, live_token_pids, pid_alive, signal_pid,
     token_process_lines, try_live_token_pids, try_token_process_lines, wait_for_live_token_absence,
-    wait_for_live_token_appear, SpawnedTokenGuard, GROUP_SCAN_TOOL, LIVE_TOKEN_WAIT,
+    wait_for_live_token_appear, SpawnedTokenGuard, TableShape, GROUP_SCAN_TOOL, LIVE_TOKEN_WAIT,
     PROBE_DEADLINE,
 };
 use crate::support::process::{serial_real_runtime, ChildGuard};
@@ -298,7 +298,15 @@ fn proof_tool_capability() -> bool {
 /// must observe.
 #[cfg(unix)]
 fn live_dsh_children() -> Vec<i32> {
-    let out = bounded_ps(&["-eo", "pid=,ppid=,stat=,args="]).expect("ps process scan");
+    // A full table is all-or-nothing evidence: an empty, malformed or
+    // differently shaped table must fail loudly instead of reading as "no
+    // live child" and reporting unconfirmed cleanup as a pass.
+    let out = bounded_table_probe(
+        GROUP_SCAN_TOOL,
+        &["-eo", "pid=,ppid=,stat=,args="],
+        TableShape::PidPpidStatArgs,
+    )
+    .expect("ps process scan");
     let me = std::process::id().to_string();
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -921,7 +929,12 @@ fn exact_token_rejects_decimal_prefix_collision() {
     let pid = i32::try_from(child.id()).expect("sibling pid fits i32");
     let sibling_guard = ChildGuard::new(child);
     wait_for_live_token_appear(&sibling, pid, LIVE_TOKEN_WAIT);
-    let table = bounded_ps(&["-eo", "pid=,stat=,args="]).expect("ps process scan");
+    let table = bounded_table_probe(
+        GROUP_SCAN_TOOL,
+        &["-eo", "pid=,stat=,args="],
+        TableShape::PidStatArgs,
+    )
+    .expect("ps process scan");
     assert!(
         String::from_utf8_lossy(&table.stdout).contains(&sibling),
         "the sibling's row must be visible in the process table"
@@ -986,17 +999,77 @@ fn empty_full_table_probe_is_a_probe_error() {
         return;
     }
     assert!(
-        bounded_table_probe("/bin/sh", &["-c", "exit 0"]).is_none(),
+        bounded_table_probe("/bin/sh", &["-c", "exit 0"], TableShape::PidStatArgs).is_none(),
         "a successful probe with no process-table rows must never be accepted"
     );
-    let table = bounded_table_probe(GROUP_SCAN_TOOL, &["-eo", "pid=,stat=,args="])
-        .expect("a real process table is accepted");
+    let table = bounded_table_probe(
+        GROUP_SCAN_TOOL,
+        &["-eo", "pid=,stat=,args="],
+        TableShape::PidStatArgs,
+    )
+    .expect("a real process table is accepted");
     assert!(
         String::from_utf8_lossy(&table.stdout)
             .lines()
             .any(|line| line.split_whitespace().count() >= 2),
         "the accepted table must carry real rows"
     );
+}
+
+/// Retained regression: a zero-exit full table whose rows are blank,
+/// malformed, or mixed proves nothing about the system. Every row must carry
+/// the requested numeric columns and a real `ps` state column, and a
+/// fixed-width format must not grow extra columns; otherwise the whole probe
+/// fails closed (`None`). Real tables of each requested shape are still
+/// accepted, so the validator cannot pass by rejecting everything.
+#[cfg(unix)]
+#[test]
+fn malformed_full_table_probe_is_a_probe_error() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    for rows in [
+        " \n",
+        "17 not-a-state\n",
+        "17 S /bin/sh\n23 not-a-state\n",
+        "17 S /bin/sh\n\n",
+        "17 E /bin/sh\n",
+        "17 S? /bin/sh\n",
+        "wait S /bin/sh\n",
+        "17\n",
+    ] {
+        let script = format!("printf '%s' '{rows}'");
+        assert!(
+            bounded_table_probe("/bin/sh", &["-c", &script], TableShape::PidStatArgs).is_none(),
+            "the malformed pid/stat table {rows:?} must fail closed"
+        );
+    }
+    for (script, shape) in [
+        ("printf '1 not-a-state\\n'", TableShape::GroupStat),
+        ("printf '1 Ss extra\\n'", TableShape::GroupStat),
+        ("printf '17 1 not-a-state\\n'", TableShape::PidPpidStatArgs),
+        ("printf '17 Ss\\n'", TableShape::PidPpidStatArgs),
+    ] {
+        assert!(
+            bounded_table_probe("/bin/sh", &["-c", script], shape).is_none(),
+            "the table {script:?} does not match its requested shape and must fail closed"
+        );
+    }
+    for (script, shape) in [
+        ("printf '17 Ss\\n'", TableShape::PidStatArgs),
+        ("printf '17 RWNA\\n'", TableShape::PidStatArgs),
+        ("printf '17 ?\\n'", TableShape::PidStatArgs),
+        ("printf '1 Ss\\n'", TableShape::GroupStat),
+        ("printf '1 ?\\n'", TableShape::GroupStat),
+        ("printf '17 1 Ss\\n'", TableShape::PidPpidStatArgs),
+        ("printf '17 1 ?\\n'", TableShape::PidPpidStatArgs),
+    ] {
+        assert!(
+            bounded_table_probe("/bin/sh", &["-c", script], shape).is_some(),
+            "the shape-valid table {script:?} must be accepted"
+        );
+    }
 }
 
 /// Retained regression: a helper that writes AFTER its leader exits must not

@@ -125,17 +125,34 @@ impl Drop for OwnedProbe {
 /// contract as [`bounded_probe`]. Never PATH-resolved: a PATH `ps` may be
 /// the wrapper under test, so liveness must not depend on it.
 #[cfg(unix)]
-pub fn bounded_ps(args: &[&str]) -> Option<Output> {
+fn bounded_ps(args: &[&str]) -> Option<Output> {
     bounded_probe(GROUP_SCAN_TOOL, args)
 }
 
-/// [`bounded_ps`] for a FULL process table: a zero-exit probe whose stdout
-/// carries no valid row proves nothing about the system, so it fails closed
-/// (`None`) instead of reading as an empty table. Public so the empty-table
-/// regression can drive a command that exits successfully without printing.
+/// Column layout of a requested full process table. A full table is
+/// all-or-nothing evidence: every row must match the requested format, so a
+/// table that is empty, malformed or of another shape fails the probe instead
+/// of being read as "no matching process".
 #[cfg(unix)]
-pub fn bounded_table_probe(program: &str, args: &[&str]) -> Option<Output> {
-    table_probe(program, args, Instant::now() + PROBE_DEADLINE, true)
+#[derive(Clone, Copy)]
+pub enum TableShape {
+    /// `-eo pid=,stat=,args=` — numeric pid, real `ps` state, then args. The
+    /// args column may be empty, so a row needs only the two mandatory fields.
+    PidStatArgs,
+    /// `-eo pid=,ppid=,stat=,args=` — numeric pid and parent pid, real state.
+    PidPpidStatArgs,
+    /// `-eo pgid=,stat=` — exactly the two requested columns.
+    GroupStat,
+}
+
+/// [`bounded_ps`] for a FULL process table: a zero-exit probe whose stdout
+/// carries no row, or any row that does not match `shape`, proves nothing
+/// about the system, so it fails closed (`None`) instead of reading as an
+/// empty table. Public so the regressions can drive a command that exits
+/// successfully without printing a usable table.
+#[cfg(unix)]
+pub fn bounded_table_probe(program: &str, args: &[&str], shape: TableShape) -> Option<Output> {
+    table_probe(program, args, Instant::now() + PROBE_DEADLINE, true, shape)
 }
 
 /// Run `program` with `args`, bounded by [`PROBE_DEADLINE`].
@@ -211,18 +228,19 @@ fn run_probe(
     })
 }
 
-/// [`run_probe`] that additionally rejects a successful run without one
-/// valid process-table row: absence may only be derived from a complete
-/// observation, never from an empty or malformed one.
+/// [`run_probe`] that additionally rejects a successful run whose rows do not
+/// ALL match `shape` or that has no row: absence may only be derived from a
+/// complete observation, never from an empty, malformed or mixed one.
 #[cfg(unix)]
 fn table_probe(
     program: &str,
     args: &[&str],
     deadline: Instant,
     wait_for_group: bool,
+    shape: TableShape,
 ) -> Option<Output> {
     let out = run_probe(program, args, deadline, wait_for_group)?;
-    (out.status.success() && table_has_rows(&out.stdout)).then_some(out)
+    (out.status.success() && table_has_rows(&out.stdout, shape)).then_some(out)
 }
 
 /// Best-effort stderr note for destructor-reachable paths: a failed write
@@ -251,15 +269,54 @@ fn line_carries_token(line: &str, token: &str) -> bool {
     line.split_whitespace().any(|field| field == token)
 }
 
-/// Whether a full process-table snapshot contains at least one parseable
-/// `pid stat ...` row. A zero-exit probe with zero rows proves nothing about
-/// the system, so token absence must never be derived from it.
+/// Real `ps` state codes and suffixes across macOS and Linux. `?` is the
+/// code macOS prints when a state cannot be read; anything else
+/// (`not-a-state`) is not a state column.
 #[cfg(unix)]
-fn table_has_rows(stdout: &[u8]) -> bool {
-    String::from_utf8_lossy(stdout).lines().any(|line| {
-        let mut fields = line.split_whitespace();
-        fields.next().is_some_and(|pid| pid.parse::<i32>().is_ok()) && fields.next().is_some()
-    })
+const PS_STATE_CODES: &str = "DIRSTtUWXZP?";
+#[cfg(unix)]
+const PS_STATE_FLAGS: &str = "<>AELNSslVWX+";
+
+/// Whether `stat` is a real `ps` state column: one state code plus optional
+/// flag suffixes.
+#[cfg(unix)]
+fn ps_stat_is_valid(stat: &str) -> bool {
+    let mut chars = stat.chars();
+    chars
+        .next()
+        .is_some_and(|state| PS_STATE_CODES.contains(state))
+        && chars.all(|flag| PS_STATE_FLAGS.contains(flag))
+}
+
+/// Whether EVERY row of a full process-table snapshot matches `shape`, with at
+/// least one row. A zero-exit probe with zero rows, a malformed row, or a row
+/// of another requested shape proves nothing about the system, so absence must
+/// never be derived from it.
+#[cfg(unix)]
+fn table_has_rows(stdout: &[u8], shape: TableShape) -> bool {
+    let text = String::from_utf8_lossy(stdout);
+    let numeric = match shape {
+        TableShape::PidStatArgs | TableShape::GroupStat => 1,
+        TableShape::PidPpidStatArgs => 2,
+    };
+    let mut any = false;
+    for line in text.lines() {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let width_ok = match shape {
+            TableShape::GroupStat => fields.len() == numeric + 1,
+            TableShape::PidStatArgs | TableShape::PidPpidStatArgs => fields.len() > numeric,
+        };
+        if !width_ok
+            || fields[..numeric]
+                .iter()
+                .any(|field| field.parse::<i32>().is_err())
+            || !ps_stat_is_valid(fields[numeric])
+        {
+            return false;
+        }
+        any = true;
+    }
+    any
 }
 
 /// Process-table lines (`pid stat args`) whose command line carries `token`,
@@ -269,7 +326,11 @@ fn table_has_rows(stdout: &[u8]) -> bool {
 /// paths can skip without panicking.
 #[cfg(unix)]
 pub fn try_token_process_lines(token: &str) -> Option<Vec<String>> {
-    let out = bounded_table_probe(GROUP_SCAN_TOOL, &["-eo", "pid=,stat=,args="])?;
+    let out = bounded_table_probe(
+        GROUP_SCAN_TOOL,
+        &["-eo", "pid=,stat=,args="],
+        TableShape::PidStatArgs,
+    )?;
     Some(
         String::from_utf8_lossy(&out.stdout)
             .lines()
@@ -434,7 +495,13 @@ pub fn signal_group(pgid: i32, signal: rustix::process::Signal) {
 /// panic while unwinding.
 #[cfg(unix)]
 fn live_process_group(pgid: i32, deadline: Instant) -> Option<bool> {
-    let out = match table_probe(GROUP_SCAN_TOOL, &["-eo", "pgid=,stat="], deadline, false) {
+    let out = match table_probe(
+        GROUP_SCAN_TOOL,
+        &["-eo", "pgid=,stat="],
+        deadline,
+        false,
+        TableShape::GroupStat,
+    ) {
         Some(out) => out,
         None if Instant::now() >= deadline => return None,
         None => {
