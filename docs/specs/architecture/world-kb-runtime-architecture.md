@@ -258,10 +258,10 @@ This is the same lock `creator world kb adopt`, `creator works cron set`, and
 refusing on a version change. The work-scoped rescan does not use version CAS:
 `upsert_pending_candidate` reads the row, returns unchanged for a confirmed row or
 an identical pending payload, and otherwise updates only a `pending` row's payload
-fields. Its cross-process protection is the `Works/<work_ref>/.lock` file lock,
-which serializes the cooperating rescan writers (`creator world kb rescan`, the
-daemon cron, `creator run`); it is not a guard on the adopt path. The invariant
-both paths share is that a confirmed row is terminal and a fresher
+fields. Its cross-process coordination is the `Works/<work_ref>/.lock` file lock,
+which serializes the applicable Work callers — including the CLI adopt path — but
+does not replace the adopt path's row-level `version` CAS. The invariant both
+paths share is that a confirmed row is terminal and a fresher
 `proposed_payload` / `promotion_status` must not be overwritten.
 
 ---
