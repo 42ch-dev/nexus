@@ -1,7 +1,7 @@
 ---
 module: contracts-codegen
 date: 2026-07-24
-last_updated: 2026-12-05
+last_updated: 2026-12-06
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high

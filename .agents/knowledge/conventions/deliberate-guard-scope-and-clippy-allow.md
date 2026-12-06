@@ -17,7 +17,7 @@ tags:
   - lint-suppression
   - allow-with-reason
   - rust
-last_updated: 2026-09-25
+last_updated: 2026-12-06
 ---
 
 # Deliberately wide guard scopes and lint suppression

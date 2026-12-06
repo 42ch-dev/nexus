@@ -283,7 +283,7 @@ Formatting uses the **pinned** nightly rustfmt:
 
 ```bash
 cargo +nightly-2026-06-26 fmt --all -- --check
-cargo clippy --all --all-targets -- -D warnings
+SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings
 SQLX_OFFLINE=true cargo check --all --all-targets
 SQLX_OFFLINE=true cargo test --all
 ```

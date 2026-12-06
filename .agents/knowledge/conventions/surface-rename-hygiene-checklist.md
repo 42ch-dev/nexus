@@ -4,7 +4,7 @@ problem_type: convention
 category: conventions
 severity: medium
 date: 2026-07-05
-last_updated: 2026-10-12
+last_updated: 2026-12-06
 tags:
   - rename
   - hygiene
