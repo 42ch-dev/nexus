@@ -8,6 +8,8 @@
 //! #[path = "common/cli_help.rs"]
 //! mod cli_help;
 //! ```
+// Each integration test compiles its own copy of this module and calls only
+// the helpers its contracts need, so the unused remainder must not fail a build.
 #![allow(dead_code)]
 
 /// The `Commands:` block of a clap `--help` page: everything after the
