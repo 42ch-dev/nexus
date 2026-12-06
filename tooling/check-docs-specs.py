@@ -141,6 +141,7 @@ SELF_TEST_README = """\
 | [`site`](https://example.com/spec) | External |
 | [`mail`](mailto:specs@example.com) | Mail |
 | [`anchor`](#agents) | Anchor |
+| [`self`](<>) | Empty angle target |
 
 [ref]: ref.md
 [gone]: gone.md
@@ -283,6 +284,8 @@ def line_link_targets(line: str, defs: dict[str, str]) -> list[str]:
     normalized: list[str] = []
     for raw in out:
         target = raw.split("#", 1)[0]
+        if target == "<>":
+            continue
         normalized.append(target[2:] if target.startswith("./") else target)
     return normalized
 
@@ -379,6 +382,8 @@ def self_test() -> list[str]:
         }
     if len(links) != len(expected) or any(not any(raw in link for link in links) for raw in expected):
         out.append(f"index link validation expected {sorted(expected)}, got: {links}")
+    if any("<>" in link for link in links):
+        out.append(f"an empty angle target must be skipped, got: {links}")
     valid = {"page.md", "angle.md", "ref.md", "collapsed.md", "shortcut.md", "leak.md"}
     rejected = [link for link in links if link.rsplit(": ", 1)[-1] in valid]
     if rejected:
