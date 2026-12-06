@@ -2,13 +2,13 @@
 
 ## Scope
 
-Former User-scoped reference registry in SQLite and its `body.md` tree on disk — retired V1.231
+Former User-scoped reference registry in SQLite and its `body.md` tree on disk — retired.
 
 ## Current state
 
 | Attribute | Value |
 | --- | --- |
-| **Status** | **Retired (V1.231)** — no live surface. Kept only as the retirement pointer. |
+| **Status** | **Retired** — no live surface. Kept only as the retirement pointer. |
 | **Document class** | Master (retired) |
 | **Scope** | The former reference registry (`reference_sources`) and its `references/units/<id>/body.md` tree |
 | **Retired by** | [ADR K1 — Data handling](../../../.agents/adr/implemented/architecture/2026-11-10-retire-user-scope-and-references.md#data-handling); [local-db-schema.md](local-db-schema.md) §4.1.1 |

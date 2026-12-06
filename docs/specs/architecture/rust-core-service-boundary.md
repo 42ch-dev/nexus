@@ -117,7 +117,7 @@ These are the shipped dependency cohorts, kept as the regression contract: an ed
 | Ordinary CLI (`cli`, the default product selector) | Direct local commands, existing cloud clients and local ACP spawning; existing chronology/cron/ops library dependencies | daemon-runtime, Axum router, SPA, default libp2p, Node requirement, TS-service mediation or scheduler startup |
 | Optional CLI Connect (`cli,connect-host`) | Explicit spoke/libp2p plus existing spoke-adapter compute | implicit Rust daemon/HTTP host |
 | Connect-only runtime (`connect-host`, no defaults) | Existing stored-Actor invoke authority and spoke-connect/libp2p; explicit spoke-adapter `compute` preserves WASM/module-cache behavior | CLI-only ACP/agent-host, orchestration scheduler, SPA/HTTP/Node; `connect-host` must not imply `cli` |
-| TS native service | Current selection is core `[execution]` with native-owned Host/ProviderPort. The current-host completion selects `[execution,provider-host,compute]` and composes existing Rust owners: the workflow-control, observation/recovery and Compute whole-plan releases are accepted, and the public first workflow driver/guidance stay pending plan QC/QA and iteration integration (§6.5.1). Completing it is not merely changing the feature list. | old-daemon proxy, TS domain/SQL owner, duplicate engine/Host/WASM runtime; domain/default and Connect-only cohorts must not inherit native-service startup |
+| TS native service | Current cohort: core `execution`, `strategy-authoring`, `provider-host`, `compute`, with native-owned Host/ProviderPort. It composes existing Rust owners: the workflow-control, observation/recovery and Compute whole-plan releases are present, and the public first workflow driver/guidance are present in the current composition (§6.5.1). | old-daemon proxy, TS domain/SQL owner, duplicate engine/Host/WASM runtime; domain/default and Connect-only cohorts must not inherit native-service startup |
 
 The existing pure `nexus-preset` closure and default-disabled MCA/core spoke edges are retained. The app's spoke dependency also disables defaults; only `connect-host` explicitly enables its real compute feature. Current Connect invoke code already serves compute with stored holder/module scope and a shared cache; removing WASM to satisfy a graph slogan would delete supported functionality. The ordinary CLI may retain orchestration **library** edges for chronology/cron/ops without starting an engine. Core domain closure remains engine/Host/WASM-free.
 
@@ -191,15 +191,14 @@ Those dormant leaves have no CLI entries: the retired `creator workspace clone` 
 
 #### 6.5.1 Current-target reading
 
-These readings are the current target state, not a claim that every family is product-complete.
+These readings describe the current state, not a claim that every family is product-complete.
 
 - Landed World/Work, Actor/Character, ordinary CLI, and desktop-host behavior are outside the remaining completion scope except where a selected workflow or Compute operation touches their existing authorization, CAS, or durable-effect contracts.
 - Public workflow control includes schedule add/signal **and** `listSchedules`, `inspectSchedule`, `listWorkflowSessions`, `getWorkflowSession`, and `editCoreContext` in `apps/nexus-service/src/execution.ts`. Same-run `GET /v1/daemon/orchestration/sessions/{run_id}/events` is mounted by `workflow-observation.ts` over core-owned subscription/replay. The real-native control/observation journeys exercise append/resume, cancellation settlement, and restart visibility; these are not missing list/inspect/observation surfaces.
 - The remaining unmounted identities in this execution surface are core-context **history reads** and schedule **label/delete** mutations (`execution.ts` explicitly retains `route_not_migrated` for them). That narrow gap is distinct from product-wide acceptance/QA.
 - The TS-service Compute C1–C8 discovery/detail/run/history/accept/discard/terminal-clear routes are implemented in `compute.ts` over `crates/nexus-core/src/owner/compute.rs` and exercised by `compute-http.test.mjs`. What remains unqualified here is product acceptance/QA and Run Studio completeness, not backend route presence. A native feature flag or HTTP exercise alone does not close that UI/product obligation.
-- Public first-run and Quick Start are exercised as the clean-home public first workflow (`scripts/public-first-workflow.mjs` in deterministic mode) plus the Quick Start/startup guidance. Those receipts are plan artifacts pending plan QC/QA and iteration integration; the deterministic receipt is loopback-only and is **not** live qualification.
-- The single user-authorized live request has been **exercised once** against the pinned official origin: one admitted request, guard evidence complete, same-run replay, committed revision, restart without repeating the commit and confirmed cleanup all observed. It is a P3 plan-scope receipt, not a product shipment — it stays pending plan QC/QA and iteration integration, and the authorization is now spent, so a further live attempt needs a new explicit user grant.
-- The live gate still refuses an environment that does not name the inherited credential channel: that case stops at `credentials_unavailable` with zero admissions, and an inherited model-origin override is refused rather than silently stripped. The driver never reads, copies, prints or persists the secret — its value stays with the sealed runtime's normal credential resolver — and a transport or authentication failure **after** an admission consumes the authorization, with no retry.
+- Public first-run and Quick Start are exercised as the clean-home public first workflow (`scripts/public-first-workflow.mjs` in deterministic mode) plus the Quick Start/startup guidance. Deterministic evidence is loopback-only and is **not** live qualification.
+- A live request requires an explicit user authorization. The live gate refuses an environment that does not name the inherited credential channel: that case stops at `credentials_unavailable` with zero admissions, and an inherited model-origin override is refused rather than silently stripped. The driver never reads, copies, prints or persists the secret — its value stays with the sealed runtime's normal credential resolver — and a transport or authentication failure **after** an admission consumes the authorization, with no retry.
 
 ### 7. Concurrent writes (user-locked)
 
@@ -341,7 +340,7 @@ Measurement protocol: same candidate hardware and seeded real DB (500 entities,1
 - Removing Works reads (`creator works list|status|use`) or any retained leaf. CLI entries removed by this overlay are deletions of the *entry*, not of the capability
 - Uninterrupted native continuation across TS restart
 - New ARM Linux / musl / Windows ARM / Windows-or-Linux GUI support
-- Unauthorized paid or live model requests. The public first-run live example stays unshipped as a product feature: the one short authorized request has been exercised once as a plan-scope receipt (not a release qualification) and is spent; an environment that does not name the credential channel still stops with zero admissions, a future admitted failure would consume a new authorization, and none of this reopens general live spend.
+- Unauthorized paid or live model requests. A live request requires an explicit user authorization: the live gate refuses an environment that does not name the inherited credential channel with zero admissions, a failure after admission consumes the authorization with no retry, and neither reopens general live spend.
 - Destructive data reset as migration/implementation shortcut; this does not remove the shipped explicitly confirmed desktop local-state-reset function, whose scope/fencing/recovery contract is preserved in [desktop-shell.md](../surfaces/desktop-shell.md) §8
 - Browser/device/installed-deployment E2E as a development acceptance gate
 
@@ -353,7 +352,7 @@ A family that has landed on the target:
 2. Use this document for destination, host/lifetime, CLI disposition, the agreed vertical identity, and the remaining keep rules.
 3. When a remaining family lands on the target, fold the superseded section or record the deletion gate in the family plan. Do not leave two contradictory implementable topologies for the same family.
 
-The old mixed-handler topology no longer exists to conflict with. The retained route families are implemented and exercised (§6.5), while their product acceptance/QA and Run Studio completeness remain distinct from that evidence. Do not label implemented routes “unexercised”, or claim the remaining product/distribution/first-run qualification obligations are delivered without their own evidence.
+The old mixed-handler topology no longer exists to conflict with. The retained route families are implemented and exercised (§6.5), while their product acceptance and Run Studio completeness remain distinct from that evidence. Do not label implemented routes “unexercised”, or claim the remaining product/distribution/first-run qualification obligations are delivered without their own evidence.
 
 ## Invariants
 

@@ -18,7 +18,8 @@ The corpus is organized by subject area under `docs/specs/<class>/`. Every page 
 
 - **Disjoint layers.** Experience belongs in `.agents/knowledge/`, a snapshot of current behavior belongs here, and "we chose X over Y and why" belongs in `.agents/adr/` (contract: `.agents/adr/README.md`).
 - **Updated in place, no version suffixes.** A spec describes the latest state. Its history lives in Git and, where a change encodes a decision, in an ADR — never in a sibling `-v2` file.
-- **No plan text.** These pages contain no acceptance criteria, local plan/iteration identifiers, merge references, or harness-internal process paths.
+- **No plan text.** These pages contain no acceptance criteria or process metadata: no issue ids (`I-000064`), plan slugs (`v1220-harness-profile`), plan task ids (`P4-T1`), merge references (`PR #12`, `post-merge <sha>`, `github.com/.../pull/12`), harness-internal `.mstar/` paths, or process phrases — `pending plan`, `plan QC`, `iteration integration`, `iteration draft`/`iteration drafts`/`iteration package`/`iteration packages`/`iteration compass`, `plan artifacts`, `Draft overlay`, `future plan`/`future plans`/`future iteration`/`future iterations`, `next iteration`/`next iterations`. Product vocabulary stays valid: `grill-me`, `Grill #N` domain revision references, author iteration logs, and real test filenames such as `v179_dr67_acceptance.rs`.
+- **The index resolves.** Every relative link in the Index below resolves to an existing Markdown page under `docs/specs/`; a link that leaves the corpus or names a non-page file is a violation, while external URLs, mail links, and pure anchors are exempt. Inline links (plain or angle-delimited destinations) and reference links — full, collapsed, or shortcut, when the label has a definition — are resolved and checked; reference labels match case-insensitively with internal whitespace collapsed. The Index is held to the same no-plan-text rule as page bodies; the rule declarations in this section are not.
 - **The registry is the catalog.** `mstar catalog list` reads a local, gitignored harness store; the table below is navigation, not a registry. Registration is a maintainer-local act and is not clone-shared.
 
 ## Where it lives
@@ -132,8 +133,8 @@ The corpus is organized by subject area under `docs/specs/<class>/`. Every page 
 | [`runtime/embedding-readiness.md`](runtime/embedding-readiness.md) | Embedding Readiness Contract (RN-OGA-3) |
 | [`runtime/local-db-schema.md`](runtime/local-db-schema.md) | Nexus Local DB Schema Spec |
 | [`runtime/outbox-consolidation.md`](runtime/outbox-consolidation.md) | Outbox Consolidation — Single-Writer Contract & Schema Ownership |
-| [`runtime/reference-knowledge.md`](runtime/reference-knowledge.md) | Reference Knowledge — Reference Body Refresh Pipeline (Retired V1.231) |
-| [`runtime/reference-store-layout.md`](runtime/reference-store-layout.md) | Reference Store Layout (Retired V1.231) |
+| [`runtime/reference-knowledge.md`](runtime/reference-knowledge.md) | Reference Knowledge — Reference Body Refresh Pipeline (Retired) |
+| [`runtime/reference-store-layout.md`](runtime/reference-store-layout.md) | Reference Store Layout (Retired) |
 | [`runtime/web-ui-static-serve.md`](runtime/web-ui-static-serve.md) | Web UI Static Serve Contract |
 
 ### `surfaces/`

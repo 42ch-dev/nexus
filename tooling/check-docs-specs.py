@@ -8,15 +8,24 @@ more — a general Markdown linter belongs elsewhere:
   `Invariants`, `Where it lives`, `Change obligations`.
 - **No version, date or iteration identifier in a filename** (invariant
   "Updated in place, no version suffixes"), and no `-vN` sibling of a page.
-- **No plan text** (invariant "No plan text"): no merge/PR references
-  (`PR #12`, `PR [#12]`, a `github.com/.../pull/12` URL, `post-merge <sha>`),
-  no harness-internal `.mstar/` paths, no `i-NNNNNN` iteration ids.
-- **Listed in the index**: every page is linked from `docs/specs/README.md`
-  (change obligation "Adding a page … add it to the index").
+- **No plan text** (invariant "No plan text"): no issue ids (`I-000064`),
+  plan slugs (`v1220-harness-profile`), plan task ids (`P4-T1`), merge/PR
+  references (`PR #12`, a `github.com/.../pull/12` URL, `post-merge <sha>`),
+  harness-internal `.mstar/` paths, or process phrases — `pending plan`,
+  `plan QC`, `iteration integration`, `iteration draft|drafts|package|packages|compass`,
+  `plan artifacts`, `Draft overlay`, `future plan|plans|iteration|iterations`,
+  `next iteration|iterations`. The Index section is scanned too; the rule
+  declarations above it are not.
+- **Listed in the index** (change obligation "Adding a page … add it to the
+  index"): every page is linked from `docs/specs/README.md`, and every
+  relative link in the index resolves to an existing Markdown page under
+  `docs/specs/` — a link that leaves the corpus or names a non-page file is
+  a violation.
 
 Not checked: the "disjoint layers" and "registry is the catalog" invariants —
 the first is judgement about content, the second is explicitly local-only.
 
+The self-test runs before the corpus scan, so CI needs no extra command.
 Exit 0 when clean; 1 with one line per violation.
 """
 
@@ -24,6 +33,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,16 +42,110 @@ INDEX = SPECS / "README.md"
 
 SECTIONS = ["Scope", "Current state", "Invariants", "Where it lives", "Change obligations"]
 
-FILENAME_BAD = re.compile(r"(?:^|[-_.])(v\d+|20\d{2}-\d{2}-\d{2}|i-\d{6})(?:[-_.]|$)")
+FILENAME_BAD = re.compile(r"(?:^|[-_.])(v\d+|20\d{2}-\d{2}-\d{2}|[iI]-\d{6})(?:[-_.]|$)")
 VERSION_SIBLING = re.compile(r"-v\d+\.md$")
 PLAN_TEXT = [
     re.compile(r"\bPR\s*\[?#\d+", re.IGNORECASE),
     re.compile(r"github\.com/42ch-dev/nexus/pull/\d+"),
     re.compile(r"post-merge\s+`?[0-9a-f]{7,}`?(?![\w`])", re.IGNORECASE),
     re.compile(r"(?<![\w])\.mstar/"),
-    re.compile(r"(?<![\w-])i-\d{6}(?![\w-])"),
+    re.compile(r"(?<![\w-])[iI]-\d{6}(?![\w-])"),
+    re.compile(r"(?<![\w-])v\d{4}-[a-z][a-z0-9-]*\b"),
+    re.compile(r"\bP\d+-T\d+\b"),
+    re.compile(r"\biteration\s+(?:drafts?|packages?|compass)\b", re.IGNORECASE),
+    re.compile(r"\bpending\s+plan\b", re.IGNORECASE),
+    re.compile(r"\bplan\s+QC\b", re.IGNORECASE),
+    re.compile(r"\biteration\s+integration\b", re.IGNORECASE),
+    re.compile(r"\bplan\s+artifacts\b", re.IGNORECASE),
+    re.compile(r"\bDraft\s+overlay\b", re.IGNORECASE),
+    re.compile(r"\bfuture\s+(?:plan|iteration)s?\b", re.IGNORECASE),
+    re.compile(r"\bnext\s+iterations?\b", re.IGNORECASE),
 ]
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
+
+# (line, expected to match) — one positive case per PLAN_TEXT rule proves
+# every rule fires, and the allowed vocabulary stays allowed.
+PATTERN_CASES = [
+    ("Origin: I-000064", True),
+    ("plan v1220-harness-profile promoted", True),
+    ("Task P4-T1 closes the gap", True),
+    ("merge PR #12", True),
+    ("see .mstar/plans/x.md", True),
+    ("deferred until a pending plan lands", True),
+    ("receipts await plan QC", True),
+    ("see github.com/42ch-dev/nexus/pull/12", True),
+    ("post-merge abcdef1 landed", True),
+    ("notes from the iteration draft", True),
+    ("the iteration package moved", True),
+    ("iteration compass holds the plan", True),
+    ("receipts await iteration integration", True),
+    ("the plan artifacts stay local", True),
+    ("a Draft overlay carried it", True),
+    ("a future plan follows", True),
+    ("a future iteration follows", True),
+    ("future iterations may add it", True),
+    ("two future plans follow", True),
+    ("iteration drafts moved", True),
+    ("iteration packages moved", True),
+    ("next iteration work", True),
+    ("next iterations work", True),
+    ("tests/v179_dr67_acceptance.rs", False),
+    ("## Design iteration logs", False),
+    ("`grill-me` is the product entry", False),
+    ("Grill #19 domain revision", False),
+    ("The daemon serves chapter content over the local API.", False),
+]
+
+FILENAME_CASES = [
+    ("I-000644-notes", True),
+    ("v1220-harness-profile", True),
+    ("2026-12-06-page", True),
+    ("agent-host", False),
+]
+
+# The rule declarations above the Index name every prohibited marker; they
+# must not be scanned as index text, while the marked index row must be.
+SELF_TEST_README = """\
+# Corpus
+
+## Invariants
+
+- **No plan text.** No `I-000064`, plan slug `v1220-harness-profile`, task
+  `P4-T1`, `.mstar/` path, `pending plan`, `plan QC`, `next iteration`, or
+  `Draft overlay` in a page.
+
+## Index
+
+| [`page.md`](page.md) | Existing page |
+| [`angle.md`](<angle.md>) | Existing angle page |
+| [`ref.md`][ref] | Existing full reference page |
+| [collapsedpage][] | Existing collapsed reference page |
+| [shortcutpage] | Existing shortcut reference page |
+| [Old spec][OLD   SPEC] | Normalized full reference page |
+| [old   spec] | Normalized shortcut reference page |
+| [`gone.md`][gone] | Broken full reference page |
+| [brokencollapsed][] | Broken collapsed reference page |
+| [brokenshortcut] | Broken shortcut reference page |
+| [Broken ref][broken ref] | Broken normalized reference page |
+| [plain bracket text] | Ordinary bracketed text, not a link |
+| [`gone-angle.md`](<gone-angle.md>) | Broken angle page |
+| [`leak.md`](leak.md#section) | `I-000064` origin |
+| [`missing.md`](missing.md) | Missing |
+| [`outside.md`](../outside.md) | Outside the corpus |
+| [`notes.txt`](notes.txt) | Not a page |
+| [`site`](https://example.com/spec) | External |
+| [`mail`](mailto:specs@example.com) | Mail |
+| [`anchor`](#agents) | Anchor |
+
+[ref]: ref.md
+[gone]: gone.md
+[collapsedpage]: collapsed.md
+[brokencollapsed]: gone-collapsed.md
+[shortcutpage]: shortcut.md
+[brokenshortcut]: gone-shortcut.md
+[old   spec]: ref.md
+[broken   ref]: gone-normalized.md
+"""
 
 
 def pages() -> list[Path]:
@@ -72,32 +176,97 @@ def check_name(path: Path) -> list[str]:
     return out
 
 
-def check_plan_text(path: Path) -> list[str]:
+def plan_text_hits(line: str) -> bool:
+    return any(pat.search(line) for pat in PLAN_TEXT)
+
+
+def plan_text_violations(label: str, lines: list[tuple[int, str]]) -> list[str]:
     out: list[str] = []
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for lineno, line in lines:
         for pat in PLAN_TEXT:
             if pat.search(line):
-                out.append(f"{rel(path)}:{lineno}: plan text / merge reference: {pat.pattern}")
+                out.append(f"{label}:{lineno}: plan text / merge reference: {pat.pattern}")
                 break
     return out
 
 
-LINK = re.compile(r"\]\(([^)\s]+)")
+def check_plan_text(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8")
+    lines = list(enumerate(text.splitlines(), 1))
+    return plan_text_violations(rel(path), lines)
+
+
+def index_section(text: str) -> list[tuple[int, str]]:
+    """The `## Index` section, 1-based line numbers, subsections included."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == "## Index"), None)
+    if start is None:
+        return []
+    end = next((j for j in range(start + 1, len(lines)) if HEADING.match(lines[j])), len(lines))
+    return [(i + 1, lines[i]) for i in range(start + 1, end)]
+
+
+LINK_INLINE = re.compile(r"\[[^\]]*\]\((?:<([^<>\n]+)>|([^)\s]+))")
+LINK_REF = re.compile(r"\[([^\]]*)\]\[([^\]]*)\]")
+LINK_SHORTCUT = re.compile(r"(?<!\])\[([^\[\]]+)\](?![\[(])")
+REF_DEF = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))", re.MULTILINE)
+
+
+def link_target(raw: str) -> str:
+    target = raw.split("#", 1)[0]
+    if target.startswith("<") and target.endswith(">"):
+        target = target[1:-1]
+    return target[2:] if target.startswith("./") else target
+
+
+def ref_label(label: str) -> str:
+    """Markdown reference label: trimmed, whitespace-collapsed, case-insensitive."""
+    return " ".join(label.split()).casefold()
+
+
+def reference_defs(text: str) -> dict[str, str]:
+    """Reference-style link definitions (`[id]: target`) keyed by normalized label."""
+    defs: dict[str, str] = {}
+    for match in REF_DEF.finditer(text):
+        defs.setdefault(ref_label(match.group(1)), match.group(2) or match.group(3))
+    return defs
+
+
+def line_link_targets(line: str, defs: dict[str, str]) -> list[str]:
+    """Inline (`[x](path)`, `[x](<path>)`) and reference targets.
+
+    Reference forms: full (`[x][id]`), collapsed (`[x][]`, label = text) and
+    shortcut (`[x]`, label = text). A shortcut is a link only when its label has
+    a definition, so ordinary bracketed prose is not treated as a link.
+    """
+    if REF_DEF.match(line):
+        return []
+    out = [match.group(1) or match.group(2) for match in LINK_INLINE.finditer(line)]
+    for match in LINK_REF.finditer(line):
+        target = defs.get(ref_label(match.group(2) or match.group(1)))
+        if target:
+            out.append(target)
+    for match in LINK_SHORTCUT.finditer(line):
+        target = defs.get(ref_label(match.group(1)))
+        if target:
+            out.append(target)
+    return out
 
 
 def index_targets(index_text: str) -> set[str]:
     """Every link target in the index, normalized for comparison.
 
-    Accepts `path`, `./path` and `path#anchor`, so a correct index row is not
-    rejected for its spelling; the obligation is reachability, not one form.
+    Accepts inline targets (with or without `<...>` delimiters), reference-style
+    links resolved through their definitions, `./path` and `path#anchor`, so a
+    correct index row is not rejected for its spelling; the obligation is
+    reachability.
     """
-    out: set[str] = set()
-    for raw in LINK.findall(index_text):
-        target = raw.split("#", 1)[0]
-        if target.startswith("./"):
-            target = target[2:]
-        out.add(target)
-    return out
+    defs = reference_defs(index_text)
+    return {
+        link_target(raw)
+        for _, line in index_section(index_text)
+        for raw in line_link_targets(line, defs)
+    }
 
 
 def check_index(path: Path, targets: set[str]) -> list[str]:
@@ -106,17 +275,95 @@ def check_index(path: Path, targets: set[str]) -> list[str]:
     return []
 
 
+def check_index_links(index_text: str, root: Path = SPECS, label: str | None = None) -> list[str]:
+    """Every relative index link names an existing Markdown page under the root."""
+    root = root.resolve()
+    label = label or ("docs/specs/README.md" if root == SPECS.resolve() else "README")
+    defs = reference_defs(index_text)
+    out: list[str] = []
+    for lineno, line in index_section(index_text):
+        for raw in line_link_targets(line, defs):
+            target = link_target(raw)
+            if not target or "://" in target or target.startswith(("mailto:", "#")):
+                continue
+            resolved = (root / target).resolve()
+            try:
+                resolved.relative_to(root)
+            except ValueError:
+                out.append(f"{label}:{lineno}: index link leaves the corpus: {raw}")
+                continue
+            if resolved.suffix != ".md" or not resolved.is_file():
+                out.append(f"{label}:{lineno}: index link is not an existing page: {raw}")
+    return out
+
+
+def self_test() -> list[str]:
+    out: list[str] = []
+    for line, should_match in PATTERN_CASES:
+        if plan_text_hits(line) != should_match:
+            out.append(f"expected {'a match' if should_match else 'no match'} for: {line}")
+    for name, should_match in FILENAME_CASES:
+        if bool(FILENAME_BAD.search(name)) != should_match:
+            out.append(f"expected filename {'rejected' if should_match else 'accepted'}: {name}")
+    index_lines = index_section(SELF_TEST_README)
+    marked_line = next((lineno for lineno, line in index_lines if "`I-000064`" in line), None)
+    plan_hits = plan_text_violations("README", index_lines)
+    if len(plan_hits) != 1 or not plan_hits[0].startswith(f"README:{marked_line}:"):
+        out.append(f"a marked index row must be the only plan-text hit, got: {plan_hits}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "page.md").write_text("# Page\n", encoding="utf-8")
+        (root / "angle.md").write_text("# Angle\n", encoding="utf-8")
+        (root / "ref.md").write_text("# Ref\n", encoding="utf-8")
+        (root / "collapsed.md").write_text("# Collapsed\n", encoding="utf-8")
+        (root / "shortcut.md").write_text("# Shortcut\n", encoding="utf-8")
+        (root / "leak.md").write_text("# Leak\n", encoding="utf-8")
+        (root / "notes.txt").write_text("notes\n", encoding="utf-8")
+        links = check_index_links(SELF_TEST_README, root=root, label="README")
+    expected = {
+            "missing.md",
+            "../outside.md",
+            "notes.txt",
+            "gone.md",
+            "gone-angle.md",
+            "gone-collapsed.md",
+            "gone-shortcut.md",
+            "gone-normalized.md",
+        }
+    if len(links) != len(expected) or any(not any(raw in link for link in links) for raw in expected):
+        out.append(f"index link validation expected {sorted(expected)}, got: {links}")
+    valid = {"page.md", "angle.md", "ref.md", "collapsed.md", "shortcut.md", "leak.md"}
+    rejected = [link for link in links if link.rsplit(": ", 1)[-1] in valid]
+    if rejected:
+        out.append(f"index link validation rejected an existing page: {rejected}")
+    targets = index_targets(SELF_TEST_README)
+    for page in ("page.md", "angle.md", "ref.md", "collapsed.md", "shortcut.md"):
+        if page not in targets:
+            out.append(f"index target collection dropped a linked page: {page}")
+    return out
+
+
 def rel(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
 def main() -> int:
+    failures = self_test()
+    if failures:
+        print("docs/specs corpus guard self-test failed:", file=sys.stderr)
+        for failure in failures:
+            print(f"  {failure}", file=sys.stderr)
+        return 1
     if not INDEX.is_file():
         print(f"FAIL: {rel(INDEX)} is missing", file=sys.stderr)
         return 1
-    targets = index_targets(INDEX.read_text(encoding="utf-8"))
+    index_text = INDEX.read_text(encoding="utf-8")
+    targets = index_targets(index_text)
     violations: list[str] = []
-    for page in pages():
+    violations += plan_text_violations(rel(INDEX), index_section(index_text))
+    violations += check_index_links(index_text)
+    corpus = pages()
+    for page in corpus:
         violations += check_name(page)
         violations += check_sections(page)
         violations += check_plan_text(page)
@@ -126,7 +373,7 @@ def main() -> int:
         for v in violations:
             print(f"  {v}", file=sys.stderr)
         return 1
-    print(f"docs/specs corpus guard: {len(pages())} pages clean")
+    print(f"docs/specs corpus guard: {len(corpus)} pages clean")
     return 0
 
 

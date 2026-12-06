@@ -536,7 +536,7 @@ The desktop-shell convention:
 5. Clients MUST treat health-probe failure as transport/lifecycle failure, not as a schema mismatch.
 6. **No dynamic port handshake endpoint or daemon-lifecycle Daemon API schema is introduced** (`wire_contracts_changed: false`).
 
-If a future iteration introduces dynamic port allocation, it must define a separate launcher-to-app handshake contract **before** adding any Daemon API schema.
+If dynamic port allocation is introduced, it must define a separate launcher-to-app handshake contract **before** adding any Daemon API schema.
 
 ---
 

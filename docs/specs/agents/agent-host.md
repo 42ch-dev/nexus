@@ -644,7 +644,7 @@ Stored Actor admission and per-Character fencing are owned by `nexus-core`
 
 #### 6.6 Core Host authority and provider multiplex
 
-- **Provider selection (P4-T1).** `compose_provider_port` selects the owning
+- **Provider selection.** `compose_provider_port` selects the owning
   provider port once per session from the Rust-admitted catalog entry
   (protocol/launch agreement is checked before any provider call) and retains
   that owner: later calls never reselect by payload and never probe or fall
@@ -653,7 +653,7 @@ Stored Actor admission and per-Character fencing are owned by `nexus-core`
   ACP sessions use the stable-v1 TS SDK callback (or the retained Rust ACP
   adapter). DSH reports cancellation as not-supported and performs no cancel
   RPC.
-- **Single Host owner (P4-T2).** `CoreService::open_host` composes the one
+- **Single Host owner.** `CoreService::open_host` composes the one
   Host authority per open service: a started `HostManager`, the composed
   provider port, and the process-lifetime Actor session registry
   (`HostHandle`). An established-owner slot admits exactly one authority —

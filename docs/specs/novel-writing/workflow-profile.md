@@ -418,7 +418,7 @@ Markdown table columns (aligned with embedded template; per R-V149P1-01 reconcil
 | `Paid off` | no | Chapter number(s) where resolved |
 | `Status` | yes | `planned` \| `buried` \| `paid_off` |
 
-> **Note**: The 4-column summary in the Draft overlay (`id` / `description` / `status` / `chapters`) is deprecated. The 5-column schema above is ground truth per P1 runtime.
+> **Note**: The older 4-column summary (`id` / `description` / `status` / `chapters`) is deprecated. The 5-column schema above is ground truth.
 
 ##### 4.6.3 Id allocation
 

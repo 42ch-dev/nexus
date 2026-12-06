@@ -2,18 +2,18 @@
 
 ## Scope
 
-This overlay defines the local-runtime contract for the three world-mutation `nexus.*` capabilities shipped in V1.60 P0 (Track A, DF-46 local parity):
+This overlay defines the local-runtime contract for the three world-mutation `nexus.*` capabilities shipped in V1.60 (DF-46 local parity):
 
 ## Current state
 
-**Status**: Master (V1.60 P-last promotion)
-**Document class**: Feature line (promoted from Draft overlay V1.60 P0)
+**Status**: Master
+**Document class**: Feature line
 **Coordinates with**: [`acp-capability-set.md`](../agents/acp-capability-set.md) §4 + §8, [`capability-registry.md`](../agents/capability-registry.md), [`entity-scope-model.md`](../architecture/entity-scope-model.md) §5, [`orchestration-engine.md`](../orchestration/orchestration-engine.md) §5
 
 ### 0. Purpose and scope
 
 This overlay defines the local-runtime contract for the three world-mutation
-`nexus.*` capabilities shipped in V1.60 P0 (Track A, DF-46 local parity):
+`nexus.*` capabilities shipped in V1.60 (DF-46 local parity):
 
 - `nexus.world.state.query` — read KB/timeline slices for a world
 - `nexus.world.delta.propose` — produce a structured proposed delta package
@@ -132,7 +132,7 @@ The split is:
   guard), then applies all changes inside a single transaction and emits an
   audit entry. Returns a per-change result list.
 
-This mirrors the V1.58 P1 orchestration-handler pattern: the orchestration
+This mirrors the V1.58 orchestration-handler pattern: the orchestration
 handler owns policy + atomicity; the agent only supplies intent.
 
 ### 4. Policy gates
@@ -223,13 +223,6 @@ constants (the runtime SSOT). This section is the human-readable summary.
   events (lazy fork — the new branch is established by its first appended event).
 - **PD-01 boundary**: this is local timeline branching only; community/social
   fork remains platform-only.
-
-### 7. Promotion path
-
-This Draft overlay is promoted to Master at V1.60 P-last T4 **if and only if**
-Track A ships all five capabilities (no Q4 fallback). If the Q4 fallback
-triggered (3-of-5 path), this overlay stays Draft and the world-delta sections
-are re-scoped in V1.61.
 
 ## Invariants
 

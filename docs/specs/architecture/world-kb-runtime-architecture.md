@@ -46,7 +46,7 @@ World/KB/narrative **service orchestration and authorization** live behind `Core
 
 **Service HTTP handlers are thin translations.** The narrative/worlds, world_kb, fork, world_rules, world_findings, world_kb_pack, timeline and timeline_events handlers only resolve the active creator + stored principal, call the matching `CoreService` method and map the neutral error onto the retained status/body envelopes. World-KB canonical mutations keep the ownership check, expected-version CAS (`kb_key_blocks.revision` / `kb_extract_jobs.version`) and the durable `core_changes` outbox inside one private transaction in core; no handler keeps business SQL or a second mutation path.
 
-**Pack bridge.** The local CLI pack composition is the direct-core caller `apps/nexus42/src/commands/creator/world/kb/pack.rs` → `CoreService::import_world_pack` / `export_world_pack` (`crates/nexus-core/src/world_pack.rs`). The CLI translates its arguments into the core request and projects the core report back into the summary shape; conflict detection, remapping, provenance and persistence live in the core pack surface. The doc-hidden `CoreService::import_legacy_world_pack` remains transitional with a single deletion owner (P6-T1) — it admits the caller against stored state (registered creator, world ownership, non-query-only pool with a live registered writer) before importing, and no new callers may attach.
+**Pack bridge.** The local CLI pack composition is the direct-core caller `apps/nexus42/src/commands/creator/world/kb/pack.rs` → `CoreService::import_world_pack` / `export_world_pack` (`crates/nexus-core/src/world_pack.rs`). The CLI translates its arguments into the core request and projects the core report back into the summary shape; conflict detection, remapping, provenance and persistence live in the core pack surface. The doc-hidden `CoreService::import_legacy_world_pack` remains transitional with a single deletion owner — it admits the caller against stored state (registered creator, world ownership, non-query-only pool with a live registered writer) before importing, and no new callers may attach.
 
 #### 2.2 Single durable writer (Normative)
 
@@ -54,9 +54,9 @@ World/KB/narrative **service orchestration and authorization** live behind `Core
 
 **Public write surface.** The durable `KnowledgeEntry` create/update/delete surface — HTTP `/kb/`, `creator world kb`, extract-apply after the author gate — commits through the Spoke `KnowledgeEntryPort` — implemented by `NexusAdapter` in `crates/nexus-spoke-adapter/src/adapter/knowledge_entry_port.rs:170` — onto the `KbStore` trait (`crates/nexus-knowledge/src/world_kb/store.rs:107`) and its `SqliteKbStore` implementation, and that stack applies the single conversion mapper.
 
-**Named core-internal exception.** Candidate promotion merge (`world_kb::promote_merge`, `crates/nexus-core/src/world_kb.rs:2148-2169`) folds a candidate summary into an existing `confirmed` / `manual` target inside one core-owned transaction, applying the entry-content update through the `nexus_local_db::kb_store::cas_update_key_block_fields` transaction primitive in the same transaction that CAS-rejects the candidate `kb_extract_jobs` row. It is a documented exception to port entry, not a sibling port and not a bypass of SQL ownership: the statement stays in `nexus-local-db` under `revision` CAS, and the joined job write is why the transaction is core-owned. It writes the merged `body_json` without passing through the conversion mapper, so port entry for this path is a future implementation item, not shipped behavior.
+**Named core-internal exception.** Candidate promotion merge (`world_kb::promote_merge`, `crates/nexus-core/src/world_kb.rs:2148-2169`) folds a candidate summary into an existing `confirmed` / `manual` target inside one core-owned transaction, applying the entry-content update through the `nexus_local_db::kb_store::cas_update_key_block_fields` transaction primitive in the same transaction that CAS-rejects the candidate `kb_extract_jobs` row. It is a documented exception to port entry, not a sibling port and not a bypass of SQL ownership: the statement stays in `nexus-local-db` under `revision` CAS, and the joined job write is why the transaction is core-owned. It writes the merged `body_json` without passing through the conversion mapper, so this path bypasses port entry: the conversion mapper is not applied.
 
-Relationship rows (`kb_relationships`) and extract-job apply (`kb_extract_jobs`) keep their documented sibling ports and their own non-apply stubs; they are not folded into `KnowledgeEntryPort` or `KbStore`. Simulate, dry-run and extract-preview persist nothing. `StubKnowledgeEntryPort` exists for that purpose and records intended mutations, but no production path binds it: what enforces the rule is a caller-side `dry_run` guard that records the intent and continues, so a preview surface that copies the stub without that guard protects nothing (I-000451). Local persistence stays an adapter: Spoke `KnowledgeEntry` is the content SSOT, not the SQLite row — a round-trip disagreement means the conversion seam is buggy, never that the row outranks the protocol. HTTP `/kb/`, `creator world kb` and extract-apply after the author gate are adapters over the same stack; no parallel `KnowledgePort` trait, second knowledge document or `kb/index.json` staging face exists. Rationale and the rejected alternatives: [2026-11-10-knowledge-ir.md](../../../.agents/adr/implemented/architecture/2026-11-10-knowledge-ir.md).
+Relationship rows (`kb_relationships`) and extract-job apply (`kb_extract_jobs`) keep their documented sibling ports and their own non-apply stubs; they are not folded into `KnowledgeEntryPort` or `KbStore`. Simulate, dry-run and extract-preview persist nothing. `StubKnowledgeEntryPort` exists for that purpose and records intended mutations, but no production path binds it: what enforces the rule is a caller-side `dry_run` guard that records the intent and continues, so a preview surface that copies the stub without that guard protects nothing. Local persistence stays an adapter: Spoke `KnowledgeEntry` is the content SSOT, not the SQLite row — a round-trip disagreement means the conversion seam is buggy, never that the row outranks the protocol. HTTP `/kb/`, `creator world kb` and extract-apply after the author gate are adapters over the same stack; no parallel `KnowledgePort` trait, second knowledge document or `kb/index.json` staging face exists. Rationale and the rejected alternatives: [2026-11-10-knowledge-ir.md](../../../.agents/adr/implemented/architecture/2026-11-10-knowledge-ir.md).
 
 ---
 
@@ -120,9 +120,9 @@ Work-entry-only job semantics are retired; wire `BlockType` stays from contracts
 
 #### 5.5 LLM extraction pathway (Normative)
 
-T-A P0 closes `R-V150KBED-01` by swapping the capitalized-noun heuristic
-(`block_type_guess='character'` for every capitalized noun phrase) for an
-LLM-driven extraction pathway. The `nexus.llm.extract` capability
+The extraction pathway replaces the capitalized-noun heuristic
+(`block_type_guess='character'` for every capitalized noun phrase) with an
+LLM-driven pathway. The `nexus.llm.extract` capability
 ([llm-extract.md](../orchestration/llm-extract.md)) is a sibling to `judge.llm`: both
 use the injected `PromptExecutor` and daemon Host plane, while
 `nexus.llm.extract` emits `Vec<KbCandidate>` carrying LLM-judged `block_type`,
@@ -143,8 +143,7 @@ field) into the hook. The `proposed_payload` JSON gains
 `block_type`/`canonical_name`/`confidence`/`source_quote` keys; two dedicated
 columns (`llm_confidence REAL`, `llm_source_quote TEXT`) make confidence
 queryable/sortable. Heuristic rows keep the fallback shape (columns `NULL`,
-`tags: ["novel","heuristic-extracted"]`). Cross-chapter reconciliation
-(T-A P1) and missing-KB detection (T-A P2) build on this pathway.
+`tags: ["novel","heuristic-extracted"]`). Cross-chapter reconciliation builds on this pathway; finalize-time missing-KB detection reuses the extractor read-only for its advisory log.
 
 #### 5.5.7 Relationship candidate extraction (Normative)
 
@@ -182,8 +181,8 @@ complete the γ surface; see entity-scope-model §5.6.7 + llm-extract.md §5.2.
 
 #### 5.5.1 Cross-chapter reconciliation (Normative)
 
-T-A P1 closes `R-V150KBED-08` by extending the chapter-scoped
-`creator world kb rescan <work_ref>/<chapter>` (T-B P2) with a work-scoped mode
+The work-scoped rescan extends the chapter-scoped
+`creator world kb rescan <work_ref>/<chapter>` with a work-scoped mode
 `creator world kb rescan --work <work_ref>`. The work-scoped mode reconciles
 extraction candidates **across all chapters** of a Work so a recurring
 entity (e.g. a character appearing in chapters 3, 5, 7) collapses to a
@@ -200,7 +199,7 @@ creator world kb rescan --work <work_ref>
   → aggregate_candidates_by_canonical_name(...)    (group by lowercased name)
        → one AggregatedCandidate per canonical_name
          carrying source_chapters: [3,5,7] provenance
-  → [non-dry only] acquire Works/<work_ref>/.lock  (T-B P0 advisory lock)
+  → [non-dry only] acquire Works/<work_ref>/.lock  (advisory lock)
   → upsert_pending_candidate ONCE per aggregate   (DB uniqueness collapses
        (creator, canonical_name, world) → 1 row; source_chapter_id = lowest;
        proposed_payload carries source_chapters array)
@@ -236,31 +235,40 @@ new candidate`. The dry path acquires **no** advisory lock (it is read-only).
 **Extraction pathway used.** Work-scoped rescan uses the **heuristic**
 (`extract_candidates_from_text`), identical to the chapter-scoped path,
 so the two modes produce consistent candidates for the same prose. The
-`canonical_name` field — made first-class by T-A P0 — is the grouping key.
+`canonical_name` field is the grouping key.
 Wiring the rescan to the `nexus.llm.extract` LLM pathway (so aggregates carry
 LLM-judged `block_type` + `confidence` + verbatim `source_quote`) is
-**out of scope** for T-A P1 (the LLM pathway is a review-time/finalize-time
+**out of scope** for the rescan (the LLM pathway is a review-time/finalize-time
 concern; rescan is a sync tool). The aggregation is pathway-agnostic:
 `aggregate_candidates_by_canonical_name` operates on `KbCandidate` regardless
-of origin, so a future plan can swap the extractor without touching the
+of origin, so the extractor can be swapped without touching the
 reconciliation logic.
 
-**Advisory lock integration (T-B P0).** Because the work-scoped rescan
+**Advisory lock integration.** Because the work-scoped rescan
 mutates `kb_extract_jobs` rows that may also be touched by the daemon cron or
 `creator run`, it acquires `Works/<work_ref>/.lock` (file `flock` + heartbeat)
 **before** the cross-chapter upsert, on the non-dry path only. On contention
 it returns `E_LOCK` (exit 75, `EX_TEMPFAIL`); on I/O failure it returns
-`E_LOCK_IO` (exit 78, `EX_CONFIG`) — the dual exit-code contract from T-B P0.
+`E_LOCK_IO` (exit 78, `EX_CONFIG`) — the dual exit-code contract.
 This is the same lock `creator world kb adopt`, `creator works cron set`, and
-`creator run` acquire; lock ordering is file-lock-before-DB, never reversed.
+`creator run` acquire on the same Work; the lock path comes from the rescan's
+individual Work and the acquisition is a no-op on non-Unix platforms. Lock
+ordering is file-lock-before-DB, never reversed.
 
-**T-B P1 CAS hook.** The T-B P1 plan generalises the
-`set_schedule_json_tx` CAS pattern to `kb_extract_jobs` (adding a `version`
-column + `cas_update` helper). The work-scoped upsert uses the
-non-versioned `upsert_pending_candidate` today; T-B P1 will migrate it to the
-versioned CAS path (a single call-site swap — see the `TODO(T-B P1)` marker
-in `kb_rescan_work_hermetic`). The advisory lock acquired here is the
-cross-process guard; CAS is the per-row optimistic guard; both compose.
+**CAS guards by path.** The adopt path (§6.1) is the version-CAS path: it reads
+the `kb_extract_jobs.version` preimage and calls `mark_confirmed_in_tx_with_cas`,
+refusing on a version change. The work-scoped rescan does not use version CAS.
+`upsert_pending_candidate` looks up the candidate by Creator, World and canonical
+name (not by Work); it returns unchanged for a confirmed row, or when payload,
+source chapter and block type all match, and otherwise updates that pending row by
+job id. The `Works/<work_ref>/.lock` file lock coordinates callers that resolve
+the same Work directory on Unix — `creator world kb rescan`, the daemon cron,
+`creator run`, and CLI adopt — and is a no-op on non-Unix platforms. A rescan in a
+different Work of the same World can therefore update the same pending candidate
+under a different lock. Nothing on this path supplies a payload preimage or a
+row-version guard; the shared invariant is a requirement, not enforced by this
+lock: a confirmed row is terminal and no writer should overwrite a fresher
+`proposed_payload` / `promotion_status`.
 
 ---
 
@@ -279,10 +287,15 @@ TOCTOU window between promotion-row reads and `mark_confirmed` writes in the
 4. On `VersionMismatch` (rows_affected == 0, version changed), surface
    `E_VERSION` (exit 76) to the CLI and advise retry.
 
-Cross-chapter rescan (T-A P1) and missing-KB detection (T-A P2) also write to
-`kb_extract_jobs` and **must** pass the read-preimage version through
-`upsert_pending_candidate` to avoid overwriting fresher `proposed_payload` /
-`promotion_status` values.
+Cross-chapter rescan writes `kb_extract_jobs` through the non-versioned
+`upsert_pending_candidate` helper under the per-Work advisory lock (no-op off
+Unix). Its equality check (payload + source chapter + block type) avoids a rewrite
+only for an identical pending row; the lookup is Creator/World/canonical-name
+scoped, so a different Work can update the same pending candidate, and there is no
+payload-preimage or row-version CAS on this path. Finalize-time missing-KB
+detection does **not** write `kb_extract_jobs`: it writes only the advisory log
+under `Logs/kb/missing/` (`quality_loop.rs`), so missing candidates never become
+pending jobs.
 
 ```text
 ┌────────────────────────────────────────────────┐
