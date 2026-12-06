@@ -264,7 +264,7 @@ Run these before requesting review. [`.github/workflows/ci.yml`](../.github/work
 
 Toolchains these jobs use:
 
-- **Node 22 + pnpm 11** — the default for every `pnpm` and `node --test` step. The `design-tokens` job is the exception and runs on Node 24.
+- **Node 22 + pnpm 11** — the default for every `pnpm` and `node --test` step. The `scripts-hermetic` job uses Node 24.18+ with the pinned `@mstar-harness/cli@5.4.1`; the `design-tokens` job runs on Node 24.
 - **Rust stable with `clippy`**, plus the **pinned nightly `rustfmt`** installed above — every `cargo` step.
 - **`wasm32-unknown-unknown`** — jobs that compile `nexus-wasm-host` or a compute module, whose `build.rs` builds the embedded modules from source: `rustup target add wasm32-unknown-unknown`.
 - **Python 3** — `tooling/check-docs-specs.py` and the inline workspace-version read in the cargo-cache steps.
@@ -391,35 +391,38 @@ node --test \
 ### scripts-hermetic
 
 The worktree sweeper and the submodule initializer own destructive or metadata-rewriting paths, so their guard
-suites run against disposable fixtures only. Run both through the same wrapper CI uses:
+suites run against disposable fixtures only. Run the default hermetic suites through the same wrapper CI uses:
 
 ```bash
 pnpm run test:scripts
 ```
 
-This is `node --test scripts/worktree-sweep.test.mjs scripts/init-worktree-submodules.test.mjs`; the
-`scripts-hermetic` CI job runs exactly this command on Node 22. The suites need only Node and Git — no harness
-CLI install, no live harness store, no workspace dependencies.
+This is `node --test scripts/worktree-sweep.test.mjs scripts/init-worktree-submodules.test.mjs`. Default local
+runs need only Node and Git, create no store, and skip the real-engine smoke. CI runs the same wrapper with
+`MSTAR_REAL_ENGINE=1` on Node 24.18 after installing the pinned CLI; every fixture remains disposable and no
+live harness store is touched.
 
 **Fixture-local engine boundary.** `worktree-sweep.test.mjs` installs a fixture-owned `mstar-harness` on the
-fixture `PATH`. It replays only the contract the sweeper consumes — the `verdict | kind | ref | reason` rows,
-declared refusal reasons, `--apply` removal/branch behaviour and exit codes — from rows the fixture declares.
-Ownership and protection remain the sweeper's: `scripts/worktree-sweep.mjs` reconciles the fixture facts, owns
-every protection rule, and decides which operations (if any) to delegate. The fixture engine only supplies the
-declared outcomes and performs the fixture operations the sweeper delegates to it, so the assertions test the
-sweeper's decisions and delegation, not the engine's judgement. The installed `mstar-harness` is therefore
-neither required nor exercised by the default suites.
+fixture `PATH`. It replays only the contract the sweeper consumes — legacy `verdict | kind | ref | reason` rows,
+store-era JSON decision envelopes, declared refusal reasons, `--apply` removal/branch behaviour and exit codes —
+from rows the fixture declares. Ownership and protection remain the sweeper's: `scripts/worktree-sweep.mjs`
+reconciles the fixture facts, owns every protection rule, and decides which operations (if any) to delegate. The
+fixture engine only supplies the declared outcomes and performs the fixture operations the sweeper delegates to
+it, so the assertions test the sweeper's decisions and delegation, not the engine's judgement. The installed
+`mstar-harness` is not required for the default local suites.
 
-**Opt-in real-engine smoke.** To probe an installed `mstar-harness` against the native submodule topology:
+**Real-engine smoke (CI-enabled, locally opt-in).** On Node 24.18+, install the pinned CLI and run the full script wrapper:
 
 ```bash
-MSTAR_REAL_ENGINE=1 node --test scripts/worktree-sweep.test.mjs
+# Requires Node 24.18+.
+npm install --global @mstar-harness/cli@5.4.1
+MSTAR_REAL_ENGINE=1 pnpm run test:scripts
 ```
 
-This path is opt-in and never runs in CI. It provisions its own fixture store through the public
-`mstar-harness store upgrade` flow (after writing a fixture `.mstarc`) and asserts the installed CLI's own
-output contract. A store-era CLI answers a JSON envelope rather than the row shape above, so do not treat the
-smoke as a test of the sweeper's row parser.
+The smoke provisions a disposable store inside its fixture repository with `mstar-harness store init
+--discard-legacy`, registers a terminal fixture plan through the public CLI, and drives the production sweeper.
+It asserts a non-empty proposal, the real submodule refusal, the fallback action, and actual worktree removal.
+The sweeper consumes the store-era JSON envelope; this is not a direct CLI-only assertion.
 
 ### design-tokens
 
@@ -427,7 +430,7 @@ smoke as a test of the sweeper's row parser.
 node --test tooling/design-tokens/scripts/project-tokens.test.mjs
 ```
 
-CI runs this suite on Node 24, the one job outside the Node 22 default.
+CI runs this suite on Node 24; `scripts-hermetic` uses Node 24.18+.
 
 ### nexus-ui
 

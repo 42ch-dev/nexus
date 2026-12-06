@@ -61,6 +61,10 @@ For a guard over source text, a product-side control means perturbing the enviro
 
 **State the guarantee's boundary where the guard is read.** A shell scanner matching declaration-shaped text cannot see `macro_rules!` expansion. Write that in the script header, next to the tracked-set and abort rules, so a reader does not infer a guarantee the tool cannot keep.
 
+**A real-engine smoke must exercise the decision path it claims to prove.** Running the real dependency is not enough when every fixture takes an unrelated blocked branch. The worktree sweeper's submodule tracks always refuse removal, so their real-engine smoke could pass without proving the dry-run proposal. A clean merged worktree without gitlinks fixed the gap by asserting the exact `engine-worktree-removal: propose` action derived from the real engine decision. Assert the consumer action and its reason, not only the engine receipt or an unrelated non-empty action.
+
+**Truncation is unknown, not a smaller valid document.** When a recorder exposes a truncation flag, check it before parsing. A truncated JSON envelope can otherwise collapse into a generic no-candidate refusal, and a truncated apply refusal can be mistaken for permission to take a fallback. The worktree sweeper now refuses truncated probe/apply output with a named reason and no fallback.
+
 ## Test setup preconditions
 
 A test that must win a race or plant a lock cannot treat a missed setup as coverage. Keep the existing cleanup, then fail with a named precondition that says the race was not exercised. The negative control must disable the setup mechanism itself; setting a flag after the real setup has already occurred can fail earlier at a different assertion and never reach the guard. The live-lock regression in `apps/nexus-service/tests/discovery-lifecycle.test.mjs` uses this shape.
