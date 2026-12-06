@@ -321,12 +321,7 @@ def check_index_links(index_text: str, root: Path = SPECS, label: str | None = N
     out: list[str] = []
     for lineno, line in index_section(index_text):
         for target in line_link_targets(line, defs):
-            if (
-                not target
-                or "://" in target
-                or target.lower().startswith("mailto:")
-                or target.startswith("#")
-            ):
+            if not target or "://" in target or target.lower().startswith("mailto:"):
                 continue
             resolved = (root / target).resolve()
             try:

@@ -807,7 +807,7 @@ nexus-narrative                      ← narrative domain: worlds, forks, timeli
 
 ### 10. Connect Host N-C0 (DF-72)
 
-Normative architectural surface for the first FL-R Connect Host slice. Product behavior detail (integrator persona, dogfood story, non-goals) is defined by the Connect Host product contract; this section locks durable topology and honesty rules for implementers and QC.
+Normative architectural surface for the first FL-R Connect Host slice. Product behavior detail lives with the shipped Connect Host surface; this section locks durable topology and honesty rules for implementers and QC.
 
 #### 10.1 Opt-in boundary
 
