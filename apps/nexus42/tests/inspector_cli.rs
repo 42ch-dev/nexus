@@ -4,6 +4,8 @@
 //! direct-core home — no daemon, no Node child (`common/direct.rs` precedent).
 //! Also pins PL-6: absent from `creator --help`.
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
 #[path = "common/cli_support.rs"]
 mod cli_support;
 #[path = "common/direct.rs"]
@@ -265,11 +267,11 @@ async fn inspector_hidden_from_creator_help_but_usable() {
     assert!(help.status.success());
     let text = stdout(&help);
     assert!(
-        !text.to_lowercase().contains("inspector"),
+        !cli_help::advertises(&text, "inspector"),
         "inspector must be hidden from creator --help:\n{text}"
     );
     assert!(
-        text.contains("reading"),
+        cli_help::advertises(&text, "reading"),
         "reading should be visible:\n{text}"
     );
 

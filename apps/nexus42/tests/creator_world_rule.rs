@@ -17,6 +17,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
 #[path = "common/direct.rs"]
 mod direct;
 #[path = "common/direct_actor.rs"]
@@ -198,7 +200,7 @@ fn world_rule_help_lists_subcommands() {
     let help_text = String::from_utf8(output).unwrap();
     for subcmd in &["add", "list", "deactivate", "archive"] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "creator world rule --help must list '{subcmd}' subcommand: {help_text}"
         );
     }

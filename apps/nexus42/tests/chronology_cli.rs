@@ -13,6 +13,9 @@
 //! - **CLI binary surface layer**: `assert_cmd` drives the compiled `nexus42`
 //!   binary to verify the subcommand surface and help text.
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
+
 use nexus_local_db::works::{self, WorkRecord};
 use nexus_orchestration::auto_chronology::{advance_manual, outline_path, AdvanceOutcome};
 
@@ -132,7 +135,7 @@ fn works_help_lists_chronology_subcommand() {
         .clone();
     let help = String::from_utf8(output).unwrap();
     assert!(
-        help.contains("chronology"),
+        cli_help::advertises(&help, "chronology"),
         "creator works --help must list 'chronology' subcommand: {help}"
     );
 }
@@ -151,7 +154,7 @@ fn chronology_help_lists_set_show_advance() {
     let help = String::from_utf8(output).unwrap();
     for sub in &["set", "show", "advance"] {
         assert!(
-            help.contains(sub),
+            cli_help::advertises(&help, sub),
             "creator works chronology --help must list '{sub}': {help}"
         );
     }
