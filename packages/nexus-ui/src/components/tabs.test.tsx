@@ -152,7 +152,8 @@ describe('Tabs', () => {
 
     expect(inactive).toHaveAttribute('aria-selected', 'false');
     expect(inactive).toHaveClass('text-gray-800', 'hover:bg-gray-alpha-100', 'hover:text-gray-1000');
-    expect(inactive).not.toHaveClass('bg-background-100', 'shadow-card');
+    expect(inactive).not.toHaveClass('bg-background-100');
+    expect(inactive).not.toHaveClass('shadow-card');
   });
 
   it('keeps trigger motion token-driven and reduced-motion safe', () => {

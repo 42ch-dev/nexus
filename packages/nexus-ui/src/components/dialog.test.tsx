@@ -32,10 +32,12 @@ describe('Dialog', () => {
 
     const overlayEl = container.ownerDocument.body.querySelector('.fixed.inset-0');
     expect(overlayEl).not.toBeNull();
+    expect(overlayEl!).toHaveAttribute('data-state', 'open');
     expect(overlayEl!.className).toMatch(/\bbg-scrim\b/);
     expect(overlayEl!.className).not.toMatch(/bg-black\//);
 
     const content = screen.getByRole('dialog');
+    expect(content).toHaveAttribute('data-state', 'open');
     expect(content.className).toMatch(/\bshadow-elevation-4\b/);
     expect(content.className).toMatch(/\bw-dialog\b/);
     expect(content.className).toMatch(/\bmax-w-dialog\b/);

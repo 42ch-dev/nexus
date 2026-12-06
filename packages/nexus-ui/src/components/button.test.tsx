@@ -25,7 +25,10 @@ describe('Button', () => {
 
   it('applies the token-backed primary rest/hover/active recipe', () => {
     render(<Button variant="primary">Click</Button>);
-    expect(screen.getByRole('button', { name: 'Click' })).toHaveClass(
+    const btn = screen.getByRole('button', { name: 'Click' });
+    expect(btn.tagName).toBe('BUTTON');
+    expect(btn).toBeEnabled();
+    expect(btn).toHaveClass(
       'bg-blue-700',
       'text-brand-white',
       'hover:bg-blue-800',
