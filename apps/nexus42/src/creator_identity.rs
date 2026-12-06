@@ -7,28 +7,25 @@
 use crate::config::nexus_home;
 use crate::errors::Result;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Barrier, Mutex,
-};
+use std::sync::{Arc, Barrier, Mutex};
 
-#[cfg(test)]
-static TEST_LOCK_HELD: AtomicBool = AtomicBool::new(false);
 #[cfg(test)]
 static TEST_WRITE_BARRIER: Mutex<Option<Arc<Barrier>>> = Mutex::new(None);
 
 #[cfg(test)]
 std::thread_local! {
     static TEST_WRITER_ARMED: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    static TEST_LOCK_HELD: std::cell::Cell<bool> = std::cell::Cell::new(false);
 }
 
 #[cfg(test)]
 fn wait_after_cache_read_for_test() {
     let armed = TEST_WRITER_ARMED.with(|armed| armed.get());
-    if !armed || TEST_LOCK_HELD.load(Ordering::Acquire) {
+    if !armed || TEST_LOCK_HELD.with(std::cell::Cell::get) {
         return;
     }
 
@@ -50,7 +47,7 @@ fn install_creator_identity_test_barrier(barrier: Arc<Barrier>) {
 
 #[cfg(test)]
 fn set_creator_identity_test_lock_held(held: bool) {
-    TEST_LOCK_HELD.store(held, Ordering::Release);
+    TEST_LOCK_HELD.with(|lock_held| lock_held.set(held));
 }
 
 #[cfg(test)]
@@ -134,24 +131,23 @@ pub fn load_creator_identity_cache() -> CreatorIdentityCache {
     cache
 }
 
-/// Save the creator identity cache to disk atomically with advisory file locking.
+/// Save the creator identity cache to disk atomically under an exclusive file lock.
 ///
-/// Uses an advisory lock file (`creator-identities.json.lock`) to prevent
-/// data loss from concurrent CLI invocations. The lock is best-effort —
-/// if the lock cannot be acquired, the write proceeds anyway with a warning.
+/// Uses a persistent lock file (`creator-identities.json.lock`) to prevent
+/// data loss from concurrent CLI invocations. Lock acquisition blocks until
+/// the lock is available and returns an error if it cannot be acquired.
 ///
 /// # Errors
 ///
-/// Returns an error if the file cannot be written.
+/// Returns an error if the lock cannot be acquired or the cache cannot be written.
 pub fn save_creator_identity_cache(cache: &CreatorIdentityCache) -> Result<()> {
     let path = cache_path()?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    let _lock_guard = CacheLock::acquire(&path)?;
+    save_creator_identity_cache_unlocked(&path, cache)
+}
 
-    let lock_path = path.with_extension("json.lock");
-    let _lock_guard = AdvisoryLock::acquire(&lock_path);
-
+// The caller must hold the cache lock for `path`.
+fn save_creator_identity_cache_unlocked(path: &Path, cache: &CreatorIdentityCache) -> Result<()> {
     let json = serde_json::to_string_pretty(cache)?;
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -162,29 +158,37 @@ pub fn save_creator_identity_cache(cache: &CreatorIdentityCache) -> Result<()> {
     Ok(())
 }
 
-/// Advisory file lock using a `.lock` file. Best-effort — logs a warning on
-/// failure and proceeds without locking (better than blocking the CLI).
-struct AdvisoryLock {
-    _lock_file: std::fs::File,
+/// Exclusive OS file lock using a persistent sibling `.lock` file.
+struct CacheLock {
+    _lock_file: File,
 }
 
-impl AdvisoryLock {
-    /// Try to acquire an exclusive advisory lock. Returns `None` (with a warning)
-    /// if the lock cannot be acquired — the write proceeds without locking.
-    fn acquire(lock_path: &std::path::Path) -> Option<Self> {
+impl CacheLock {
+    fn acquire(cache_path: &Path) -> Result<Self> {
+        let lock_path = cache_path.with_extension("json.lock");
+        if let Some(parent) = lock_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
         let file = std::fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
-            .open(lock_path)
-            .ok()?;
+            .create(true)
+            .truncate(false)
+            .open(lock_path)?;
+        file.lock()?;
+        #[cfg(test)]
+        set_creator_identity_test_lock_held(true);
 
-        Some(Self { _lock_file: file })
+        Ok(Self { _lock_file: file })
     }
 }
 
-impl Drop for AdvisoryLock {
+impl Drop for CacheLock {
     fn drop(&mut self) {
-        // The File handle is closed when _lock_file is dropped.
+        // Clear the marker before another thread can acquire the lock.
+        #[cfg(test)]
+        set_creator_identity_test_lock_held(false);
+        let _ = self._lock_file.unlock();
     }
 }
 
@@ -201,13 +205,15 @@ pub fn get_creator_identity<'a>(
 ///
 /// # Errors
 ///
-/// Returns an error if the cache cannot be saved to disk.
+/// Returns an error if the lock cannot be acquired or the cache cannot be saved to disk.
 pub fn set_creator_identity(entry: CreatorIdentityEntry) -> Result<()> {
+    let path = cache_path()?;
+    let _lock_guard = CacheLock::acquire(&path)?;
     let mut cache = load_creator_identity_cache();
     #[cfg(test)]
     wait_after_cache_read_for_test();
     cache.creators.insert(entry.creator_id.clone(), entry);
-    save_creator_identity_cache(&cache)
+    save_creator_identity_cache_unlocked(&path, &cache)
 }
 
 /// Resolve a user-provided `creator_ref` to a canonical `creator_id`.
@@ -437,7 +443,8 @@ mod tests {
     #[test]
     #[cfg(not(windows))]
     fn concurrent_writes_dont_corrupt_file() {
-        use std::sync::{Arc, Barrier};
+        use std::sync::{mpsc, Arc, Barrier};
+        use std::time::{Duration, Instant};
 
         let _home = crate::testutil::isolated_home();
 
@@ -458,24 +465,33 @@ mod tests {
 
         let barrier = Arc::new(Barrier::new(8));
         install_creator_identity_test_barrier(Arc::clone(&barrier));
-        let mut handles = Vec::new();
+        let (sender, receiver) = mpsc::channel();
 
         for i in 0..8 {
-            handles.push(std::thread::spawn(move || {
+            let writer_sender = sender.clone();
+            let writer_barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
                 let entry = CreatorIdentityEntry {
                     creator_id: format!("ctr_thread_{i}"),
                     handle: None,
                     display_name: Some(format!("Thread {i}")),
                 };
                 TEST_WRITER_ARMED.with(|armed| armed.set(true));
-                set_creator_identity(entry)
-            }));
+                writer_barrier.wait();
+                let result = set_creator_identity(entry);
+                let _ = writer_sender.send(result);
+            });
         }
 
-        let write_results: Vec<_> = handles
-            .into_iter()
-            .map(|handle| handle.join().expect("writer thread should not panic"))
-            .collect();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut write_results = Vec::with_capacity(8);
+        for _ in 0..8 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let result = receiver.recv_timeout(remaining).unwrap_or_else(|error| {
+                panic!("concurrent writers did not complete within 10 seconds: {error}");
+            });
+            write_results.push(result);
+        }
 
         let final_cache = load_creator_identity_cache();
         let mut actual_ids: Vec<_> = final_cache.creators.keys().cloned().collect();
