@@ -81,7 +81,7 @@ Review every hit. Allowed exceptions:
 
 ### 5. Verification gates
 - [ ] `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings`
-- [ ] `cargo test --all`
+- [ ] `SQLX_OFFLINE=true cargo test --all`
 - [ ] `pnpm --filter web run typecheck && pnpm --filter web run test`
 - [ ] `pnpm --filter @42ch/nexus-contracts run build`
 - [ ] `pnpm run validate-schemas`
