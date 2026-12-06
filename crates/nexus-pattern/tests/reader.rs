@@ -547,10 +547,7 @@ fn a_fifo_member_is_unavailable_without_stalling_the_scan() {
     assert!(fifo.manifest().is_none());
     assert!(fifo.fragment().is_none());
     assert_eq!(fifo.content_hash(), None);
-    assert_eq!(
-        fifo.reason(),
-        Some("`pattern.toml` is not a regular file")
-    );
+    assert_eq!(fifo.reason(), Some("`pattern.toml` is not a regular file"));
     assert!(packages
         .iter()
         .any(|package| package.package_dir() == "peer" && package.available()));

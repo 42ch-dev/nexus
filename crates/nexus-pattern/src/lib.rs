@@ -429,8 +429,7 @@ fn read_text(directory: &Path, file: &'static str) -> Result<String, Unavailable
         })?
     };
     #[cfg(not(unix))]
-    let member = std::fs::File::open(&path)
-        .map_err(|source| Unavailable::Read { file, source })?;
+    let member = std::fs::File::open(&path).map_err(|source| Unavailable::Read { file, source })?;
 
     // Inspect the opened descriptor rather than re-resolving the path.
     let metadata = member
@@ -601,12 +600,10 @@ mod tests {
         let literal = OsString::from("lossy-%FF");
         let escaped = OsString::from_vec(b"lossy-\xFF".to_vec());
 
-        let literal =
-            package_entry(Path::new("unused"), Path::new("unused"), literal, 0)
-                .expect("a name is reported");
-        let escaped =
-            package_entry(Path::new("unused"), Path::new("unused"), escaped, 0)
-                .expect("a name is reported");
+        let literal = package_entry(Path::new("unused"), Path::new("unused"), literal, 0)
+            .expect("a name is reported");
+        let escaped = package_entry(Path::new("unused"), Path::new("unused"), escaped, 0)
+            .expect("a name is reported");
 
         assert_eq!(literal.package_dir, "lossy-%25FF");
         assert_eq!(escaped.package_dir, "lossy-%FF");
@@ -616,15 +613,13 @@ mod tests {
     #[test]
     fn hidden_non_utf8_directory_names_are_skipped() {
         for name in [b".hidden-\xFF".to_vec(), b"_hidden-\xFF".to_vec()] {
-            assert!(
-                package_entry(
-                    Path::new("unused"),
-                    Path::new("unused"),
-                    OsString::from_vec(name),
-                    0,
-                )
-                .is_none()
-            );
+            assert!(package_entry(
+                Path::new("unused"),
+                Path::new("unused"),
+                OsString::from_vec(name),
+                0,
+            )
+            .is_none());
         }
     }
 }
