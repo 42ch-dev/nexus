@@ -269,7 +269,7 @@ Toolchains these jobs use:
 - **`wasm32-unknown-unknown`** — jobs that compile `nexus-wasm-host` or a compute module, whose `build.rs` builds the embedded modules from source: `rustup target add wasm32-unknown-unknown`.
 - **Python 3** — `tooling/check-docs-specs.py` and the inline workspace-version read in the cargo-cache steps.
 
-Rust jobs run under `SQLX_OFFLINE=true`; export it once or prefix each command. Several blocks below contain `exit 1`, so run each fenced block as one script (for example save it and run `bash -e <file>`, or paste the block whole) — never line by line into an interactive shell, where `exit 1` only closes that shell and a failed check can be missed. Stop and fix at the first failure.
+Rust jobs run under `SQLX_OFFLINE=true`; export it once or prefix each command. Several blocks below contain `exit 1`, so run each fenced block with `bash -e <file>` or after `set -e` — never line by line or whole into an interactive shell. A plain shell keeps going after a command that fails without reaching an `exit 1`, so a paste can hide a failure CI treats as blocking. Stop and fix at the first failure.
 
 ### validate-schemas
 
@@ -437,7 +437,7 @@ pnpm --filter @42ch/nexus-ui run test
 
 ### schema-consistency-check
 
-Schema and wire drift, the knowledge-entry seam scan and its self-test, the graph-pin matrix plus every cohort run against the real workspace, the authoring consumer in both selections, and the work-artifact write guards. The authoring lock diff is conditional on the PR range, matching CI's manifest-only event filter: it runs only when your branch changed `tooling/fixtures/authoring-cohorts/Cargo.toml` against the base (`origin/main` in the block; substitute the target branch your PR merges into).
+Schema and wire drift, the knowledge-entry seam scan and its self-test, the graph-pin matrix plus every cohort run against the real workspace, the authoring consumer in both selections, and the work-artifact write guards. The authoring lock diff is conditional on the PR range, matching CI's manifest-only event filter: it runs only when your branch changed `tooling/fixtures/authoring-cohorts/Cargo.toml` against the base (`origin/main` in the block; substitute the target branch your PR merges into). The range needs the merge base, so a shallow clone must fetch full history first (`git fetch --unshallow`); the block fails closed when either the base ref or the merge base is unavailable.
 
 ```bash
 bash tooling/check-schema-drift.sh
@@ -456,7 +456,12 @@ cargo fetch --manifest-path tooling/fixtures/authoring-cohorts/Cargo.toml
 # Conditional: this PR changes the fixture's own manifest (CI's `cohort-fixture` filter).
 base=origin/main  # replace with the target branch your PR merges into
 git rev-parse --verify "${base}^{commit}" >/dev/null || { echo "base ref ${base} not found — set base to your PR target branch" >&2; exit 1; }
-if [ -n "$(git diff --name-only "${base}...HEAD" -- tooling/fixtures/authoring-cohorts/Cargo.toml)" ]; then
+# A shallow clone has no merge base; fetch full history first (git fetch --unshallow).
+if ! changed=$(git diff --name-only "${base}...HEAD" -- tooling/fixtures/authoring-cohorts/Cargo.toml); then
+  echo "cannot diff ${base}...HEAD — fetch full history (git fetch --unshallow) or deepen the clone" >&2
+  exit 1
+fi
+if [ -n "$changed" ]; then
   git diff --exit-code -- tooling/fixtures/authoring-cohorts/Cargo.lock
 fi
 bash tooling/check-graph-pins.sh --cohort authoring
