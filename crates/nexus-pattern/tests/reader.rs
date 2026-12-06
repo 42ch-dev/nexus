@@ -511,7 +511,7 @@ fn escaping_member_symlink_is_unavailable_without_path_leakage() {
     assert_eq!(package.content_hash(), None);
 }
 
-/// A FIFO member must be refused without being opened. The scan runs on its own thread, so a
+/// A FIFO member must be refused without blocking. The scan runs on its own thread, so a
 /// regression fails this test after a short wait instead of hanging the suite.
 #[cfg(unix)]
 #[test]

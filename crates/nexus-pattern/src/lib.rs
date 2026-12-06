@@ -443,20 +443,23 @@ fn read_text(directory: &Path, file: &'static str) -> Result<String, Unavailable
         });
     }
 
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     member
         .take(MAX_MEMBER_BYTES + 1)
-        .read_to_string(&mut text)
+        .read_to_end(&mut bytes)
         .map_err(|source| Unavailable::Read { file, source })?;
-    let bytes = text.len() as u64;
-    if bytes > MAX_MEMBER_BYTES {
+    let bytes_len = bytes.len() as u64;
+    if bytes_len > MAX_MEMBER_BYTES {
         return Err(Unavailable::Oversized {
             file,
-            bytes,
+            bytes: bytes_len,
             limit: MAX_MEMBER_BYTES,
         });
     }
-    Ok(text)
+    String::from_utf8(bytes).map_err(|source| Unavailable::Read {
+        file,
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
+    })
 }
 
 const fn document_effect(class: PatternManifestEffectClass) -> WorkflowDocumentEffectSummary {
