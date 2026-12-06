@@ -279,7 +279,7 @@ pnpm run validate-schemas
 
 ### verify-codegen
 
-Proves the committed generated trees match the schemas, that every consumer compiles against regenerated output, and that generated wire types and callsites still line up with the real tree. Needs Rust and the wasm32 target, because callsite coverage compiles the workspace.
+Proves the committed TypeScript generated tree is byte-fresh, that every consumer compiles against regenerated output, and that generated wire types and callsites still line up with the real tree. The Rust tree is not byte-diffed: the presence test, wire drift and compiled callsites verify it semantically. Needs Rust and the wasm32 target, because callsite coverage compiles the workspace.
 
 ```bash
 pnpm run codegen
@@ -355,13 +355,15 @@ node --test tooling/check-pre-push-hook.test.mjs
 
 ### nexus-service-regressions
 
-The boot and bind-gate regressions spawn a real `dist/main.js` that loads the gitignored native addon, so the addon must be staged and the CLI built. CI also asserts its platform's staged `.node`/`compatibility.json` pair.
+The boot and bind-gate regressions spawn a real `dist/main.js` that loads the gitignored native addon, so the addon must be staged and the CLI built; a staging step that silently builds nothing must fail here rather than skip the boot. CI asserts its Linux x64 GNU path (`packages/nexus-native-linux-x64-gnu/native/`); other hosts stage under their own `packages/nexus-native-<platform>/native/` directory — assert that pair instead.
 
 ```bash
 pnpm --filter @42ch/nexus-contracts run build
 pnpm --filter @42ch/nexus-native run build
 pnpm --filter @42ch/nexus-provider-acp run build
 node packages/nexus-native/scripts/build.mjs
+test -s packages/nexus-native-linux-x64-gnu/native/nexus_core_node.node
+test -s packages/nexus-native-linux-x64-gnu/native/compatibility.json
 cargo build --locked -p nexus42 --bin nexus42
 pnpm --filter @42ch/nexus-service run test
 node apps/nexus-service/tooling/run-service-tests.mjs --self-test
@@ -454,15 +456,18 @@ bash tooling/check-graph-pins.sh --cohort authoring
 cargo run --locked --offline --manifest-path tooling/fixtures/authoring-cohorts/Cargo.toml
 cargo run --locked --offline --manifest-path tooling/fixtures/authoring-cohorts/Cargo.toml --features authoring
 node --test tooling/check-graph-pins.test.mjs
+```
+
+Next CI runs the inline negative control (`Work artifact write guard — synthetic direct write must fail`): it writes throwaway fixtures inside the workflow and asserts each is rejected, so there is no standalone local command for it. The live inventory scan and its cfg-classification fixtures follow:
+
+```bash
 bash tooling/check-work-artifact-writes.sh
 bash tooling/check-work-artifact-writes.test.sh
 ```
 
-The synthetic negative controls (`Work artifact write guard — synthetic direct write must fail`) exist only as an inline CI step that builds throwaway fixtures and asserts each one is rejected; there is no standalone local command for them. The scan itself is `bash tooling/check-work-artifact-writes.sh`, and the cfg-classification fixtures are `bash tooling/check-work-artifact-writes.test.sh` above.
-
 ### module-dx
 
-Needs the wasm32 target. Both module validators assert the built artifact pair exists, because the conformance test skips (fail-open) when its env pair is unset.
+Needs the wasm32 target. Both validators assert the built artifact pair exists before the conformance test, because that test skips (fail-open) when its env pair is unset.
 
 ```bash
 cargo test --manifest-path modules/nexus-module-sdk/Cargo.toml
@@ -471,14 +476,20 @@ bash tooling/check-module-sdk-drift.sh
 cargo build --release --target wasm32-unknown-unknown --manifest-path modules/basic-combat/Cargo.toml
 cd modules/basic-combat
 WASM="${PWD}/target/wasm32-unknown-unknown/release/basic_combat.wasm"
-NEXUS_MODULE_TEST_WASM="${WASM}" NEXUS_MODULE_TEST_MANIFEST="${PWD}/manifest.json" \
+MANIFEST="${PWD}/manifest.json"
+test -f "${WASM}" || { echo "FAIL: ${WASM} missing — real-artifact conformance cannot run"; exit 1; }
+test -f "${MANIFEST}" || { echo "FAIL: ${MANIFEST} missing — real-artifact conformance cannot run"; exit 1; }
+NEXUS_MODULE_TEST_WASM="${WASM}" NEXUS_MODULE_TEST_MANIFEST="${MANIFEST}" \
   cargo test --manifest-path ../nexus-module-test/Cargo.toml \
     --test fixture_conformance real_basic_combat_artifact_conformance
 cd ../..
 cargo build --release --target wasm32-unknown-unknown --manifest-path modules/_template/Cargo.toml
 cd modules/_template
 WASM="${PWD}/target/wasm32-unknown-unknown/release/template_dice.wasm"
-NEXUS_MODULE_TEST_WASM="${WASM}" NEXUS_MODULE_TEST_MANIFEST="${PWD}/manifest.json" \
+MANIFEST="${PWD}/manifest.json"
+test -f "${WASM}" || { echo "FAIL: ${WASM} missing — template conformance cannot run"; exit 1; }
+test -f "${MANIFEST}" || { echo "FAIL: ${MANIFEST} missing — template conformance cannot run"; exit 1; }
+NEXUS_MODULE_TEST_WASM="${WASM}" NEXUS_MODULE_TEST_MANIFEST="${MANIFEST}" \
   cargo test --manifest-path ../nexus-module-test/Cargo.toml \
     --test fixture_conformance real_template_artifact_conformance
 cd ../..
@@ -501,9 +512,21 @@ bash tooling/check-ui-guardrails.sh
 
 ### rust-tests
 
-The product test matrix, one row per group. Rows expand to their exact package set; the `capability` row additionally needs `--features nexus-capability/wasm`, because its wasm-gated half is compiled out under default features.
+The product test matrix, one row per group, in CI step order: the `cli` and `hosts` rows need the provider-acp test peer built first, and the `orchestration-core` row's named preset suites run before its package command. The `capability` row additionally needs `--features nexus-capability/wasm`, because its wasm-gated half is compiled out under default features.
 
 ```bash
+# cli and hosts rows — provider-acp test peer
+pnpm --filter @42ch/nexus-contracts run build
+pnpm --filter @42ch/nexus-provider-acp build
+
+# orchestration-core row — named suites the package set cannot select
+cargo test -p nexus-orchestration --test sample_self_check
+cargo test -p nexus-preset
+cargo test -p nexus-workflow-simulate --lib
+cargo test -p nexus-orchestration --lib preset_runtime::tests::parity
+cargo test -p nexus-orchestration --test embedded_preset_trajectory --test sample_trajectory
+
+# every row's package set
 SQLX_OFFLINE=true cargo test -p nexus-contracts -p nexus-home-layout -p nexus-local-db \
   -p nexus-cloud-domain -p nexus-config-metadata -p nexus-memory-conformance \
   -p nexus-spoke-adapter
@@ -516,36 +539,23 @@ SQLX_OFFLINE=true cargo test -p nexus42
 SQLX_OFFLINE=true cargo test -p nexus-acp-host -p nexus-agent-host
 ```
 
-The `orchestration-core` row also carries the named preset suites, which the package set above cannot select on its own:
-
-```bash
-cargo test -p nexus-orchestration --test sample_self_check
-cargo test -p nexus-preset
-cargo test -p nexus-workflow-simulate --lib
-cargo test -p nexus-orchestration --lib preset_runtime::tests::parity
-cargo test -p nexus-orchestration --test embedded_preset_trajectory --test sample_trajectory
-```
-
-The `cli` and `hosts` rows spawn a provider-acp test peer, so build its package chain first:
-
-```bash
-pnpm --filter @42ch/nexus-contracts run build
-pnpm --filter @42ch/nexus-provider-acp build
-```
-
 ### rust-connect-host
 
-The Connect-only runtime bin and its supported verification shape. Needs the wasm32 target; CI sets `NEXUS42_REQUIRE_WASM_TARGET=1` so a host without it fails as a named build error.
+The Connect-only runtime bin and its supported verification shape. Needs the wasm32 target; CI sets `NEXUS42_REQUIRE_WASM_TARGET=1` so a host without it fails as a named build error. An `--exact` filter that matches no test still exits `0`, so the two exact checks below assert the one-pass line.
 
 ```bash
 cargo check -p nexus42 --no-default-features --features connect-host --bin nexus-runtime
 cargo build -p nexus42 --features connect-host --example runtime_smoke_probe
 cargo test -p nexus42 --features connect-host --test nexus_runtime_smoke \
-  headless_runtime_prints_readiness_serves_connect_and_has_no_http_listener -- --exact
+  headless_runtime_prints_readiness_serves_connect_and_has_no_http_listener -- --exact \
+  2>&1 | tee /tmp/nexus-runtime-smoke.log
+grep -Eq 'test result: ok\. 1 passed' /tmp/nexus-runtime-smoke.log
 cargo test -p nexus42 --no-default-features --features connect-host --lib commands::connect::
 cargo test -p nexus42 --features connect-host --test connect_token_issue
 cargo test -p nexus42 --features connect-host --test command_surface_contract \
-  v1193_connect_help_describes_served_compute_surface -- --exact
+  v1193_connect_help_describes_served_compute_surface -- --exact \
+  2>&1 | tee /tmp/nexus-command-surface.log
+grep -Eq 'test result: ok\. 1 passed' /tmp/nexus-command-surface.log
 ```
 
 ### rust-memory-remote
