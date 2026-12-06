@@ -141,6 +141,7 @@ SELF_TEST_README = """\
 | [`site`](https://example.com/spec) | External |
 | [`mail`](mailto:specs@example.com) | Mail |
 | [`anchor`](#agents) | Anchor |
+| [`self`](<>) | Empty angle target |
 
 [ref]: ref.md
 [gone]: gone.md
@@ -249,13 +250,6 @@ LINK_SHORTCUT = re.compile(r"(?<!\])\[([^\[\]]+)\](?![\[(])")
 REF_DEF = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))", re.MULTILINE)
 
 
-def link_target(raw: str) -> str:
-    target = raw.split("#", 1)[0]
-    if target.startswith("<") and target.endswith(">"):
-        target = target[1:-1]
-    return target[2:] if target.startswith("./") else target
-
-
 def ref_label(label: str) -> str:
     """Markdown reference label: trimmed, whitespace-collapsed, case-insensitive."""
     return " ".join(label.split()).casefold()
@@ -287,7 +281,13 @@ def line_link_targets(line: str, defs: dict[str, str]) -> list[str]:
         target = defs.get(ref_label(match.group(1)))
         if target:
             out.append(target)
-    return out
+    normalized: list[str] = []
+    for raw in out:
+        target = raw.split("#", 1)[0]
+        if target == "<>":
+            continue
+        normalized.append(target[2:] if target.startswith("./") else target)
+    return normalized
 
 
 def index_targets(index_text: str) -> set[str]:
@@ -300,9 +300,9 @@ def index_targets(index_text: str) -> set[str]:
     """
     defs = reference_defs(index_text)
     return {
-        link_target(raw)
+        target
         for _, line in index_section(index_text)
-        for raw in line_link_targets(line, defs)
+        for target in line_link_targets(line, defs)
     }
 
 
@@ -319,18 +319,17 @@ def check_index_links(index_text: str, root: Path = SPECS, label: str | None = N
     defs = reference_defs(index_text)
     out: list[str] = []
     for lineno, line in index_section(index_text):
-        for raw in line_link_targets(line, defs):
-            target = link_target(raw)
+        for target in line_link_targets(line, defs):
             if not target or "://" in target or target.startswith(("mailto:", "#")):
                 continue
             resolved = (root / target).resolve()
             try:
                 resolved.relative_to(root)
             except ValueError:
-                out.append(f"{label}:{lineno}: index link leaves the corpus: {raw}")
+                out.append(f"{label}:{lineno}: index link leaves the corpus: {target}")
                 continue
             if resolved.suffix != ".md" or not resolved.is_file():
-                out.append(f"{label}:{lineno}: index link is not an existing page: {raw}")
+                out.append(f"{label}:{lineno}: index link is not an existing page: {target}")
     return out
 
 
@@ -383,6 +382,8 @@ def self_test() -> list[str]:
         }
     if len(links) != len(expected) or any(not any(raw in link for link in links) for raw in expected):
         out.append(f"index link validation expected {sorted(expected)}, got: {links}")
+    if any("<>" in link for link in links):
+        out.append(f"an empty angle target must be skipped, got: {links}")
     valid = {"page.md", "angle.md", "ref.md", "collapsed.md", "shortcut.md", "leak.md"}
     rejected = [link for link in links if link.rsplit(": ", 1)[-1] in valid]
     if rejected:
