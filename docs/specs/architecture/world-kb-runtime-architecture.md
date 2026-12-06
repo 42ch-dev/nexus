@@ -251,18 +251,24 @@ mutates `kb_extract_jobs` rows that may also be touched by the daemon cron or
 it returns `E_LOCK` (exit 75, `EX_TEMPFAIL`); on I/O failure it returns
 `E_LOCK_IO` (exit 78, `EX_CONFIG`) — the dual exit-code contract.
 This is the same lock `creator world kb adopt`, `creator works cron set`, and
-`creator run` acquire; lock ordering is file-lock-before-DB, never reversed.
+`creator run` acquire on the same Work; the lock path comes from the rescan's
+individual Work and the acquisition is a no-op on non-Unix platforms. Lock
+ordering is file-lock-before-DB, never reversed.
 
 **CAS guards by path.** The adopt path (§6.1) is the version-CAS path: it reads
-`kb_extract_jobs.version` as the preimage and calls `mark_confirmed_in_tx_with_cas`,
-refusing on a version change. The work-scoped rescan does not use version CAS:
-`upsert_pending_candidate` reads the row, returns unchanged for a confirmed row or
-an identical pending payload, and otherwise updates only a `pending` row's payload
-fields. Its cross-process coordination is the `Works/<work_ref>/.lock` file lock,
-which serializes the applicable Work callers — including the CLI adopt path — but
-does not replace the adopt path's row-level `version` CAS. The invariant both
-paths share is that a confirmed row is terminal and a fresher
-`proposed_payload` / `promotion_status` must not be overwritten.
+the `kb_extract_jobs.version` preimage and calls `mark_confirmed_in_tx_with_cas`,
+refusing on a version change. The work-scoped rescan does not use version CAS.
+`upsert_pending_candidate` looks up the candidate by Creator, World and canonical
+name (not by Work); it returns unchanged for a confirmed row, or when payload,
+source chapter and block type all match, and otherwise updates that pending row by
+job id. The `Works/<work_ref>/.lock` file lock coordinates callers that resolve
+the same Work directory on Unix — `creator world kb rescan`, the daemon cron,
+`creator run`, and CLI adopt — and is a no-op on non-Unix platforms. A rescan in a
+different Work of the same World can therefore update the same pending candidate
+under a different lock. Nothing on this path supplies a payload preimage or a
+row-version guard; the shared invariant is a requirement, not enforced by this
+lock: a confirmed row is terminal and no writer should overwrite a fresher
+`proposed_payload` / `promotion_status`.
 
 ---
 
@@ -282,11 +288,14 @@ TOCTOU window between promotion-row reads and `mark_confirmed` writes in the
    `E_VERSION` (exit 76) to the CLI and advise retry.
 
 Cross-chapter rescan writes `kb_extract_jobs` through the non-versioned
-`upsert_pending_candidate` helper under the same advisory lock; its protection is
-the cooperating-writer lock plus its own terminal-confirmed and identical-payload
-checks, not row-version CAS. Finalize-time missing-KB detection does **not** write
-`kb_extract_jobs`: it writes only the advisory log under `Logs/kb/missing/`
-(`quality_loop.rs`), so missing candidates never become pending jobs.
+`upsert_pending_candidate` helper under the per-Work advisory lock (no-op off
+Unix). Its equality check (payload + source chapter + block type) avoids a rewrite
+only for an identical pending row; the lookup is Creator/World/canonical-name
+scoped, so a different Work can update the same pending candidate, and there is no
+payload-preimage or row-version CAS on this path. Finalize-time missing-KB
+detection does **not** write `kb_extract_jobs`: it writes only the advisory log
+under `Logs/kb/missing/` (`quality_loop.rs`), so missing candidates never become
+pending jobs.
 
 ```text
 ┌────────────────────────────────────────────────┐

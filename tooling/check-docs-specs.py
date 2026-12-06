@@ -42,7 +42,7 @@ INDEX = SPECS / "README.md"
 
 SECTIONS = ["Scope", "Current state", "Invariants", "Where it lives", "Change obligations"]
 
-FILENAME_BAD = re.compile(r"(?:^|[-_.])(v\d+|20\d{2}-\d{2}-\d{2}|i-\d{6})(?:[-_.]|$)")
+FILENAME_BAD = re.compile(r"(?:^|[-_.])(v\d+|20\d{2}-\d{2}-\d{2}|[iI]-\d{6})(?:[-_.]|$)")
 VERSION_SIBLING = re.compile(r"-v\d+\.md$")
 PLAN_TEXT = [
     re.compile(r"\bPR\s*\[?#\d+", re.IGNORECASE),
@@ -52,19 +52,19 @@ PLAN_TEXT = [
     re.compile(r"(?<![\w-])[iI]-\d{6}(?![\w-])"),
     re.compile(r"(?<![\w-])v\d{4}-[a-z][a-z0-9-]*\b"),
     re.compile(r"\bP\d+-T\d+\b"),
-    re.compile(r"\biteration\s+(?:draft|package|compass)\b", re.IGNORECASE),
+    re.compile(r"\biteration\s+(?:drafts?|packages?|compass)\b", re.IGNORECASE),
     re.compile(r"\bpending\s+plan\b", re.IGNORECASE),
     re.compile(r"\bplan\s+QC\b", re.IGNORECASE),
     re.compile(r"\biteration\s+integration\b", re.IGNORECASE),
     re.compile(r"\bplan\s+artifacts\b", re.IGNORECASE),
     re.compile(r"\bDraft\s+overlay\b", re.IGNORECASE),
-    re.compile(r"\bfuture\s+(?:plan|iteration)\b", re.IGNORECASE),
-    re.compile(r"\bnext\s+iteration\b", re.IGNORECASE),
+    re.compile(r"\bfuture\s+(?:plan|iteration)s?\b", re.IGNORECASE),
+    re.compile(r"\bnext\s+iterations?\b", re.IGNORECASE),
 ]
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 
-# (line, expected to match) — proves every rule fires and the allowed
-# vocabulary stays allowed.
+# (line, expected to match) — one positive case per PLAN_TEXT rule proves
+# every rule fires, and the allowed vocabulary stays allowed.
 PATTERN_CASES = [
     ("Origin: I-000064", True),
     ("plan v1220-harness-profile promoted", True),
@@ -73,11 +73,31 @@ PATTERN_CASES = [
     ("see .mstar/plans/x.md", True),
     ("deferred until a pending plan lands", True),
     ("receipts await plan QC", True),
+    ("see github.com/42ch-dev/nexus/pull/12", True),
+    ("post-merge abcdef1 landed", True),
+    ("notes from the iteration draft", True),
+    ("the iteration package moved", True),
+    ("iteration compass holds the plan", True),
+    ("receipts await iteration integration", True),
+    ("the plan artifacts stay local", True),
+    ("a Draft overlay carried it", True),
+    ("a future plan follows", True),
+    ("a future iteration follows", True),
+    ("future iterations may add it", True),
+    ("next iteration work", True),
+    ("next iterations work", True),
     ("tests/v179_dr67_acceptance.rs", False),
     ("## Design iteration logs", False),
     ("`grill-me` is the product entry", False),
     ("Grill #19 domain revision", False),
     ("The daemon serves chapter content over the local API.", False),
+]
+
+FILENAME_CASES = [
+    ("I-000644-notes", True),
+    ("v1220-harness-profile", True),
+    ("2026-12-06-page", True),
+    ("agent-host", False),
 ]
 
 # The rule declarations above the Index name every prohibited marker; they
@@ -94,6 +114,10 @@ SELF_TEST_README = """\
 ## Index
 
 | [`page.md`](page.md) | Existing page |
+| [`angle.md`](<angle.md>) | Existing angle page |
+| [`ref.md`][ref] | Existing reference page |
+| [`gone.md`][gone] | Broken reference page |
+| [`gone-angle.md`](<gone-angle.md>) | Broken angle page |
 | [`leak.md`](leak.md#section) | `I-000064` origin |
 | [`missing.md`](missing.md) | Missing |
 | [`outside.md`](../outside.md) | Outside the corpus |
@@ -101,6 +125,9 @@ SELF_TEST_README = """\
 | [`site`](https://example.com/spec) | External |
 | [`mail`](mailto:specs@example.com) | Mail |
 | [`anchor`](#agents) | Anchor |
+
+[ref]: ref.md
+[gone]: gone.md
 """
 
 
@@ -162,21 +189,51 @@ def index_section(text: str) -> list[tuple[int, str]]:
     return [(i + 1, lines[i]) for i in range(start + 1, end)]
 
 
-LINK = re.compile(r"\]\(([^)\s]+)")
+LINK_INLINE = re.compile(r"\[[^\]]*\]\((?:<([^<>\n]+)>|([^)\s]+))")
+LINK_REF = re.compile(r"\[([^\]]*)\]\[([^\]]*)\]")
+REF_DEF = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))", re.MULTILINE)
 
 
 def link_target(raw: str) -> str:
     target = raw.split("#", 1)[0]
+    if target.startswith("<") and target.endswith(">"):
+        target = target[1:-1]
     return target[2:] if target.startswith("./") else target
+
+
+def reference_defs(text: str) -> dict[str, str]:
+    """Reference-style link definitions (`[id]: target`), keyed case-insensitively."""
+    defs: dict[str, str] = {}
+    for match in REF_DEF.finditer(text):
+        defs.setdefault(match.group(1).strip().lower(), match.group(2) or match.group(3))
+    return defs
+
+
+def line_link_targets(line: str, defs: dict[str, str]) -> list[str]:
+    """Inline (`[x](path)`, `[x](<path>)`) and defined reference (`[x][id]`) targets."""
+    out = [match.group(1) or match.group(2) for match in LINK_INLINE.finditer(line)]
+    for match in LINK_REF.finditer(line):
+        label = (match.group(2) or match.group(1)).strip().lower()
+        target = defs.get(label)
+        if target:
+            out.append(target)
+    return out
 
 
 def index_targets(index_text: str) -> set[str]:
     """Every link target in the index, normalized for comparison.
 
-    Accepts `path`, `./path` and `path#anchor`, so a correct index row is not
-    rejected for its spelling; the obligation is reachability, not one form.
+    Accepts inline targets (with or without `<...>` delimiters), reference-style
+    links resolved through their definitions, `./path` and `path#anchor`, so a
+    correct index row is not rejected for its spelling; the obligation is
+    reachability.
     """
-    return {link_target(raw) for _, line in index_section(index_text) for raw in LINK.findall(line)}
+    defs = reference_defs(index_text)
+    return {
+        link_target(raw)
+        for _, line in index_section(index_text)
+        for raw in line_link_targets(line, defs)
+    }
 
 
 def check_index(path: Path, targets: set[str]) -> list[str]:
@@ -189,9 +246,10 @@ def check_index_links(index_text: str, root: Path = SPECS, label: str | None = N
     """Every relative index link names an existing Markdown page under the root."""
     root = root.resolve()
     label = label or ("docs/specs/README.md" if root == SPECS.resolve() else "README")
+    defs = reference_defs(index_text)
     out: list[str] = []
     for lineno, line in index_section(index_text):
-        for raw in LINK.findall(line):
+        for raw in line_link_targets(line, defs):
             target = link_target(raw)
             if not target or "://" in target or target.startswith(("mailto:", "#")):
                 continue
@@ -211,6 +269,9 @@ def self_test() -> list[str]:
     for line, should_match in PATTERN_CASES:
         if plan_text_hits(line) != should_match:
             out.append(f"expected {'a match' if should_match else 'no match'} for: {line}")
+    for name, should_match in FILENAME_CASES:
+        if bool(FILENAME_BAD.search(name)) != should_match:
+            out.append(f"expected filename {'rejected' if should_match else 'accepted'}: {name}")
     index_lines = index_section(SELF_TEST_README)
     marked_line = next((lineno for lineno, line in index_lines if "`I-000064`" in line), None)
     plan_hits = plan_text_violations("README", index_lines)
@@ -219,16 +280,22 @@ def self_test() -> list[str]:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "page.md").write_text("# Page\n", encoding="utf-8")
+        (root / "angle.md").write_text("# Angle\n", encoding="utf-8")
+        (root / "ref.md").write_text("# Ref\n", encoding="utf-8")
         (root / "leak.md").write_text("# Leak\n", encoding="utf-8")
         (root / "notes.txt").write_text("notes\n", encoding="utf-8")
         links = check_index_links(SELF_TEST_README, root=root, label="README")
-    expected = {"missing.md", "../outside.md", "notes.txt"}
+    expected = {"missing.md", "../outside.md", "notes.txt", "gone.md", "gone-angle.md"}
     if len(links) != len(expected) or any(not any(raw in link for link in links) for raw in expected):
         out.append(f"index link validation expected {sorted(expected)}, got: {links}")
-    if any("page.md" in link for link in links):
-        out.append("index link validation rejected an existing page")
-    if "page.md" not in index_targets(SELF_TEST_README):
-        out.append("index target collection dropped a linked page")
+    valid = {"page.md", "angle.md", "ref.md", "leak.md"}
+    rejected = [link for link in links if link.rsplit(": ", 1)[-1] in valid]
+    if rejected:
+        out.append(f"index link validation rejected an existing page: {rejected}")
+    targets = index_targets(SELF_TEST_README)
+    for page in ("page.md", "angle.md", "ref.md"):
+        if page not in targets:
+            out.append(f"index target collection dropped a linked page: {page}")
     return out
 
 

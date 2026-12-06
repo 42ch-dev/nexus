@@ -52,8 +52,7 @@ still has to know the §Levels rule to know the list is partial.
 ### Upgrade path
 
 Deeper levels are not promised: judge-branch exploration, a budgeted model-call
-mode, and signal-conditioned waits. Each carries its trigger; none is implied by
-this document.
+mode, and signal-conditioned waits. None of them is implied by this document.
 
 ## Invariants
 

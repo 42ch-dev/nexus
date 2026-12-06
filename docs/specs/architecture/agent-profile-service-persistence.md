@@ -89,10 +89,12 @@ response object).
 
 The TypeScript service is a second writer of `<user_home>/.nexus42/config.toml`
 alongside the Rust core, and both do whole-document read-modify-write. A lost
-update is prevented rather than accepted: both writers hold the same
-`config.toml.lock` for their whole read-modify-write and publish through the same
-policy-preserving rename. The lock protects the read-modify-write window, and the
-rename means a reader never observes a half-written document. The mechanism is
+update is prevented while both writers hold the same `config.toml.lock` for their
+whole read-modify-write and publish through the same policy-preserving rename. The
+lock protects the held-lock window, and the rename means a reader never observes a
+half-written document. The lock's 10-second stale-steal heuristic can transiently
+leave two holders when a paused live holder looks stale, so the guarantee is
+bounded to the held-lock window rather than an unconditional one. The mechanism is
 [rust-core-service-boundary.md §7.2](rust-core-service-boundary.md#72-config-publication-one-normative-home).
 
 ### 4. Browser migration read (legacy localStorage)
