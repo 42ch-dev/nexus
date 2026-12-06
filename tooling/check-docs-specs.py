@@ -115,8 +115,13 @@ SELF_TEST_README = """\
 
 | [`page.md`](page.md) | Existing page |
 | [`angle.md`](<angle.md>) | Existing angle page |
-| [`ref.md`][ref] | Existing reference page |
-| [`gone.md`][gone] | Broken reference page |
+| [`ref.md`][ref] | Existing full reference page |
+| [collapsedpage][] | Existing collapsed reference page |
+| [shortcutpage] | Existing shortcut reference page |
+| [`gone.md`][gone] | Broken full reference page |
+| [brokencollapsed][] | Broken collapsed reference page |
+| [brokenshortcut] | Broken shortcut reference page |
+| [plain bracket text] | Ordinary bracketed text, not a link |
 | [`gone-angle.md`](<gone-angle.md>) | Broken angle page |
 | [`leak.md`](leak.md#section) | `I-000064` origin |
 | [`missing.md`](missing.md) | Missing |
@@ -128,6 +133,10 @@ SELF_TEST_README = """\
 
 [ref]: ref.md
 [gone]: gone.md
+[collapsedpage]: collapsed.md
+[brokencollapsed]: gone-collapsed.md
+[shortcutpage]: shortcut.md
+[brokenshortcut]: gone-shortcut.md
 """
 
 
@@ -191,6 +200,7 @@ def index_section(text: str) -> list[tuple[int, str]]:
 
 LINK_INLINE = re.compile(r"\[[^\]]*\]\((?:<([^<>\n]+)>|([^)\s]+))")
 LINK_REF = re.compile(r"\[([^\]]*)\]\[([^\]]*)\]")
+LINK_SHORTCUT = re.compile(r"(?<!\])\[([^\[\]]+)\](?![\[(])")
 REF_DEF = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|(\S+))", re.MULTILINE)
 
 
@@ -210,11 +220,22 @@ def reference_defs(text: str) -> dict[str, str]:
 
 
 def line_link_targets(line: str, defs: dict[str, str]) -> list[str]:
-    """Inline (`[x](path)`, `[x](<path>)`) and defined reference (`[x][id]`) targets."""
+    """Inline (`[x](path)`, `[x](<path>)`) and reference targets.
+
+    Reference forms: full (`[x][id]`), collapsed (`[x][]`, label = text) and
+    shortcut (`[x]`, label = text). A shortcut is a link only when its label has
+    a definition, so ordinary bracketed prose is not treated as a link.
+    """
+    if REF_DEF.match(line):
+        return []
     out = [match.group(1) or match.group(2) for match in LINK_INLINE.finditer(line)]
     for match in LINK_REF.finditer(line):
         label = (match.group(2) or match.group(1)).strip().lower()
         target = defs.get(label)
+        if target:
+            out.append(target)
+    for match in LINK_SHORTCUT.finditer(line):
+        target = defs.get(match.group(1).strip().lower())
         if target:
             out.append(target)
     return out
@@ -282,18 +303,28 @@ def self_test() -> list[str]:
         (root / "page.md").write_text("# Page\n", encoding="utf-8")
         (root / "angle.md").write_text("# Angle\n", encoding="utf-8")
         (root / "ref.md").write_text("# Ref\n", encoding="utf-8")
+        (root / "collapsed.md").write_text("# Collapsed\n", encoding="utf-8")
+        (root / "shortcut.md").write_text("# Shortcut\n", encoding="utf-8")
         (root / "leak.md").write_text("# Leak\n", encoding="utf-8")
         (root / "notes.txt").write_text("notes\n", encoding="utf-8")
         links = check_index_links(SELF_TEST_README, root=root, label="README")
-    expected = {"missing.md", "../outside.md", "notes.txt", "gone.md", "gone-angle.md"}
+    expected = {
+            "missing.md",
+            "../outside.md",
+            "notes.txt",
+            "gone.md",
+            "gone-angle.md",
+            "gone-collapsed.md",
+            "gone-shortcut.md",
+        }
     if len(links) != len(expected) or any(not any(raw in link for link in links) for raw in expected):
         out.append(f"index link validation expected {sorted(expected)}, got: {links}")
-    valid = {"page.md", "angle.md", "ref.md", "leak.md"}
+    valid = {"page.md", "angle.md", "ref.md", "collapsed.md", "shortcut.md", "leak.md"}
     rejected = [link for link in links if link.rsplit(": ", 1)[-1] in valid]
     if rejected:
         out.append(f"index link validation rejected an existing page: {rejected}")
     targets = index_targets(SELF_TEST_README)
-    for page in ("page.md", "angle.md", "ref.md"):
+    for page in ("page.md", "angle.md", "ref.md", "collapsed.md", "shortcut.md"):
         if page not in targets:
             out.append(f"index target collection dropped a linked page: {page}")
     return out
