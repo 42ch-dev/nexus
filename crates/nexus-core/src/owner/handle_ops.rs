@@ -1372,6 +1372,13 @@ impl ExecutionHandle {
 
     /// Freeze a new row's admission payload at insertion.
     ///
+    /// The serialized `RunDescriptorV1` is a SCHEDULE admission payload, not the
+    /// descriptor of an executed run: admission reads only `work_id`, `input`,
+    /// `agent_bindings` and `source`, then resolves the applied identity itself
+    /// and freezes it into the run's own descriptor. So `applied` is always
+    /// `None` here, and an absent `applied` is skipped when serialized —
+    /// schedule admission can never start an applied run without identity.
+    ///
     /// The frozen identity is the SAME resolution that supplied the gates. Role
     /// bindings prefer the caller's explicit `agent_bindings` (validated to
     /// cover every prompt role the preset declares) and fall back to the
