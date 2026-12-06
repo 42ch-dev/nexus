@@ -437,7 +437,7 @@ pnpm --filter @42ch/nexus-ui run test
 
 ### schema-consistency-check
 
-Schema and wire drift, the knowledge-entry seam scan and its self-test, the graph-pin matrix plus every cohort run against the real workspace, the authoring consumer in both selections, and the work-artifact write guards. The authoring lock diff is conditional, matching CI's manifest-only event filter: run it only when your change touches `tooling/fixtures/authoring-cohorts/Cargo.toml` (for an already-committed change, compare against your base with `git diff <base>... -- tooling/fixtures/authoring-cohorts/Cargo.toml`).
+Schema and wire drift, the knowledge-entry seam scan and its self-test, the graph-pin matrix plus every cohort run against the real workspace, the authoring consumer in both selections, and the work-artifact write guards. The authoring lock diff is conditional on the PR range, matching CI's manifest-only event filter: it runs only when your branch changed `tooling/fixtures/authoring-cohorts/Cargo.toml` against the base (`origin/main` in the block; substitute the target branch your PR merges into).
 
 ```bash
 bash tooling/check-schema-drift.sh
@@ -451,8 +451,9 @@ bash tooling/check-graph-pins.sh --cohort catalog
 bash tooling/check-graph-pins.sh --cohort capability
 bash tooling/check-graph-pins.sh --cohort connect
 cargo fetch --manifest-path tooling/fixtures/authoring-cohorts/Cargo.toml
-# Conditional: the fixture's own manifest changed (CI's `cohort-fixture` filter).
-if ! git diff --quiet HEAD -- tooling/fixtures/authoring-cohorts/Cargo.toml; then
+# Conditional: this PR changes the fixture's own manifest (CI's `cohort-fixture` filter).
+base=origin/main  # replace with the target branch your PR merges into
+if [ -n "$(git diff --name-only "${base}...HEAD" -- tooling/fixtures/authoring-cohorts/Cargo.toml)" ]; then
   git diff --exit-code -- tooling/fixtures/authoring-cohorts/Cargo.lock
 fi
 bash tooling/check-graph-pins.sh --cohort authoring
