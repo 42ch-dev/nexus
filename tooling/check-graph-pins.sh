@@ -416,6 +416,36 @@ assert_no_dependencies() {
   echo "ok: $crate ${feats:-<default>} resolves with zero dependencies (root only)"
 }
 
+# --- shared core-plane exclusions (v1.256 I-000535) ------------------------
+# The eleven engine/durable-store/Host/WASM/Connect planes BOTH the `domain`
+# and `catalog` cohorts forbid. One list, so a new plane lands in both
+# selections (and both fixture suites) at once; selector-specific positive
+# probes stay in their own cohort blocks.
+CORE_PLANE_FORBIDDEN=(
+  nexus-orchestration
+  nexus-execution
+  nexus-session-storage
+  graph-flow
+  nexus-agent-host
+  nexus-acp-host
+  nexus-wasm-host
+  nexus-connect
+  spoke-connect
+  libp2p
+  rmcp
+)
+
+# assert_core_plane_absent <crate> <features>
+# Runs every shared absence pin against one feature selection.
+assert_core_plane_absent() {
+  local crate="$1"; shift
+  local feats="$1"
+  local pkg
+  for pkg in "${CORE_PLANE_FORBIDDEN[@]}"; do
+    assert_empty "$crate" "$feats" "$pkg"
+  done
+}
+
 # --- cohort selection / manifest override -----------------------------------
 
 COHORT=""
@@ -473,21 +503,8 @@ if [[ "$COHORT" == "domain" ]]; then
   # domain graph; pin it separately from core's direct spoke-operations edge.
   assert_exactly_one nexus-memory-provider "--no-default-features" spoke-operations
 
-  # Engine + durable execution. The Simulate walk rides `nexus-orchestration`
-  # (`nexus-orchestration/simulate`), so its absence is this pin.
-  assert_empty nexus-core "--no-default-features" nexus-orchestration
-  assert_empty nexus-core "--no-default-features" nexus-execution
-  assert_empty nexus-core "--no-default-features" nexus-session-storage
-  assert_empty nexus-core "--no-default-features" graph-flow
-  # Host planes.
-  assert_empty nexus-core "--no-default-features" nexus-agent-host
-  assert_empty nexus-core "--no-default-features" nexus-acp-host
-  assert_empty nexus-core "--no-default-features" nexus-wasm-host
-  # Connect planes.
-  assert_empty nexus-core "--no-default-features" nexus-connect
-  assert_empty nexus-core "--no-default-features" spoke-connect
-  assert_empty nexus-core "--no-default-features" libp2p
-  assert_empty nexus-core "--no-default-features" rmcp
+  # Engine, durable store, Host, WASM and Connect planes: one shared list.
+  assert_core_plane_absent nexus-core "--no-default-features"
 
   echo "graph pins OK (cohort: domain)"
   exit 0
@@ -552,21 +569,8 @@ if [[ "$COHORT" == "catalog" ]]; then
   assert_exactly_one nexus-core "" nexus-spoke-adapter
   assert_features nexus-core "" nexus-spoke-adapter ""
 
-  # Engine + durable execution (the Simulate walk rides `nexus-orchestration`).
-  assert_empty nexus-core "" nexus-orchestration
-  assert_empty nexus-core "" nexus-execution
-  assert_empty nexus-core "" nexus-session-storage
-  assert_empty nexus-core "" graph-flow
-  # Host planes.
-  assert_empty nexus-core "" nexus-agent-host
-  assert_empty nexus-core "" nexus-acp-host
-  # Compute plane.
-  assert_empty nexus-core "" nexus-wasm-host
-  # Connect planes.
-  assert_empty nexus-core "" nexus-connect
-  assert_empty nexus-core "" spoke-connect
-  assert_empty nexus-core "" libp2p
-  assert_empty nexus-core "" rmcp
+  # Engine, durable store, Host, WASM and Connect planes: one shared list.
+  assert_core_plane_absent nexus-core ""
 
   echo "graph pins OK (cohort: catalog)"
   exit 0
