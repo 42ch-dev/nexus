@@ -143,7 +143,7 @@ field) into the hook. The `proposed_payload` JSON gains
 `block_type`/`canonical_name`/`confidence`/`source_quote` keys; two dedicated
 columns (`llm_confidence REAL`, `llm_source_quote TEXT`) make confidence
 queryable/sortable. Heuristic rows keep the fallback shape (columns `NULL`,
-`tags: ["novel","heuristic-extracted"]`). Cross-chapter reconciliation and missing-KB detection build on this pathway.
+`tags: ["novel","heuristic-extracted"]`). Cross-chapter reconciliation builds on this pathway; finalize-time missing-KB detection reuses the extractor read-only for its advisory log.
 
 #### 5.5.7 Relationship candidate extraction (Normative)
 
@@ -253,14 +253,16 @@ it returns `E_LOCK` (exit 75, `EX_TEMPFAIL`); on I/O failure it returns
 This is the same lock `creator world kb adopt`, `creator works cron set`, and
 `creator run` acquire; lock ordering is file-lock-before-DB, never reversed.
 
-**CAS guards by path.** `kb_extract_jobs` carries a `version` column with the
-`cas_update` helper used by the adopt path (§6.1). The work-scoped rescan does
-not use version CAS: it upserts through `upsert_pending_candidate`, which treats
-a confirmed row as terminal and refreshes only a changed pending payload, and it
-holds the workspace advisory lock as its cross-process guard. Both paths must
-never overwrite a fresher `proposed_payload` / `promotion_status`; the version
-preimage is the per-row optimistic guard for adopt, and the file lock serializes
-the rescan writers.
+**CAS guards by path.** The adopt path (§6.1) is the version-CAS path: it reads
+`kb_extract_jobs.version` as the preimage and calls `mark_confirmed_in_tx_with_cas`,
+refusing on a version change. The work-scoped rescan does not use version CAS:
+`upsert_pending_candidate` reads the row, returns unchanged for a confirmed row or
+an identical pending payload, and otherwise updates only a `pending` row's payload
+fields. Its cross-process protection is the `Works/<work_ref>/.lock` file lock,
+which serializes the cooperating rescan writers (`creator world kb rescan`, the
+daemon cron, `creator run`); it is not a guard on the adopt path. The invariant
+both paths share is that a confirmed row is terminal and a fresher
+`proposed_payload` / `promotion_status` must not be overwritten.
 
 ---
 
@@ -279,11 +281,12 @@ TOCTOU window between promotion-row reads and `mark_confirmed` writes in the
 4. On `VersionMismatch` (rows_affected == 0, version changed), surface
    `E_VERSION` (exit 76) to the CLI and advise retry.
 
-Cross-chapter rescan and missing-KB detection also write to
-`kb_extract_jobs` through `upsert_pending_candidate`, under the same advisory
-lock; that upsert treats a confirmed row as terminal and refreshes only a changed
-pending payload, so a fresher `proposed_payload` / `promotion_status` is not
-overwritten.
+Cross-chapter rescan writes `kb_extract_jobs` through the non-versioned
+`upsert_pending_candidate` helper under the same advisory lock; its protection is
+the cooperating-writer lock plus its own terminal-confirmed and identical-payload
+checks, not row-version CAS. Finalize-time missing-KB detection does **not** write
+`kb_extract_jobs`: it writes only the advisory log under `Logs/kb/missing/`
+(`quality_loop.rs`), so missing candidates never become pending jobs.
 
 ```text
 ┌────────────────────────────────────────────────┐
