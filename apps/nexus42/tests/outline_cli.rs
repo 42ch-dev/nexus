@@ -15,6 +15,8 @@
 //! revision and content left unchanged), the invalid-field path (bad slug →
 //! `outline_validation_failed`), and the not-found path for an unknown work.
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
 #[path = "common/cli_support.rs"]
 mod cli_support;
 #[path = "common/direct.rs"]
@@ -683,8 +685,12 @@ fn outline_help_documents_route_family_and_retry() {
         .stdout
         .clone();
     let text = String::from_utf8(output).expect("help output is UTF-8");
-    assert!(text.contains("show"), "{text}");
-    assert!(text.contains("patch"), "{text}");
+    for sub in ["show", "patch"] {
+        assert!(
+            cli_help::advertises(&text, sub),
+            "outline --help must list '{sub}': {text}"
+        );
+    }
     assert!(text.contains("outline_conflict"), "{text}");
     assert!(text.contains("reapply"), "{text}");
 }

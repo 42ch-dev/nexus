@@ -13,6 +13,9 @@
 //!
 //! Run with: `cargo test -p nexus42 --test ops_inspect_cli`
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
+
 use assert_cmd::Command;
 use nexus_preset::source_identity::PresetSourceIdentity;
 use nexus_session_storage::run_state::RunDescriptorV1;
@@ -267,10 +270,10 @@ fn ops_group_is_hidden_from_root_help() {
         .stdout
         .clone();
     let help = String::from_utf8(output).unwrap();
-    let commands_section = help.split("Commands:").nth(1).expect("Commands: section");
+    let names = cli_help::help_command_names_checked(&help);
     assert!(
-        !commands_section.contains("\n  ops"),
-        "top-level 'ops' must be hidden from the Commands list:\n{commands_section}"
+        !names.iter().any(|name| name == "ops"),
+        "top-level 'ops' must be hidden from the Commands list: {names:?}"
     );
 }
 

@@ -16,6 +16,9 @@
 //! The DAO round-trip layer reuses the public `cron` pure functions +
 //! `nexus-local-db` directly so it runs without a configured creator/home.
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
+
 use nexus42::commands::creator::works::cron::{
     apply_set_args, render_list, render_show, resolve_schedule, CronSetArgs, ListRow, WorkSchedule,
 };
@@ -183,7 +186,7 @@ fn works_help_lists_cron_subcommand() {
         .clone();
     let help = String::from_utf8(output).unwrap();
     assert!(
-        help.contains("cron"),
+        cli_help::advertises(&help, "cron"),
         "creator works --help must list 'cron' subcommand: {help}"
     );
 }
@@ -202,7 +205,7 @@ fn cron_help_lists_set_show_list() {
     let help = String::from_utf8(output).unwrap();
     for sub in &["set", "show", "list"] {
         assert!(
-            help.contains(sub),
+            cli_help::advertises(&help, sub),
             "creator works cron --help must list '{sub}': {help}"
         );
     }

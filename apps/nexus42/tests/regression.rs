@@ -4,6 +4,9 @@
 //!
 //! Run with: cargo test --test regression
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
+
 use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
@@ -601,14 +604,21 @@ fn v1_29_pending_dismiss_help() {
 /// Verify `creator memory --help` shows pending subcommands.
 #[test]
 fn v1_29_memory_help_shows_pending_commands() {
-    Command::cargo_bin("nexus42")
+    let output = Command::cargo_bin("nexus42")
         .unwrap()
         .arg("creator")
         .arg("memory")
         .arg("--help")
         .assert()
         .success()
-        .stdout(predicate::str::contains("pending-list"))
-        .stdout(predicate::str::contains("pending-show"))
-        .stdout(predicate::str::contains("pending-dismiss"));
+        .get_output()
+        .stdout
+        .clone();
+    let help = String::from_utf8(output).unwrap();
+    for sub in ["pending-list", "pending-show", "pending-dismiss"] {
+        assert!(
+            cli_help::advertises(&help, sub),
+            "creator memory --help must list '{sub}': {help}"
+        );
+    }
 }

@@ -13,6 +13,9 @@
 
 use assert_cmd::Command;
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
+
 //
 // These define the V2 command surface. Each test asserts that a canonical
 // top-level group exists with its expected subcommands. They were `#[ignore]`d
@@ -24,6 +27,56 @@ use assert_cmd::Command;
 //     and `v2_target_platform_exists`
 //   - Plan 4 (creator/knowledge): `v2_target_creator_subcommands`
 //   - Plan 2–4 together: `v2_only_five_visible_command_groups`
+
+/// The shared parser reads only `Commands:` rows: description words, wrapped
+/// description lines, sibling rows, a prose `Commands:` mention and the
+/// `Options:` section never satisfy a name contract.
+#[test]
+fn help_parser_reads_only_commands_rows() {
+    let help = "\
+A page whose description mentions the registry, the agent surfaces and the Commands: heading.
+
+Usage: fake [OPTIONS] [COMMAND]
+
+  early   Row-shaped decoy before the Commands heading
+
+Commands:
+  probe   Probe the registry and agent handshake; does not set anything
+          registry agent
+  unset   Reset a key
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -v, --verbose  Include debug-level detail
+
+  late    Row-shaped decoy after the Options section
+";
+
+    assert_eq!(
+        cli_help::help_command_names(help),
+        ["probe", "unset", "help"]
+    );
+    for name in ["probe", "unset", "help"] {
+        assert!(
+            cli_help::advertises(help, name),
+            "row '{name}' must be advertised"
+        );
+    }
+    for word in [
+        "registry",
+        "agent",
+        "handshake",
+        "set",
+        "--verbose",
+        "early",
+        "late",
+    ] {
+        assert!(
+            !cli_help::advertises(help, word),
+            "'{word}' is description, decoy or Options text, not a row name"
+        );
+    }
+}
 
 /// V2 Target: the user-visible top-level command groups:
 /// `acp`, `creator`, `platform`, `system`
@@ -48,7 +101,7 @@ fn v2_canonical_visible_command_groups() {
 
     for group in &v2_groups {
         assert!(
-            help_text.contains(group),
+            cli_help::advertises(&help_text, group),
             "V2 target: expected top-level group '{group}' in --help"
         );
     }
@@ -78,11 +131,8 @@ fn v2_canonical_visible_command_groups() {
     ];
 
     for legacy in &legacy_commands {
-        // This is a simple substring check — clap's help format lists Commands:
-        // on a line, so we look for "  {legacy}" pattern to reduce false positives.
-        let as_top_level = format!("  {legacy}");
         assert!(
-            !help_text.contains(&as_top_level),
+            !cli_help::advertises(&help_text, legacy),
             "V2 target: legacy command '{legacy}' should not be a top-level command"
         );
     }
@@ -113,7 +163,7 @@ fn v2_target_acp_subcommands() {
 
     for subcmd in &["probe", "registry", "agent", "session", "policy", "run"] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "V2 acp: expected subcommand '{subcmd}'"
         );
     }
@@ -154,7 +204,7 @@ fn v2_target_creator_subcommands() {
         "memory",
     ] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "V2 creator: expected subcommand '{subcmd}'"
         );
     }
@@ -184,7 +234,7 @@ fn v2_target_platform_subcommands() {
 
     for subcmd in &["auth", "context", "sync"] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "V2 platform: expected subcommand '{subcmd}'"
         );
     }
@@ -210,12 +260,6 @@ fn v2_target_system_subcommands() {
 
     let help_text = String::from_utf8(output).unwrap();
 
-    let commands_start = help_text
-        .find("Commands:")
-        .expect("system --help must list a Commands section");
-    let options_start = help_text.find("\nOptions:").unwrap_or(help_text.len());
-    let commands_section = &help_text[commands_start..options_start];
-
     for subcmd in &[
         "version",
         "doctor",
@@ -227,12 +271,8 @@ fn v2_target_system_subcommands() {
         "runtime-mode",
     ] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "V2 system: expected subcommand '{subcmd}'"
-        );
-        assert!(
-            commands_section.contains(subcmd),
-            "V2 system: '{subcmd}' must be listed in the Commands section, not only in usage/options"
         );
     }
 }
@@ -252,7 +292,7 @@ fn v2_target_acp_session_subcommands() {
     let help_text = String::from_utf8(output).unwrap();
     for subcmd in &["list", "show", "delete"] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "V2 acp session: expected subcommand '{subcmd}'"
         );
     }
@@ -273,7 +313,7 @@ fn v2_target_acp_policy_subcommands() {
     let help_text = String::from_utf8(output).unwrap();
     for subcmd in &["grant", "deny", "list"] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "V2 acp policy: expected subcommand '{subcmd}'"
         );
     }
@@ -294,48 +334,10 @@ fn v2_target_acp_permission_subcommands() {
     let help_text = String::from_utf8(output).unwrap();
     for subcmd in &["list", "grant", "deny", "ask", "revoke", "reset"] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "V2 acp permission: expected subcommand '{subcmd}'"
         );
     }
-}
-
-/// V2 Target: `acp --help` shows `run` subcommand.
-#[test]
-fn v2_target_acp_run() {
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .args(["acp", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let help_text = String::from_utf8(output).unwrap();
-    assert!(
-        help_text.contains("run"),
-        "V2 acp: expected subcommand 'run'"
-    );
-}
-
-/// V2 Target: `system --help` shows `doctor` subcommand.
-#[test]
-fn v2_target_system_doctor() {
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .args(["system", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let help_text = String::from_utf8(output).unwrap();
-    assert!(
-        help_text.contains("doctor"),
-        "V2 system: expected subcommand 'doctor'"
-    );
 }
 
 /// Verify `acp run --help` includes `--run-id` flag.
@@ -372,7 +374,7 @@ fn v141_creator_works_subcommands() {
     let help_text = String::from_utf8(output).unwrap();
     for subcmd in &["list", "status", "use", "completion-lock"] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "V1.41 creator works: expected subcommand '{subcmd}'"
         );
     }
@@ -414,7 +416,7 @@ fn v135_platform_sync_subcommands() {
 
     for subcmd in &["pull", "push", "status", "resolve", "retry", "world"] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "V1.35 platform sync: expected subcommand '{subcmd}'"
         );
     }
@@ -440,17 +442,13 @@ fn v135_root_help_shows_canonical_groups_and_no_top_level_sync() {
     let expected = ["creator", "acp", "platform", "system"];
     for group in &expected {
         assert!(
-            help_text.contains(group),
+            cli_help::advertises(&help_text, group),
             "V1.35 root help: expected visible group '{group}'"
         );
     }
 
-    let commands_section = help_text
-        .split("Commands:")
-        .nth(1)
-        .expect("Commands: section present in --help");
     assert!(
-        !commands_section.contains("\n  sync"),
+        !cli_help::advertises(&help_text, "sync"),
         "V1.35 root help: top-level 'sync' must be hidden (was visible in Commands list)"
     );
 }
@@ -777,23 +775,13 @@ fn system_debug_replay_delta_is_removed() {
         .clone();
     let help_text = String::from_utf8_lossy(&help.stdout).into_owned();
     assert!(
-        help_text.contains("dump-workspace"),
+        cli_help::advertises(&help_text, "dump-workspace"),
         "v1.193 P1-T4: `system debug` must retain the local dump leaf: {help_text}"
     );
     assert!(
-        !help_text.contains("replay-delta"),
+        !cli_help::advertises(&help_text, "replay-delta"),
         "v1.193 P1-T4: `system debug` must not advertise the removed replay leaf: {help_text}"
     );
-}
-
-/// Extract the `Commands:` block of a clap `--help` page (everything between the
-/// `Commands:` heading and the following `Options:` heading).
-fn help_commands_section(help: &str) -> String {
-    help.split("Commands:")
-        .nth(1)
-        .and_then(|rest| rest.split("Options:").next())
-        .unwrap_or_default()
-        .to_string()
 }
 
 /// v1.193 P1-T5 (AC2/AC3/AC5): the `platform` group keeps only its real leaves —
@@ -825,7 +813,7 @@ fn platform_retains_cloud_groups_without_local_launcher() {
     let auth_help = String::from_utf8_lossy(&auth.stdout).into_owned();
     for leaf in ["login", "logout", "status"] {
         assert!(
-            auth_help.contains(leaf),
+            cli_help::advertises(&auth_help, leaf),
             "v1.193 P1-T5: `platform auth` must retain the '{leaf}' leaf: {auth_help}"
         );
     }
@@ -849,7 +837,7 @@ fn platform_retains_cloud_groups_without_local_launcher() {
     let sync_help = String::from_utf8_lossy(&sync.stdout).into_owned();
     for leaf in ["push", "pull", "status", "resolve", "world", "retry"] {
         assert!(
-            sync_help.contains(leaf),
+            cli_help::advertises(&sync_help, leaf),
             "v1.193 P1-T5: `platform sync` must retain the '{leaf}' leaf: {sync_help}"
         );
     }
@@ -865,7 +853,7 @@ fn platform_retains_cloud_groups_without_local_launcher() {
         .clone();
     let context_help = String::from_utf8_lossy(&context.stdout).into_owned();
     assert!(
-        context_help.contains("assemble-moment"),
+        cli_help::advertises(&context_help, "assemble-moment"),
         "v1.193 P1-T5: `platform context` must retain the local assemble-moment SSOT: {context_help}"
     );
 
@@ -906,19 +894,18 @@ fn platform_retains_cloud_groups_without_local_launcher() {
         .get_output()
         .clone();
     let platform_help = String::from_utf8_lossy(&platform.stdout).into_owned();
-    let commands = help_commands_section(&platform_help);
     for retained in ["auth", "context", "sync"] {
         assert!(
-            commands.contains(retained),
-            "v1.193 P1-T5: `platform` must keep the '{retained}' group: {commands}"
+            cli_help::advertises(&platform_help, retained),
+            "v1.193 P1-T5: `platform` must keep the '{retained}' group: {platform_help}"
         );
     }
     for forbidden in [
         "explore", "publish", "assemble", "serve", "service", "launcher", "launch", "daemon",
     ] {
         assert!(
-            !commands.contains(forbidden),
-            "v1.193 P1-T5: `platform` must not advertise '{forbidden}': {commands}"
+            !cli_help::advertises(&platform_help, forbidden),
+            "v1.193 P1-T5: `platform` must not advertise '{forbidden}': {platform_help}"
         );
     }
 }
@@ -963,26 +950,6 @@ fn retired_operator_entrances_are_unknown() {
         .args(["ops", "inspect", "--help"])
         .assert()
         .success();
-}
-
-/// Subcommand names the `Commands:` block of a clap `--help` page advertises.
-///
-/// An entry line is `  <name>  <description>`; wrapped description text is
-/// indented past the name column, so only lines whose remainder after the name
-/// is empty or starts with the description gap count as entries.
-fn help_command_names(help: &str) -> Vec<String> {
-    help_commands_section(help)
-        .lines()
-        .filter_map(|line| {
-            let rest = line.strip_prefix("  ")?;
-            if rest.starts_with(' ') {
-                return None;
-            }
-            let name = rest.split_whitespace().next()?;
-            let after = &rest[name.len()..];
-            (after.is_empty() || after.starts_with("  ")).then(|| name.to_string())
-        })
-        .collect()
 }
 
 /// v1.193 P2-T1 (AC1/AC2/AC5): the incomplete Creator runner (`creator run`,
@@ -1045,7 +1012,7 @@ fn retired_creator_execution_is_unknown() {
         .success()
         .get_output()
         .clone();
-    let creator_names = help_command_names(&String::from_utf8_lossy(&creator.stdout));
+    let creator_names = cli_help::help_command_names(&String::from_utf8_lossy(&creator.stdout));
     for leaf in ["run", "bootstrap"] {
         let advertised = creator_names.iter().any(|name| name == leaf);
         assert!(
@@ -1069,7 +1036,7 @@ fn retired_creator_execution_is_unknown() {
         .success()
         .get_output()
         .clone();
-    let works_names = help_command_names(&String::from_utf8_lossy(&works.stdout));
+    let works_names = cli_help::help_command_names(&String::from_utf8_lossy(&works.stdout));
     for leaf in ["intake", "resume-chain", "start", "create"] {
         let advertised = works_names.iter().any(|name| name == leaf);
         assert!(
@@ -1154,7 +1121,7 @@ fn daemon_tree_is_unknown() {
         .get_output()
         .clone();
     let root_help = String::from_utf8_lossy(&root.stdout).into_owned();
-    let root_names = help_command_names(&root_help);
+    let root_names = cli_help::help_command_names_checked(&root_help);
     assert!(
         !root_names.iter().any(|name| name == "daemon"),
         "v1.193 P2-T2: root help must not advertise the 'daemon' group: {root_names:?}"

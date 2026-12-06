@@ -13,6 +13,8 @@
 //!
 //! Run with: cargo test -p nexus42 --test `world_kb_cli`
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
 #[path = "common/cli_support.rs"]
 mod cli_support;
 
@@ -63,7 +65,7 @@ fn world_kb_help_lists_subcommands() {
         "rescan",
     ] {
         assert!(
-            help_text.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "creator world kb --help must list '{subcmd}' subcommand: {help_text}"
         );
     }

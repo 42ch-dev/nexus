@@ -10,6 +10,9 @@
 //!
 //! Run with: cargo test -p nexus42 --test `creator_works`
 
+#[path = "common/cli_help.rs"]
+mod cli_help;
+
 use assert_cmd::Command;
 
 /// `creator works use --help` documents the subcommand.
@@ -65,8 +68,8 @@ fn works_completion_lock_help_shows_subcommands() {
     let help_text = String::from_utf8(output).unwrap();
 
     assert!(
-        help_text.contains("release"),
-        "completion-lock --help must list 'release' subcommand"
+        cli_help::advertises(&help_text, "release"),
+        "completion-lock --help must list 'release' subcommand: {help_text}"
     );
 }
 
@@ -103,18 +106,6 @@ fn works_completion_lock_release_requires_work_id() {
         .stderr(predicates::str::contains("WORK_ID"));
 }
 
-/// The trimmed lines clap renders between `Commands:` and the blank line that
-/// ends the block.
-fn commands_block(help_text: &str) -> Vec<&str> {
-    help_text
-        .lines()
-        .skip_while(|line| line.trim() != "Commands:")
-        .skip(1)
-        .take_while(|line| !line.trim().is_empty())
-        .map(str::trim)
-        .collect()
-}
-
 /// Verify that `creator works --help` lists all expected subcommands in its
 /// Commands block (not as bare prose tokens).
 #[test]
@@ -130,13 +121,9 @@ fn works_help_lists_all_expected_subcommands() {
 
     let help_text = String::from_utf8(output).unwrap();
 
-    let names: Vec<&str> = commands_block(&help_text)
-        .iter()
-        .filter_map(|line| line.split_whitespace().next())
-        .collect();
     for subcmd in &["list", "status", "use", "completion-lock", "pool"] {
         assert!(
-            names.contains(subcmd),
+            cli_help::advertises(&help_text, subcmd),
             "creator works --help must list '{subcmd}' in its Commands block: {help_text}"
         );
     }
