@@ -279,8 +279,9 @@ jobs:
         with:
           components: rustfmt, clippy
           # nexus-wasm-host's build.rs compiles embedded modules from source
-          # (see crates/nexus-wasm-host/build.rs).
-          targets: wasm32-unknown-unknown
+          # (see crates/nexus-wasm-host/build.rs). The Windows target carries
+          # the cfg(windows)-gated clippy step below.
+          targets: wasm32-unknown-unknown,x86_64-pc-windows-msvc
       - name: Install pinned nightly rustfmt (for workspace .rustfmt.toml `ignore` on codegen output)
         run: rustup toolchain install "${FMT_NIGHTLY}" --component rustfmt --no-self-update
       - name: Read workspace version for cargo cache key
@@ -298,6 +299,15 @@ jobs:
         run: cargo +"${FMT_NIGHTLY}" fmt --all -- --check
       - name: Run clippy
         run: cargo clippy --all --all-targets -- -D warnings
+      # The host clippy above never compiles cfg(windows)-gated code. Lint the
+      # opted-in Windows surface for the Windows target as well. `--no-deps`
+      # keeps third-party crates out of the lint set. `--features blake3/pure`
+      # builds nexus-preset's blake3 dependency as pure Rust, so this Linux
+      # runner needs no MSVC assembler/archiver. `nexus-core` is excluded: its
+      # default graph needs an MSVC C toolchain, and the native windows-latest
+      # platform leg already compiles and tests its Windows surface.
+      - name: Run clippy (x86_64-pc-windows-msvc target)
+        run: cargo clippy -p nexus-config-metadata -p nexus-preset --target x86_64-pc-windows-msvc --no-deps --all-targets --features blake3/pure -- -D warnings
       - name: Check contract crates are packageable offline
         timeout-minutes: 15
         run: |
