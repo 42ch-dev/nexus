@@ -36,7 +36,11 @@ before any of its members is read. Discovery is separate from refusal: an entry 
 a dangling package symlink included, is skipped and produces no row, so a package whose link target is
 missing disappears from the listing. A discovered directory that resolves outside the canonical root, or
 fails to canonicalize, is listed unavailable with a fixed reason that carries no filesystem path, and its
-peers still list. A package-directory symlink whose target resolves inside the root remains usable.
+peers still list. That row is built before the manifest is read, so its declared fields are null or empty
+— `id`, `version`, `description`, `effect_class` and `content_hash` are null, `slots` and
+`requires_capabilities` are empty — and only `package_dir`, `available: false` and the fixed `reason`
+carry values; the summary schema's field descriptions state the same rule. A package-directory symlink
+whose target resolves inside the root remains usable.
 
 **Canonical package-directory containment** is what is enforced: the package directory's canonical target
 is the root itself or a directory under it, and that check precedes any member read. It is not sealed
@@ -426,7 +430,8 @@ keeps `preset.yaml` supported, and names `nexus42 preset import <dir>` as the co
 
 A change to a refusal, a status code, the totals order backing the applied and approval reads, the
 composition flag's audience default, or the reader's containment and member-open guarantees updates this
-page in the same change. A change that alters a wire shape also updates the matching schema; a reader
-guarantee that leaves the listing's `available` and `reason` fields unchanged needs no schema edit. A
-second write authority, a current pointer, or an in-place update of an apply row contradicts this page and
-needs its own decision record first.
+page in the same change. When such a change alters what a listed field can contain without altering the
+wire shape, the field descriptions in `schemas/daemon-api/patterns/pattern-summary.schema.json` are
+updated with this page, while its types, enums and `required` list stay unchanged; only a change to the
+shape itself updates those. A second write authority, a current pointer, or an in-place update of an apply
+row contradicts this page and needs its own decision record first.
