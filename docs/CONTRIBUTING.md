@@ -264,7 +264,7 @@ Run these before requesting review. [`.github/workflows/ci.yml`](../.github/work
 
 Toolchains these jobs use:
 
-- **Node 22 + pnpm 11** — every `pnpm` and `node --test` step.
+- **Node 22 + pnpm 11** — the default for every `pnpm` and `node --test` step. The `design-tokens` job is the exception and runs on Node 24.
 - **Rust stable with `clippy`**, plus the **pinned nightly `rustfmt`** installed above — every `cargo` step.
 - **`wasm32-unknown-unknown`** — jobs that compile `nexus-wasm-host` or a compute module, whose `build.rs` builds the embedded modules from source: `rustup target add wasm32-unknown-unknown`.
 - **Python 3** — `tooling/check-docs-specs.py` and the inline workspace-version read in the cargo-cache steps.
@@ -426,6 +426,8 @@ smoke as a test of the sweeper's row parser.
 ```bash
 node --test tooling/design-tokens/scripts/project-tokens.test.mjs
 ```
+
+CI runs this suite on Node 24, the one job outside the Node 22 default.
 
 ### nexus-ui
 
