@@ -1923,6 +1923,7 @@ async fn n_c1_mixed_payload_missing_world_id_denies_whole_payload() {
 /// growing `SERVED_OPS` without a matching arm) makes the op fall through
 /// to the `op_unsupported` refusal and this loop fails — drift the honesty
 /// check alone cannot see, because it only compares manifest ⇔ const.
+#[cfg(not(nexus42_no_wasm_target))]
 #[tokio::test(flavor = "multi_thread")]
 #[expect(clippy::too_many_lines)] // one routing sweep over SERVED_OPS; the per-op payload fixtures stay linear
 async fn n_c1_every_served_op_advertised_by_the_const_actually_routes() {
