@@ -1456,16 +1456,20 @@ async function makeNativeFixture(options = {}) {
   const worktrees = { 'fixture-a': join(main, '.worktrees', 'feature-a'), 'fixture-b': join(main, '.worktrees', 'feature-b') };
   const branches = { 'fixture-a': 'feat/fixture-a', 'fixture-b': 'feat/fixture-b' };
   const targets = { 'fixture-a': join(cache, 'nexus-target-feature-a'), 'fixture-b': join(cache, 'nexus-target-feature-b') };
+  if (options.cleanTrack === true) {
+    worktrees['fixture-clean'] = join(main, '.worktrees', 'feature-clean');
+    branches['fixture-clean'] = 'feat/fixture-clean';
+    targets['fixture-clean'] = join(cache, 'nexus-target-feature-clean');
+  }
   const integration = join(main, '.worktrees', 'iteration-fixture');
   const canonicalTarget = join(cache, 'nexus-target');
   // This topology's worktrees hold real submodule gitlinks: the engine row declares a removal and
   // the `--apply` contract refuses it with the measured submodule message.
   const engineSpec = {
     repo: main,
-    worktrees: Object.fromEntries(Object.entries(worktrees).map(([, path]) => [path, {
-      dry: { verdict: 'remove', reason: 'cleanup.remove.merged' },
-      apply: { action: 'refuse-submodule' },
-    }])),
+    worktrees: Object.fromEntries(Object.entries(worktrees).map(([trackId, path]) => [path, trackId === 'fixture-clean'
+      ? { dry: { verdict: 'remove', reason: 'cleanup.remove.merged' }, apply: { action: 'remove', branch: branches[trackId] } }
+      : { dry: { verdict: 'remove', reason: 'cleanup.remove.merged' }, apply: { action: 'refuse-submodule' } }])),
   };
   const engineDirectory = await installFakeEngine(root, harness, engineSpec);
   const env = fixtureEnv({ home, cache, temp: root, sshCommand: shim, path: fixturePath(engineDirectory) });
@@ -1494,6 +1498,7 @@ async function makeNativeFixture(options = {}) {
   await writeFile(join(main, 'README.md'), 'fixture\n');
   await gitEnv(['add', 'README.md'], main);
   await gitEnv(['commit', '-q', '-m', 'init'], main);
+  const cleanBase = (await gitEnv(['rev-parse', 'HEAD'], main)).stdout.trim();
   await writeFile(join(main, '.gitmodules'), `[submodule "sub"]\n\tpath = sub\n\turl = ssh://localhost${origin}\n`);
   const subHead = (await gitEnv(['-C', origin, 'rev-parse', 'HEAD'])).stdout.trim();
   await gitEnv(['update-index', '--add', '--cacheinfo', `160000,${subHead},sub`], main);
@@ -1503,8 +1508,12 @@ async function makeNativeFixture(options = {}) {
   await gitEnv(['worktree', 'add', '-q', '-b', branches['fixture-a'], worktrees['fixture-a']], main);
   await gitEnv(['worktree', 'add', '-q', '-b', branches['fixture-b'], worktrees['fixture-b']], main);
   await gitEnv(['worktree', 'add', '-q', '-b', 'iteration/fixture', integration], main);
+  if (options.cleanTrack === true) {
+    await gitEnv(['worktree', 'add', '-q', '-b', branches['fixture-clean'], worktrees['fixture-clean'], cleanBase], main);
+  }
   // T1's own tool establishes the per-worktree metadata; a failure here fails the test loudly.
-  for (const path of Object.values(worktrees)) {
+  for (const [trackId, path] of Object.entries(worktrees)) {
+    if (trackId === 'fixture-clean') continue;
     await exec(process.execPath, [INITIALIZER, '--worktree', path], { cwd: root, env });
   }
 
@@ -1522,12 +1531,12 @@ async function makeNativeFixture(options = {}) {
       title: 'Fixture plan',
       file: 'plans/fixture.md',
       status: 'Done',
-      metadata: { track_branches: [branches['fixture-a'], branches['fixture-b']] },
+      metadata: { track_branches: Object.values(branches) },
     }],
   }, null, 2)}\n`);
   await mkdir(canonicalTarget, { recursive: true });
   await writeFile(join(canonicalTarget, 'canonical.bin'), 'canonical\n');
-  for (const trackId of ['fixture-a', 'fixture-b']) {
+  for (const trackId of Object.keys(targets)) {
     await mkdir(targets[trackId], { recursive: true });
     await writeFile(join(targets[trackId], 'target.bin'), `${trackId} target\n`);
   }
@@ -1536,8 +1545,8 @@ async function makeNativeFixture(options = {}) {
     version: 1,
     workflow_id: WORKFLOW,
     active_plan_ids: ['fixture-plan'],
-    scheduling: { ready_independent_tasks: 2, disk_budget_bytes: BUDGET, per_track_target_estimate_bytes: ESTIMATE },
-    tracks: ['fixture-a', 'fixture-b'].map(trackId => ({
+    scheduling: { ready_independent_tasks: Object.keys(worktrees).length, disk_budget_bytes: BUDGET, per_track_target_estimate_bytes: ESTIMATE },
+    tracks: Object.keys(worktrees).map(trackId => ({
       track_id: trackId,
       plan_id: 'fixture-plan',
       worktree: worktrees[trackId],
@@ -1580,7 +1589,7 @@ async function makeNativeFixture(options = {}) {
       }
     },
     async teardown() {
-      // Merge-first fixture policy: both feature branches already sit at the integration head; the
+      // Merge-first fixture policy: feature branches already sit at the integration head; the
       // explicit merge keeps the non-force `branch -d` below lawful, and any teardown failure is
       // reported instead of masked.
       const failures = [];
@@ -3110,7 +3119,7 @@ test(
   'real installed engine smoke (opt-in)',
   { skip: process.env.MSTAR_REAL_ENGINE === '1' ? false : 'set MSTAR_REAL_ENGINE=1 to probe the installed mstar-harness' },
   async t => {
-    const native = await makeNativeFixture({ harnessInsideRepo: true });
+    const native = await makeNativeFixture({ harnessInsideRepo: true, cleanTrack: true });
     t.after(() => native.teardown());
 
     const engineEnv = { ...native.env, PATH: process.env.PATH ?? FIXTURE_PATH_FALLBACK };
@@ -3189,8 +3198,9 @@ test(
     const dry = await native.run();
     assert.equal(dry.code, 0, dry.stdout);
     assert.deepEqual(dry.document.refusals, []);
-    assert.equal(dry.document.commands.length, 2);
-    let proposals = 0;
+    assert.equal(dry.document.commands.length, Object.keys(native.worktrees).length);
+    await native.git(['merge-base', '--is-ancestor', native.branches['fixture-clean'], 'iteration/fixture'], native.main);
+    let engineProposals = 0;
     for (const [trackId, path] of Object.entries(native.worktrees)) {
       const record = dry.document.commands.find(candidate => candidate.argv.includes(path));
       assert.ok(record, `${trackId}: the sweeper probed the exact path`);
@@ -3207,15 +3217,23 @@ test(
         true,
         record.stdout,
       );
-      const actions = trackOf(dry.document, trackId).actions;
+      const track = trackOf(dry.document, trackId);
+      const actions = track.actions;
       const targetAction = actions.find(candidate => candidate.kind === 'reclaim-target');
       assert.equal(targetAction.verdict, 'propose', JSON.stringify(actions));
       const engineAction = actions.find(candidate => candidate.kind === 'engine-worktree-removal');
-      assert.equal(engineAction.verdict, 'blocked', JSON.stringify(actions));
-      assert.equal(engineAction.reason, 'sweeper.blocked.submodule-gitlinks');
-      proposals += 1;
+      if (trackId === 'fixture-clean') {
+        assert.equal(track.worktree.submodule_gitlinks, 0, JSON.stringify(track.worktree));
+        assert.equal(engineAction.ref, path);
+        assert.equal(engineAction.verdict, 'propose', JSON.stringify(actions));
+        assert.equal(engineAction.reason, 'sweeper.propose.engine-remove');
+        engineProposals += 1;
+      } else {
+        assert.equal(engineAction.verdict, 'blocked', JSON.stringify(actions));
+        assert.equal(engineAction.reason, 'sweeper.blocked.submodule-gitlinks');
+      }
     }
-    assert.equal(proposals > 0, true, 'the real engine must produce a non-empty proposal');
+    assert.equal(engineProposals, 1, 'the clean exact-path track must project the real engine remove decision');
 
     const apply = await native.run(['--apply']);
     assert.equal(apply.code, 1, apply.stdout);
@@ -3225,31 +3243,42 @@ test(
       const track = trackOf(apply.document, trackId);
       const handover = apply.document.commands.find(record => record.argv.includes('--apply') && record.argv.includes(path));
       assert.ok(handover, `${trackId}: the sweeper handed the exact path to the real engine`);
-      assert.deepEqual(actionPairs(track), [
-        ['reclaim-target', 'executed'],
-        ['engine-worktree-removal', 'blocked'],
-        ['fallback-worktree-removal', 'executed'],
-        ['prune', 'executed'],
-        ['engine-branch-removal', 'retained'],
-      ], JSON.stringify(track.actions));
-      const blocked = track.actions.find(action => action.verdict === 'blocked');
-      assert.equal(blocked.reason, 'sweeper.blocked.submodule-gitlinks');
-      assert.match(blocked.detail, /working trees containing submodules cannot be moved or removed/);
-      assert.equal(track.worktree.listed, false);
-      assert.equal(track.worktree.exists, false);
-      assert.equal(track.target.exists, false);
-      assert.equal(existsSync(path), false, 'the fallback must actually remove the worktree');
-
-      assert.equal(handover.exit_code, 1, handover.stdout);
-      const refusal = JSON.parse(handover.stdout);
-      assert.equal(refusal.command, 'worktree.cleanup');
-      assert.equal(refusal.status, 'refused');
-      assert.equal(refusal.code, 'worktree.cleanup.refused');
-      assert.match(refusal.message, /working trees containing submodules cannot be moved or removed/);
       assert.deepEqual(handover.argv, [
         'mstar-harness', 'worktree', 'cleanup',
         '--workflow', WORKFLOW, '--harness', native.harness, '--worktree', path, '--apply',
       ]);
+      assert.equal(track.worktree.listed, false);
+      assert.equal(track.worktree.exists, false);
+      assert.equal(track.target.exists, false);
+      assert.equal(existsSync(path), false, 'the owned worktree must actually be removed');
+
+      if (trackId === 'fixture-clean') {
+        assert.deepEqual(actionPairs(track), [
+          ['reclaim-target', 'executed'],
+          ['engine-worktree-removal', 'executed'],
+          ['prune', 'absent'],
+        ], JSON.stringify(track.actions));
+        assert.equal(handover.exit_code, 0, handover.stdout);
+        const removed = JSON.parse(handover.stdout);
+        assert.equal(removed.status, 'ok', handover.stdout);
+      } else {
+        assert.deepEqual(actionPairs(track), [
+          ['reclaim-target', 'executed'],
+          ['engine-worktree-removal', 'blocked'],
+          ['fallback-worktree-removal', 'executed'],
+          ['prune', 'executed'],
+          ['engine-branch-removal', 'retained'],
+        ], JSON.stringify(track.actions));
+        const blocked = track.actions.find(action => action.verdict === 'blocked');
+        assert.equal(blocked.reason, 'sweeper.blocked.submodule-gitlinks');
+        assert.match(blocked.detail, /working trees containing submodules cannot be moved or removed/);
+        assert.equal(handover.exit_code, 1, handover.stdout);
+        const refusal = JSON.parse(handover.stdout);
+        assert.equal(refusal.command, 'worktree.cleanup');
+        assert.equal(refusal.status, 'refused');
+        assert.equal(refusal.code, 'worktree.cleanup.refused');
+        assert.match(refusal.message, /working trees containing submodules cannot be moved or removed/);
+      }
     }
     assert.equal(
       apply.document.commands.filter(record => record.argv.includes('--apply')).every(record => !record.argv.includes('--force') && !record.argv.includes('-f')),
