@@ -428,14 +428,18 @@ fn kernel_security_descriptor(file: &File) -> io::Result<(Vec<u64>, u32)> {
 }
 
 /// The descriptor's DACL, refusing a missing or null one.
+///
+/// The returned `*mut ACL` points into `descriptor`; the caller must keep that
+/// slice alive until the DACL walk (`walk_dacl`) returns.
 fn descriptor_dacl(descriptor: &[u64]) -> io::Result<*mut ACL> {
     let descriptor_pointer: PSECURITY_DESCRIPTOR = descriptor.as_ptr().cast_mut().cast();
     let mut dacl: *mut ACL = ptr::null_mut();
     let mut dacl_present = 0_i32;
     let mut defaulted = 0_i32;
     // SAFETY: `descriptor_pointer` addresses the captured self-relative
-    // descriptor, which stays alive for this call, and the out-parameters are
-    // valid locals.
+    // descriptor and the out-parameters are valid locals. The returned `dacl`
+    // escapes this call pointing into `descriptor`, so the caller must keep
+    // that slice alive until `walk_dacl` returns.
     let dacl_read = unsafe {
         GetSecurityDescriptorDacl(
             descriptor_pointer,
