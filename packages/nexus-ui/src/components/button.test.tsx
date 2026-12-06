@@ -20,6 +20,21 @@ describe('Button', () => {
     render(<Button>Click</Button>);
     const el = screen.getByRole('button', { name: 'Click' });
     expect(el.tagName).toBe('BUTTON');
+    expect(el).toBeEnabled();
+  });
+
+  it('applies the token-backed primary rest/hover/active recipe', () => {
+    render(<Button variant="primary">Click</Button>);
+    const btn = screen.getByRole('button', { name: 'Click' });
+    expect(btn.tagName).toBe('BUTTON');
+    expect(btn).toBeEnabled();
+    expect(btn).toHaveClass(
+      'bg-blue-700',
+      'text-brand-white',
+      'hover:bg-blue-800',
+      'active:bg-blue-900',
+      'dark:text-brand-deep-blue',
+    );
   });
 
   it('delegates to child element when asChild is true', () => {

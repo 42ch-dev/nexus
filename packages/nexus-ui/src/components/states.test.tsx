@@ -47,6 +47,7 @@ describe('EmptyState', () => {
     expect(headline.className).toMatch(/\btext-display-24\b/);
     expect(headline.className).toMatch(/\btext-gray-1000\b/);
     expect(headline.className).not.toMatch(/\btext-heading-16\b/);
+    expect(headline.className).not.toMatch(/\bfont-heading\b/);
     expect(screen.getByRole('button', { name: 'Create agent' })).toBeInTheDocument();
   });
 });
