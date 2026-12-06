@@ -162,7 +162,7 @@ async fn boot(home: &Path, allow_peer: &[String], listen: &[String]) -> Result<(
     let peer_tools_lane = match nexus_connect::start_peer_tools_lane(
         home,
         std::sync::Arc::clone(&peer_tools_shutdown),
-        None,
+        Some(connect::host_capability_holder(home)),
         builtin_tool_ids,
     )
     .await
