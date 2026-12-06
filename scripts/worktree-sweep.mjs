@@ -102,6 +102,7 @@ const WORKFLOW_ID = /^[A-Za-z0-9._-]+$/;
 const ENGINE_BINARY = 'mstar-harness';
 const ENGINE_TIMEOUT_MS = 30_000;
 const ENGINE_SUBMODULE_REFUSAL = 'working trees containing submodules cannot be moved or removed';
+const ENGINE_SUBMODULE_GIT_REFUSAL = 'is a working tree containing submodules; cannot move or remove it';
 const ENGINE_DIRTY_REFUSAL = 'cleanup.refuse.dirty-worktree';
 const CAPTURE_LIMIT = 64 * 1024;
 const GIT_BUFFER = 4 * 1024 * 1024;
@@ -959,8 +960,29 @@ async function invokeEngine({ mainRoot, workflowId, harnessDir, worktreePath, en
   return await runRecorded(ENGINE_BINARY, args, mainRoot, environment);
 }
 
-/** The engine prints `verdict | kind | ref | reason`; a valid dry run may still refuse every row. */
+/** The engine emits either legacy rows or a store-era JSON envelope; both decide by exact worktree ref. */
 async function engineDecision(record, worktreeKey) {
+  let envelope = null;
+  try {
+    envelope = JSON.parse(record.stdout);
+  } catch {
+    // Legacy row output is not JSON.
+  }
+  if (plainRow(envelope) && envelope.command === 'worktree.cleanup' && envelope.status === 'ok'
+    && plainRow(envelope.data) && Array.isArray(envelope.data.decisions)) {
+    const mine = [];
+    for (const decision of envelope.data.decisions) {
+      if (!plainRow(decision) || !nonEmptyString(decision.ref)) continue;
+      if ((await pathKey(decision.ref)) === worktreeKey) mine.push(decision);
+    }
+    if (mine.some(decision => decision.verdict === 'remove')) return { verdict: 'propose', reason: 'sweeper.propose.engine-remove' };
+    const refused = mine.find(decision => decision.verdict !== 'remove');
+    if (refused !== undefined) {
+      return { verdict: 'refuse', reason: nonEmptyString(refused.reason) ? refused.reason : 'sweeper.refuse.engine-row' };
+    }
+    return { verdict: 'refuse', reason: 'sweeper.refuse.engine-no-candidate' };
+  }
+
   const rows = String(record.stdout)
     .split('\n')
     .map(line => line.split('|').map(part => part.trim()))
@@ -1104,12 +1126,29 @@ async function mergeProof(track, declaration, repoRoot, environment) {
   return { merged: false, code: 'sweeper.refuse.merge-unresolvable', detail: `git merge-base could not decide ${track.branch} against ${evidenceBase} (${ancestry.spawn_error ?? ancestry.stderr.trim()})` };
 }
 
-/**
- * `apply: failed worktree <exact path>: fatal: <ENGINE_SUBMODULE_REFUSAL>`. The named path must
- * canonicalise to this track's worktree, so a refusal about any other path cannot authorize a
- * removal here.
- */
+/** Legacy stderr and the store-era error envelope must both name the exact argv worktree. */
 async function engineSubmoduleRefusal(record, worktreePath, worktreeKey) {
+  const worktreeIndex = record.argv.indexOf('--worktree');
+  if (worktreeIndex === -1 || record.argv[worktreeIndex + 1] !== worktreePath || !record.argv.includes('--apply')) return null;
+
+  for (const line of `${record.stdout}\n${record.stderr}`.split('\n')) {
+    let envelope = null;
+    try {
+      envelope = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!plainRow(envelope) || envelope.command !== 'worktree.cleanup' || !nonEmptyString(envelope.message)) continue;
+    if (envelope.message.includes(ENGINE_SUBMODULE_REFUSAL)) return { named: worktreePath };
+    for (const messageLine of envelope.message.split('\n')) {
+      const marker = ` ${ENGINE_SUBMODULE_GIT_REFUSAL}`;
+      const end = messageLine.indexOf(marker);
+      if (end === -1) continue;
+      const named = messageLine.slice(0, end).replace(/^fatal:\s*/, '').replace(/^['"]|['"]$/g, '');
+      if ((await pathKey(named)) === worktreeKey) return { named };
+    }
+  }
+
   const prefix = 'apply: failed worktree ';
   const suffix = `: fatal: ${ENGINE_SUBMODULE_REFUSAL}`;
   for (const line of `${record.stdout}\n${record.stderr}`.split('\n')) {
