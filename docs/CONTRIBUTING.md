@@ -411,9 +411,10 @@ fixture engine only supplies the declared outcomes and performs the fixture oper
 it, so the assertions test the sweeper's decisions and delegation, not the engine's judgement. The installed
 `mstar-harness` is not required for the default local suites.
 
-**Real-engine smoke (CI-enabled, locally opt-in).** Install the pinned CLI and run the full script wrapper:
+**Real-engine smoke (CI-enabled, locally opt-in).** On Node 24.18+, install the pinned CLI and run the full script wrapper:
 
 ```bash
+# Requires Node 24.18+.
 npm install --global @mstar-harness/cli@5.4.1
 MSTAR_REAL_ENGINE=1 pnpm run test:scripts
 ```

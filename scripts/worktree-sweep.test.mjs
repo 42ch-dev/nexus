@@ -116,6 +116,8 @@ const GIB = 1024 ** 3;
 const BUDGET = 120 * GIB;
 const ESTIMATE = 20 * GIB;
 const SIBLING_ID = 'fixture-sibling';
+const PRIMARY_SUBMODULE_REFUSAL = 'working trees containing submodules cannot be moved or removed';
+const ALTERNATE_SUBMODULE_REFUSAL = 'is a working tree containing submodules; cannot move or remove it';
 
 /**
  * Fixture-local ssh transport (T1's convention): the fixture's submodule origins are reached as
@@ -184,7 +186,7 @@ const GIT_ENV = fixtureEnv();
  */
 const FAKE_ENGINE = `'use strict';
 const { execFileSync } = require('node:child_process');
-const { existsSync, readFileSync, realpathSync } = require('node:fs');
+const { existsSync, readFileSync, realpathSync, writeSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 
 const argv = process.argv.slice(2);
@@ -205,7 +207,7 @@ if (harness !== null) {
   try { spec = JSON.parse(readFileSync(join(harness, 'fixture-engine.json'), 'utf8')); } catch { spec = { repo: null, worktrees: {} }; }
 }
 const entry = Object.entries(spec.worktrees ?? {}).find(([path]) => shown(path) === shown(worktree))?.[1] ?? null;
-const write = text => process.stdout.write(\`\${text}\\n\`);
+const write = text => writeSync(1, \`\${text}\\n\`);
 
 if (!apply) {
   if (spec.format === 'store-era') {
@@ -215,7 +217,7 @@ if (!apply) {
       status: 'ok',
       code: 'worktree.cleanup.ok',
       exitCode: 0,
-      data: { workflow, dryRun: true, decisions: spec.decisions ?? [], probeNotes: [] },
+      data: { workflow, dryRun: true, decisions: spec.decisions ?? [], probeNotes: spec.probeNotes ?? [] },
     }));
     process.exit(0);
   }
@@ -242,6 +244,19 @@ if (action.action === 'refuse-submodule') {
   // The initial handover is the submodule refusal; the post-prune handover is a branch release for
   // a worktree that no longer exists, and the fixture reports that separately.
   if (worktree !== null && existsSync(worktree)) {
+    if (action.alternate === true) {
+      const named = action.namedPath ?? shown(worktree);
+      write(JSON.stringify({
+        version: 1,
+        command: 'worktree.cleanup',
+        status: 'refused',
+        code: 'worktree.cleanup.refused',
+        exitCode: 1,
+        message: \`fatal: '\${named}' is a working tree containing submodules; cannot move or remove it\`,
+        ...(action.padding === undefined ? {} : { details: { padding: 'x'.repeat(action.padding) } }),
+      }));
+      process.exit(1);
+    }
     process.stderr.write(\`apply: failed worktree \${shown(worktree)}: fatal: working trees containing submodules cannot be moved or removed\\n\`);
     process.exit(1);
   }
@@ -2018,6 +2033,97 @@ test('store-era decisions filter decoys and preserve exact-path refusals', async
   assert.equal(trackOf(dry.document, 'fixture-owner').actions.some(candidate => candidate.kind === 'engine-worktree-removal' && candidate.verdict === 'propose'), false);
 });
 
+test('truncated engine output fails closed in dry-run and apply', async t => {
+  const fixture = await makeFixture({ shape: 'released', orphans: false });
+  t.after(() => fixture.teardown());
+  const specPath = join(fixture.harness, 'fixture-engine.json');
+  const spec = JSON.parse(readFileSync(specPath, 'utf8'));
+  spec.format = 'store-era';
+  spec.probeNotes = ['x'.repeat(70 * 1024)];
+  writeFileSync(specPath, `${JSON.stringify(spec, null, 2)}\n`);
+
+  const before = await fixture.fingerprint();
+  const dry = await fixture.run();
+  assert.equal(dry.code, 0, dry.stdout);
+  assert.equal(dry.document.commands[0].truncated, true, JSON.stringify(dry.document.commands.map(record => ({ argv: record.argv, truncated: record.truncated, length: record.stdout.length }))));
+  const dryAction = trackOf(dry.document, 'fixture-owner').actions.find(candidate => candidate.kind === 'engine-worktree-removal');
+  assert.equal(dryAction.verdict, 'refuse', JSON.stringify(dryAction));
+  assert.equal(dryAction.reason, 'sweeper.refuse.engine-output-truncated');
+
+  const apply = await fixture.run(['--apply']);
+  assert.equal(apply.code, 1, apply.stdout);
+  const owner = trackOf(apply.document, 'fixture-owner');
+  assert.equal(owner.actions.some(action => action.kind === 'reclaim-footprint' && action.reason === 'sweeper.refuse.engine-output-truncated'), true, JSON.stringify(owner.actions));
+  assert.equal(owner.actions.some(action => action.kind === 'fallback-worktree-removal'), false);
+  assert.equal(apply.document.commands.some(record => record.argv.includes('--apply')), false);
+  assert.equal(await fixture.fingerprint(), before, 'truncated dry-run output must not mutate the fixture');
+
+  const submodule = await makeFixture({ shape: 'released', submodule: true, orphans: false });
+  t.after(() => submodule.teardown());
+  const submoduleSpecPath = join(submodule.harness, 'fixture-engine.json');
+  const submoduleSpec = JSON.parse(readFileSync(submoduleSpecPath, 'utf8'));
+  submoduleSpec.worktrees[submodule.ownerWorktree].apply = { action: 'refuse-submodule', alternate: true, padding: 70 * 1024 };
+  writeFileSync(submoduleSpecPath, `${JSON.stringify(submoduleSpec, null, 2)}\n`);
+
+  const applied = await submodule.run(['--apply']);
+  assert.equal(applied.code, 1, applied.stdout);
+  const handover = applied.document.commands.find(record => record.argv.includes('--apply') && record.argv.includes(submodule.ownerWorktree));
+  assert.ok(handover, JSON.stringify(applied.document.commands));
+  assert.equal(handover.truncated, true);
+  const submoduleOwner = trackOf(applied.document, 'fixture-owner');
+  const refused = submoduleOwner.actions.find(action => action.kind === 'engine-worktree-removal');
+  assert.equal(refused.verdict, 'refuse', JSON.stringify(submoduleOwner.actions));
+  assert.equal(refused.reason, 'sweeper.refuse.engine-output-truncated');
+  assert.equal(submoduleOwner.actions.some(action => action.kind === 'fallback-worktree-removal'), false);
+  assert.equal(existsSync(submodule.ownerWorktree), true, 'truncated apply output must not authorize fallback removal');
+});
+
+test('alternate submodule refusal is recognized and path-bound', async t => {
+  const exact = await makeFixture({ shape: 'released', submodule: true, orphans: false });
+  t.after(() => exact.teardown());
+  const exactSpecPath = join(exact.harness, 'fixture-engine.json');
+  const exactSpec = JSON.parse(readFileSync(exactSpecPath, 'utf8'));
+  exactSpec.worktrees[exact.ownerWorktree].apply = { action: 'refuse-submodule', alternate: true };
+  writeFileSync(exactSpecPath, `${JSON.stringify(exactSpec, null, 2)}\n`);
+  const exactNamed = realpathSync(exact.ownerWorktree);
+
+  const applied = await exact.run(['--apply']);
+  assert.equal(applied.code, 1, applied.stdout);
+  const exactOwner = trackOf(applied.document, 'fixture-owner');
+  assert.deepEqual(actionPairs(exactOwner), [
+    ['reclaim-target', 'executed'],
+    ['engine-worktree-removal', 'blocked'],
+    ['fallback-worktree-removal', 'executed'],
+    ['prune', 'executed'],
+    ['engine-branch-removal', 'retained'],
+  ], JSON.stringify(exactOwner.actions));
+  const exactHandover = applied.document.commands.find(record => record.argv.includes('--apply') && record.argv.includes(exact.ownerWorktree));
+  const exactRefusal = JSON.parse(exactHandover.stdout);
+  assert.equal(exactRefusal.message, `fatal: '${exactNamed}' ${ALTERNATE_SUBMODULE_REFUSAL}`);
+  assert.equal(existsSync(exact.ownerWorktree), false);
+
+  const decoy = await makeFixture({ shape: 'released', submodule: true, orphans: false });
+  t.after(() => decoy.teardown());
+  const decoyPath = join(decoy.root, 'decoy-worktree');
+  const decoySpecPath = join(decoy.harness, 'fixture-engine.json');
+  const decoySpec = JSON.parse(readFileSync(decoySpecPath, 'utf8'));
+  decoySpec.worktrees[decoy.ownerWorktree].apply = { action: 'refuse-submodule', alternate: true, namedPath: decoyPath };
+  writeFileSync(decoySpecPath, `${JSON.stringify(decoySpec, null, 2)}\n`);
+
+  const refused = await decoy.run(['--apply']);
+  assert.equal(refused.code, 1, refused.stdout);
+  const decoyOwner = trackOf(refused.document, 'fixture-owner');
+  assert.deepEqual(actionPairs(decoyOwner), [
+    ['reclaim-target', 'executed'],
+    ['engine-worktree-removal', 'refuse'],
+  ], JSON.stringify(decoyOwner.actions));
+  assert.equal(decoyOwner.actions[1].reason, 'sweeper.refuse.engine-apply');
+  assert.equal(decoyOwner.actions.some(action => action.kind === 'fallback-worktree-removal'), false);
+  assert.equal(existsSync(decoy.ownerWorktree), true, 'a refusal naming another path must not authorize fallback');
+  const decoyHandover = refused.document.commands.find(record => record.argv.includes('--apply') && record.argv.includes(decoy.ownerWorktree));
+  assert.equal(JSON.parse(decoyHandover.stdout).message, `fatal: '${decoyPath}' ${ALTERNATE_SUBMODULE_REFUSAL}`);
+});
+
 // --- P1-T3 fix round 1: retained branch, per-mutation gate, ignored-only footprint, contract text --
 
 test('a retained branch keeps the apply exit incomplete', async t => {
@@ -3271,13 +3377,13 @@ test(
         ], JSON.stringify(track.actions));
         const blocked = track.actions.find(action => action.verdict === 'blocked');
         assert.equal(blocked.reason, 'sweeper.blocked.submodule-gitlinks');
-        assert.match(blocked.detail, /working trees containing submodules cannot be moved or removed/);
+        assert.equal(blocked.detail, `the installed engine refused the non-force removal with "${PRIMARY_SUBMODULE_REFUSAL}"; taking the documented exact-path route`);
         assert.equal(handover.exit_code, 1, handover.stdout);
         const refusal = JSON.parse(handover.stdout);
         assert.equal(refusal.command, 'worktree.cleanup');
         assert.equal(refusal.status, 'refused');
         assert.equal(refusal.code, 'worktree.cleanup.refused');
-        assert.match(refusal.message, /working trees containing submodules cannot be moved or removed/);
+        assert.equal(refusal.message.split('\n')[0], `fatal: ${PRIMARY_SUBMODULE_REFUSAL}`);
       }
     }
     assert.equal(
