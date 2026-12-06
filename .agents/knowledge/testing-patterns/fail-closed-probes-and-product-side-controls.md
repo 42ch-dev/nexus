@@ -15,6 +15,7 @@ symptoms:
   - "the same 'cannot determine X' branch is reused for 'X is absent' in five different places"
   - "a race test returns green when its setup window misses"
   - "several suites copy the same inventory, so one contract has multiple owners"
+  - "a fulfilled close report is treated as confirmed teardown"
 root_cause: "Two habits compound: a boolean probe collapses three outcomes (present, absent, unknown) into two, and a negative control perturbs the cheapest side — the expectation — instead of the product."
 resolution_type: workflow_improvement
 ---
@@ -66,7 +67,11 @@ A test that must win a race or plant a lock cannot treat a missed setup as cover
 
 ## Single-owner contracts
 
-When several suites assert the same inventory, keep one owner and delete the copies. The negative control must perturb a tuple the deleted copies actually asserted; changing an unrelated route leaves the old and new suites indistinguishable. The route-inventory owner in `apps/nexus-service/tests/route-inventory.test.mjs` compares method, path, tier, and family in both directions and rejects duplicate identities, so surface suites retain only behavior probes unique to them.
+When several suites assert the same inventory, keep one owner and delete the copies. The negative control must perturb a tuple the deleted copies actually asserted; changing an unrelated route leaves the old and new suites indistinguishable. The route-inventory owner in `apps/nexus-service/tests/route-inventory.test.mjs` compares method, path, tier, and family in both directions and rejects duplicate identities. The four suites changed in this batch therefore retain only behavior probes unique to them; route-specific probes in other suites remain outside this batch.
+
+## Fulfillment is not confirmation
+
+When an async close or shutdown API can resolve with an interrupted or unconfirmed report, promise fulfillment is not success. Check the contract's explicit confirmation fields at the shared helper boundary and fail with the observed state. A negative control should resolve the unconfirmed report, not only never settle: the former proves the helper inspects the result, while the latter proves only the deadline. The teardown helper in `apps/nexus-service/tests/security-stream.test.mjs` uses this distinction.
 
 ## Why This Matters
 
