@@ -1,6 +1,7 @@
 ---
 module: harness-capability-registry
 date: 2026-08-26
+last_updated: 2026-12-07
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
@@ -50,6 +51,12 @@ restart-free. Two wrong first instincts, both caught before landing:
   generation **after releasing the write lock** (never stall readers on a
   destructor). In-flight dispatch naturally finishes against the pre-swap
   generation (last-good).
+- **Host-local boot holders are valid for boot-frozen hosts.** The shipped
+  `nexus42 connect start` and `nexus-runtime` compositions build a name-only
+  holder from the standard per-home capability scan and pass it to the peer
+  lane. This is not the daemon's hot-reload holder and adds no watcher; the
+  snapshot refreshes on host restart. A future host that gains hot reload
+  should pass its shared holder rather than construct a second registry.
 - **Watch mechanism: poll + digest (no new deps).** 1 s tick computes a
   content digest (sorted walk) of the scan dir; digest change → rebuild.
   Same shape as the V1.175 MCP child watch. An fs-notify crate is a new

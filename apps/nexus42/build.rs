@@ -29,6 +29,9 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
+#[path = "../../crates/nexus-wasm-host/wasm_target_probe.rs"]
+mod wasm_target_probe;
+
 fn main() {
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let embedded_dir = Path::new(&manifest_dir)
@@ -77,10 +80,24 @@ fn main() {
     // `nexus-spoke-adapter/build.rs` — the upstream cfg is per-crate and
     // does not propagate to dependents.
     println!("cargo::rustc-check-cfg=cfg(nexus42_no_wasm_target)");
+    println!("cargo:rerun-if-env-changed=RUSTC");
+    println!("cargo:rerun-if-changed=../../crates/nexus-wasm-host/wasm_target_probe.rs");
     // The requirement toggle must re-run this script when it changes (shell
     // env is otherwise not a build-script input).
     println!("cargo:rerun-if-env-changed=NEXUS42_REQUIRE_WASM_TARGET");
-    if !has_wasm_target() {
+
+    let rustc = env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    // `rustup target add` rewrites this directory; without the watch, an
+    // "absent" decision cached in an earlier build survives the install and
+    // the gated tests stay skipped.
+    println!(
+        "cargo:rerun-if-changed={}",
+        wasm_target_probe::sysroot_of(&rustc)
+            .join("lib/rustlib")
+            .display()
+    );
+
+    if !wasm_target_probe::wasm_target_installed(&rustc) {
         // V249 QC3-F002: the retained-compute smoke half is compiled out under
         // this cfg. A job that owns that proof must not stay green without it,
         // so an explicit requirement turns the silent skip into a named build
@@ -99,17 +116,4 @@ fn main() {
         );
         println!("cargo:rustc-cfg=nexus42_no_wasm_target");
     }
-}
-
-/// Returns `true` when the `wasm32-unknown-unknown` sysroot is installed.
-///
-/// Uses `rustc --print sysroot --target wasm32-unknown-unknown` which exits 0
-/// only when the target is available. This is a fast metadata query — it does
-/// not compile anything.
-#[must_use]
-fn has_wasm_target() -> bool {
-    std::process::Command::new("rustc")
-        .args(["--print", "sysroot", "--target", "wasm32-unknown-unknown"])
-        .output()
-        .is_ok_and(|o| o.status.success())
 }
