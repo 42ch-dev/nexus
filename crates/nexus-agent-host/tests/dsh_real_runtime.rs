@@ -318,20 +318,35 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(5);
 struct OwnedProbe {
     child: std::process::Child,
     pgid: i32,
+    status: Option<std::process::ExitStatus>,
     reaped: bool,
 }
 
 #[cfg(unix)]
 impl OwnedProbe {
-    /// KILL the whole probe group, then reap the leader. The leader is still
-    /// alive or a zombie here, so its pgid cannot be recycled before the
-    /// signal. Never panics: `Drop` may call it while unwinding.
+    /// Whether the leader has exited, WITHOUT reaping it: `WNOWAIT` leaves the
+    /// leader a zombie, so its pgid stays reserved until the group KILL below
+    /// has been sent. `None` when the wait itself failed.
+    fn exited(&self) -> Option<bool> {
+        let pid = rustix::process::Pid::from_raw(self.pgid)?;
+        let options = rustix::process::WaitIdOptions::NOHANG
+            | rustix::process::WaitIdOptions::EXITED
+            | rustix::process::WaitIdOptions::NOWAIT;
+        match rustix::process::waitid(rustix::process::WaitId::Pid(pid), options) {
+            Ok(None) => Some(false),
+            Ok(Some(_)) => Some(true),
+            Err(_) => None,
+        }
+    }
+
+    /// SIGKILL the whole probe group, then reap the leader exactly once.
+    /// Never panics: `Drop` may call it while unwinding.
     fn terminate(&mut self) {
         if self.reaped {
             return;
         }
         signal_group(self.pgid, rustix::process::Signal::KILL);
-        let _ = self.child.wait();
+        self.status = self.child.wait().ok();
         self.reaped = true;
     }
 }
@@ -366,21 +381,25 @@ fn bounded_ps(args: &[&str]) -> Option<std::process::Output> {
     let mut probe = OwnedProbe {
         pgid: child.id() as i32,
         child,
+        status: None,
         reaped: false,
     };
     let deadline = Instant::now() + PROBE_DEADLINE;
-    let status = loop {
-        match probe.child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => {
+    let exited = loop {
+        match probe.exited() {
+            Some(true) => break true,
+            Some(false) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            _ => break None,
+            _ => break false,
         }
     };
     probe.terminate();
+    if !exited {
+        return None;
+    }
     Some(std::process::Output {
-        status: status?,
+        status: probe.status.take()?,
         stdout: std::fs::read(&stdout_path).ok()?,
         stderr: std::fs::read(&stderr_path).ok()?,
     })
