@@ -508,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     fn cache_lock_times_out_with_lock_path() {
         use std::sync::mpsc;
         use std::thread;
@@ -518,21 +518,21 @@ mod tests {
         let _holder = CacheLock::acquire(&path).expect("acquire initial cache lock");
         let (sender, receiver) = mpsc::channel();
         let contender_path = path.clone();
-        let started = Instant::now();
 
         thread::spawn(move || {
+            let started = Instant::now();
             let result =
                 CacheLock::acquire_with_timeout(&contender_path, Duration::from_millis(25))
                     .map(|_| ());
-            let _ = sender.send(result);
+            let elapsed = started.elapsed();
+            let _ = sender.send((result, elapsed));
         });
 
-        let result = receiver
+        let (result, elapsed) = receiver
             .recv_timeout(Duration::from_secs(1))
             .unwrap_or_else(|error| {
                 panic!("contended cache lock did not return within 1 second: {error}");
             });
-        let elapsed = started.elapsed();
         assert!(
             elapsed >= Duration::from_millis(20),
             "timeout returned before its 25ms budget: {elapsed:?}"
