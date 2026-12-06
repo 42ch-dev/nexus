@@ -321,9 +321,52 @@ mod tests {
     }
 
     #[test]
+    fn lock_file_persists_without_truncation() {
+        let _home = crate::testutil::isolated_home();
+        let cache = CreatorIdentityCache::default();
+        save_creator_identity_cache(&cache).expect("initial save");
+
+        let lock_path = cache_path().expect("cache path").with_extension("json.lock");
+        assert!(lock_path.is_file(), "lock file should persist after save");
+
+        let foreign_contents = "foreign holder\n";
+        std::fs::write(&lock_path, foreign_contents).expect("write foreign lock contents");
+
+        let retry = save_creator_identity_cache(&cache);
+        assert_eq!(
+            std::fs::read_to_string(&lock_path).expect("read lock file"),
+            foreign_contents,
+            "lock acquisition must not truncate an existing lock file (save result: {retry:?})"
+        );
+    }
+
+    #[test]
+    fn lock_acquisition_failure_is_visible() {
+        let _home = crate::testutil::isolated_home();
+        let path = cache_path().expect("cache path");
+        std::fs::create_dir_all(path.parent().expect("cache parent")).expect("create cache dir");
+
+        let lock_path = path.with_extension("json.lock");
+        std::fs::create_dir(&lock_path).expect("create conflicting lock path");
+
+        let result = save_creator_identity_cache(&CreatorIdentityCache::default());
+        assert!(
+            result.is_err(),
+            "save must report lock-acquisition failure"
+        );
+        assert!(
+            !path.exists(),
+            "cache must not be written while the lock is held"
+        );
+        assert!(
+            lock_path.is_dir(),
+            "conflicting lock path must remain intact"
+        );
+    }
+
+    #[test]
     fn concurrent_writes_dont_corrupt_file() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
+        use std::sync::{Arc, Barrier};
 
         let _home = crate::testutil::isolated_home();
 
@@ -333,49 +376,40 @@ mod tests {
             .insert("ctr_base".to_string(), sample_entry("ctr_base", None, None));
         save_creator_identity_cache(&initial).expect("initial save");
 
-        let success_count = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(Barrier::new(9));
         let mut handles = Vec::new();
 
-        for i in 0..4 {
-            let success_count = Arc::clone(&success_count);
+        for i in 0..8 {
+            let barrier = Arc::clone(&barrier);
             handles.push(std::thread::spawn(move || {
                 let entry = CreatorIdentityEntry {
                     creator_id: format!("ctr_thread_{i}"),
                     handle: None,
                     display_name: Some(format!("Thread {i}")),
                 };
-                match set_creator_identity(entry) {
-                    Ok(()) => {
-                        success_count.fetch_add(1, Ordering::Relaxed);
-                    }
-                    Err(e) => {
-                        eprintln!("Thread {i} failed: {e}");
-                    }
-                }
+                barrier.wait();
+                set_creator_identity(entry)
             }));
         }
+        barrier.wait();
 
-        for h in handles {
-            h.join().expect("thread should not panic");
-        }
-
-        let successes = success_count.load(Ordering::Relaxed);
-        assert!(
-            successes > 0,
-            "At least one concurrent write should succeed"
-        );
+        let write_results: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().expect("writer thread should not panic"))
+            .collect();
 
         let final_cache = load_creator_identity_cache();
-        assert!(
-            final_cache.creators.contains_key("ctr_base"),
-            "base entry should survive concurrent writes"
+        let mut actual_ids: Vec<_> = final_cache.creators.keys().cloned().collect();
+        actual_ids.sort_unstable();
+        let mut expected_ids = vec!["ctr_base".to_string()];
+        expected_ids.extend((0..8).map(|i| format!("ctr_thread_{i}")));
+        expected_ids.sort_unstable();
+        assert_eq!(
+            actual_ids, expected_ids,
+            "all nine entries should survive concurrent writes; writer results: {write_results:?}"
         );
-        assert!(
-            final_cache
-                .creators
-                .keys()
-                .any(|k| k.starts_with("ctr_thread_")),
-            "at least one thread entry should be present"
-        );
+        for result in write_results {
+            result.expect("concurrent write should succeed");
+        }
     }
 }
