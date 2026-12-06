@@ -267,6 +267,7 @@ Toolchains these jobs use:
 - **Node 22 + pnpm 11** — the default for every `pnpm` and `node --test` step. The `design-tokens` job is the exception and runs on Node 24.
 - **Rust stable with `clippy`**, plus the **pinned nightly `rustfmt`** installed above — every `cargo` step.
 - **`wasm32-unknown-unknown`** — jobs that compile `nexus-wasm-host` or a compute module, whose `build.rs` builds the embedded modules from source: `rustup target add wasm32-unknown-unknown`.
+- **`x86_64-pc-windows-msvc`** — `rust-checks` also lints the opted-in Windows-only crates for this target: `rustup target add x86_64-pc-windows-msvc`.
 - **Python 3** — `tooling/check-docs-specs.py` and the inline workspace-version read in the cargo-cache steps.
 
 Rust jobs run under `SQLX_OFFLINE=true`; export it once or prefix each command. Several blocks below contain `exit 1`, so run each fenced block with `bash -e <file>` or after `set -e` — never line by line or whole into an interactive shell. A plain shell keeps going after a command that fails without reaching an `exit 1`, so a paste can hide a failure CI treats as blocking. Stop and fix at the first failure.
@@ -303,11 +304,14 @@ Formatting uses the **pinned** nightly rustfmt (`FMT_NIGHTLY` in the workflow):
 ```bash
 cargo +nightly-2026-06-26 fmt --all -- --check
 SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings
+SQLX_OFFLINE=true cargo clippy -p nexus-config-metadata -p nexus-preset --target x86_64-pc-windows-msvc --no-deps --all-targets --features blake3/pure -- -D warnings
 node -e 'for (const { manifest } of require("./tooling/release/version-brackets.json").contract) console.log(manifest)' \
   | while read -r manifest; do cargo fetch --manifest-path "$manifest"; done
 node tooling/release/check-contract-packageability.mjs --require-clean
 node --test 'tooling/release/*.test.mjs'
 ```
+
+The second clippy line is the Windows-target gate: the host clippy never compiles `cfg(windows)` code. Its opt-in set is exactly `nexus-config-metadata` and `nexus-preset`; `--no-deps` keeps third-party crates out of the lint set, and `--features blake3/pure` builds `nexus-preset`'s `blake3` dependency as pure Rust so the Linux runner needs no MSVC assembler or archiver. `nexus-core` is excluded because its default dependency graph needs an MSVC C toolchain; the native `windows-latest` platform leg already compiles and tests its Windows surface. Do not broaden the crate set into a workspace-wide Windows cross-lint.
 
 To apply formatting locally (instead of check-only):
 
