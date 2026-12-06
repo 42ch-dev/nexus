@@ -418,9 +418,10 @@ assert_no_dependencies() {
 
 # --- shared core-plane exclusions (v1.256 I-000535) ------------------------
 # The eleven engine/durable-store/Host/WASM/Connect planes BOTH the `domain`
-# and `catalog` cohorts forbid. One list, so a new plane lands in both
-# selections (and both fixture suites) at once; selector-specific positive
-# probes stay in their own cohort blocks.
+# and `catalog` cohorts forbid. This one list covers both cohort selections;
+# the fixture suite in check-graph-pins.test.mjs mirrors it BY HAND, so a new
+# plane must also be added to CORE_PLANE_FORBIDDEN there. Selector-specific
+# positive probes stay in their own cohort blocks.
 CORE_PLANE_FORBIDDEN=(
   nexus-orchestration
   nexus-execution
