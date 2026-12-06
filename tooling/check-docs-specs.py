@@ -189,7 +189,8 @@ def paragraphs(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """Group lines into blank-line-separated paragraphs.
 
     Returns `(start_line, joined_text)` so a phrase wrapped across source lines
-    is evaluated as one block and reported at the paragraph's first line.
+    is evaluated as one block; callers map each match back to its actual line
+    using the newlines before the match offset.
     """
     out: list[tuple[int, str]] = []
     block: list[str] = []
