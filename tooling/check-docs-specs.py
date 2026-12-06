@@ -62,6 +62,7 @@ PLAN_TEXT = [
     re.compile(r"\bnext\s+iterations?\b", re.IGNORECASE),
 ]
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
+BLOCK_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
 
 # (line, expected to match) — one positive case per PLAN_TEXT rule proves
 # every rule fires, and the allowed vocabulary stays allowed.
@@ -193,7 +194,7 @@ def paragraphs(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     block: list[str] = []
     start = 0
     for lineno, line in lines:
-        if HEADING.match(line):
+        if BLOCK_HEADING.match(line):
             if block:
                 out.append((start, "\n".join(block)))
                 block = []
@@ -347,9 +348,10 @@ def self_test() -> list[str]:
     wrapped = plan_text_violations("W", [(5, "Lead-in line"), (6, "future"), (7, "iterations may add")])
     if len(wrapped) != 1 or not wrapped[0].startswith("W:5:"):
         out.append(f"a wrapped phrase must report its paragraph start, got: {wrapped}")
-    heading_bound = plan_text_violations("H", [(1, "## future"), (2, "iterations may add")])
-    if heading_bound:
-        out.append(f"a heading must not join the following paragraph, got: {heading_bound}")
+    for heading in ("## future", "### future", "###### future"):
+        heading_bound = plan_text_violations("H", [(1, heading), (2, "iterations may add")])
+        if heading_bound:
+            out.append(f"a heading must not join the following paragraph ({heading}): {heading_bound}")
     blank_bound = plan_text_violations("B", [(1, "future"), (2, ""), (3, "iterations may add")])
     if blank_bound:
         out.append(f"a blank line must separate paragraphs, got: {blank_bound}")
