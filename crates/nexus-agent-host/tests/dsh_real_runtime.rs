@@ -310,6 +310,22 @@ const PROCESS_POLL: Duration = Duration::from_millis(50);
 #[cfg(unix)]
 const PROBE_DEADLINE: Duration = Duration::from_secs(5);
 
+/// Whether the child `pid` has exited, WITHOUT reaping it (`WNOWAIT`). The
+/// zombie keeps its pid and process group reserved, so a later group signal
+/// cannot reach a recycled group. `None` when the wait itself failed.
+#[cfg(unix)]
+fn exited_without_reaping(pid: i32) -> Option<bool> {
+    let pid = rustix::process::Pid::from_raw(pid)?;
+    let options = rustix::process::WaitIdOptions::NOHANG
+        | rustix::process::WaitIdOptions::EXITED
+        | rustix::process::WaitIdOptions::NOWAIT;
+    match rustix::process::waitid(rustix::process::WaitId::Pid(pid), options) {
+        Ok(None) => Some(false),
+        Ok(Some(_)) => Some(true),
+        Err(_) => None,
+    }
+}
+
 /// The probe's process group, owned by the leader `Child`. Its stdio goes to
 /// files, not pipes: a PATH-resolved `ps` wrapper can fork a helper that
 /// inherits the descriptors and outlive the leader, so output collection must
@@ -328,19 +344,22 @@ impl OwnedProbe {
     /// leader a zombie, so its pgid stays reserved until the group KILL below
     /// has been sent. `None` when the wait itself failed.
     fn exited(&self) -> Option<bool> {
-        let pid = rustix::process::Pid::from_raw(self.pgid)?;
-        let options = rustix::process::WaitIdOptions::NOHANG
-            | rustix::process::WaitIdOptions::EXITED
-            | rustix::process::WaitIdOptions::NOWAIT;
-        match rustix::process::waitid(rustix::process::WaitId::Pid(pid), options) {
-            Ok(None) => Some(false),
-            Ok(Some(_)) => Some(true),
-            Err(_) => None,
-        }
+        exited_without_reaping(self.pgid)
+    }
+
+    /// Reap the leader after a successful exit WITHOUT signalling the group:
+    /// a wrapper helper may still be writing the output files, and a group
+    /// KILL would truncate that output. `None` when the reap failed.
+    fn finish(&mut self) -> Option<std::process::ExitStatus> {
+        let status = self.child.wait().ok()?;
+        self.status = Some(status);
+        self.reaped = true;
+        Some(status)
     }
 
     /// SIGKILL the whole probe group, then reap the leader exactly once.
-    /// Never panics: `Drop` may call it while unwinding.
+    /// Only timeout, wait-error and panic paths use this. Never panics:
+    /// `Drop` may call it while unwinding.
     fn terminate(&mut self) {
         if self.reaped {
             return;
@@ -358,19 +377,26 @@ impl Drop for OwnedProbe {
     }
 }
 
-/// Run `ps` with `args`, bounded by [`PROBE_DEADLINE`]. `None` when the probe
-/// could not be started, failed, or missed its deadline. The child is owned:
-/// the whole probe group (leader plus any descendant) is killed and the
-/// leader reaped before returning, so a stalled probe leaves no orphan and no
-/// inherited descriptor can block the caller past the deadline.
+/// Run `ps` with `args` under the same owner/reap contract as
+/// [`bounded_probe`].
 #[cfg(unix)]
 fn bounded_ps(args: &[&str]) -> Option<std::process::Output> {
+    bounded_probe("ps", args)
+}
+
+/// Run `program` with `args`, bounded by [`PROBE_DEADLINE`]. `None` when the
+/// probe could not be started, failed, or missed its deadline. A leader that
+/// exits in time is reaped without signalling its group, so a wrapper
+/// helper's output is never truncated; a stalled or unreadable probe has its
+/// whole group killed and reaped before returning, so it leaves no orphan.
+#[cfg(unix)]
+fn bounded_probe(program: &str, args: &[&str]) -> Option<std::process::Output> {
     let dir = tempfile::tempdir().ok()?;
     let stdout_path = dir.path().join("stdout");
     let stderr_path = dir.path().join("stderr");
     let stdout_file = std::fs::File::create(&stdout_path).ok()?;
     let stderr_file = std::fs::File::create(&stderr_path).ok()?;
-    let child = Command::new("ps")
+    let child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout_file))
@@ -379,7 +405,7 @@ fn bounded_ps(args: &[&str]) -> Option<std::process::Output> {
         .spawn()
         .ok()?;
     let mut probe = OwnedProbe {
-        pgid: child.id() as i32,
+        pgid: i32::try_from(child.id()).expect("probe pid fits i32"),
         child,
         status: None,
         reaped: false,
@@ -394,12 +420,16 @@ fn bounded_ps(args: &[&str]) -> Option<std::process::Output> {
             _ => break false,
         }
     };
-    probe.terminate();
     if !exited {
+        probe.terminate();
         return None;
     }
+    let Some(status) = probe.finish() else {
+        probe.terminate();
+        return None;
+    };
     Some(std::process::Output {
-        status: probe.status.take()?,
+        status,
         stdout: std::fs::read(&stdout_path).ok()?,
         stderr: std::fs::read(&stderr_path).ok()?,
     })
@@ -504,12 +534,11 @@ fn wait_for_live_token_appear(token: &str, pid: i32, timeout: Duration) -> Durat
         if live_token_pids(token).contains(&pid) {
             return started.elapsed();
         }
-        if started.elapsed() >= timeout {
-            panic!(
-                "pid {pid} was not observed as a live process carrying token {token:?} within {timeout:?}; process-table snapshot: {:#?}",
-                token_process_lines(token)
-            );
-        }
+        assert!(
+            started.elapsed() < timeout,
+            "pid {pid} was not observed as a live process carrying token {token:?} within {timeout:?}; process-table snapshot: {:#?}",
+            token_process_lines(token)
+        );
         std::thread::sleep(PROCESS_POLL);
     }
 }
@@ -524,12 +553,11 @@ fn wait_for_live_token_absence(token: &str, timeout: Duration) {
         if !hostile_token_alive(token) {
             return;
         }
-        if started.elapsed() >= timeout {
-            panic!(
-                "no live process may carry token {token:?} after cleanup; survivors: {:#?}",
-                token_process_lines(token)
-            );
-        }
+        assert!(
+            started.elapsed() < timeout,
+            "no live process may carry token {token:?} after cleanup; survivors: {:#?}",
+            token_process_lines(token)
+        );
         std::thread::sleep(PROCESS_POLL);
     }
 }
@@ -1170,37 +1198,66 @@ fn wait_for_process_group_exit(pgid: i32, timeout: Duration) -> bool {
 /// RAII guard for the positive control's spawned process tree. `/bin/sh` is
 /// launched as its own process-group leader, so signalling the group reaches
 /// the background child even in the pre-exec window where a single argv
-/// token scan cannot yet see it. Armed right after spawn; disarmed only after
-/// the recorded pid is reaped and live-token absence is confirmed. On any
-/// panic/early-return path: TERM the group, KILL it if any live member
-/// outlives the bounded exit window, then fall back to the unique token.
+/// token scan cannot yet see it. The guard OWNS the leader `Child` and keeps
+/// it unreaped until every group signal and the token fallback are done: an
+/// unreaped leader reserves the pgid, so cleanup can never signal a recycled
+/// group. Armed right after spawn; disarmed only after the recorded pid is
+/// reaped, live-token absence is confirmed, and the leader is reaped once.
+/// On any panic/early-return path: TERM the group, KILL it if any live member
+/// outlives the bounded exit window, fall back to the unique token, then reap
+/// the leader.
 #[cfg(unix)]
 struct SpawnedTokenGuard {
     token: String,
     pgid: i32,
+    child: Option<std::process::Child>,
     armed: bool,
 }
 
 #[cfg(unix)]
 impl SpawnedTokenGuard {
-    fn new(token: &str, pgid: i32) -> Self {
+    fn new(token: &str, child: std::process::Child) -> Self {
+        let pgid = i32::try_from(child.id()).expect("group leader pid fits i32");
         Self {
             token: token.to_string(),
             pgid,
+            child: Some(child),
             armed: true,
         }
     }
 
-    /// Kill the recorded pid, confirm live-token absence, then disarm. A
-    /// failed confirmation panics while still armed, so `Drop` gets the
-    /// process-group last resort.
-    fn reap(&mut self, pid: i32) {
+    /// Bounded wait for the leader to exit, observing with `WNOWAIT` so it
+    /// stays a zombie (pgid reserved) for the group cleanup that follows.
+    fn wait_leader_exit(&self, timeout: Duration) -> bool {
+        let started = Instant::now();
+        loop {
+            match exited_without_reaping(self.pgid) {
+                Some(true) => return true,
+                Some(false) if started.elapsed() < timeout => {
+                    std::thread::sleep(PROCESS_POLL);
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Kill the recorded pid, confirm live-token absence, reap the leader
+    /// once, then disarm. A failed confirmation panics while still armed, so
+    /// `Drop` gets the process-group last resort.
+    fn reap(&mut self, pid: i32) -> std::process::ExitStatus {
         assert!(
             kill_and_reap(pid),
             "the control process was reaped within the bounded kill window"
         );
         wait_for_live_token_absence(&self.token, LIVE_TOKEN_WAIT);
+        let status = self
+            .child
+            .take()
+            .expect("leader child owned")
+            .wait()
+            .expect("reap the group leader");
         self.armed = false;
+        status
     }
 }
 
@@ -1229,6 +1286,8 @@ impl Drop for SpawnedTokenGuard {
                 self.token
             )),
         }
+        // The leader (still a zombie while `pgid` is reserved) is reaped last.
+        let _ = self.child.take().map(|mut child| child.wait());
     }
 }
 
@@ -1254,18 +1313,17 @@ fn hostile_bodies_create_their_evidence_when_directly_run() {
     assert_eq!(name, "shell");
     let arguments: serde_json::Value = serde_json::from_str(&arguments).expect("args json");
     let command = arguments["command"].as_str().expect("shell command");
-    let mut shell = Command::new("/bin/sh")
+    let shell = Command::new("/bin/sh")
         .arg("-c")
         .arg(command)
         .process_group(0)
         .spawn()
         .expect("run shell body");
-    let mut spawned = SpawnedTokenGuard::new(
-        &markers.process_token,
-        i32::try_from(shell.id()).expect("shell pid fits i32"),
+    let mut spawned = SpawnedTokenGuard::new(&markers.process_token, shell);
+    assert!(
+        spawned.wait_leader_exit(LIVE_TOKEN_WAIT),
+        "the shell body exits within the bounded window"
     );
-    let status = shell.wait().expect("wait for shell body");
-    assert!(status.success(), "the shell body is effective when run");
     assert!(markers.shell.exists(), "the shell body created its marker");
     let pid: i32 = std::fs::read_to_string(&markers.shell_pid)
         .expect("pid marker")
@@ -1275,7 +1333,8 @@ fn hostile_bodies_create_their_evidence_when_directly_run() {
     let observed_after = wait_for_live_token_appear(&markers.process_token, pid, LIVE_TOKEN_WAIT);
     eprintln!("positive control: token-bearing pid {pid} observed after {observed_after:?}");
     assert!(pid_alive(pid), "the bounded background process is alive");
-    spawned.reap(pid);
+    let status = spawned.reap(pid);
+    assert!(status.success(), "the shell body is effective when run");
 
     let (name, arguments) = hostile_call(1, &markers);
     assert_eq!(name, "str_replace_editor");
@@ -1315,6 +1374,122 @@ fn hostile_bodies_create_their_evidence_when_directly_run() {
         std::fs::remove_file(path).expect("remove control marker");
     }
     markers.assert_all_absent();
+}
+
+/// Retained regression: the hostile token must match as an EXACT argv field.
+/// A sibling invocation whose decimal continuation contains this token
+/// (`...-1234` vs `...-12345`) must neither appear as this invocation's
+/// evidence nor be a cleanup target of its `SpawnedTokenGuard` fallback.
+#[cfg(unix)]
+#[test]
+fn exact_token_rejects_decimal_prefix_collision() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    let base = format!("dsh-probe-prefix-{}", std::process::id());
+    let sibling = format!("{base}5");
+    let child = Command::new("python3")
+        .arg("-c")
+        .arg("import time; time.sleep(30)")
+        .arg(&sibling)
+        .spawn()
+        .expect("spawn prefix-token sibling");
+    let pid = i32::try_from(child.id()).expect("sibling pid fits i32");
+    let sibling_guard = ChildGuard::new(child);
+    wait_for_live_token_appear(&sibling, pid, LIVE_TOKEN_WAIT);
+    let table = bounded_ps(&["-eo", "pid=,stat=,args="]).expect("ps process scan");
+    assert!(
+        String::from_utf8_lossy(&table.stdout).contains(&sibling),
+        "the sibling's row must be visible in the process table"
+    );
+    assert!(
+        try_token_process_lines(&base)
+            .expect("ps process scan")
+            .is_empty(),
+        "a prefix-containing token must not match this invocation's exact token"
+    );
+    assert!(
+        try_live_token_pids(&base)
+            .expect("ps process scan")
+            .is_empty(),
+        "the guard's token fallback must never signal a prefix-colliding sibling"
+    );
+    assert_eq!(live_token_pids(&sibling), vec![pid]);
+    assert!(
+        pid_alive(pid),
+        "the sibling is untouched by this invocation"
+    );
+    drop(sibling_guard);
+    wait_for_live_token_absence(&sibling, LIVE_TOKEN_WAIT);
+}
+
+/// Retained regression: a probe whose leader outlives [`PROBE_DEADLINE`]
+/// must fail closed at the deadline, kill its process group, and leave no
+/// survivor (the old unbounded wait hung teardown for the child's lifetime).
+#[cfg(unix)]
+#[test]
+fn bounded_probe_deadline_kills_a_stalled_leader() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    let token = format!("dsh-probe-stall-{}", std::process::id());
+    let started = Instant::now();
+    let output = bounded_probe("python3", &["-c", "import time; time.sleep(60)", &token]);
+    let elapsed = started.elapsed();
+    assert!(output.is_none(), "a probe past its deadline fails closed");
+    assert!(
+        elapsed >= PROBE_DEADLINE && elapsed < PROBE_DEADLINE + Duration::from_secs(10),
+        "the stalled probe must end at its deadline, not run to completion: {elapsed:?}"
+    );
+    assert!(
+        live_token_pids(&token).is_empty(),
+        "the stalled probe left a survivor: {:#?}",
+        token_process_lines(&token)
+    );
+}
+
+/// Retained regression: the probe leader exits at once while a descendant
+/// keeps the inherited stdout/stderr descriptors open. Pipe-based collection
+/// would block until that descendant exits (60 s); file output returns as
+/// soon as the leader is reaped. A successfully-exited leader's group is
+/// deliberately NOT signalled by the probe (that would truncate a wrapper
+/// helper's output), so this test cleans the descendant up itself.
+#[cfg(unix)]
+#[test]
+fn bounded_probe_reads_past_descendant_held_descriptors() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    let token = format!("dsh-probe-descendant-{}", std::process::id());
+    let started = Instant::now();
+    let output = bounded_probe(
+        "/bin/sh",
+        &[
+            "-c",
+            "echo leader-done; python3 -c 'import time; time.sleep(60)' \"$0\" &",
+            &token,
+        ],
+    );
+    let elapsed = started.elapsed();
+    let output = output.expect("the exited leader's output must be collected");
+    assert!(output.status.success(), "the leader exited successfully");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "leader-done",
+        "the leader's output is available despite the open descendant"
+    );
+    assert!(
+        elapsed < PROBE_DEADLINE,
+        "collection must not wait for the descriptor-holding descendant: {elapsed:?}"
+    );
+    // The probe leaves a successful leader's group alone; clean it up here.
+    for pid in try_live_token_pids(&token).expect("ps process scan") {
+        signal_pid(pid, rustix::process::Signal::KILL);
+    }
+    wait_for_live_token_absence(&token, LIVE_TOKEN_WAIT);
 }
 
 /// The actual upstream dsh sealed `deny_all` composition enforces no-tools
