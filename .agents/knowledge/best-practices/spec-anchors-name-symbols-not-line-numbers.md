@@ -1,3 +1,21 @@
+---
+title: Spec anchors name symbols, not line numbers
+category: best-practices
+track: knowledge
+last_updated: 2026-12-07
+created: 2026-11-15
+date: 2026-11-15
+status: active
+problem_type: best_practice
+module: specs and review evidence
+severity: medium
+symptoms:
+  - "a spec or review claim points at a line that moved, or at a symbol that does not perform the claimed behavior"
+  - "a descriptor-shaped payload is mistaken for the authoritative run descriptor"
+root_cause: "Anchors and field names are treated as proof without reading the consumer contract that gives them meaning."
+resolution_type: workflow_improvement
+---
+
 # Spec anchors name symbols, not line numbers
 
 **Problem.** A spec sentence that says "`apply.rs:557` compares the identity" is load-bearing prose attached to a
@@ -29,6 +47,12 @@ too weak to survive a refactor — rewrite it around the behaviour, not the loca
 when the test only asserts the descriptor exists. A reader who trusts the anchor never learns the field was never
 checked. Symbol-level naming makes that kind of overreach visible: if you cannot name the assertion, you do not
 have one.
+
+**A descriptor-shaped payload is not necessarily the run descriptor.** The owner schedule payload sets
+`applied: None`, but schedule admission reads only `work_id`, `input`, `agent_bindings`, and `source`; it resolves
+apply identity itself and freezes the authoritative value into the run descriptor later. When a field is `None`,
+name the consumer that would read it and the component that supplies the real value. A test that checks only the
+payload cannot prove run identity.
 
 ## The failure the symbol name does not catch
 
