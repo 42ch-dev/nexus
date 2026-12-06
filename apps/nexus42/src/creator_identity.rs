@@ -443,10 +443,50 @@ mod tests {
     #[test]
     #[cfg(not(windows))]
     fn concurrent_writes_dont_corrupt_file() {
-        use std::sync::{mpsc, Arc, Barrier};
+        use std::process::Command;
+        use std::thread;
         use std::time::{Duration, Instant};
 
-        let _home = crate::testutil::isolated_home();
+        const CHILD_ENV: &str = "NEXUS42_CREATOR_IDENTITY_CONCURRENCY_CHILD";
+        const TEST_NAME: &str = "creator_identity::tests::concurrent_writes_dont_corrupt_file";
+
+        if std::env::var_os(CHILD_ENV).is_some() {
+            run_concurrent_writes_scenario();
+            return;
+        }
+
+        let home = tempfile::tempdir().expect("create private concurrent-test home");
+        let mut command = Command::new(std::env::current_exe().expect("current test binary"));
+        command
+            .args(["--exact", TEST_NAME])
+            .env("HOME", home.path())
+            .env(CHILD_ENV, "1");
+        let mut child = command.spawn().expect("spawn concurrent writer child");
+        let deadline = Instant::now() + Duration::from_secs(30);
+
+        loop {
+            if let Some(status) = child.try_wait().expect("check concurrent writer child") {
+                assert!(
+                    status.success(),
+                    "concurrent writer child failed with {status}"
+                );
+                return;
+            }
+
+            let now = Instant::now();
+            if now >= deadline {
+                let _ = child.kill();
+                let status = child.wait().expect("reap timed out creator-cache child");
+                panic!("concurrent writer child exceeded 30 seconds; killed with {status}");
+            }
+            thread::sleep(Duration::from_millis(10).min(deadline.saturating_duration_since(now)));
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn run_concurrent_writes_scenario() {
+        use std::sync::{mpsc, Arc, Barrier};
+        use std::time::{Duration, Instant};
 
         struct ResetHooks;
         impl Drop for ResetHooks {
