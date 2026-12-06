@@ -7,10 +7,12 @@
 // the lock, publishing `config.toml`, renaming the legacy file or creating a
 // directory entry, while a writer open still migrates.
 //
-// LOCAL ONLY — not part of `pnpm test` and not wired into CI: it seeds through
-// `cargo run -q -p nexus-core-node --bin native-wire-fixture-seed`, an uncached
-// debug build of the whole core that no CI job stages. The Rust half runs in
-// `crates/nexus-core/tests/readonly_config_open.rs`.
+// This suite runs in CI: the `nexus-service-regressions` job builds
+// `nexus-core-node`, stages the addon with its compatibility manifest, and runs
+// it beside `config-publication.test.mjs`. Its seed is warm there — that job's
+// `nexus-service` suites already spawn the same `native-wire-fixture-seed`
+// binary — so the extra `cargo run` needs no fresh core build. The Rust half
+// runs in `crates/nexus-core/tests/readonly_config_open.rs`.
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -578,13 +578,15 @@ jobs:
           node apps/nexus-service/tooling/check-service-test-discovery.mjs --self-test
           node apps/nexus-service/tooling/check-service-test-discovery.mjs
       - name: Test native config publication
-        # `readonly-config.test.mjs` is deliberately NOT wired here: it seeds its
-        # homes through `cargo run -q -p nexus-core-node --bin
-        # native-wire-fixture-seed`, an uncached debug build of the whole core, so
-        # it stays a local check. Its Rust half
+        # The read-only prerequisite suite seeds its homes through `cargo run -q
+        # -p nexus-core-node --bin native-wire-fixture-seed`. The service-native
+        # step above already spawns that binary, so the seed is warm here and
+        # both suites run against the staged addon. The read-only Rust half
         # (`crates/nexus-core/tests/readonly_config_open.rs`) runs in the
-        # rust-tests job; the native prerequisite half runs only locally.
-        run: node --test packages/nexus-native/tests/config-publication.test.mjs
+        # rust-tests job.
+        run: |
+          node --test packages/nexus-native/tests/config-publication.test.mjs \
+            packages/nexus-native/tests/readonly-config.test.mjs
 
   web-build:
     name: Web app build & typecheck
