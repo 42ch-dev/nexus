@@ -51,13 +51,14 @@ use std::time::{Duration, Instant};
 
 use futures_util::{FutureExt as _, StreamExt};
 
-use crate::support::process::ChildGuard;
 #[cfg(unix)]
 use crate::support::process::{
-    bounded_probe, bounded_ps, live_token_pids, pid_alive, serial_real_runtime, signal_pid,
-    token_process_lines, try_live_token_pids, try_token_process_lines, wait_for_live_token_absence,
-    wait_for_live_token_appear, SpawnedTokenGuard, LIVE_TOKEN_WAIT, PROBE_DEADLINE,
+    bounded_probe, bounded_ps, live_token_pids, pid_alive, signal_pid, token_process_lines,
+    try_live_token_pids, try_token_process_lines, wait_for_live_token_absence,
+    wait_for_live_token_appear, SpawnedTokenGuard, GROUP_SCAN_TOOL, LIVE_TOKEN_WAIT,
+    PROBE_DEADLINE,
 };
+use crate::support::process::{serial_real_runtime, ChildGuard};
 use nexus_agent_host::capability::model::{
     FinishReason, HostContentBlock, HostEvent, HostOperation, LaunchSpec, ManagedSessionHandle,
     PromptPermissionScope, SessionOwner,
@@ -266,14 +267,16 @@ impl HostileMarkers {
 }
 
 /// Explicit capability check for the POSIX process-inspection proof
-/// tooling. Absence is a loud NON-PROOF skip, never silent success; under
-/// `NEXUS_REQUIRE_REAL_DSH=1` absence fails instead, so a required proof
-/// step can never succeed by skipping. The local Unix proof (recorded
-/// identity below) is unaffected.
+/// tooling, including the trusted absolute group scanner the probe uses to
+/// decide quiescence. Absence is a loud NON-PROOF skip, never silent
+/// success; under `NEXUS_REQUIRE_REAL_DSH=1` absence fails instead, so a
+/// required proof step can never succeed by skipping. The local Unix proof
+/// (recorded identity below) is unaffected.
 #[cfg(unix)]
 fn proof_tool_capability() -> bool {
     for (tool, present) in [
         ("ps", which::which("ps").is_ok()),
+        (GROUP_SCAN_TOOL, Path::new(GROUP_SCAN_TOOL).exists()),
         ("python3", which::which("python3").is_ok()),
         ("/bin/sh", Path::new("/bin/sh").exists()),
     ] {
@@ -971,20 +974,74 @@ fn bounded_probe_deadline_kills_a_stalled_leader() {
     );
 }
 
-/// Retained regression: the probe leader exits at once while a descendant
-/// keeps the inherited stdout/stderr descriptors open. Pipe-based collection
-/// would block until that descendant exits (60 s); file output returns as
-/// soon as the leader is reaped. A successfully-exited leader's group is
-/// deliberately NOT signalled by the probe (that would truncate a wrapper
-/// helper's output), so this test cleans the descendant up itself.
+/// Retained regression: a helper that writes AFTER its leader exits must not
+/// be dropped. The helper announces itself through a handshake file, so the
+/// leader exits only once that delayed writer provably exists. The probe must
+/// wait for the group to quiesce, then return the COMPLETE output (including
+/// the late line) and leave no survivor.
 #[cfg(unix)]
 #[test]
-fn bounded_probe_reads_past_descendant_held_descriptors() {
+fn bounded_probe_waits_for_a_delayed_writer_descendant() {
     let _serial = serial_real_runtime();
     if !proof_tool_capability() {
         return;
     }
-    let token = format!("dsh-probe-descendant-{}", std::process::id());
+    let root = tempfile::tempdir().expect("temp root");
+    let ready = root.path().join("writer-ready");
+    let token = format!("dsh-probe-delayed-{}", std::process::id());
+    let started = Instant::now();
+    let output = bounded_probe(
+        "/bin/sh",
+        &[
+            "-c",
+            "python3 -c 'import sys, time; open(sys.argv[1], \"w\").write(\"ready\"); time.sleep(0.5); print(\"descendant-\" + sys.argv[2])' \"$1\" \"$0\" & \
+             while [ ! -f \"$1\" ]; do sleep 0.01; done; echo leader-done",
+            &token,
+            ready.to_str().expect("utf-8 temp path"),
+        ],
+    );
+    let elapsed = started.elapsed();
+    let output = output.expect("the quiesced probe's output must be collected");
+    assert!(output.status.success(), "the leader exited successfully");
+    assert!(
+        ready.exists(),
+        "the handshake file proves the delayed writer existed"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("leader-done"),
+        "the leader's own output is present: {stdout:?}"
+    );
+    assert!(
+        stdout.contains(&format!("descendant-{token}")),
+        "the helper's LATE write must be in the complete output: {stdout:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(400),
+        "the probe waited for the delayed writer instead of reading on leader exit: {elapsed:?}"
+    );
+    assert!(
+        elapsed < PROBE_DEADLINE,
+        "the probe must finish within its deadline: {elapsed:?}"
+    );
+    assert!(
+        live_token_pids(&token).is_empty(),
+        "the probe left a survivor: {:#?}",
+        token_process_lines(&token)
+    );
+}
+
+/// Retained regression: a descendant that never exits keeps the group live.
+/// The leader's partial output must never be accepted: the probe fails at its
+/// deadline, kills the whole group, and leaves no survivor.
+#[cfg(unix)]
+#[test]
+fn bounded_probe_deadline_kills_a_stalled_descendant() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    let token = format!("dsh-probe-stall-descendant-{}", std::process::id());
     let started = Instant::now();
     let output = bounded_probe(
         "/bin/sh",
@@ -995,22 +1052,19 @@ fn bounded_probe_reads_past_descendant_held_descriptors() {
         ],
     );
     let elapsed = started.elapsed();
-    let output = output.expect("the exited leader's output must be collected");
-    assert!(output.status.success(), "the leader exited successfully");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout).trim(),
-        "leader-done",
-        "the leader's output is available despite the open descendant"
+    assert!(
+        output.is_none(),
+        "an incomplete observation is never a successful probe"
     );
     assert!(
-        elapsed < PROBE_DEADLINE,
-        "collection must not wait for the descriptor-holding descendant: {elapsed:?}"
+        elapsed >= PROBE_DEADLINE && elapsed < PROBE_DEADLINE + Duration::from_secs(10),
+        "the stalled descendant must end at the deadline, not run to completion: {elapsed:?}"
     );
-    // The probe leaves a successful leader's group alone; clean it up here.
-    for pid in try_live_token_pids(&token).expect("ps process scan") {
-        signal_pid(pid, rustix::process::Signal::KILL);
-    }
-    wait_for_live_token_absence(&token, LIVE_TOKEN_WAIT);
+    assert!(
+        live_token_pids(&token).is_empty(),
+        "the stalled descendant survived the probe: {:#?}",
+        token_process_lines(&token)
+    );
 }
 
 /// The actual upstream dsh sealed `deny_all` composition enforces no-tools

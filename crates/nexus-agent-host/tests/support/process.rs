@@ -1,8 +1,11 @@
 //! Generic POSIX process-probe, signal and cleanup-guard machinery for
 //! integration tests that must observe or reap real child processes.
 //!
-//! Every probe is deadline-bounded and every destructor-reachable helper is
-//! panic-free, so cleanup still escalates to KILL while unwinding.
+//! Every probe is deadline-bounded, waits for its owned process group to
+//! quiesce before reading output, and every destructor-reachable helper is
+//! panic-free, so cleanup still escalates to KILL while unwinding. The
+//! serial lock is platform-independent: a binary's provider-owned children
+//! are just as ambiguous on Windows as on Unix.
 
 #[cfg(unix)]
 use std::io::Write as _;
@@ -11,7 +14,6 @@ use std::os::unix::process::CommandExt as _;
 use std::process::Child;
 #[cfg(unix)]
 use std::process::{Command, ExitStatus, Output, Stdio};
-#[cfg(unix)]
 use std::sync::{Mutex, MutexGuard, PoisonError};
 #[cfg(unix)]
 use std::time::{Duration, Instant};
@@ -21,10 +23,8 @@ use std::time::{Duration, Instant};
 /// concurrently running tests are indistinguishable by parent pid. The
 /// lock makes reaping/token evidence unambiguous. Poison-tolerant:
 /// a panicked test never blocks the rest.
-#[cfg(unix)]
 static REAL_RUNTIME_SERIAL: Mutex<()> = Mutex::new(());
 
-#[cfg(unix)]
 pub fn serial_real_runtime() -> MutexGuard<'static, ()> {
     REAL_RUNTIME_SERIAL
         .lock()
@@ -46,6 +46,13 @@ pub const PROCESS_POLL: Duration = Duration::from_millis(50);
 /// blocking teardown while it waits for the external command.
 #[cfg(unix)]
 pub const PROBE_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Absolute, PATH-independent process-table tool used to decide whether a
+/// probe group is quiescent. A PATH-resolved `ps` may BE the wrapper under
+/// test, so quiescence must never depend on it: `/bin/ps` is the trusted
+/// OS binary whose only job is to observe the group.
+#[cfg(unix)]
+pub const GROUP_SCAN_TOOL: &str = "/bin/ps";
 
 /// Whether the child `pid` has exited, WITHOUT reaping it (`WNOWAIT`). The
 /// zombie keeps its pid and process group reserved, so a later group signal
@@ -84,9 +91,9 @@ impl OwnedProbe {
         exited_without_reaping(self.pgid)
     }
 
-    /// Reap the leader after a successful exit WITHOUT signalling the group:
-    /// a wrapper helper may still be writing the output files, and a group
-    /// KILL would truncate that output. `None` when the reap failed.
+    /// Reap the leader once its group has provably quiesced, so every writer
+    /// of the output files has finished. Never called before
+    /// [`wait_for_group_quiescence`] succeeds. `None` when the reap failed.
     fn finish(&mut self) -> Option<ExitStatus> {
         let status = self.child.wait().ok()?;
         self.status = Some(status);
@@ -121,13 +128,24 @@ pub fn bounded_ps(args: &[&str]) -> Option<Output> {
     bounded_probe("ps", args)
 }
 
-/// Run `program` with `args`, bounded by [`PROBE_DEADLINE`]. `None` when the
-/// probe could not be started, failed, or missed its deadline. A leader that
-/// exits in time is reaped without signalling its group, so a wrapper
-/// helper's output is never truncated; a stalled or unreadable probe has its
-/// whole group killed and reaped before returning, so it leaves no orphan.
+/// Run `program` with `args`, bounded by [`PROBE_DEADLINE`].
+///
+/// The leader is reaped only after the whole owned group has stopped
+/// writing: a wrapper helper inherits the output files, so reading on leader
+/// exit would accept a partial snapshot as a successful observation. A group
+/// that does not quiesce by the deadline is killed and the probe returns
+/// `None`, never a truncated success. An exited leader's nonzero status is
+/// preserved (after quiescence) for the caller to judge.
 #[cfg(unix)]
 pub fn bounded_probe(program: &str, args: &[&str]) -> Option<Output> {
+    run_probe(program, args, true)
+}
+
+/// [`bounded_probe`] body. `wait_for_group` is `false` only for the trusted
+/// group scanner itself: it must not wait on a group of its own, which would
+/// recurse into a scan of its own scan.
+#[cfg(unix)]
+fn run_probe(program: &str, args: &[&str], wait_for_group: bool) -> Option<Output> {
     let dir = tempfile::tempdir().ok()?;
     let stdout_path = dir.path().join("stdout");
     let stderr_path = dir.path().join("stderr");
@@ -158,6 +176,10 @@ pub fn bounded_probe(program: &str, args: &[&str]) -> Option<Output> {
         }
     };
     if !exited {
+        probe.terminate();
+        return None;
+    }
+    if wait_for_group && !wait_for_group_quiescence(probe.pgid, deadline) {
         probe.terminate();
         return None;
     }
@@ -362,12 +384,14 @@ pub fn signal_group(pgid: i32, signal: rustix::process::Signal) {
     }
 }
 
-/// Whether any LIVE (non-zombie) process remains in process group `pgid`.
-/// `None` means the probe itself failed: cleanup must treat the group as
-/// possibly live and escalate, never panic while unwinding.
+/// Whether any LIVE (non-zombie) process remains in process group `pgid`,
+/// read through the trusted [`GROUP_SCAN_TOOL`]. The scan runs as a leaf
+/// probe: it never waits for its own group, so a group scan cannot recurse
+/// into itself. `None` means the scan failed; cleanup must treat the group
+/// as possibly live and escalate, never panic while unwinding.
 #[cfg(unix)]
 fn live_process_group(pgid: i32) -> Option<bool> {
-    let out = match bounded_ps(&["-eo", "pgid=,stat="]) {
+    let out = match run_probe(GROUP_SCAN_TOOL, &["-eo", "pgid=,stat="], false) {
         Some(out) if out.status.success() => out,
         Some(out) => {
             cleanup_note(&format!(
@@ -391,24 +415,25 @@ fn live_process_group(pgid: i32) -> Option<bool> {
     }))
 }
 
-/// Bounded wait for every live member of process group `pgid` to exit.
-/// `true` only when a successful probe observes no live member; a failed
-/// probe returns `false` immediately so `Drop` escalates to KILL instead of
-/// polling a broken probe.
+/// Bounded wait until no live member of process group `pgid` remains (the
+/// unreaped leader's zombie does not count). `false` when the deadline
+/// passes or a scan fails, so callers escalate to KILL instead of polling a
+/// broken probe.
 #[cfg(unix)]
-fn wait_for_process_group_exit(pgid: i32, timeout: Duration) -> bool {
-    let started = Instant::now();
+fn wait_for_group_quiescence(pgid: i32, deadline: Instant) -> bool {
     loop {
         match live_process_group(pgid) {
             Some(false) => return true,
-            Some(true) => {}
-            None => return false,
+            Some(true) if Instant::now() < deadline => std::thread::sleep(PROCESS_POLL),
+            _ => return false,
         }
-        if started.elapsed() >= timeout {
-            return false;
-        }
-        std::thread::sleep(PROCESS_POLL);
     }
+}
+
+/// [`wait_for_group_quiescence`] with a relative timeout.
+#[cfg(unix)]
+fn wait_for_process_group_exit(pgid: i32, timeout: Duration) -> bool {
+    wait_for_group_quiescence(pgid, Instant::now() + timeout)
 }
 
 /// RAII guard for a spawned process tree. The leader is launched as its own
