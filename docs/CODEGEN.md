@@ -142,7 +142,7 @@ pub struct BundleSchemaVersion(i64);
 
 - Integer and default shapes depend on the complete schema, so read the committed artifact instead of extrapolating a bound-to-type table:
   - `Bundle.schema_version` (integer, `const: 1`) → TypeScript literal `1`; Rust const newtype `BundleSchemaVersion(i64)`.
-  - `CoreChangesRequest.limit` (integer, `minimum: 1`, `maximum: 256`, `default: 64`, not required) → `NonZeroU64` with `#[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 64>")]`; that custom default shape is specific to this artifact.
+  - `CoreChangesRequest.limit` (integer, `minimum: 1`, `maximum: 256`, `default: 64`, not required) → `NonZeroU64` with `#[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 64>")]`. This example uses `default_nzu64`, but the same helper appears in many generated files, so it does not establish a general default shape.
   - `ReadingProgressRequest.scroll_progress` (integer, `minimum: 0`, `maximum: 10000`, required) → plain `i64`.
   - `NativeOpenOptions.allow_uninitialized` (boolean, `default: false`, not required) → plain `bool` with bare `#[serde(default)]`.
   No general `minimum`/`maximum` rule predicts another field's Rust type or default from these examples.
@@ -163,6 +163,8 @@ Schema version (`schema_version`) is embedded in generated types.
 - **Major**: Breaking field changes
 - **Minor**: New optional fields
 - **Patch**: Documentation only
+
+Field changes must also account for the closed-object contract: when the schema sets `additionalProperties: false`, the generated Rust has `#[serde(deny_unknown_fields)]` and the generated TypeScript has no index signature, so wire payloads reject unknown keys and every added field must appear in Rust struct literals — do not classify a change from optionality alone.
 
 ## Development Workflow
 
