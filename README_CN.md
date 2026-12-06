@@ -35,7 +35,7 @@ Nexus 是一款本地优先、AI驱动的叙事编排引擎。
 ### 环境准备
 
 ```bash
-git clone https://github.com/42ch/nexus.git
+git clone https://github.com/42ch-dev/nexus.git
 cd nexus
 pnpm install
 ```

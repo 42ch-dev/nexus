@@ -622,7 +622,7 @@ function ClearSpaceSection() {
       <p className="text-copy-16 text-gray-700 mb-6">
         Per{' '}
         <a
-          href="https://github.com/42ch/nexus/blob/main/DESIGN.md#logo-usage"
+          href="https://github.com/42ch-dev/nexus/blob/main/DESIGN.md#logo-usage"
           target="_blank"
           rel="noopener noreferrer"
           className="text-brand-deep-blue underline hover:opacity-80 dark:text-blue-700"

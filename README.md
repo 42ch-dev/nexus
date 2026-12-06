@@ -35,7 +35,7 @@ For contributors and maintainers working in this monorepo. Root `package.json` s
 ### Setup
 
 ```bash
-git clone https://github.com/42ch/nexus.git
+git clone https://github.com/42ch-dev/nexus.git
 cd nexus
 pnpm install
 ```

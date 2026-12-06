@@ -29,7 +29,7 @@ This project follows the [Contributor Covenant Code of Conduct v2.1](../.github/
 ## Getting started
 
 ```bash
-git clone --filter=blob:none --recurse-submodules https://github.com/42ch/nexus.git
+git clone --filter=blob:none --recurse-submodules https://github.com/42ch-dev/nexus.git
 cd nexus
 pnpm install --frozen-lockfile
 ```
