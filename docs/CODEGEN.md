@@ -140,9 +140,12 @@ pub struct BundleSchemaVersion(i64);
 
 ## Key Design Decisions
 
-- `const` integers become literal types: TypeScript `schema_version: 1`; Rust a const-bounded newtype (`BundleSchemaVersion(i64)`) rather than a bare `u32`.
-- Plain integers map to TypeScript `number`. Rust derives the type from the schema's bounds: `minimum: 0` gives `u64` (narrowing to `u32` when `maximum` fits 32 bits), `minimum: 1` gives `NonZeroU64`, and no bound gives `i64`; nullable integers become `Option<_>`.
-- A schema `default` on a field absent from `required` yields the plain Rust type plus `#[serde(default = "defaults::…")]` instead of `Option<T>`: `CoreChangesRequest.limit` (integer, `minimum: 1`, `default: 64`) is `NonZeroU64`, not `Option<i64>`.
+- Integer and default shapes depend on the complete schema, so read the committed artifact instead of extrapolating a bound-to-type table:
+  - `Bundle.schema_version` (integer, `const: 1`) → TypeScript literal `1`; Rust const newtype `BundleSchemaVersion(i64)`.
+  - `CoreChangesRequest.limit` (integer, `minimum: 1`, `maximum: 256`, `default: 64`, not required) → `NonZeroU64` with `#[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 64>")]`; that custom default shape is specific to this artifact.
+  - `ReadingProgressRequest.scroll_progress` (integer, `minimum: 0`, `maximum: 10000`, required) → plain `i64`.
+  - `NativeOpenOptions.allow_uninitialized` (boolean, `default: false`, not required) → plain `bool` with bare `#[serde(default)]`.
+  No general `minimum`/`maximum` rule predicts another field's Rust type or default from these examples.
 - A `$ref` to a pattern-constrained string definition (e.g. `common.schema.json#/definitions/BundleId`) becomes `string` in TypeScript and a transparent Rust newtype named after its enclosing type plus field (`BundleBundleId`) whose `TryFrom<&str>` enforces the definition's `pattern`. Not every named string is wrapped: `Timestamp` (`format: date-time`) maps to TypeScript `string` and Rust `::chrono::DateTime<::chrono::offset::Utc>` — as in `Bundle.created_at`.
 - Nested objects and array items become sibling structs prefixed by the enclosing type name (`BundleBaseVersions`, `BundleDeltaResultsItem`). In typify-generated files the object structs expose `Bundle::builder()`, which returns the `builder::Bundle` type defined in that module's `builder` submodule.
 - In typify-generated files, string enums become TypeScript string-literal unions and Rust enums with one `#[serde(rename = "...")]` per variant (no `rename_all`), plus generated `Display` and `FromStr`.
