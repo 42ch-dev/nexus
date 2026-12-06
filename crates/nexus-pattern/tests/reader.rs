@@ -415,7 +415,103 @@ fn the_version_label_is_owned_by_the_manifest_schema() {
     );
 }
 
-/// A FIFO member must be refused without being opened. The scan runs on its own thread, so a
+#[cfg(unix)]
+#[test]
+fn escaping_package_symlink_is_unavailable_without_path_leakage() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().expect("temp root");
+    let registry = root.path().join("registry");
+    fs::create_dir(&registry).expect("registry directory");
+    valid_package(&registry, "peer", "pure");
+    write_package(
+        root.path(),
+        "outside",
+        &manifest("escaping", "pure"),
+        Some(&fragment("pure", "pure")),
+    );
+    symlink(root.path().join("outside"), registry.join("escaping"))
+        .expect("escaping package symlink");
+
+    let packages = scan_pattern_packages(&registry, IR_VERSION).expect("scan");
+    assert_eq!(packages.len(), 2);
+    let package = packages
+        .iter()
+        .find(|package| package.package_dir() == "escaping")
+        .expect("escaping package discovered");
+    assert!(!package.available(), "{:?}", package.reason());
+    assert_eq!(
+        reason(&packages, "escaping"),
+        "package directory resolves outside the registry root"
+    );
+    assert!(packages
+        .iter()
+        .any(|package| package.package_dir() == "peer" && package.available()));
+}
+
+#[cfg(unix)]
+#[test]
+fn in_root_package_symlink_remains_available() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().expect("temp root");
+    let registry = root.path().join("registry");
+    fs::create_dir_all(registry.join(".targets")).expect("target directories");
+    write_package(
+        &registry,
+        ".targets/source",
+        &manifest("linked", "pure"),
+        Some(&fragment("pure", "pure")),
+    );
+    symlink(registry.join(".targets/source"), registry.join("linked"))
+        .expect("in-root package symlink");
+
+    let packages = scan_pattern_packages(&registry, IR_VERSION).expect("scan");
+    assert_eq!(packages.len(), 1);
+    let package = &packages[0];
+    assert_eq!(package.package_dir(), "linked");
+    assert!(package.available(), "{:?}", package.reason());
+    assert_eq!(package.manifest().expect("manifest").id.as_str(), "linked");
+    assert!(package.fragment().is_some());
+    assert!(package.content_hash().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn escaping_member_symlink_is_unavailable_without_path_leakage() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().expect("temp root");
+    let registry = root.path().join("registry");
+    fs::create_dir(&registry).expect("registry directory");
+    fs::create_dir(root.path().join("outside")).expect("outside directory");
+    write_package(
+        &registry,
+        "member-link",
+        &manifest("member-link", "pure"),
+        None,
+    );
+    let outside_fragment = root.path().join("outside/workflow.ir.json");
+    fs::write(&outside_fragment, fragment("pure", "pure")).expect("outside fragment written");
+    symlink(
+        &outside_fragment,
+        registry.join("member-link/workflow.ir.json"),
+    )
+    .expect("escaping member symlink");
+
+    let packages = scan_pattern_packages(&registry, IR_VERSION).expect("scan");
+    assert_eq!(packages.len(), 1);
+    let package = &packages[0];
+    assert!(!package.available(), "{:?}", package.reason());
+    assert_eq!(
+        reason(&packages, "member-link"),
+        "`workflow.ir.json` is not a regular file"
+    );
+    assert!(package.fragment().is_none());
+    assert_eq!(package.content_hash(), None);
+}
+
+/// A FIFO member must be refused without blocking. The scan runs on its own thread, so a
 /// regression fails this test after a short wait instead of hanging the suite.
 #[cfg(unix)]
 #[test]
@@ -443,10 +539,15 @@ fn a_fifo_member_is_unavailable_without_stalling_the_scan() {
         .expect("scan");
 
     assert_eq!(packages.len(), 2);
-    assert_eq!(
-        reason(&packages, "fifo-manifest"),
-        "`pattern.toml` is not a regular file"
-    );
+    let fifo = packages
+        .iter()
+        .find(|package| package.package_dir() == "fifo-manifest")
+        .expect("FIFO package discovered");
+    assert!(!fifo.available());
+    assert!(fifo.manifest().is_none());
+    assert!(fifo.fragment().is_none());
+    assert_eq!(fifo.content_hash(), None);
+    assert_eq!(fifo.reason(), Some("`pattern.toml` is not a regular file"));
     assert!(packages
         .iter()
         .any(|package| package.package_dir() == "peer" && package.available()));

@@ -14,14 +14,21 @@
 //! content hash was computed; it does not mean the fragment is structurally valid, which is the
 //! validate and compose stage's check.
 //!
-//! Only a regular `pattern.toml` and `workflow.ir.json` no larger than [`MAX_MEMBER_BYTES`] are
-//! read, so a FIFO, a device node or an oversized member is reported as one unavailable package
-//! instead of stalling or exhausting the scan.
+//! A `pattern.toml` or `workflow.ir.json` member is read only when the descriptor opened for it is a
+//! regular file no larger than [`MAX_MEMBER_BYTES`], and the read is capped at one byte past that
+//! ceiling. How the open behaves is platform-specific: on Unix it is read-only with no-follow,
+//! non-blocking and close-on-exec before any check, so a FIFO is refused as a non-regular file
+//! without waiting for a writer and a symlinked member is refused rather than followed; that
+//! non-stall guarantee is FIFO-specific and Unix-only, and any other non-regular member is rejected
+//! once its open returns. Elsewhere the member is opened portably and the type and size checks are
+//! post-open, so a blocking member such as a FIFO can stall the scan and a member symlink is
+//! followed.
 //!
 //! see docs/specs/orchestration/strategy-composition.md.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::Path;
 
 use nexus_contracts::generated::daemon_api::patterns::pattern_manifest::{
@@ -199,7 +206,12 @@ pub fn scan_pattern_packages(
     patterns_dir: &Path,
     ir_version: u64,
 ) -> std::io::Result<Vec<PatternPackage>> {
-    let entries = match std::fs::read_dir(patterns_dir) {
+    let root = match std::fs::canonicalize(patterns_dir) {
+        Ok(root) => root,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let entries = match std::fs::read_dir(&root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
@@ -211,7 +223,7 @@ pub fn scan_pattern_packages(
         if !entry.path().is_dir() {
             continue;
         }
-        if let Some(package) = package_entry(&entry.path(), entry.file_name(), ir_version) {
+        if let Some(package) = package_entry(&root, &entry.path(), entry.file_name(), ir_version) {
             packages.push(package);
         }
     }
@@ -220,7 +232,12 @@ pub fn scan_pattern_packages(
 }
 
 /// Classify one scanned directory entry; `None` when the discovery convention skips it.
-fn package_entry(directory: &Path, file_name: OsString, ir_version: u64) -> Option<PatternPackage> {
+fn package_entry(
+    root: &Path,
+    directory: &Path,
+    file_name: OsString,
+    ir_version: u64,
+) -> Option<PatternPackage> {
     let lossy = file_name.to_string_lossy();
     if lossy.starts_with('.') || lossy.starts_with('_') {
         return None;
@@ -235,7 +252,7 @@ fn package_entry(directory: &Path, file_name: OsString, ir_version: u64) -> Opti
             reason: Some(Unavailable::NotUtf8Name(file_name).to_string()),
         });
     }
-    Some(read_package(directory, package_dir, ir_version))
+    Some(read_package(root, directory, package_dir, ir_version))
 }
 
 /// Cursor identity of one directory name: valid UTF-8 verbatim, with `%` and every byte outside
@@ -259,8 +276,35 @@ fn package_dir_name(file_name: &OsStr) -> String {
     identity
 }
 
-fn read_package(directory: &Path, package_dir: String, ir_version: u64) -> PatternPackage {
-    let manifest: PatternManifest = match read_text(directory, MANIFEST_FILE)
+fn read_package(
+    root: &Path,
+    directory: &Path,
+    package_dir: String,
+    ir_version: u64,
+) -> PatternPackage {
+    let directory = std::fs::canonicalize(directory)
+        .map_err(|_| Unavailable::PackageDirectoryUnresolvable)
+        .and_then(|directory| {
+            if directory.starts_with(root) {
+                Ok(directory)
+            } else {
+                Err(Unavailable::PackageDirectoryOutsideRoot)
+            }
+        });
+    let directory = match directory {
+        Ok(directory) => directory,
+        Err(reason) => {
+            return PatternPackage {
+                package_dir,
+                manifest: None,
+                fragment: None,
+                content_hash: None,
+                reason: Some(reason.to_string()),
+            };
+        }
+    };
+
+    let manifest: PatternManifest = match read_text(&directory, MANIFEST_FILE)
         .and_then(|text| toml::from_str(&text).map_err(Unavailable::Manifest))
     {
         Ok(manifest) => manifest,
@@ -275,7 +319,7 @@ fn read_package(directory: &Path, package_dir: String, ir_version: u64) -> Patte
         }
     };
 
-    match load(directory, &manifest, &package_dir, ir_version) {
+    match load(&directory, &manifest, &package_dir, ir_version) {
         Ok((fragment, content_hash)) => PatternPackage {
             package_dir,
             manifest: Some(manifest),
@@ -364,7 +408,34 @@ fn check_manifest(
 
 fn read_text(directory: &Path, file: &'static str) -> Result<String, Unavailable> {
     let path = directory.join(file);
-    let metadata = std::fs::metadata(&path).map_err(|source| Unavailable::Read { file, source })?;
+    #[cfg(unix)]
+    let member = {
+        use rustix::fs::{Mode, OFlags};
+
+        rustix::fs::open(
+            &path,
+            OFlags::RDONLY
+                .union(OFlags::NOFOLLOW)
+                .union(OFlags::NONBLOCK)
+                .union(OFlags::CLOEXEC),
+            Mode::empty(),
+        )
+        .map(std::fs::File::from)
+        .map_err(|source| match source {
+            rustix::io::Errno::LOOP => Unavailable::NotRegularFile { file },
+            source => Unavailable::Read {
+                file,
+                source: source.into(),
+            },
+        })?
+    };
+    #[cfg(not(unix))]
+    let member = std::fs::File::open(&path).map_err(|source| Unavailable::Read { file, source })?;
+
+    // Inspect the opened descriptor rather than re-resolving the path.
+    let metadata = member
+        .metadata()
+        .map_err(|source| Unavailable::Read { file, source })?;
     if !metadata.is_file() {
         return Err(Unavailable::NotRegularFile { file });
     }
@@ -376,7 +447,24 @@ fn read_text(directory: &Path, file: &'static str) -> Result<String, Unavailable
             limit: MAX_MEMBER_BYTES,
         });
     }
-    std::fs::read_to_string(&path).map_err(|source| Unavailable::Read { file, source })
+
+    let mut bytes = Vec::new();
+    member
+        .take(MAX_MEMBER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| Unavailable::Read { file, source })?;
+    let bytes_len = bytes.len() as u64;
+    if bytes_len > MAX_MEMBER_BYTES {
+        return Err(Unavailable::Oversized {
+            file,
+            bytes: bytes_len,
+            limit: MAX_MEMBER_BYTES,
+        });
+    }
+    String::from_utf8(bytes).map_err(|source| Unavailable::Read {
+        file,
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
+    })
 }
 
 const fn document_effect(class: PatternManifestEffectClass) -> WorkflowDocumentEffectSummary {
@@ -424,6 +512,10 @@ const fn summary_slot_kind(kind: ManifestSlotKind) -> SummarySlotKind {
 /// Why one package could not be loaded. Every variant is rendered into the listing's `reason`.
 #[derive(Debug, thiserror::Error)]
 enum Unavailable {
+    #[error("package directory cannot be resolved")]
+    PackageDirectoryUnresolvable,
+    #[error("package directory resolves outside the registry root")]
+    PackageDirectoryOutsideRoot,
     #[error("cannot read `{file}`: {source}")]
     Read {
         file: &'static str,
@@ -480,8 +572,13 @@ mod tests {
         let entries: Vec<_> = [b"lossy-\xFF".to_vec(), b"lossy-\xFE".to_vec()]
             .into_iter()
             .map(|bytes| {
-                package_entry(Path::new("unused"), OsString::from_vec(bytes), 0)
-                    .expect("a non-UTF-8 name is reported, not skipped")
+                package_entry(
+                    Path::new("unused"),
+                    Path::new("unused"),
+                    OsString::from_vec(bytes),
+                    0,
+                )
+                .expect("a non-UTF-8 name is reported, not skipped")
             })
             .collect();
 
@@ -504,8 +601,10 @@ mod tests {
         let literal = OsString::from("lossy-%FF");
         let escaped = OsString::from_vec(b"lossy-\xFF".to_vec());
 
-        let literal = package_entry(Path::new("unused"), literal, 0).expect("a name is reported");
-        let escaped = package_entry(Path::new("unused"), escaped, 0).expect("a name is reported");
+        let literal = package_entry(Path::new("unused"), Path::new("unused"), literal, 0)
+            .expect("a name is reported");
+        let escaped = package_entry(Path::new("unused"), Path::new("unused"), escaped, 0)
+            .expect("a name is reported");
 
         assert_eq!(literal.package_dir, "lossy-%25FF");
         assert_eq!(escaped.package_dir, "lossy-%FF");
@@ -515,7 +614,13 @@ mod tests {
     #[test]
     fn hidden_non_utf8_directory_names_are_skipped() {
         for name in [b".hidden-\xFF".to_vec(), b"_hidden-\xFF".to_vec()] {
-            assert!(package_entry(Path::new("unused"), OsString::from_vec(name), 0).is_none());
+            assert!(package_entry(
+                Path::new("unused"),
+                Path::new("unused"),
+                OsString::from_vec(name),
+                0,
+            )
+            .is_none());
         }
     }
 }
