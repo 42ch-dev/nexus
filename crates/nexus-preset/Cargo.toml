@@ -11,6 +11,12 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# Opt-in pure-Rust blake3 backend for the Windows-target clippy gate in CI, so
+# a Linux runner needs no MSVC assembler or archiver. Normal host builds keep
+# blake3's default backend.
+windows-cross-lint = ["blake3/pure"]
+
 [dependencies]
 nexus-contracts = { path = "../nexus-contracts" }
 nexus-workflow-ir = { path = "../nexus-workflow-ir" }

@@ -15,7 +15,8 @@ group, mode, ACL and extended access attributes it had.
 - Every `unsafe` block either wraps exactly one documented OS call and carries
   an English SAFETY comment naming the descriptor/buffer contract it relies on,
   or is one of the three bounded non-call reads in the credential DACL walk
-  (`windows.rs` `grants_only_to_trusted_principals`), each separately approved:
+  (`windows.rs` `walk_dacl`/`check_ace`, under
+  `grants_only_to_trusted_principals`), each separately approved:
   the two typed field-read/classification blocks (`ACE_HEADER` and
   `ACCESS_ALLOWED_ACE`, decision D44) and the single bounded fixed-SID
   safety-metadata read (decision D45) — `advertised_subauthority_count`, which

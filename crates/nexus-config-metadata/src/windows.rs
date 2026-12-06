@@ -242,6 +242,8 @@ pub fn final_path(file: &File) -> io::Result<PathBuf> {
     let handle = file.as_raw_handle() as HANDLE;
     let mut buffer = vec![0u16; 512];
     loop {
+        let capacity = u32::try_from(buffer.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "final path length"))?;
         // SAFETY: `handle` is the live handle `file` owns, and `buffer` is
         // writable for its whole length; the call writes at most that many
         // UTF-16 units into it.
@@ -249,7 +251,7 @@ pub fn final_path(file: &File) -> io::Result<PathBuf> {
             GetFinalPathNameByHandleW(
                 handle,
                 buffer.as_mut_ptr(),
-                buffer.len() as u32,
+                capacity,
                 FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
             )
         };
@@ -338,7 +340,8 @@ fn advertised_subauthority_count(sid: PSID) -> u32 {
 /// subauthority slot) plus four bytes per advertised subauthority. `None`
 /// when the advertised count cannot yield a bounded length.
 fn sid_required_length(count: u32) -> Option<u32> {
-    let fixed_prefix = (std::mem::size_of::<SID>() - std::mem::size_of::<u32>()) as u32;
+    let fixed_prefix =
+        u32::try_from(std::mem::size_of::<SID>() - std::mem::size_of::<u32>()).ok()?;
     fixed_prefix.checked_add(count.checked_mul(4)?)
 }
 
@@ -346,9 +349,11 @@ fn sid_required_length(count: u32) -> Option<u32> {
 /// (header and access mask) plus the complete SID advertised by `count`.
 /// An unbounded advertised length never encloses.
 fn record_encloses_sid(record_extent: u32, count: u32) -> bool {
-    let fixed_fields = (std::mem::size_of::<ACE_HEADER>() + std::mem::size_of::<u32>()) as u32;
-    sid_required_length(count)
-        .is_some_and(|sid_length| fixed_fields.checked_add(sid_length) <= Some(record_extent))
+    let fixed_fields = std::mem::size_of::<ACE_HEADER>() + std::mem::size_of::<u32>();
+    u32::try_from(fixed_fields).is_ok_and(|fixed_fields| {
+        sid_required_length(count)
+            .is_some_and(|sid_length| fixed_fields.checked_add(sid_length) <= Some(record_extent))
+    })
 }
 
 /// Decide whether the open file's DACL grants any access right to a principal
@@ -376,6 +381,14 @@ fn record_encloses_sid(record_extent: u32, count: u32) -> bool {
 /// contract against the caller's handle, so no path is reopened between the
 /// open and the decision and nothing mutates the policy.
 pub fn grants_only_to_trusted_principals(file: &File) -> io::Result<()> {
+    let (descriptor, needed) = kernel_security_descriptor(file)?;
+    let dacl = descriptor_dacl(&descriptor)?;
+    let owner = enclosed_owner(&descriptor, needed)?;
+    walk_dacl(dacl, owner)
+}
+
+/// The caller's kernel-object owner/DACL descriptor and its written byte length.
+fn kernel_security_descriptor(file: &File) -> io::Result<(Vec<u64>, u32)> {
     let mut needed = 0_u32;
     // SAFETY: the measuring form takes a null descriptor with a zero length and
     // a valid out-parameter; it is expected to fail with the required size.
@@ -411,19 +424,22 @@ pub fn grants_only_to_trusted_principals(file: &File) -> io::Result<()> {
     if written == 0 {
         return Err(io::Error::last_os_error());
     }
+    Ok((descriptor, needed))
+}
 
-    let descriptor_pointer: PSECURITY_DESCRIPTOR = descriptor.as_mut_ptr().cast();
-    let mut owner: PSID = ptr::null_mut();
-    let mut defaulted = 0_i32;
-    // SAFETY: `descriptor_pointer` addresses the captured self-relative
-    // descriptor and `owner`/`defaulted` are valid local out-parameters.
-    let owner_read = unsafe {
-        GetSecurityDescriptorOwner(descriptor_pointer, &raw mut owner, &raw mut defaulted)
-    };
+/// The descriptor's DACL, refusing a missing or null one.
+///
+/// The returned `*mut ACL` points into `descriptor`; the caller must keep that
+/// slice alive until the DACL walk (`walk_dacl`) returns.
+fn descriptor_dacl(descriptor: &[u64]) -> io::Result<*mut ACL> {
+    let descriptor_pointer: PSECURITY_DESCRIPTOR = descriptor.as_ptr().cast_mut().cast();
     let mut dacl: *mut ACL = ptr::null_mut();
     let mut dacl_present = 0_i32;
-    // SAFETY: the same captured descriptor stays alive for this call, and
-    // `dacl_present`/`dacl`/`defaulted` are valid local out-parameters.
+    let mut defaulted = 0_i32;
+    // SAFETY: `descriptor_pointer` addresses the captured self-relative
+    // descriptor and the out-parameters are valid locals. The returned `dacl`
+    // escapes this call pointing into `descriptor`, so the caller must keep
+    // that slice alive until `walk_dacl` returns.
     let dacl_read = unsafe {
         GetSecurityDescriptorDacl(
             descriptor_pointer,
@@ -432,10 +448,33 @@ pub fn grants_only_to_trusted_principals(file: &File) -> io::Result<()> {
             &raw mut defaulted,
         )
     };
-    if owner_read & dacl_read == 0 {
+    if dacl_read == 0 {
         return Err(io::Error::last_os_error());
     }
-    if owner.is_null() || dacl_present == 0 || dacl.is_null() {
+    if dacl_present == 0 || dacl.is_null() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "credential file has no verifiable owner or DACL",
+        ));
+    }
+    Ok(dacl)
+}
+
+/// The descriptor's owner SID, proved enclosed in the returned bytes and valid.
+fn enclosed_owner(descriptor: &[u64], needed: u32) -> io::Result<PSID> {
+    let descriptor_pointer: PSECURITY_DESCRIPTOR = descriptor.as_ptr().cast_mut().cast();
+    let mut owner: PSID = ptr::null_mut();
+    let mut defaulted = 0_i32;
+    // SAFETY: `descriptor_pointer` addresses the captured self-relative
+    // descriptor, which stays alive for this call, and `owner`/`defaulted` are
+    // valid local out-parameters.
+    let owner_read = unsafe {
+        GetSecurityDescriptorOwner(descriptor_pointer, &raw mut owner, &raw mut defaulted)
+    };
+    if owner_read == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if owner.is_null() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "credential file has no verifiable owner or DACL",
@@ -479,7 +518,12 @@ pub fn grants_only_to_trusted_principals(file: &File) -> io::Result<()> {
             "credential file has an invalid owner security identifier",
         ));
     }
+    Ok(owner)
+}
 
+/// Walk the DACL, refusing every non-deny ACE class and every allow grant to a
+/// principal beyond the trusted three.
+fn walk_dacl(dacl: *mut ACL, owner: PSID) -> io::Result<()> {
     let mut information = ACL_SIZE_INFORMATION::default();
     let information_size = u32::try_from(std::mem::size_of::<ACL_SIZE_INFORMATION>())
         .expect("ACL_SIZE_INFORMATION fits in a Win32 buffer");
@@ -505,86 +549,87 @@ pub fn grants_only_to_trusted_principals(file: &File) -> io::Result<()> {
         if got == 0 {
             return Err(io::Error::last_os_error());
         }
-        let ace = match ptr::NonNull::new(ace) {
-            Some(ace) => ace,
-            None => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "credential file carries an access-control list with an \
-                     unexpected missing entry",
-                ));
-            }
+        let Some(ace) = ptr::NonNull::new(ace) else {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "credential file carries an access-control list with an \
+                 unexpected missing entry",
+            ));
         };
-        // SAFETY: `GetAce` succeeded for an index below the documented
-        // `AceCount` of the DACL captured above, so `ace` is the address of a
-        // live ACE record inside that DACL, which stays alive for this whole
-        // function. Per the documented layout, `ACE_HEADER` is the first
-        // member of every ACE structure and each ACE begins on a DWORD
-        // boundary, so this four-byte, four-aligned header read is in extent.
-        let header = unsafe { &*ace.as_ptr().cast::<ACE_HEADER>() };
-        match header.AceType {
-            ACCESS_DENIED_ACE_TYPE => {}
-            ACCESS_ALLOWED_ACE_TYPE => {
-                let needed_extent = std::mem::size_of::<ACE_HEADER>()
-                    + std::mem::size_of::<u32>()
-                    + std::mem::size_of::<SID>();
-                if (header.AceSize as usize) < needed_extent {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Unsupported,
-                        "credential file carries a truncated allowed-access entry",
-                    ));
-                }
-                // SAFETY: an allowed ACE whose documented `AceSize` field
-                // covers the header, the mask and the complete minimal `SID`
-                // representation is read here, so those bytes are within the
-                // record's extent; the record is DWORD-aligned per the
-                // documented ACE layout and lives inside the DACL captured
-                // above. `SidStart` addresses the trustee SID that the
-                // documented layout stores contiguously after the mask, so
-                // the fixed SID structure is readable before validation.
-                let allowed = unsafe { &*ace.as_ptr().cast::<ACCESS_ALLOWED_ACE>() };
-                let sid = ptr::from_ref(&allowed.SidStart).cast_mut().cast::<c_void>();
-                let trustee_count = advertised_subauthority_count(sid);
-                if !record_encloses_sid(header.AceSize as u32, trustee_count) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Unsupported,
-                        "credential file carries a truncated allowed-access entry",
-                    ));
-                }
-                // Semantic validity before any comparison: the trustee SID
-                // must be a valid SID structure, or the credential policy is
-                // unverifiable and refuses.
-                // SAFETY: `IsValidSid` validates the SID structure at `sid`
-                // and documents a non-null pointer as its precondition; `sid`
-                // addresses the ACE's contiguous trustee SID, whose complete
-                // advertised representation the enclosure check above proved
-                // inside the record's documented `AceSize` extent, and the
-                // descriptor stays alive for this call.
-                if unsafe { IsValidSid(sid) } == 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "credential file carries an access-control entry with \
-                         an invalid security identifier",
-                    ));
-                }
-                if !sid_is_trusted(sid, owner) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "credential file grants access beyond the owner, \
-                         SYSTEM and Administrators",
-                    ));
-                }
-            }
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "credential file carries an access-control entry class this \
-                     checker cannot interpret",
-                ));
-            }
-        }
+        check_ace(ace, owner)?;
     }
     Ok(())
+}
+
+/// Check one live ACE record: deny entries only narrow access, allowed entries
+/// must grant only a trusted principal, and any other class refuses.
+fn check_ace(ace: ptr::NonNull<c_void>, owner: PSID) -> io::Result<()> {
+    // SAFETY: `GetAce` returned `ace` for an index below the documented
+    // `AceCount` of a DACL that outlives this call, so it addresses a live
+    // ACE record inside that DACL. Per the documented layout, `ACE_HEADER` is
+    // the first member of every ACE structure and each ACE begins on a DWORD
+    // boundary, so this four-byte, four-aligned header read is in extent.
+    let header = unsafe { &*ace.as_ptr().cast::<ACE_HEADER>() };
+    match header.AceType {
+        ACCESS_DENIED_ACE_TYPE => Ok(()),
+        ACCESS_ALLOWED_ACE_TYPE => {
+            let needed_extent = std::mem::size_of::<ACE_HEADER>()
+                + std::mem::size_of::<u32>()
+                + std::mem::size_of::<SID>();
+            if (header.AceSize as usize) < needed_extent {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "credential file carries a truncated allowed-access entry",
+                ));
+            }
+            // SAFETY: an allowed ACE whose documented `AceSize` field covers
+            // the header, the mask and the complete minimal `SID`
+            // representation is read here, so those bytes are within the
+            // record's extent; the record is DWORD-aligned per the documented
+            // ACE layout and lives inside the DACL captured by the caller.
+            // `SidStart` addresses the trustee SID that the documented layout
+            // stores contiguously after the mask, so the fixed SID structure
+            // is readable before validation.
+            let allowed = unsafe { &*ace.as_ptr().cast::<ACCESS_ALLOWED_ACE>() };
+            let sid = ptr::from_ref(&allowed.SidStart).cast_mut().cast::<c_void>();
+            let trustee_count = advertised_subauthority_count(sid);
+            if !record_encloses_sid(u32::from(header.AceSize), trustee_count) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "credential file carries a truncated allowed-access entry",
+                ));
+            }
+            // Semantic validity before any comparison: the trustee SID must be
+            // a valid SID structure, or the credential policy is unverifiable
+            // and refuses.
+            // SAFETY: `IsValidSid` validates the SID structure at `sid` and
+            // documents a non-null pointer as its precondition; `sid`
+            // addresses the ACE's contiguous trustee SID, whose complete
+            // advertised representation the enclosure check above proved
+            // inside the record's documented `AceSize` extent, and the
+            // descriptor stays alive for this call.
+            if unsafe { IsValidSid(sid) } == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "credential file carries an access-control entry with \
+                     an invalid security identifier",
+                ));
+            }
+            if !sid_is_trusted(sid, owner) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "credential file grants access beyond the owner, \
+                     SYSTEM and Administrators",
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "credential file carries an access-control entry class this \
+             checker cannot interpret",
+        )),
+    }
 }
 
 /// Whether the SID is the file's owner, LOCAL SYSTEM or the Administrators
@@ -625,9 +670,12 @@ mod sid_bounds_tests {
     /// SID advertising a second subauthority.
     #[test]
     fn sid_bounds_fixed_fit_does_not_enclose_longer_advertised_tail() {
-        let fixed_fit = (std::mem::size_of::<ACE_HEADER>()
-            + std::mem::size_of::<u32>()
-            + std::mem::size_of::<SID>()) as u32;
+        let fixed_fit = u32::try_from(
+            std::mem::size_of::<ACE_HEADER>()
+                + std::mem::size_of::<u32>()
+                + std::mem::size_of::<SID>(),
+        )
+        .expect("ACE fixed storage fits in a u32");
         assert!(
             record_encloses_sid(fixed_fit, 1),
             "exactly the fixed fit encloses one subauthority"
@@ -643,7 +691,8 @@ mod sid_bounds_tests {
     #[test]
     fn sid_bounds_exact_enclosing_boundary_is_accepted_and_shorter_refused() {
         let two_subauthorities = sid_required_length(2).expect("a bounded advertised length");
-        let exact = (std::mem::size_of::<ACE_HEADER>() + std::mem::size_of::<u32>()) as u32
+        let exact = u32::try_from(std::mem::size_of::<ACE_HEADER>() + std::mem::size_of::<u32>())
+            .expect("ACE fixed fields fit in a u32")
             + two_subauthorities;
         assert!(
             record_encloses_sid(exact, 2),
@@ -659,7 +708,8 @@ mod sid_bounds_tests {
     /// subauthority, bounded even at the maximum representable count.
     #[test]
     fn sid_bounds_required_length_is_bounded_per_subauthority() {
-        let fixed_prefix = (std::mem::size_of::<SID>() - std::mem::size_of::<u32>()) as u32;
+        let fixed_prefix = u32::try_from(std::mem::size_of::<SID>() - std::mem::size_of::<u32>())
+            .expect("SID fixed prefix fits in a u32");
         assert_eq!(sid_required_length(0), Some(fixed_prefix));
         assert_eq!(sid_required_length(1), Some(fixed_prefix + 4));
         assert_eq!(sid_required_length(255), Some(fixed_prefix + 255 * 4));
