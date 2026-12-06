@@ -18,21 +18,9 @@ import { fileURLToPath } from 'node:url';
 const GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'check-graph-pins.sh');
 const REPO_ROOT = path.resolve(path.dirname(GUARD), '..');
 
-const DOMAIN_FORBIDDEN = [
-  'nexus-orchestration',
-  'nexus-execution',
-  'nexus-session-storage',
-  'graph-flow',
-  'nexus-agent-host',
-  'nexus-acp-host',
-  'nexus-wasm-host',
-  'nexus-connect',
-  'spoke-connect',
-  'libp2p',
-  'rmcp',
-];
-
-const CATALOG_FORBIDDEN = [
+// The eleven planes both the domain and catalog cohorts exclude; mirrors the
+// guard's CORE_PLANE_FORBIDDEN so both fixture suites prove the same list.
+const CORE_PLANE_FORBIDDEN = [
   'nexus-orchestration',
   'nexus-execution',
   'nexus-session-storage',
@@ -202,7 +190,7 @@ test('a missing provider forwarding edge is refused', () => {
 });
 
 test('each forbidden domain edge fails the cohort', async (t) => {
-  for (const pkg of DOMAIN_FORBIDDEN) {
+  for (const pkg of CORE_PLANE_FORBIDDEN) {
     await t.test(pkg, () => {
       const root = createWorkspace(
         domainCrates({ coreDeps: { [pkg]: null }, extra: { [pkg]: { deps: {} } } }),
@@ -253,7 +241,7 @@ test('catalog cohort passes on a catalog-shaped workspace', () => {
 });
 
 test('each forbidden catalog edge fails the cohort', async (t) => {
-  for (const pkg of CATALOG_FORBIDDEN) {
+  for (const pkg of CORE_PLANE_FORBIDDEN) {
     await t.test(pkg, () => {
       const root = createWorkspace(
         catalogCrates({ coreDeps: { [pkg]: null }, extra: { [pkg]: { deps: {} } } }),
