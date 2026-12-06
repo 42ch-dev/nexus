@@ -437,7 +437,7 @@ pnpm --filter @42ch/nexus-ui run test
 
 ### schema-consistency-check
 
-Schema and wire drift, the knowledge-entry seam scan and its self-test, the graph-pin matrix plus every cohort run against the real workspace, the authoring consumer in both selections, and the work-artifact write guards. The `Authoring cohort lock follows its own manifest` step only runs when the cohort's own manifest changed.
+Schema and wire drift, the knowledge-entry seam scan and its self-test, the graph-pin matrix plus every cohort run against the real workspace, the authoring consumer in both selections, and the work-artifact write guards. The authoring lock diff is conditional, matching CI's manifest-only event filter: run it only when your change touches `tooling/fixtures/authoring-cohorts/Cargo.toml` (for an already-committed change, compare against your base with `git diff <base>... -- tooling/fixtures/authoring-cohorts/Cargo.toml`).
 
 ```bash
 bash tooling/check-schema-drift.sh
@@ -451,7 +451,10 @@ bash tooling/check-graph-pins.sh --cohort catalog
 bash tooling/check-graph-pins.sh --cohort capability
 bash tooling/check-graph-pins.sh --cohort connect
 cargo fetch --manifest-path tooling/fixtures/authoring-cohorts/Cargo.toml
-git diff --exit-code -- tooling/fixtures/authoring-cohorts/Cargo.lock
+# Conditional: the fixture's own manifest changed (CI's `cohort-fixture` filter).
+if ! git diff --quiet HEAD -- tooling/fixtures/authoring-cohorts/Cargo.toml; then
+  git diff --exit-code -- tooling/fixtures/authoring-cohorts/Cargo.lock
+fi
 bash tooling/check-graph-pins.sh --cohort authoring
 cargo run --locked --offline --manifest-path tooling/fixtures/authoring-cohorts/Cargo.toml
 cargo run --locked --offline --manifest-path tooling/fixtures/authoring-cohorts/Cargo.toml --features authoring
@@ -467,7 +470,7 @@ bash tooling/check-work-artifact-writes.test.sh
 
 ### module-dx
 
-Needs the wasm32 target. Both validators assert the built artifact pair exists before the conformance test, because that test skips (fail-open) when its env pair is unset.
+Needs the wasm32 target. Both validators resolve the artifact from `${CARGO_TARGET_DIR:-${PWD}/target}` after entering the module, so they assert the artifact this build just produced rather than a leftover under a module-local `target/` (the recommended `.envrc` redirects `CARGO_TARGET_DIR`). Both also assert the source `manifest.json`, because the conformance test skips (fail-open) when its env pair is unset.
 
 ```bash
 cargo test --manifest-path modules/nexus-module-sdk/Cargo.toml
@@ -475,7 +478,8 @@ cargo test --manifest-path modules/nexus-module-test/Cargo.toml
 bash tooling/check-module-sdk-drift.sh
 cargo build --release --target wasm32-unknown-unknown --manifest-path modules/basic-combat/Cargo.toml
 cd modules/basic-combat
-WASM="${PWD}/target/wasm32-unknown-unknown/release/basic_combat.wasm"
+TARGET_DIR="${CARGO_TARGET_DIR:-${PWD}/target}"
+WASM="${TARGET_DIR}/wasm32-unknown-unknown/release/basic_combat.wasm"
 MANIFEST="${PWD}/manifest.json"
 test -f "${WASM}" || { echo "FAIL: ${WASM} missing — real-artifact conformance cannot run"; exit 1; }
 test -f "${MANIFEST}" || { echo "FAIL: ${MANIFEST} missing — real-artifact conformance cannot run"; exit 1; }
@@ -485,7 +489,8 @@ NEXUS_MODULE_TEST_WASM="${WASM}" NEXUS_MODULE_TEST_MANIFEST="${MANIFEST}" \
 cd ../..
 cargo build --release --target wasm32-unknown-unknown --manifest-path modules/_template/Cargo.toml
 cd modules/_template
-WASM="${PWD}/target/wasm32-unknown-unknown/release/template_dice.wasm"
+TARGET_DIR="${CARGO_TARGET_DIR:-${PWD}/target}"
+WASM="${TARGET_DIR}/wasm32-unknown-unknown/release/template_dice.wasm"
 MANIFEST="${PWD}/manifest.json"
 test -f "${WASM}" || { echo "FAIL: ${WASM} missing — template conformance cannot run"; exit 1; }
 test -f "${MANIFEST}" || { echo "FAIL: ${MANIFEST} missing — template conformance cannot run"; exit 1; }
@@ -541,25 +546,31 @@ SQLX_OFFLINE=true cargo test -p nexus-acp-host -p nexus-agent-host
 
 ### rust-connect-host
 
-The Connect-only runtime bin and its supported verification shape. Needs the wasm32 target; CI sets `NEXUS42_REQUIRE_WASM_TARGET=1` so a host without it fails as a named build error. An `--exact` filter that matches no test still exits `0`, so the two exact checks below capture the run and assert both Cargo's exit status and the one-pass line.
+The Connect-only runtime bin and its supported verification shape. Needs the wasm32 target: every command below carries `NEXUS42_REQUIRE_WASM_TARGET=1`, so a host without the target fails as a named build error instead of compiling out the retained-compute half (CI sets the same variable job-wide; the assignment is per command, so it never leaks into your shell). An `--exact` filter that matches no test still exits `0`, so each exact check captures one invocation and exits on either a nonzero Cargo status or a missing `test result: ok. 1 passed` line.
 
 ```bash
-cargo check -p nexus42 --no-default-features --features connect-host --bin nexus-runtime
-cargo build -p nexus42 --features connect-host --example runtime_smoke_probe
-if ! out=$(cargo test -p nexus42 --features connect-host --test nexus_runtime_smoke \
+NEXUS42_REQUIRE_WASM_TARGET=1 cargo check -p nexus42 --no-default-features --features connect-host --bin nexus-runtime
+NEXUS42_REQUIRE_WASM_TARGET=1 cargo build -p nexus42 --features connect-host --example runtime_smoke_probe
+if ! out=$(NEXUS42_REQUIRE_WASM_TARGET=1 cargo test -p nexus42 --features connect-host --test nexus_runtime_smoke \
   headless_runtime_prints_readiness_serves_connect_and_has_no_http_listener -- --exact 2>&1); then
   printf '%s\n' "$out"
   exit 1
 fi
-printf '%s\n' "$out" | grep -Eq 'test result: ok\. 1 passed'
-cargo test -p nexus42 --no-default-features --features connect-host --lib commands::connect::
-cargo test -p nexus42 --features connect-host --test connect_token_issue
-if ! out=$(cargo test -p nexus42 --features connect-host --test command_surface_contract \
+if ! printf '%s\n' "$out" | grep -Eq 'test result: ok\. 1 passed'; then
+  printf '%s\n' "$out"
+  exit 1
+fi
+NEXUS42_REQUIRE_WASM_TARGET=1 cargo test -p nexus42 --no-default-features --features connect-host --lib commands::connect::
+NEXUS42_REQUIRE_WASM_TARGET=1 cargo test -p nexus42 --features connect-host --test connect_token_issue
+if ! out=$(NEXUS42_REQUIRE_WASM_TARGET=1 cargo test -p nexus42 --features connect-host --test command_surface_contract \
   v1193_connect_help_describes_served_compute_surface -- --exact 2>&1); then
   printf '%s\n' "$out"
   exit 1
 fi
-printf '%s\n' "$out" | grep -Eq 'test result: ok\. 1 passed'
+if ! printf '%s\n' "$out" | grep -Eq 'test result: ok\. 1 passed'; then
+  printf '%s\n' "$out"
+  exit 1
+fi
 ```
 
 ### rust-memory-remote
@@ -608,7 +619,7 @@ cargo test -p nexus-core \
 
 ### rust-core-host-execution
 
-Each target names the feature set its crate-level `#![cfg]` needs; an `--exact` filter that matches nothing exits `0`, so assert the `1 passed` line rather than trusting the exit code alone.
+Each target names the feature set its crate-level `#![cfg]` needs. A matching-nothing `--exact` filter exits `0`, so the three exact checks each capture their single invocation and exit on either a nonzero Cargo status or a missing `test result: ok. 1 passed` line.
 
 ```bash
 cargo test -p nexus-core --features provider-host,compute \
@@ -616,12 +627,33 @@ cargo test -p nexus-core --features provider-host,compute \
   --test handle_ops --test approve_route \
   -- --test-threads=2
 cargo test -p nexus-core --features execution --test simulation_services
-cargo test -p nexus-core --features execution --test work_artifact_production_shape \
-  simulated_scaffold_records_without_touching_work_tree -- --exact
-cargo test -p nexus-core --features execution --test work_artifact_production_shape \
-  a_failed_simulated_scaffold_leaves_the_work_tree_alone -- --exact
-cargo test -p nexus-core --features execution --lib \
-  owner::capabilities::tests::simulated_fs_write_records_and_preserves_an_existing_chapter -- --exact
+if ! out=$(cargo test -p nexus-core --features execution --test work_artifact_production_shape \
+  simulated_scaffold_records_without_touching_work_tree -- --exact 2>&1); then
+  printf '%s\n' "$out"
+  exit 1
+fi
+if ! printf '%s\n' "$out" | grep -Eq 'test result: ok\. 1 passed'; then
+  printf '%s\n' "$out"
+  exit 1
+fi
+if ! out=$(cargo test -p nexus-core --features execution --test work_artifact_production_shape \
+  a_failed_simulated_scaffold_leaves_the_work_tree_alone -- --exact 2>&1); then
+  printf '%s\n' "$out"
+  exit 1
+fi
+if ! printf '%s\n' "$out" | grep -Eq 'test result: ok\. 1 passed'; then
+  printf '%s\n' "$out"
+  exit 1
+fi
+if ! out=$(cargo test -p nexus-core --features execution --lib \
+  owner::capabilities::tests::simulated_fs_write_records_and_preserves_an_existing_chapter -- --exact 2>&1); then
+  printf '%s\n' "$out"
+  exit 1
+fi
+if ! printf '%s\n' "$out" | grep -Eq 'test result: ok\. 1 passed'; then
+  printf '%s\n' "$out"
+  exit 1
+fi
 ```
 
 ### rust-core-host-state
