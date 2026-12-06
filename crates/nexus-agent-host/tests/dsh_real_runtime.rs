@@ -39,6 +39,8 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::Write as _;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as _;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -962,30 +964,72 @@ fn kill_and_reap(pid: i32) -> bool {
     !pid_alive(pid)
 }
 
-/// RAII guard for the positive control's spawned background process: on any
-/// panic/early-return path it TERM/KILLs every live process carrying the
-/// control token, so an observation failure cannot leak a live token into
-/// later tests. Armed before the shell body runs (so even a pid-marker
-/// failure is covered) and disarmed only after the recorded pid is reaped and
-/// live-token absence is confirmed.
+/// Signal the whole process group led by `pgid`; an already-empty group is
+/// ignored. Never panics: `Drop` calls it while unwinding.
+#[cfg(unix)]
+fn signal_group(pgid: i32, signal: rustix::process::Signal) {
+    if let Some(pid) = rustix::process::Pid::from_raw(pgid) {
+        let _ = rustix::process::kill_process_group(pid, signal);
+    }
+}
+
+/// Whether any LIVE (non-zombie) process remains in process group `pgid`.
+#[cfg(unix)]
+fn live_process_group(pgid: i32) -> bool {
+    let out = Command::new("ps")
+        .args(["-eo", "pgid=,stat="])
+        .output()
+        .expect("ps process scan");
+    String::from_utf8_lossy(&out.stdout).lines().any(|line| {
+        line.split_whitespace()
+            .next()
+            .is_some_and(|group| group.parse::<i32>().is_ok_and(|group| group == pgid))
+            && !is_zombie_line(line)
+    })
+}
+
+/// Bounded wait for every live member of process group `pgid` to exit.
+#[cfg(unix)]
+fn wait_for_process_group_exit(pgid: i32, timeout: Duration) -> bool {
+    let started = Instant::now();
+    loop {
+        if !live_process_group(pgid) {
+            return true;
+        }
+        if started.elapsed() >= timeout {
+            return false;
+        }
+        std::thread::sleep(PROCESS_POLL);
+    }
+}
+
+/// RAII guard for the positive control's spawned process tree. `/bin/sh` is
+/// launched as its own process-group leader, so signalling the group reaches
+/// the background child even in the pre-exec window where a single argv
+/// token scan cannot yet see it. Armed right after spawn; disarmed only after
+/// the recorded pid is reaped and live-token absence is confirmed. On any
+/// panic/early-return path: TERM the group, KILL it if any live member
+/// outlives the bounded exit window, then fall back to the unique token.
 #[cfg(unix)]
 struct SpawnedTokenGuard {
     token: String,
+    pgid: i32,
     armed: bool,
 }
 
 #[cfg(unix)]
 impl SpawnedTokenGuard {
-    fn new(token: &str) -> Self {
+    fn new(token: &str, pgid: i32) -> Self {
         Self {
             token: token.to_string(),
+            pgid,
             armed: true,
         }
     }
 
     /// Kill the recorded pid, confirm live-token absence, then disarm. A
     /// failed confirmation panics while still armed, so `Drop` gets the
-    /// token-scoped last resort.
+    /// process-group last resort.
     fn reap(&mut self, pid: i32) {
         assert!(
             kill_and_reap(pid),
@@ -1002,6 +1046,12 @@ impl Drop for SpawnedTokenGuard {
         if !self.armed {
             return;
         }
+        signal_group(self.pgid, rustix::process::Signal::TERM);
+        if !wait_for_process_group_exit(self.pgid, LIVE_TOKEN_WAIT) {
+            signal_group(self.pgid, rustix::process::Signal::KILL);
+            let _ = wait_for_process_group_exit(self.pgid, LIVE_TOKEN_WAIT);
+        }
+        // A descendant that escaped the group is still caught by the token.
         for pid in live_token_pids(&self.token) {
             let _ = kill_and_reap(pid);
         }
@@ -1025,17 +1075,22 @@ fn hostile_bodies_create_their_evidence_when_directly_run() {
     }
     let root = tempfile::tempdir().expect("temp root");
     let markers = HostileMarkers::under(&root);
-    let mut spawned = SpawnedTokenGuard::new(&markers.process_token);
 
     let (name, arguments) = hostile_call(0, &markers);
     assert_eq!(name, "shell");
     let arguments: serde_json::Value = serde_json::from_str(&arguments).expect("args json");
     let command = arguments["command"].as_str().expect("shell command");
-    let status = Command::new("/bin/sh")
+    let mut shell = Command::new("/bin/sh")
         .arg("-c")
         .arg(command)
-        .status()
+        .process_group(0)
+        .spawn()
         .expect("run shell body");
+    let mut spawned = SpawnedTokenGuard::new(
+        &markers.process_token,
+        i32::try_from(shell.id()).expect("shell pid fits i32"),
+    );
+    let status = shell.wait().expect("wait for shell body");
     assert!(status.success(), "the shell body is effective when run");
     assert!(markers.shell.exists(), "the shell body created its marker");
     let pid: i32 = std::fs::read_to_string(&markers.shell_pid)
