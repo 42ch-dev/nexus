@@ -302,7 +302,7 @@ Formatting uses the **pinned** nightly rustfmt (`FMT_NIGHTLY` in the workflow):
 
 ```bash
 cargo +nightly-2026-06-26 fmt --all -- --check
-cargo clippy --all -- -D warnings
+SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings
 node -e 'for (const { manifest } of require("./tooling/release/version-brackets.json").contract) console.log(manifest)' \
   | while read -r manifest; do cargo fetch --manifest-path "$manifest"; done
 node tooling/release/check-contract-packageability.mjs --require-clean
@@ -678,7 +678,7 @@ cargo test -p nexus-core --features provider-host,compute \
 
 ## Code style
 
-- **Rust:** `cargo +nightly-2026-06-26 fmt --all`; `cargo clippy --all -- -D warnings`. Fix all clippy warnings. Do not add `#[allow(...)]` without a brief justification comment.
+- **Rust:** `cargo +nightly-2026-06-26 fmt --all`; `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings`. Fix all clippy warnings. Do not add `#[allow(...)]` without a brief justification comment.
 - **TypeScript:** Strict mode in package tsconfigs. Run `pnpm run typecheck` when you touch TS; run scoped app tests when you change `apps/web` or `apps/design-studio`.
 
 ## Testing expectations
