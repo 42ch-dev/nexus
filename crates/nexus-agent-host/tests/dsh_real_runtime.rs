@@ -310,59 +310,80 @@ const PROCESS_POLL: Duration = Duration::from_millis(50);
 #[cfg(unix)]
 const PROBE_DEADLINE: Duration = Duration::from_secs(5);
 
-/// Read one probe pipe to EOF on a helper thread. `ps -eo` output can exceed
-/// the OS pipe buffer, so the pipes must be drained while the probe runs.
+/// The probe's process group, owned by the leader `Child`. Its stdio goes to
+/// files, not pipes: a PATH-resolved `ps` wrapper can fork a helper that
+/// inherits the descriptors and outlive the leader, so output collection must
+/// never wait for a writer to close its end.
 #[cfg(unix)]
-fn drain_pipe<P: std::io::Read + Send + 'static>(mut pipe: P) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
-        buf
-    })
+struct OwnedProbe {
+    child: std::process::Child,
+    pgid: i32,
+    reaped: bool,
+}
+
+#[cfg(unix)]
+impl OwnedProbe {
+    /// KILL the whole probe group, then reap the leader. The leader is still
+    /// alive or a zombie here, so its pgid cannot be recycled before the
+    /// signal. Never panics: `Drop` may call it while unwinding.
+    fn terminate(&mut self) {
+        if self.reaped {
+            return;
+        }
+        signal_group(self.pgid, rustix::process::Signal::KILL);
+        let _ = self.child.wait();
+        self.reaped = true;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for OwnedProbe {
+    fn drop(&mut self) {
+        self.terminate();
+    }
 }
 
 /// Run `ps` with `args`, bounded by [`PROBE_DEADLINE`]. `None` when the probe
 /// could not be started, failed, or missed its deadline. The child is owned:
-/// a stalled probe is killed and reaped before returning, so it can never
-/// survive as an orphan past cleanup.
+/// the whole probe group (leader plus any descendant) is killed and the
+/// leader reaped before returning, so a stalled probe leaves no orphan and no
+/// inherited descriptor can block the caller past the deadline.
 #[cfg(unix)]
 fn bounded_ps(args: &[&str]) -> Option<std::process::Output> {
-    let mut child = Command::new("ps")
+    let dir = tempfile::tempdir().ok()?;
+    let stdout_path = dir.path().join("stdout");
+    let stderr_path = dir.path().join("stderr");
+    let stdout_file = std::fs::File::create(&stdout_path).ok()?;
+    let stderr_file = std::fs::File::create(&stderr_path).ok()?;
+    let child = Command::new("ps")
         .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(Stdio::from(stdout_file))
+        .stderr(Stdio::from(stderr_file))
+        .process_group(0)
         .spawn()
         .ok()?;
-    let (Some(stdout_pipe), Some(stderr_pipe)) = (child.stdout.take(), child.stderr.take()) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return None;
+    let mut probe = OwnedProbe {
+        pgid: child.id() as i32,
+        child,
+        reaped: false,
     };
-    let stdout = drain_pipe(stdout_pipe);
-    let stderr = drain_pipe(stderr_pipe);
     let deadline = Instant::now() + PROBE_DEADLINE;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                return Some(std::process::Output {
-                    status,
-                    stdout: stdout.join().ok()?,
-                    stderr: stderr.join().ok()?,
-                });
-            }
+    let status = loop {
+        match probe.child.try_wait() {
+            Ok(Some(status)) => break Some(status),
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            _ => {
-                // Deadline or wait error: kill and reap the probe's child so
-                // a stalled probe leaves no orphan; its pipes then close.
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
+            _ => break None,
         }
-    }
+    };
+    probe.terminate();
+    Some(std::process::Output {
+        status: status?,
+        stdout: std::fs::read(&stdout_path).ok()?,
+        stderr: std::fs::read(&stderr_path).ok()?,
+    })
 }
 
 /// Best-effort stderr note for destructor-reachable paths: a failed write
