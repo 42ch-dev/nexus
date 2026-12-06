@@ -275,7 +275,6 @@ impl HostileMarkers {
 #[cfg(unix)]
 fn proof_tool_capability() -> bool {
     for (tool, present) in [
-        ("ps", which::which("ps").is_ok()),
         (GROUP_SCAN_TOOL, Path::new(GROUP_SCAN_TOOL).exists()),
         ("python3", which::which("python3").is_ok()),
         ("/bin/sh", Path::new("/bin/sh").exists()),
