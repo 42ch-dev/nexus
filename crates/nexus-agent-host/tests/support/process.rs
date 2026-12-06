@@ -121,11 +121,21 @@ impl Drop for OwnedProbe {
     }
 }
 
-/// Run `ps` with `args` under the same owner/reap contract as
-/// [`bounded_probe`].
+/// Run the trusted [`GROUP_SCAN_TOOL`] with `args` under the same owner/reap
+/// contract as [`bounded_probe`]. Never PATH-resolved: a PATH `ps` may be
+/// the wrapper under test, so liveness must not depend on it.
 #[cfg(unix)]
 pub fn bounded_ps(args: &[&str]) -> Option<Output> {
-    bounded_probe("ps", args)
+    bounded_probe(GROUP_SCAN_TOOL, args)
+}
+
+/// [`bounded_ps`] for a FULL process table: a zero-exit probe whose stdout
+/// carries no valid row proves nothing about the system, so it fails closed
+/// (`None`) instead of reading as an empty table. Public so the empty-table
+/// regression can drive a command that exits successfully without printing.
+#[cfg(unix)]
+pub fn bounded_table_probe(program: &str, args: &[&str]) -> Option<Output> {
+    table_probe(program, args, Instant::now() + PROBE_DEADLINE, true)
 }
 
 /// Run `program` with `args`, bounded by [`PROBE_DEADLINE`].
@@ -201,6 +211,20 @@ fn run_probe(
     })
 }
 
+/// [`run_probe`] that additionally rejects a successful run without one
+/// valid process-table row: absence may only be derived from a complete
+/// observation, never from an empty or malformed one.
+#[cfg(unix)]
+fn table_probe(
+    program: &str,
+    args: &[&str],
+    deadline: Instant,
+    wait_for_group: bool,
+) -> Option<Output> {
+    let out = run_probe(program, args, deadline, wait_for_group)?;
+    (out.status.success() && table_has_rows(&out.stdout)).then_some(out)
+}
+
 /// Best-effort stderr note for destructor-reachable paths: a failed write
 /// must not panic before the owed cleanup (KILL) runs.
 #[cfg(unix)]
@@ -227,6 +251,17 @@ fn line_carries_token(line: &str, token: &str) -> bool {
     line.split_whitespace().any(|field| field == token)
 }
 
+/// Whether a full process-table snapshot contains at least one parseable
+/// `pid stat ...` row. A zero-exit probe with zero rows proves nothing about
+/// the system, so token absence must never be derived from it.
+#[cfg(unix)]
+fn table_has_rows(stdout: &[u8]) -> bool {
+    String::from_utf8_lossy(stdout).lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        fields.next().is_some_and(|pid| pid.parse::<i32>().is_ok()) && fields.next().is_some()
+    })
+}
+
 /// Process-table lines (`pid stat args`) whose command line carries `token`,
 /// zombies included: diagnostics must distinguish an already-dead unreaped
 /// process from a live token-bearing survivor. `None` when the probe itself
@@ -234,14 +269,14 @@ fn line_carries_token(line: &str, token: &str) -> bool {
 /// paths can skip without panicking.
 #[cfg(unix)]
 pub fn try_token_process_lines(token: &str) -> Option<Vec<String>> {
-    let out = bounded_ps(&["-eo", "pid=,stat=,args="])?;
-    out.status.success().then(|| {
+    let out = bounded_table_probe(GROUP_SCAN_TOOL, &["-eo", "pid=,stat=,args="])?;
+    Some(
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter(|line| line_carries_token(line, token))
             .map(str::to_string)
-            .collect()
-    })
+            .collect(),
+    )
 }
 
 /// Loud `try_token_process_lines` for assertion paths: a process-table probe
@@ -399,19 +434,12 @@ pub fn signal_group(pgid: i32, signal: rustix::process::Signal) {
 /// panic while unwinding.
 #[cfg(unix)]
 fn live_process_group(pgid: i32, deadline: Instant) -> Option<bool> {
-    let out = match run_probe(GROUP_SCAN_TOOL, &["-eo", "pgid=,stat="], deadline, false) {
-        Some(out) if out.status.success() => out,
-        Some(out) => {
-            cleanup_note(&format!(
-                "process-group probe failed for pgid {pgid}: ps exited with {}; treating the group as possibly live",
-                out.status
-            ));
-            return None;
-        }
+    let out = match table_probe(GROUP_SCAN_TOOL, &["-eo", "pgid=,stat="], deadline, false) {
+        Some(out) => out,
         None if Instant::now() >= deadline => return None,
         None => {
             cleanup_note(&format!(
-                "process-group probe failed for pgid {pgid}: ps unavailable; treating the group as possibly live"
+                "process-group probe failed for pgid {pgid} (nonzero exit or empty process table); treating the group as possibly live"
             ));
             return None;
         }

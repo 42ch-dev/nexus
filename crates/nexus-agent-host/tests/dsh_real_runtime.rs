@@ -53,8 +53,8 @@ use futures_util::{FutureExt as _, StreamExt};
 
 #[cfg(unix)]
 use crate::support::process::{
-    bounded_probe, bounded_ps, live_token_pids, pid_alive, signal_pid, token_process_lines,
-    try_live_token_pids, try_token_process_lines, wait_for_live_token_absence,
+    bounded_probe, bounded_ps, bounded_table_probe, live_token_pids, pid_alive, signal_pid,
+    token_process_lines, try_live_token_pids, try_token_process_lines, wait_for_live_token_absence,
     wait_for_live_token_appear, SpawnedTokenGuard, GROUP_SCAN_TOOL, LIVE_TOKEN_WAIT,
     PROBE_DEADLINE,
 };
@@ -974,6 +974,32 @@ fn bounded_probe_deadline_kills_a_stalled_leader() {
     );
 }
 
+/// Retained regression: a zero-exit full-table probe that prints no row
+/// proves nothing. It must fail closed (`None`) instead of yielding an empty
+/// table that a liveness assertion would accept as token absence. A real
+/// table must still be accepted, so the check cannot pass by rejecting all
+/// probes.
+#[cfg(unix)]
+#[test]
+fn empty_full_table_probe_is_a_probe_error() {
+    let _serial = serial_real_runtime();
+    if !proof_tool_capability() {
+        return;
+    }
+    assert!(
+        bounded_table_probe("/bin/sh", &["-c", "exit 0"]).is_none(),
+        "a successful probe with no process-table rows must never be accepted"
+    );
+    let table = bounded_table_probe(GROUP_SCAN_TOOL, &["-eo", "pid=,stat=,args="])
+        .expect("a real process table is accepted");
+    assert!(
+        String::from_utf8_lossy(&table.stdout)
+            .lines()
+            .any(|line| line.split_whitespace().count() >= 2),
+        "the accepted table must carry real rows"
+    );
+}
+
 /// Retained regression: a helper that writes AFTER its leader exits must not
 /// be dropped. The helper announces itself through a handshake file, so the
 /// leader exits only once that delayed writer provably exists. The probe must
@@ -1032,7 +1058,9 @@ fn bounded_probe_waits_for_a_delayed_writer_descendant() {
 }
 
 /// Retained regression: a descendant that never exits keeps the group live.
-/// The leader's partial output must never be accepted: the probe fails at its
+/// The leader exits only after the descendant's ready handshake, so the test
+/// proves the stalled descendant existed BEFORE the leader's exit. The
+/// leader's partial output must never be accepted: the probe fails at its
 /// deadline, kills the whole group, and leaves no survivor.
 #[cfg(unix)]
 #[test]
@@ -1041,17 +1069,25 @@ fn bounded_probe_deadline_kills_a_stalled_descendant() {
     if !proof_tool_capability() {
         return;
     }
+    let root = tempfile::tempdir().expect("temp root");
+    let ready = root.path().join("descendant-ready");
     let token = format!("dsh-probe-stall-descendant-{}", std::process::id());
     let started = Instant::now();
     let output = bounded_probe(
         "/bin/sh",
         &[
             "-c",
-            "echo leader-done; python3 -c 'import time; time.sleep(60)' \"$0\" &",
+            "python3 -c 'import sys, time; open(sys.argv[1], \"w\").write(\"ready\"); time.sleep(60)' \"$1\" \"$0\" & \
+             while [ ! -f \"$1\" ]; do sleep 0.01; done; echo leader-done",
             &token,
+            ready.to_str().expect("utf-8 temp path"),
         ],
     );
     let elapsed = started.elapsed();
+    assert!(
+        ready.exists(),
+        "the ready handshake proves the stalled descendant existed before the leader exited"
+    );
     assert!(
         output.is_none(),
         "an incomplete observation is never a successful probe"
