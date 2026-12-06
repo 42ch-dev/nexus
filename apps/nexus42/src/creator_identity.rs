@@ -508,14 +508,41 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(windows))]
     fn cache_lock_times_out_with_lock_path() {
+        use std::sync::mpsc;
+        use std::thread;
+
         let home = tempfile::tempdir().expect("create lock-timeout home");
         let path = home.path().join(FILENAME);
         let _holder = CacheLock::acquire(&path).expect("acquire initial cache lock");
+        let (sender, receiver) = mpsc::channel();
+        let contender_path = path.clone();
+        let started = Instant::now();
 
-        let error = CacheLock::acquire_with_timeout(&path, std::time::Duration::from_millis(25))
-            .err()
-            .expect("contended cache lock must time out");
+        thread::spawn(move || {
+            let result =
+                CacheLock::acquire_with_timeout(&contender_path, Duration::from_millis(25))
+                    .map(|_| ());
+            let _ = sender.send(result);
+        });
+
+        let result = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap_or_else(|error| {
+                panic!("contended cache lock did not return within 1 second: {error}");
+            });
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(20),
+            "timeout returned before its 25ms budget: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "timeout exceeded the independent 1s deadline: {elapsed:?}"
+        );
+
+        let error = result.expect_err("contended cache lock must time out");
         let display = error.to_string();
         assert!(display.contains("timed out"), "unexpected error: {display}");
         assert!(
