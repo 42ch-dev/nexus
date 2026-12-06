@@ -389,7 +389,9 @@ mod tests {
         );
         save_creator_identity_cache(&cache).expect("initial save");
 
-        let lock_path = cache_path().expect("cache path").with_extension("json.lock");
+        let lock_path = cache_path()
+            .expect("cache path")
+            .with_extension("json.lock");
         assert!(lock_path.is_file(), "lock file should persist after save");
 
         let foreign_contents = "foreign holder\n";
@@ -424,10 +426,7 @@ mod tests {
         std::fs::create_dir(&lock_path).expect("create conflicting lock path");
 
         let result = save_creator_identity_cache(&CreatorIdentityCache::default());
-        assert!(
-            result.is_err(),
-            "save must report lock-acquisition failure"
-        );
+        assert!(result.is_err(), "save must report lock-acquisition failure");
         assert!(
             !path.exists(),
             "cache must not be written while the lock is held"
@@ -523,9 +522,7 @@ mod tests {
     }
 
     #[cfg(not(windows))]
-    fn collect_writer_results(
-        receiver: &std::sync::mpsc::Receiver<Result<()>>,
-    ) -> Vec<Result<()>> {
+    fn collect_writer_results(receiver: &std::sync::mpsc::Receiver<Result<()>>) -> Vec<Result<()>> {
         use std::time::{Duration, Instant};
 
         let deadline = Instant::now() + Duration::from_secs(10);
