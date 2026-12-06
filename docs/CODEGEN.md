@@ -200,15 +200,15 @@ CI ensures generated types match schemas:
    Steps:
    - `pnpm run codegen` regenerates both trees
    - `pnpm --filter nexus-codegen test` runs the generator's tests
-   - `git diff --exit-code packages/nexus-contracts/src/generated/` fails when the committed TypeScript tree is stale — the only byte-for-byte committed-output check
+   - `git diff --exit-code packages/nexus-contracts/src/generated/` fails when the committed TypeScript tree is stale — the only byte-for-byte committed-output check. It compares tracked files only, so it catches modifications to committed generated files and does not detect untracked generated output (a new generated file that was never staged)
    - compiles the regenerated declarations through the dependency chain: `@42ch/nexus-native`, `@42ch/nexus-provider-acp`, `@42ch/nexus-service`, then `apps/desktop-electron`
    - `pnpm run typecheck` typechecks the remaining TypeScript consumers
    - presence checks for `packages/nexus-contracts/src/generated/index.ts` and `crates/nexus-contracts/src/generated/mod.rs`
-   - `bash tooling/check-wire-drift.sh` fails when the regenerated Rust no longer matches the JSON Schemas (it also asserts the spoke version pins)
+   - `bash tooling/check-wire-drift.sh` fails when the regenerated Rust no longer matches the JSON Schemas (it also asserts the spoke version pins). Drift coverage is registration-scoped: only schemas listed in `build_schema_map()` are checked, and an unregistered schema — one with no `build_schema_map()` entry — is outside that gate
    - `bash tooling/check-codegen-callsite-coverage.sh` runs `SQLX_OFFLINE=true cargo check --workspace` so struct-literal callsites compile against regenerated fields
 
-   Rust freshness is therefore semantic, not a literal diff: the run proves the regenerated Rust compiles and still matches the schemas, not that the committed Rust is byte-identical.
+   Rust freshness is therefore semantic, not a literal diff: the run proves the regenerated Rust compiles and still matches the schemas registered in `build_schema_map()`, not that the committed Rust is byte-identical.
 3. `rust-checks`: cargo fmt + clippy
 4. `typescript-checks`: builds `@42ch/nexus-contracts`, runs `pnpm run typecheck`, builds the type-dependency chain (`@42ch/nexus-native`, `@42ch/nexus-provider-acp`, `@42ch/nexus-service`), then runs `pnpm run lint` plus a pre-push-hook lint-scoping regression test.
 
-Within a `verify-codegen` run, a regeneration failure, stale committed TypeScript, or Rust semantic drift fails CI.
+Within a `verify-codegen` run, a regeneration failure, stale tracked TypeScript, or Rust semantic drift in a schema registered in `build_schema_map()` fails CI; untracked generated files in the TypeScript tree and schemas missing from `build_schema_map()` are outside that coverage.
