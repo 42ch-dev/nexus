@@ -208,6 +208,17 @@ const entry = Object.entries(spec.worktrees ?? {}).find(([path]) => shown(path) 
 const write = text => process.stdout.write(\`\${text}\\n\`);
 
 if (!apply) {
+  if (spec.format === 'store-era') {
+    write(JSON.stringify({
+      version: 1,
+      command: 'worktree.cleanup',
+      status: 'ok',
+      code: 'worktree.cleanup.ok',
+      exitCode: 0,
+      data: { workflow, dryRun: true, decisions: spec.decisions ?? [], probeNotes: [] },
+    }));
+    process.exit(0);
+  }
   const dry = entry?.dry ?? { verdict: 'refuse', reason: 'cleanup.refuse.non-terminal' };
   write(\`workflow: \${workflow}\`);
   write(\`\${dry.verdict} | worktree | \${shown(worktree)} | \${dry.reason}\`);
@@ -1434,27 +1445,31 @@ function actionPairs(track) {
  * proves the engine contract enumerates these trees instead (the installed CLI only in the opt-in
  * smoke).
  */
-async function makeNativeFixture() {
+async function makeNativeFixture(options = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'v1197-p1-t3-native-')));
   const main = join(root, 'main');
   const cache = join(root, 'cache');
-  const harness = join(root, 'harness');
+  const harness = options.harnessInsideRepo === true ? join(main, '.mstar') : join(root, 'harness');
   const home = join(root, 'home');
   const shim = join(root, 'fixture-ssh.sh');
   const origin = join(root, 'sub-origin');
   const worktrees = { 'fixture-a': join(main, '.worktrees', 'feature-a'), 'fixture-b': join(main, '.worktrees', 'feature-b') };
   const branches = { 'fixture-a': 'feat/fixture-a', 'fixture-b': 'feat/fixture-b' };
   const targets = { 'fixture-a': join(cache, 'nexus-target-feature-a'), 'fixture-b': join(cache, 'nexus-target-feature-b') };
+  if (options.cleanTrack === true) {
+    worktrees['fixture-clean'] = join(main, '.worktrees', 'feature-clean');
+    branches['fixture-clean'] = 'feat/fixture-clean';
+    targets['fixture-clean'] = join(cache, 'nexus-target-feature-clean');
+  }
   const integration = join(main, '.worktrees', 'iteration-fixture');
   const canonicalTarget = join(cache, 'nexus-target');
   // This topology's worktrees hold real submodule gitlinks: the engine row declares a removal and
   // the `--apply` contract refuses it with the measured submodule message.
   const engineSpec = {
     repo: main,
-    worktrees: Object.fromEntries(Object.entries(worktrees).map(([, path]) => [path, {
-      dry: { verdict: 'remove', reason: 'cleanup.remove.merged' },
-      apply: { action: 'refuse-submodule' },
-    }])),
+    worktrees: Object.fromEntries(Object.entries(worktrees).map(([trackId, path]) => [path, trackId === 'fixture-clean'
+      ? { dry: { verdict: 'remove', reason: 'cleanup.remove.merged' }, apply: { action: 'remove', branch: branches[trackId] } }
+      : { dry: { verdict: 'remove', reason: 'cleanup.remove.merged' }, apply: { action: 'refuse-submodule' } }])),
   };
   const engineDirectory = await installFakeEngine(root, harness, engineSpec);
   const env = fixtureEnv({ home, cache, temp: root, sshCommand: shim, path: fixturePath(engineDirectory) });
@@ -1483,6 +1498,7 @@ async function makeNativeFixture() {
   await writeFile(join(main, 'README.md'), 'fixture\n');
   await gitEnv(['add', 'README.md'], main);
   await gitEnv(['commit', '-q', '-m', 'init'], main);
+  const cleanBase = (await gitEnv(['rev-parse', 'HEAD'], main)).stdout.trim();
   await writeFile(join(main, '.gitmodules'), `[submodule "sub"]\n\tpath = sub\n\turl = ssh://localhost${origin}\n`);
   const subHead = (await gitEnv(['-C', origin, 'rev-parse', 'HEAD'])).stdout.trim();
   await gitEnv(['update-index', '--add', '--cacheinfo', `160000,${subHead},sub`], main);
@@ -1492,8 +1508,12 @@ async function makeNativeFixture() {
   await gitEnv(['worktree', 'add', '-q', '-b', branches['fixture-a'], worktrees['fixture-a']], main);
   await gitEnv(['worktree', 'add', '-q', '-b', branches['fixture-b'], worktrees['fixture-b']], main);
   await gitEnv(['worktree', 'add', '-q', '-b', 'iteration/fixture', integration], main);
+  if (options.cleanTrack === true) {
+    await gitEnv(['worktree', 'add', '-q', '-b', branches['fixture-clean'], worktrees['fixture-clean'], cleanBase], main);
+  }
   // T1's own tool establishes the per-worktree metadata; a failure here fails the test loudly.
-  for (const path of Object.values(worktrees)) {
+  for (const [trackId, path] of Object.entries(worktrees)) {
+    if (trackId === 'fixture-clean') continue;
     await exec(process.execPath, [INITIALIZER, '--worktree', path], { cwd: root, env });
   }
 
@@ -1511,12 +1531,12 @@ async function makeNativeFixture() {
       title: 'Fixture plan',
       file: 'plans/fixture.md',
       status: 'Done',
-      metadata: { track_branches: [branches['fixture-a'], branches['fixture-b']] },
+      metadata: { track_branches: Object.values(branches) },
     }],
   }, null, 2)}\n`);
   await mkdir(canonicalTarget, { recursive: true });
   await writeFile(join(canonicalTarget, 'canonical.bin'), 'canonical\n');
-  for (const trackId of ['fixture-a', 'fixture-b']) {
+  for (const trackId of Object.keys(targets)) {
     await mkdir(targets[trackId], { recursive: true });
     await writeFile(join(targets[trackId], 'target.bin'), `${trackId} target\n`);
   }
@@ -1525,8 +1545,8 @@ async function makeNativeFixture() {
     version: 1,
     workflow_id: WORKFLOW,
     active_plan_ids: ['fixture-plan'],
-    scheduling: { ready_independent_tasks: 2, disk_budget_bytes: BUDGET, per_track_target_estimate_bytes: ESTIMATE },
-    tracks: ['fixture-a', 'fixture-b'].map(trackId => ({
+    scheduling: { ready_independent_tasks: Object.keys(worktrees).length, disk_budget_bytes: BUDGET, per_track_target_estimate_bytes: ESTIMATE },
+    tracks: Object.keys(worktrees).map(trackId => ({
       track_id: trackId,
       plan_id: 'fixture-plan',
       worktree: worktrees[trackId],
@@ -1545,6 +1565,7 @@ async function makeNativeFixture() {
     harness,
     integration,
     inventory: inventoryPath,
+    snapshot: join(harness, 'workflows', WORKFLOW, 'snapshot.json'),
     worktrees,
     branches,
     targets,
@@ -1568,7 +1589,7 @@ async function makeNativeFixture() {
       }
     },
     async teardown() {
-      // Merge-first fixture policy: both feature branches already sit at the integration head; the
+      // Merge-first fixture policy: feature branches already sit at the integration head; the
       // explicit merge keeps the non-force `branch -d` below lawful, and any teardown failure is
       // reported instead of masked.
       const failures = [];
@@ -1975,6 +1996,26 @@ test('cleanup dry-run enumerates initialized worktrees through the engine contra
 
   // No fixture orphan remains, and teardown reports rather than masks a leftover.
   await fixture.teardown();
+});
+
+test('store-era decisions filter decoys and preserve exact-path refusals', async t => {
+  const fixture = await makeFixture({ shape: 'released', orphans: false });
+  t.after(() => fixture.teardown());
+  const specPath = join(fixture.harness, 'fixture-engine.json');
+  const spec = JSON.parse(readFileSync(specPath, 'utf8'));
+  spec.format = 'store-era';
+  spec.decisions = [
+    { kind: 'worktree', ref: join(fixture.root, 'decoy-worktree'), verdict: 'remove', reason: 'cleanup.remove.merged' },
+    { kind: 'worktree', ref: fixture.ownerWorktree, verdict: 'keep', reason: 'cleanup.keep.protected-ref' },
+  ];
+  writeFileSync(specPath, `${JSON.stringify(spec, null, 2)}\n`);
+
+  const dry = await fixture.run();
+  assert.equal(dry.code, 0, dry.stdout);
+  const action = trackOf(dry.document, 'fixture-owner').actions.find(candidate => candidate.kind === 'engine-worktree-removal');
+  assert.equal(action.verdict, 'refuse', JSON.stringify(dry.document.tracks));
+  assert.equal(action.reason, 'cleanup.keep.protected-ref');
+  assert.equal(trackOf(dry.document, 'fixture-owner').actions.some(candidate => candidate.kind === 'engine-worktree-removal' && candidate.verdict === 'propose'), false);
 });
 
 // --- P1-T3 fix round 1: retained branch, per-mutation gate, ignored-only footprint, contract text --
@@ -3070,44 +3111,18 @@ test('an unclaimed planted worktree is reported and never proposed or deleted', 
 
 /**
  * The installed `mstar-harness` on the developer's PATH, exercised against the native topology.
- * Only this opt-in path provisions a real store: it creates the fixture `.mstarc` identity and runs
- * the supported `store upgrade` flow that imports the fixture snapshot, then drives the installed
- * CLI. The default suite declares its engine rows instead and creates no store. CI never runs this:
- * set `MSTAR_REAL_ENGINE=1` to enable it.
+ * Only this opt-in path provisions a real store inside the disposable repository, registers a
+ * terminal fixture plan through the public CLI, and drives the production sweeper. The default
+ * suite declares its engine rows instead and creates no store. Set `MSTAR_REAL_ENGINE=1` to enable it.
  */
 test(
   'real installed engine smoke (opt-in)',
   { skip: process.env.MSTAR_REAL_ENGINE === '1' ? false : 'set MSTAR_REAL_ENGINE=1 to probe the installed mstar-harness' },
   async t => {
-    const native = await makeNativeFixture();
+    const native = await makeNativeFixture({ harnessInsideRepo: true, cleanTrack: true });
     t.after(() => native.teardown());
 
-    // Public setup only. A store-era CLI refuses a fixture harness that has no store, and refuses
-    // to initialize one without a repository identity: the fixture declares its own local identity,
-    // and `store upgrade` imports the snapshot already written into this harness.
-    const engineEnv = { ...native.env, PATH: process.env.PATH };
-    await writeFile(join(native.main, '.mstarc'), '[collaboration]\nmode=local\nrepo_id=fixture-native\n');
-    await native.git(['add', '.mstarc'], native.main);
-    await native.git(['commit', '-m', 'fixture collaboration identity'], native.main);
-    let upgrade;
-    try {
-      upgrade = await exec('mstar-harness', ['store', 'upgrade', '--harness', native.harness, '--operator', 'fixture'], {
-        cwd: native.main,
-        env: engineEnv,
-        maxBuffer: 8 * 1024 * 1024,
-      });
-    } catch (error) {
-      assert.fail(`store upgrade must provision the fixture store: ${String(error.stdout ?? '')}${String(error.stderr ?? error.message)}`);
-    }
-    const provisioned = JSON.parse(upgrade.stdout);
-    assert.equal(provisioned.status, 'ok', upgrade.stdout);
-    assert.equal(provisioned.data.imported >= 1, true, upgrade.stdout);
-
-    // The installed engine's own contract, driven with the exact argv the sweeper uses. A
-    // store-era CLI answers the JSON envelope, while the sweeper's row parser targets the earlier
-    // `verdict | kind | ref | reason` shape — the fixture engine above reproduces that shape. The
-    // smoke therefore asserts the store-backed engine's decisions directly instead of relabelling
-    // them as the row contract.
+    const engineEnv = { ...native.env, PATH: process.env.PATH ?? FIXTURE_PATH_FALLBACK };
     const installed = async args => {
       try {
         const { stdout } = await exec('mstar-harness', args, { cwd: native.main, env: engineEnv, maxBuffer: 8 * 1024 * 1024 });
@@ -3116,26 +3131,158 @@ test(
         return { code: error.code, stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') };
       }
     };
-    const engineArgs = path => ['worktree', 'cleanup', '--workflow', WORKFLOW, '--harness', native.harness, '--worktree', path];
-    for (const path of Object.values(native.worktrees)) {
-      const dry = await installed(engineArgs(path));
-      assert.equal(dry.code, 0, dry.stderr);
-      const decided = JSON.parse(dry.stdout);
-      assert.equal(decided.status, 'ok', dry.stdout);
+    const provision = async args => {
+      const result = await installed(args);
+      assert.equal(result.code, 0, `${args.join(' ')}: ${result.stdout}${result.stderr}`);
+      const envelope = JSON.parse(result.stdout);
+      assert.equal(envelope.status, 'ok', result.stdout);
+      return envelope;
+    };
+
+    await writeFile(join(native.main, '.mstarc'), '[collaboration]\nmode=local\nrepo_id=fixture-native\n');
+    await native.git(['add', '.mstarc'], native.main);
+    await native.git(['commit', '-m', 'fixture collaboration identity'], native.main);
+    const snapshotText = readFileSync(native.snapshot, 'utf8');
+    const planDir = join(native.harness, 'plans');
+    const planFile = join(planDir, 'fixture-plan.md');
+    await mkdir(planDir, { recursive: true });
+    await writeFile(planFile, '---\nplan_id: fixture-plan\n---\n# Fixture plan\n');
+
+    const initialized = await provision(['store', 'init', '--harness', native.harness, '--discard-legacy']);
+    assert.equal(initialized.data.authorityState, 'active', initialized.stdout);
+    assert.equal(existsSync(join(native.harness, 'store.db')), true);
+    // The sweeper reads the fixture declaration file while the store-era engine reads execution rows.
+    await mkdir(join(native.harness, 'workflows', WORKFLOW), { recursive: true });
+    await writeFile(native.snapshot, snapshotText);
+
+    const sessionId = 'fixture-native-session';
+    const common = ['--harness', native.harness, '--session-id', sessionId];
+    await provision([
+      'workflow', 'register', '--workflow', WORKFLOW,
+      '--plan-id', 'fixture-plan', '--plan-title', 'Fixture plan', '--plan-file', planFile,
+      '--delivery-kind', 'verification/report-only', '--completion-policy', 'fixture smoke', ...common,
+    ]);
+    await provision(['plan', 'bind', '--workflow', WORKFLOW, ...common]);
+    await provision([
+      'plan', 'prepare', '--workflow', WORKFLOW, '--plan', 'fixture-plan',
+      '--worktree-path', native.worktrees['fixture-a'], '--working-branch', native.branches['fixture-a'],
+      '--acceptance-gate', 'pm-acceptance', '--findings-cleanup', 'allow-residual', ...common,
+    ]);
+    await provision([
+      'plan', 'progress', '--workflow', WORKFLOW, '--plan', 'fixture-plan',
+      '--progress', JSON.stringify({
+        status: 'InProgress',
+        summary: 'fixture cleanup proof',
+        evidence_paths: [],
+        track_branches: Object.values(native.branches),
+      }),
+      ...common,
+    ]);
+    const qcReport = join(planDir, 'fixture-qc.md');
+    const acceptanceReport = join(planDir, 'fixture-acceptance.md');
+    const evidenceFile = join(planDir, 'fixture-evidence.json');
+    await writeFile(qcReport, '# Fixture QC\n');
+    await writeFile(acceptanceReport, '# Fixture acceptance\n');
+    await writeFile(evidenceFile, `${JSON.stringify({
+      qc: { decision: 'Approve', reports: [qcReport], consolidated: qcReport },
+      acceptance: { gate: 'pm-acceptance', decision: 'pass', report: acceptanceReport },
+    }, null, 2)}\n`);
+    const completed = await provision([
+      'plan', 'complete', '--workflow', WORKFLOW, '--plan', 'fixture-plan', '--file', evidenceFile, ...common,
+    ]);
+    assert.equal(completed.data.data.plan.status, 'Done', JSON.stringify(completed));
+    await provision(['status', 'workflow-close', '--workflow', WORKFLOW, '--reason', 'fixture cleanup proof', ...common]);
+
+    // The production sweeper, not a direct cleanup call, consumes the real store-era envelope.
+    native.env.PATH = engineEnv.PATH;
+    const dry = await native.run();
+    assert.equal(dry.code, 0, dry.stdout);
+    assert.deepEqual(dry.document.refusals, []);
+    assert.equal(dry.document.commands.length, Object.keys(native.worktrees).length);
+    await native.git(['merge-base', '--is-ancestor', native.branches['fixture-clean'], 'iteration/fixture'], native.main);
+    let engineProposals = 0;
+    for (const [trackId, path] of Object.entries(native.worktrees)) {
+      const record = dry.document.commands.find(candidate => candidate.argv.includes(path));
+      assert.ok(record, `${trackId}: the sweeper probed the exact path`);
+      assert.deepEqual(record.argv, [
+        'mstar-harness', 'worktree', 'cleanup',
+        '--workflow', WORKFLOW, '--harness', native.harness, '--worktree', path,
+      ]);
+      assert.equal(record.exit_code, 0, record.stderr);
+      const envelope = JSON.parse(record.stdout);
+      assert.equal(envelope.status, 'ok', record.stdout);
       assert.equal(
-        decided.data.decisions.some(decision => decision.kind === 'worktree' && decision.ref === path
+        envelope.data.decisions.some(decision => decision.kind === 'worktree' && decision.ref === path
           && decision.verdict === 'remove' && decision.reason === 'cleanup.remove.merged'),
         true,
-        dry.stdout,
+        record.stdout,
       );
+      const track = trackOf(dry.document, trackId);
+      const actions = track.actions;
+      const targetAction = actions.find(candidate => candidate.kind === 'reclaim-target');
+      assert.equal(targetAction.verdict, 'propose', JSON.stringify(actions));
+      const engineAction = actions.find(candidate => candidate.kind === 'engine-worktree-removal');
+      if (trackId === 'fixture-clean') {
+        assert.equal(track.worktree.submodule_gitlinks, 0, JSON.stringify(track.worktree));
+        assert.equal(engineAction.ref, path);
+        assert.equal(engineAction.verdict, 'propose', JSON.stringify(actions));
+        assert.equal(engineAction.reason, 'sweeper.propose.engine-remove');
+        engineProposals += 1;
+      } else {
+        assert.equal(engineAction.verdict, 'blocked', JSON.stringify(actions));
+        assert.equal(engineAction.reason, 'sweeper.blocked.submodule-gitlinks');
+      }
     }
+    assert.equal(engineProposals, 1, 'the clean exact-path track must project the real engine remove decision');
 
-    // The measured submodule refusal is the engine's own answer, not a fixture-invented one.
-    for (const path of Object.values(native.worktrees)) {
-      const applied = await installed([...engineArgs(path), '--apply']);
-      assert.equal(applied.code, 1, applied.stdout);
-      assert.match(`${applied.stdout}${applied.stderr}`, /working trees containing submodules cannot be moved or removed/);
-      assert.equal(existsSync(path), true, 'the engine leaves a submodule worktree in place');
+    const apply = await native.run(['--apply']);
+    assert.equal(apply.code, 1, apply.stdout);
+    assert.equal(apply.document.ok, false);
+    assert.deepEqual(apply.document.refusals, []);
+    for (const [trackId, path] of Object.entries(native.worktrees)) {
+      const track = trackOf(apply.document, trackId);
+      const handover = apply.document.commands.find(record => record.argv.includes('--apply') && record.argv.includes(path));
+      assert.ok(handover, `${trackId}: the sweeper handed the exact path to the real engine`);
+      assert.deepEqual(handover.argv, [
+        'mstar-harness', 'worktree', 'cleanup',
+        '--workflow', WORKFLOW, '--harness', native.harness, '--worktree', path, '--apply',
+      ]);
+      assert.equal(track.worktree.listed, false);
+      assert.equal(track.worktree.exists, false);
+      assert.equal(track.target.exists, false);
+      assert.equal(existsSync(path), false, 'the owned worktree must actually be removed');
+
+      if (trackId === 'fixture-clean') {
+        assert.deepEqual(actionPairs(track), [
+          ['reclaim-target', 'executed'],
+          ['engine-worktree-removal', 'executed'],
+          ['prune', 'absent'],
+        ], JSON.stringify(track.actions));
+        assert.equal(handover.exit_code, 0, handover.stdout);
+        const removed = JSON.parse(handover.stdout);
+        assert.equal(removed.status, 'ok', handover.stdout);
+      } else {
+        assert.deepEqual(actionPairs(track), [
+          ['reclaim-target', 'executed'],
+          ['engine-worktree-removal', 'blocked'],
+          ['fallback-worktree-removal', 'executed'],
+          ['prune', 'executed'],
+          ['engine-branch-removal', 'retained'],
+        ], JSON.stringify(track.actions));
+        const blocked = track.actions.find(action => action.verdict === 'blocked');
+        assert.equal(blocked.reason, 'sweeper.blocked.submodule-gitlinks');
+        assert.match(blocked.detail, /working trees containing submodules cannot be moved or removed/);
+        assert.equal(handover.exit_code, 1, handover.stdout);
+        const refusal = JSON.parse(handover.stdout);
+        assert.equal(refusal.command, 'worktree.cleanup');
+        assert.equal(refusal.status, 'refused');
+        assert.equal(refusal.code, 'worktree.cleanup.refused');
+        assert.match(refusal.message, /working trees containing submodules cannot be moved or removed/);
+      }
     }
+    assert.equal(
+      apply.document.commands.filter(record => record.argv.includes('--apply')).every(record => !record.argv.includes('--force') && !record.argv.includes('-f')),
+      true,
+    );
   },
 );
