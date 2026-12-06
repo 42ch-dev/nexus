@@ -141,4 +141,33 @@ describe('Tabs', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Edit' }));
     expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('Initial');
   });
+
+  it('pins the active and inactive trigger recipes', () => {
+    render(<TabSet defaultValue="Agent" />);
+    const active = screen.getByRole('tab', { name: 'Agent' });
+    const inactive = screen.getByRole('tab', { name: 'Workspace' });
+
+    expect(active).toHaveAttribute('aria-selected', 'true');
+    expect(active).toHaveClass('bg-background-100', 'text-gray-1000', 'shadow-card');
+
+    expect(inactive).toHaveAttribute('aria-selected', 'false');
+    expect(inactive).toHaveClass('text-gray-800', 'hover:bg-gray-alpha-100', 'hover:text-gray-1000');
+    expect(inactive).not.toHaveClass('bg-background-100');
+    expect(inactive).not.toHaveClass('shadow-card');
+  });
+
+  it('keeps trigger motion token-driven and reduced-motion safe', () => {
+    render(<TabSet defaultValue="Agent" />);
+    expect(screen.getByRole('tab', { name: 'Agent' })).toHaveClass(
+      'transition-colors',
+      'duration-state',
+      'ease-standard',
+      'motion-reduce:transition-none',
+    );
+  });
+
+  it('pins the tablist well and border recipe', () => {
+    render(<TabSet defaultValue="Agent" />);
+    expect(screen.getByRole('tablist')).toHaveClass('bg-background-200', 'border-gray-alpha-400');
+  });
 });
