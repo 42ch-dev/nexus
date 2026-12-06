@@ -89,8 +89,8 @@ assigned). The runtime stays honest about that state on both sides:
   Work are refused with HTTP 400 `invalid_input` and the stable discriminator
   `error.details.field = "work_ref_missing"`; the message names the recovery
   step — assign the Work's `story_ref` (D7). The refusal surfaces
-  through the canvas error toast; no in-canvas ref-assignment step exists yet
-  (the D7-triggered next-iteration candidate). Wire contract:
+  through the canvas error toast; no in-canvas ref-assignment step exists yet.
+  Wire contract:
   [canvas-strategy-surface.md §3.5](../surfaces/canvas-strategy-surface.md).
 
 The `novel-project-init` scaffold flow then assigns the ref — it scaffolds

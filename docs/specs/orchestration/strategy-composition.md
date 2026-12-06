@@ -219,7 +219,7 @@ classification is `is_user_strategy_bundle` (`strategy_intake.rs`), the same dec
   (`yaml_intake_disabled`, non-replayable) instead of rebuilding from YAML; `None` retains the legacy
   `(None, current)` arm below. The current config affects new admissions only.
 - **Lifetime.** The `yaml-only` kill-switch that re-enabled YAML intake for one minor release after
-  default-off was removed at v1.244.0 (I-000509). Bundle discovery and import/export have no removal
+  default-off was removed at v1.244.0. Bundle discovery and import/export have no removal
   boundary: the switch changes which document executes, never whether a bundle exists or can be imported or
   exported.
 
@@ -256,7 +256,7 @@ to its recorded `content_hash` is `applied_document_changed`, and one that canno
 `applied_document_unverifiable`. Bytes edited after apply are therefore a typed refusal, not a
 reinterpreted run.
 
-**The I-000467 reclassification.** Every site the ticket named, plus `build_descriptor`, is decided by the
+**The applied-mode reclassification.** Every site the change named, plus `build_descriptor`, is decided by the
 named item; the `:line` locates that item in the current tree.
 
 | Site | Verdict |
@@ -273,10 +273,10 @@ named item; the `:line` locates that item in the current tree.
 applied document back into a hint.
 
 - **Every applied prompt runs under the `default` role.** The prompt capability sends `agent_ref: None`, so
-  a prompt role declared only in the applied document passes admission and never drives a prompt (I-000462).
+  a prompt role declared only in the applied document passes admission and never drives a prompt.
 - **`required_prompt_roles` scans `llm_judge` exits and inner-graph `acp_prompt` nodes only.** A document
   that prompts through a capability enter action contributes no required role, so a run can be admitted
-  without the `default` binding and fail at the prompt instead of at admission (I-000463).
+  without the `default` binding and fail at the prompt instead of at admission.
 - **A run whose descriptor records no applied identity still resolves against the current apply.** Rows
   persisted before the descriptor carried one, runs whose descriptor is built outside the four admission
   entries, and runs admitted while the strategy had no current apply hold no identity, so an apply installed
@@ -285,19 +285,18 @@ applied document back into a hint.
   where each is inert, unreachable with a user apply, already inheriting the root identity, or a raw
   constructor with no known production caller whose store-backed entry stays callable.
 - **Reconstruction validates inner descendants against the descriptor manifest** while it builds the graph
-  from the applied document (I-000465). The applied path admits one inner shape — a declared inner graph
+  from the applied document. The applied path admits one inner shape — a declared inner graph
   with no steps (see below) — and that shape is built and enterable: `project_inner_graphs` keeps it,
   `build_inner_graphs` inserts it, and `EnterAction::InnerGraph` spawns a child session for it. On restart
   the child's `graph_name` is checked against the descriptor manifest's `valid_inner` before the terminal
   short-circuit, so an inner graph only the applied document declares already makes the run
   non-replayable.
 - **Apply validates the bytes it installs, not whether intake can build a graph from them**, so an applied
-  document installs and then refuses at admission (I-000448). The applied path carries no bundle root —
+  document installs and then refuses at admission. The applied path carries no bundle root —
   serving a template would mean reading another package's bytes — so the §8.2.1 template refusal is
   unconditional there rather than conditional on a bad path: **any state whose `exit_when` is `llm_judge`
   is refused, and so is every inner step of every inner graph**, whether or not it names a template — the
-  schema allows an inner graph with no steps, which is the only inner-graph shape the applied path admits
-  (I-000449).
+  schema allows an inner graph with no steps, which is the only inner-graph shape the applied path admits.
 - **A standalone `judge`, `manual_wait` or `join` node has no projected preset representation and never
   will**, so a build from such a document refuses it `ir_unprojected` permanently
   ([§8.2.1](orchestration-engine.md#821-ir--task-mapping)). The authoring form is the `outer_state`
@@ -324,8 +323,8 @@ Compose, approve and apply ship. IR-primary authoring for the daemon surfaces an
 hand-authored YAML path do not: under the default `ir-only` intake, §5.1 refuses a user bundle with no
 current apply before graph construction instead of falling back to its YAML manifest, and the bundle format
 is not retired — only its hand-authored form stops being the main path. Who may write the pattern registry
-is not defined here: local presence is not a trust claim, and a publishing channel needs its own policy
-(I-000422). A followed symlink target and the member check/open window are the trust-boundary work that
+is not defined here: local presence is not a trust claim, and a publishing channel needs its own policy.
+A followed symlink target and the member check/open window are the trust-boundary work that
 policy owns.
 
 #### 7.1 Repository samples

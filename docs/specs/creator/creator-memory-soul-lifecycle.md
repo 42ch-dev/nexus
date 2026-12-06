@@ -6,8 +6,8 @@ Creator memory review lifecycle, SOUL fragments, and on-demand Creator-SOUL + pe
 
 ## Current state
 
-**Status**: Draft
-**Document class**: Draft overlay
+**Status**: Current
+**Document class**: Feature line
 **Created**: 2026-07-01
 **Scope**: Creator memory review lifecycle, SOUL fragments, and on-demand Creator-SOUL + per-World narrative cache semantics.
 **Coordinates with**:

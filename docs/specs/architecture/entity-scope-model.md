@@ -511,7 +511,7 @@ Minimum common `body` shape for Brief-era items:
 **`era_type` field (cross-profile, freeform, no validation mode).**
 
 - **Carrier:** `KnowledgeEntry.body.attributes.era_type` — an optional freeform string. Because `body.attributes` is already freeform JSON (§5.1.1 + §5.5.9.2), adding `era_type` is **additive with no schema/codegen change** (`wire_contracts_changed: false`).
-- **Recommended values:** `kingdom` / `age` / `epoch` / `period` / `sub-age` (matching product-locks PD-2). These are author-facing taxonomy hints, not an enforced enum; values are freeform strings (snake_case is conventional but not required — the product-locked `sub-age` spelling is canonical).
+- **Recommended values:** `kingdom` / `age` / `epoch` / `period` / `sub-age` (recommended values). These are author-facing taxonomy hints, not an enforced enum; values are freeform strings (snake_case is conventional but not required — the product-locked `sub-age` spelling is canonical).
 - **Custom values allowed:** authors MAY use any string (`dynasty`, `reign`, `eon`, …). Unknown values are NOT rejected and render with a default Brief-layer color (no validation error). This mirrors the cross-profile decision that `era` is world-shape and is **not** subject to `novel_category` / `game_bible_category` / `script_category` enforcement.
 - **No `ValidationMode::Era` and no `era_category` body-layer string.** No validation mode or parallel category string is introduced (mirroring the "no `brief_category`" rationale: era taxonomy is cross-profile world-shape, not a profile-specific category). The `nexus_knowledge::world_kb::validation` module has no era-specific mode.
 - **Cross-profile consistency:** `era_type` is read the same way across profiles; the Brief layer colors known recommended types and falls back to the default Brief accent for unknown/absent values. A missing `era_type` (legacy flat-era data) renders at the default nesting depth with the default color — flat-era data is **backward-compatible**.
@@ -674,7 +674,7 @@ Invalid transitions return `422` with stable error code on Daemon API.
 
 ##### 5.5.4 Rejected retention
 
-Rejected promotion candidates are retained in `Logs/kb/rejected/<YYYY-MM-DD>-<extract_job_id>.md` for audit. Retention is **indefinite** by default (no TTL); future iterations may add a `--prune-rejected` CLI — **durable roadmap:** DR-18 (`creator world kb` rejected-candidate `--prune-rejected`).
+Rejected promotion candidates are retained in `Logs/kb/rejected/<YYYY-MM-DD>-<extract_job_id>.md` for audit. Retention is **indefinite** by default (no TTL); a `--prune-rejected` CLI may be added — **durable roadmap:** DR-18 (`creator world kb` rejected-candidate `--prune-rejected`).
 
 ##### 5.5.5 Relationship to existing World KB taxonomy
 

@@ -407,7 +407,7 @@ The LLM-driven `core_context` iteration handover is shipped: the reserved `LlmSu
 
 #### OQ-7 — Multi-agent per creator
 
-Deferred. If users want two different ACP agents driving the same creator in parallel, Schedule admission can describe the intent (`ParallelAny` with different preset agents), but the worker model can't execute it; a future iteration either multiplexes one worker or spawns sibling workers.
+Deferred. If users want two different ACP agents driving the same creator in parallel, Schedule admission can describe the intent (`ParallelAny` with different preset agents), but the worker model can't execute it; supporting it needs either one multiplexed worker or sibling workers.
 
 > **Durable roadmap:** DR-09 (multi-agent per creator).
 

@@ -453,7 +453,7 @@ both in the on-disk/runtime `ModuleManifest` struct and in the generated
 `ComputeModuleDetail` wire type consumed by the registry endpoints. There is **no
 runtime-only field split today**.
 
-If a future iteration adds a genuinely runtime-only field (e.g., a cached
+If a genuinely runtime-only field is ever added (e.g., a cached
 compiled-artifact handle or ephemeral host state), that field lives only on the
 runtime `ModuleManifest` struct and is intentionally omitted from the typed
 `From<&ModuleManifest> for ModuleDetail` conversion. Such a field would not appear

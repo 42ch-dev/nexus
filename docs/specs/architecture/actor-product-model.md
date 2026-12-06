@@ -2,13 +2,13 @@
 
 ## Scope
 
-`ActorRef` (`Creator | Character`) with per-kind bearers; Creator operational ownership; Character SOUL/Memory/ToM/image; ActorWorldBinding (1..n per active Character, atomic initial binding); WorldSheet distinction; KnowledgeEntry canonical ownership and read views (Creator omniscient read, Character KnowledgeView); one-Agent-Host execution with session isolation; Viewpoint; current-vs-planned migration contract; shipped v1.185 developer maintenance (§11); non-goals.
+`ActorRef` (`Creator | Character`) with per-kind bearers; Creator operational ownership; Character SOUL/Memory/ToM/image; ActorWorldBinding (1..n per active Character, atomic initial binding); WorldSheet distinction; KnowledgeEntry canonical ownership and read views (Creator omniscient read, Character KnowledgeView); one-Agent-Host execution with session isolation; Viewpoint; migration contract; developer maintenance (§11); non-goals.
 
 ## Current state
 
-> **Status:** Draft overlay (2026-09-04 user product lock; **honesty amended 2026-09-06**). **v1.184 shipped** the Character bearer, ActorWorldBinding, three KE owner scopes, Character KnowledgeView, one-host Character execution, Character SOUL/Memory, and ToM L1/L2. **v1.185 shipped**: identity edit, reversible archive/restore, post-create WorldSheet maintenance, KE content/detail/edit/delete, and run-connected `--remember`. **v1.191 shipped** on the v1.191 plan branch (integration/PR delivery is PM-owned; no merge artifact yet): the Actor holder governance on the existing CLI/daemon surfaces — stable Creator/Character holders, native `holder_entry_id`/`disclosure`, Creator management review vs holder-filtered ActorView, the `creator_only` cutover, production extraction through the SPOKE orchestration boundary, and Connect Actor grants ([holder-governance.md](holder-governance.md)). Product vocabulary herein remains authoritative. This file is **not** a second wire/API SSOT for local implementation snapshots.
-> **Document class:** Draft overlay (product-model SSOT; user-locked product semantics, authoritative for planning)
-> **Scope:** `ActorRef` (`Creator | Character`) with per-kind bearers; Creator operational ownership; Character SOUL/Memory/ToM/image; ActorWorldBinding (1..n per active Character, atomic initial binding); WorldSheet distinction; KnowledgeEntry canonical ownership and read views (Creator omniscient read, Character KnowledgeView); one-Agent-Host execution with session isolation; Viewpoint; current-vs-planned migration contract; shipped v1.185 developer maintenance (§11); non-goals.
+> **Status:** Shipped. The Character bearer, ActorWorldBinding, three KE owner scopes, Character KnowledgeView, one-host Character execution, Character SOUL/Memory, and ToM L1/L2 are current state, together with identity edit, reversible archive/restore, post-create WorldSheet maintenance, KE content/detail/edit/delete, and the Actor holder governance on the existing CLI/daemon surfaces — stable Creator/Character holders, native `holder_entry_id`/`disclosure`, Creator management review vs holder-filtered ActorView, the `creator_only` cutover, production extraction through the SPOKE orchestration boundary, and Connect Actor grants ([holder-governance.md](holder-governance.md)). Run-connected `--remember`/capture is **not** part of the current Host capability: the current Host refuses `remember:true` on any Actor-backed prompt (Creator or Character) before any provider or memory effect (HTTP `501`; §6), while provider-only non-Actor sessions keep `422 invalid_input`. The older developer-entrance run-capture contract remains documented as historical in §11.6. Product vocabulary herein remains authoritative. This file is **not** a second wire/API SSOT for local implementation snapshots.
+> **Document class:** Product-model SSOT; user-locked product semantics, authoritative for planning.
+> **Scope:** `ActorRef` (`Creator | Character`) with per-kind bearers; Creator operational ownership; Character SOUL/Memory/ToM/image; ActorWorldBinding (1..n per active Character, atomic initial binding); WorldSheet distinction; KnowledgeEntry canonical ownership and read views (Creator omniscient read, Character KnowledgeView); one-Agent-Host execution with session isolation; Viewpoint; migration contract; developer maintenance (§11); non-goals.
 > **Coordinates with:** [entity-scope-model.md](entity-scope-model.md) (shipped KE taxonomy + scope hierarchy), [agent-host.md](../agents/agent-host.md) and [acp-client-tech-spec.md](../agents/acp-client-tech-spec.md) (the one host plane; ACP sessions), [creator-workflow.md](../creator/creator-workflow.md) and [creator-memory-soul-lifecycle.md](../creator/creator-memory-soul-lifecycle.md) (shipped Creator SOUL/Memory bearer), [spoke-adapter-architecture.md](spoke-adapter-architecture.md) (V1.164–V1.166 l5 MindState/belief/observation carriers; moment context assembly), [world-kb-runtime-architecture.md](world-kb-runtime-architecture.md), [world-membership.schema.json](../../../schemas/domain/world-membership.schema.json) (shipped Creator↔World aggregate), repo-root [STRATEGY.md](../../../STRATEGY.md) + [CONCEPTS.md](../../../CONCEPTS.md).
 
 ### 0. Document position
@@ -17,9 +17,9 @@ This file is the **durable trackable spec-path authority (SSOT) for the Actor mo
 
 **Supersession.** This lock supersedes the same-day (2026-09-04) Viewpoint-as-identity direction, which encoded Viewpoint as identity and Character as an existing World-scoped `KnowledgeEntry(block_type=character)`. That direction was rejected: a Character is a durable first-class identity, not lore. Viewpoint is demoted to subordinate execution context (§7).
 
-**Honesty invariant.** Product vocabulary in this file is accepted direction. **v1.184 shipped** stages 1–6 of §10 (identity, binding, view, execution, memory, ToM). Cite generated schemas and Daemon API for wire facts; do not treat this overlay as a dump of local handlers. **v1.185** behavior in §11 (identity edit, reversible freeze, WorldSheet maintenance, KE content maintenance, run-connected `--remember`) is **shipped**. The pre-v1.185 absence of edit/archive/content/`--remember` verbs was a maintenance gap, not proof that no Actor storage exists.
+**Honesty invariant.** Product vocabulary in this file is accepted direction. The Character bearer, ActorWorldBinding, Character KnowledgeView, one-Agent-Host Character execution, Character SOUL/Memory, and ToM L1/L2 are shipped, as are the maintenance behaviors in §11 (identity edit, reversible freeze, WorldSheet maintenance, KE content maintenance), all through the current Host. Run capture is historical only (§11.6): an Actor-backed prompt (Creator or Character) with `remember:true` is refused before any provider or memory effect (HTTP `501`), while provider-only sessions keep `422 invalid_input`. Cite generated schemas and Daemon API for wire facts; do not treat this overlay as a dump of local handlers. The absence of a maintenance verb is a maintenance gap, not proof that no Actor storage exists.
 
-**v1.191 holder amendment (shipped):** [holder-governance.md](holder-governance.md) is the technical authority for stable Creator/Character holder KEs, native disclosure, the complete `creator_only` replacement, author controls and trusted management/view policies. The holder contract is exercised on the v1.191 plan branch; §5.4, §11.4 and §11.5 below carry the shipped holder-era condition, and the pre-cutover bool descriptions remain only as the shipped-as-of-v1.185 history they describe.
+**Holder amendment (shipped):** [holder-governance.md](holder-governance.md) is the technical authority for stable Creator/Character holder KEs, native disclosure, the complete `creator_only` replacement, author controls and trusted management/view policies. The holder contract is exercised in the current runtime; §5.4, §11.4 and §11.5 below carry the holder-era condition, and the pre-cutover bool descriptions remain only as the history of the earlier condition.
 
 ### 1. Product thesis
 
@@ -134,33 +134,33 @@ One stable service-managed holder KE belongs to each Creator and Character ident
 - The ACP session (`HostSessionId`) is a pipe: isolation boundary, not identity (§2.1).
 - Actor identity in Moment context is optional and additive; the Creator-only execution path is byte-stable (§8).
 
-#### 6.1 Current-host HTTP completion (accepted target, not yet delivered)
+#### 6.1 Current-host completion limits
 
-The supported completion target is the existing `POST /v1/daemon/agent-host/sessions` and `POST /v1/daemon/agent-host/sessions/{session_id}/operations` surface. A well-formed Actor/viewpoint pair must reach the existing core Actor authority instead of the current `501 route_not_migrated` refusal. Retired `creator character run` and `creator character soul reflect` CLI entrances are not restored.
+The existing `POST /v1/daemon/agent-host/sessions` and `POST /v1/daemon/agent-host/sessions/{session_id}/operations` routes serve a valid, admitted Actor/viewpoint pair: session creation returns `200` with the echoed pair, and a prompt submission reaches the Rust-owned core Actor authority and returns `200`. `remember` absent/false executes with capture disabled. Any Actor-backed prompt (Creator or Character) with `remember:true` returns `501 route_not_migrated` before any provider or memory effect; a provider-only non-Actor session returns `422 invalid_input` for `remember:true`. Retired `creator character run` and `creator character soul reflect` CLI entrances are not restored.
 
 The native service attaches that authority once to its already admitted HostManager; it must not start another Host, provider factory, runtime or engine. Stored Creator/Character/World/binding and holder/knowledge admission remains Rust-owned at create and every effect. Native list/get echoes the Actor pair, and cache eviction must not turn an Actor session into a provider-only session. Prompt, operation inspection, bounded SSE, cancellation, shutdown and confirmed service close all use the same admitted owner. A raw native provider call is not an Actor-authorization bypass. Provider-only bodies omitting both pair members retain their existing path.
 
 Core, not an SSE subscriber, owns the original execution drain. A matching `end_turn` is successful; `max_tokens`, `max_turn_requests` and `refusal` are incomplete; accepted cancellation is cancelled; matching failure, stream fault, session stop or EOF before terminal is failed. The first matching terminal/fault is immutable. Delivery gaps are not successful transcripts. Character detailed status uses the existing `CharacterOperationResult`; generic/recovered provider journal status is not proof of Character success. Detailed outcomes remain bounded/process-lifetime (§11.6), with no automatic replay on restart.
 
-**Current-host capture limit:** the current core Host has a reservation but no complete run-capture writer. This completion target executes `remember` absent/false with capture disabled. Character `remember:true` is explicitly refused before provider/memory effects (HTTP `501 route_not_migrated`; native/core typed `not_supported`). Non-Character `remember:true` retains the existing HTTP `422 invalid_input`. It must never return a permanently pending or fabricated captured result. Historical v1.185 capture behavior below is not a claim that this newer Host entrance implements capture. Reintroducing capture requires a separately accepted complete integration of the existing memory owner, not a second pipeline.
+**Current-host capture limit:** the current core Host has a reservation but no complete run-capture writer. It executes `remember` absent/false with capture disabled; `remember:true` on any Actor-backed prompt (Creator or Character) is refused before provider/memory effects (HTTP `501 route_not_migrated`; native/core typed `not_supported`), while a provider-only non-Actor session retains HTTP `422 invalid_input`. It must never return a permanently pending or fabricated captured result. The historical capture contract (§11.6) is not implemented by this entrance. Reintroducing capture requires a separately accepted complete integration of the existing memory owner, not a second pipeline.
 
 ### 7. Viewpoint — subordinate execution context
 
 **Viewpoint** is subordinate **execution context** paired with an `ActorRef` — logically `{world_id, optional binding_id/branch_id/event_id}` — describing *from where* that Actor acts or reads within a session. Character execution requires the binding id; Creator execution omits it. Viewpoint does not repeat an actor id, is **not** identity, is **not** an Actor kind, and is **not** the name of any Character↔World association. The earlier Viewpoint-as-identity direction is superseded (§0).
 
-### 8. Current vs shipped (migration contract)
+### 8. Migration contract
 
-| Area | Shipped today (current) | Shipped v1.185 (§11) | Migration rule |
-| --- | --- | --- | --- |
-| Creator identity & storage | `creator_id` aggregate; SOUL/Memory stores; `WorldMembership` (Creator↔World) | Unchanged; the aggregate is the Creator kind's bearer | Existing tables and `creator_id` FKs are **not re-keyed**; no unified actors table |
-| Creator execution | Runs with no Character concept | Unchanged when no Character is bound | Byte-stable Creator-only path |
-| Character identity | Durable Character bearer: create/list/detail; SOUL/Memory/ToM; image/persona metadata on create (v1.184) | Identity edit + reversible archive/restore (shipped v1.185, §11) | Additive public verbs on the existing bearer; same `character_id`; **shipped v1.185** |
-| Character↔World association | ActorWorldBinding add/list/remove; atomic initial binding; last-active-binding `409`; optional WorldSheet at create/add (v1.184) | Post-create WorldSheet set/change/clear (v1.185) | `WorldMembership` stays Creator↔World only; relink does not reparent |
-| World character lore | `KnowledgeEntry(block_type=character)` rows, World-owned WorldSheets, optionally linked from bindings | Unchanged lore axis | Existing rows stay WorldSheets; binding links are explicit; **no silent migration** |
-| KE ownership | Three owner scopes on one primitive: World \| Character \| ActorWorldBinding (v1.184). Add currently has no content body | Content/detail/edit/explicit delete with immutable owners (v1.185) | Existing World-owned rows remain World-owned; no owner transfer |
-| ToM carriers | Character ToM L1+L2 on V1.164–V1.166 l5 carriers (v1.184) | Unchanged carriers; no L3 | Character mapping is additive on belief-row `holder`; `MindState.holder_entry_id` remains the carrier KE id; no new ToM engine |
-| Execution gate | Creator owns both ends + active binding; fail closed (v1.184). Process-lifetime Actor sessions | Archived-readable vs write/run split; no cross-restart resume | Never fall back to Creator/god context or a default ACP session |
-| Run → memory | Separate Character pending-review capture/review/promote (v1.184) | Explicit `--remember` on successful run only (v1.185) | No default capture; no auto-promotion |
+| Area | Current behavior | Migration rule |
+| --- | --- | --- |
+| Creator identity & storage | `creator_id` aggregate; SOUL/Memory stores; `WorldMembership` (Creator↔World). The aggregate is the Creator kind's bearer | Existing tables and `creator_id` FKs are **not re-keyed**; no unified actors table |
+| Creator execution | Runs with no Character concept; unchanged when no Character is bound | Byte-stable Creator-only path |
+| Character identity | Durable Character bearer: create/list/detail; SOUL/Memory/ToM; image/persona metadata on create; identity edit and reversible archive/restore (§11) | Additive public verbs on the existing bearer; same `character_id` |
+| Character↔World association | ActorWorldBinding add/list/remove; atomic initial binding; last-active-binding `409`; optional WorldSheet at create/add; post-create WorldSheet set/change/clear | `WorldMembership` stays Creator↔World only; relink does not reparent |
+| World character lore | `KnowledgeEntry(block_type=character)` rows, World-owned WorldSheets, optionally linked from bindings; the lore axis stays separate from actor kind | Existing rows stay WorldSheets; binding links are explicit; **no silent migration** |
+| KE ownership | Three owner scopes on one primitive: World \| Character \| ActorWorldBinding; content/detail/edit/explicit delete with immutable owners | Existing World-owned rows remain World-owned; no owner transfer |
+| ToM carriers | Character ToM L1+L2 on V1.164–V1.166 l5 carriers; no L3 | Character mapping is additive on belief-row `holder`; `MindState.holder_entry_id` remains the carrier KE id; no new ToM engine |
+| Execution gate | Creator owns both ends + active binding; fail closed; archived-readable vs write/run split; process-lifetime Actor sessions with no cross-restart resume | Never fall back to Creator/god context or a default ACP session |
+| Run → memory | Historical developer-entrance contract only: separate Character pending-review capture/review/promote and explicit `--remember` on successful run only. The current Host has no run-capture writer and refuses `remember:true` on any Actor-backed prompt (Creator or Character; HTTP `501`) before provider/memory effects, while provider-only sessions keep `422 invalid_input` (§6). | No default capture; no auto-promotion |
 
 ### 9. Non-goals (v1)
 
@@ -171,25 +171,11 @@ Core, not an SSE subscriber, owns the original execution drain. A matching `end_
 - An active Character stored with zero active bindings; last-active-binding removal that mutates state or implicitly archives/deletes the Character; any fallback to the Creator/god context or a default ACP session when a binding or view is missing/invalid.
 - ToM L3, or replacing the V1.164–V1.166 l5 carriers with a new ToM engine.
 - A first-party player (PD-09 unchanged) or any new consumption end.
-- Treating the **pre-v1.185** absence of maintenance verbs (edit, archive, KE content, `--remember`) as proof that the v1.184 public Actor API does not exist.
+- Treating the absence of a maintenance verb (edit, archive, KE content, `--remember`) as proof that the public Actor API does not exist.
 
-### 10. Staged roadmap (durable direction)
+### 11. Developer maintenance contract
 
-Dependency-ordered stages; each stage lands only on top of a working product. Execution tracking (row ids, triggers, owner projects) lives in the local Morning Star harness register and is not tracked in-repo.
-
-1. **Actor/Character contract + durable Character bearer** — **shipped v1.184.**
-2. **ActorWorldBinding + Character KnowledgeView** — **shipped v1.184.**
-3. **Execute Actor on the existing Agent Host** — **shipped v1.184.**
-4. **Multi-World binding proof** — **shipped v1.184.**
-5. **Character SOUL/Memory bearer lifecycle** — **shipped v1.184.**
-6. **Character ToM L1+L2** on the V1.164–V1.166 l5 carriers — **shipped v1.184.**
-7. **Canvas persona surface** — image, SOUL summary, bindings; after stage 1 plus observed need. (Dep: 1.) **Not scheduled in v1.185.**
-8. **Visibility/interoperability dialect evaluation** — trigger-gated and spec-only. **Not scheduled in v1.185.**
-9. **Developer maintenance loop (shipped v1.185)** — identity edit; reversible freeze; WorldSheet maintenance; KE content maintenance; explicit `--remember`. See §11.
-
-### 11. Developer maintenance contract (shipped v1.185)
-
-**Delivery status, not planning authority.** The user selected a four-plan developer API/CLI loop, reversible freeze and explicit `--remember`; no UI. The following architecture decisions resolve that scope against the shipped bearer, SQLite store and HostFacade; they shipped in v1.185. JSON Schemas remain the executable wire SSOT; names below designate the shipped v1.185 schemas and endpoints, not placeholder proposals.
+**Scope.** The developer maintenance loop is a developer API/CLI loop with reversible freeze and explicit `--remember`; there is no UI. The run → pending-candidate contract in §11.6 belongs to the historical developer entrance and is not implemented by the current Host (§6), which refuses `remember:true` on an Actor-backed prompt (Creator or Character) before any provider or memory effect, while provider-only sessions keep `422 invalid_input`. The following architecture decisions apply to the shipped bearer, SQLite store and HostFacade. JSON Schemas remain the executable wire SSOT; names below designate the shipped schemas and endpoints, not placeholder proposals.
 
 #### 11.1 Common authority, concurrency and errors
 
@@ -309,7 +295,7 @@ Any referent gives `knowledge_entry_in_use`, no counts/foreign ids disclosed. In
 
 **Historical scope:** this section describes the v1.185 entrance. The retired CLI and the current-host capture exclusion in §6.1 must not be presented as currently supported by the standalone-service Host. Its reusable identity, bounded observation and terminal/cancellation invariants remain requirements; the new entrance does not claim the historical run-capture integration.
 
-`schemas/daemon-api/agent-host/execute-operation-request.schema.json` adds optional boolean `remember` **only to Prompt**; absent/false keeps current execution and performs no memory capture. `remember:true` requires a stored admitted Character session with an exact binding; Creator/legacy sessions reject HTTP 422 `invalid_input` before Host execution. No actor, binding, digest or operation id supplied in the Prompt request can claim capture authority.
+In this historical entrance, `schemas/daemon-api/agent-host/execute-operation-request.schema.json` adds optional boolean `remember` **only to Prompt**; absent/false keeps current execution and performs no memory capture. `remember:true` requires a stored admitted Character session with an exact binding; Creator/legacy sessions reject HTTP 422 `invalid_input` before Host execution. No actor, binding, digest or operation id supplied in the Prompt request can claim capture authority.
 
 The authority is the **existing server-owned drain of the stream returned by `HostFacade::exec`**, not CLI SSE, a broadcast subscriber, model-written metadata or a fabricated digest. Snapshot active Creator id, Character id, binding id, World/viewpoint, lifecycle epoch, server-minted Host operation id and session id during admission. Transfer the activity guard and that immutable snapshot into the drain.
 
