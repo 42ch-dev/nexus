@@ -541,21 +541,25 @@ SQLX_OFFLINE=true cargo test -p nexus-acp-host -p nexus-agent-host
 
 ### rust-connect-host
 
-The Connect-only runtime bin and its supported verification shape. Needs the wasm32 target; CI sets `NEXUS42_REQUIRE_WASM_TARGET=1` so a host without it fails as a named build error. An `--exact` filter that matches no test still exits `0`, so the two exact checks below assert the one-pass line.
+The Connect-only runtime bin and its supported verification shape. Needs the wasm32 target; CI sets `NEXUS42_REQUIRE_WASM_TARGET=1` so a host without it fails as a named build error. An `--exact` filter that matches no test still exits `0`, so the two exact checks below capture the run and assert both Cargo's exit status and the one-pass line.
 
 ```bash
 cargo check -p nexus42 --no-default-features --features connect-host --bin nexus-runtime
 cargo build -p nexus42 --features connect-host --example runtime_smoke_probe
-cargo test -p nexus42 --features connect-host --test nexus_runtime_smoke \
-  headless_runtime_prints_readiness_serves_connect_and_has_no_http_listener -- --exact \
-  2>&1 | tee /tmp/nexus-runtime-smoke.log
-grep -Eq 'test result: ok\. 1 passed' /tmp/nexus-runtime-smoke.log
+if ! out=$(cargo test -p nexus42 --features connect-host --test nexus_runtime_smoke \
+  headless_runtime_prints_readiness_serves_connect_and_has_no_http_listener -- --exact 2>&1); then
+  printf '%s\n' "$out"
+  exit 1
+fi
+printf '%s\n' "$out" | grep -Eq 'test result: ok\. 1 passed'
 cargo test -p nexus42 --no-default-features --features connect-host --lib commands::connect::
 cargo test -p nexus42 --features connect-host --test connect_token_issue
-cargo test -p nexus42 --features connect-host --test command_surface_contract \
-  v1193_connect_help_describes_served_compute_surface -- --exact \
-  2>&1 | tee /tmp/nexus-command-surface.log
-grep -Eq 'test result: ok\. 1 passed' /tmp/nexus-command-surface.log
+if ! out=$(cargo test -p nexus42 --features connect-host --test command_surface_contract \
+  v1193_connect_help_describes_served_compute_surface -- --exact 2>&1); then
+  printf '%s\n' "$out"
+  exit 1
+fi
+printf '%s\n' "$out" | grep -Eq 'test result: ok\. 1 passed'
 ```
 
 ### rust-memory-remote
