@@ -134,6 +134,7 @@ SELF_TEST_README = """\
 | [plain bracket text] | Ordinary bracketed text, not a link |
 | [`gone-angle.md`](<gone-angle.md>) | Broken angle page |
 | [`leak.md`](leak.md#section) | `I-000064` origin |
+| [`leak2.md`](leak2.md) | `I-000065` second origin |
 | [`missing.md`](missing.md) | Missing |
 | [`outside.md`](../outside.md) | Outside the corpus |
 | [`notes.txt`](notes.txt) | Not a page |
@@ -188,7 +189,8 @@ def paragraphs(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """Group lines into blank-line-separated paragraphs.
 
     Returns `(start_line, joined_text)` so a phrase wrapped across source lines
-    is evaluated as one block and reported at the paragraph's first line.
+    is evaluated as one block; callers map each match back to its actual line
+    using the newlines before the match offset.
     """
     out: list[tuple[int, str]] = []
     block: list[str] = []
@@ -215,10 +217,13 @@ def paragraphs(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
 def plan_text_violations(label: str, lines: list[tuple[int, str]]) -> list[str]:
     out: list[str] = []
     for start, text in paragraphs(lines):
+        hits: dict[int, str] = {}
         for pat in PLAN_TEXT:
-            if pat.search(text):
-                out.append(f"{label}:{start}: plan text / merge reference: {pat.pattern}")
-                break
+            for match in pat.finditer(text):
+                lineno = start + text.count("\n", 0, match.start())
+                hits.setdefault(lineno, pat.pattern)
+        for lineno in sorted(hits):
+            out.append(f"{label}:{lineno}: plan text / merge reference: {hits[lineno]}")
     return out
 
 
@@ -338,16 +343,16 @@ def self_test() -> list[str]:
         if bool(FILENAME_BAD.search(name)) != should_match:
             out.append(f"expected filename {'rejected' if should_match else 'accepted'}: {name}")
     index_lines = index_section(SELF_TEST_README)
-    marked_start = next(
-        (start for start, text in paragraphs(index_lines) if "`I-000064`" in text),
-        None,
-    )
+    first_row = next(lineno for lineno, line in index_lines if "`I-000064`" in line)
+    second_row = next(lineno for lineno, line in index_lines if "`I-000065`" in line)
     plan_hits = plan_text_violations("README", index_lines)
-    if len(plan_hits) != 1 or not plan_hits[0].startswith(f"README:{marked_start}:"):
-        out.append(f"a marked index row must be the only plan-text hit, got: {plan_hits}")
+    expected_rows = {first_row, second_row}
+    found_rows = {int(hit.split(":", 2)[1]) for hit in plan_hits}
+    if len(plan_hits) != 2 or found_rows != expected_rows or first_row == second_row:
+        out.append(f"each marked index row must be reported on its own line, got: {plan_hits}")
     wrapped = plan_text_violations("W", [(5, "Lead-in line"), (6, "future"), (7, "iterations may add")])
-    if len(wrapped) != 1 or not wrapped[0].startswith("W:5:"):
-        out.append(f"a wrapped phrase must report its paragraph start, got: {wrapped}")
+    if len(wrapped) != 1 or not wrapped[0].startswith("W:6:"):
+        out.append(f"a wrapped phrase must report its match line, got: {wrapped}")
     for heading in ("## future", "### future", "###### future"):
         heading_bound = plan_text_violations("H", [(1, heading), (2, "iterations may add")])
         if heading_bound:
@@ -363,6 +368,7 @@ def self_test() -> list[str]:
         (root / "collapsed.md").write_text("# Collapsed\n", encoding="utf-8")
         (root / "shortcut.md").write_text("# Shortcut\n", encoding="utf-8")
         (root / "leak.md").write_text("# Leak\n", encoding="utf-8")
+        (root / "leak2.md").write_text("# Leak 2\n", encoding="utf-8")
         (root / "notes.txt").write_text("notes\n", encoding="utf-8")
         links = check_index_links(SELF_TEST_README, root=root, label="README")
     expected = {
