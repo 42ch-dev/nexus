@@ -67,9 +67,11 @@ updates:
         patterns:
           - "*"
         exclude-patterns:
+          # Both stay OUT of the floating group: `spoke-*` is the lockstep
+          # family, and `libp2p` is its `=0.57.1` exact pin (P3-017). The
+          # lockstep group below owns them — a dependency matching two groups
+          # joins the first one (this one), so exclusion is what routes it.
           - "spoke-*"
-          # Lockstep exact pin `=0.57.1` tracks spoke-connect's libp2p minor
-          # line; a grouped float would split them (I-000646 P3-017).
           - "libp2p"
         update-types:
           - minor
@@ -77,7 +79,11 @@ updates:
       cargo-spoke-lockstep:
         applies-to: version-updates
         patterns:
+          # spokes move as one set; libp2p rides the same line as
+          # spoke-connect (exact `=0.57.1` today, so no update PR until that
+          # pin is relaxed — then it follows the spoke lockstep, DEP-01).
           - "spoke-*"
+          - "libp2p"
         update-types:
           - minor
           - patch
