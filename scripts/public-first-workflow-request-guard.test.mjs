@@ -528,7 +528,10 @@ process.env.TMPDIR = realTmp;
 process.env.TEMP = realTmp;
 process.env.TMP = realTmp;
 
-const root = fs.mkdtempSync(join(realTmp, 'win-root-'));
+// Everything this preload creates lives under the test's own fixture root,
+// which the suite removes; the system temp directory is never polluted.
+const fixtureRoot = process.env.GUARD_TEST_FIXTURE_ROOT;
+const root = fs.mkdtempSync(join(fixtureRoot, 'win-root-'));
 const powershellDir = join(root, 'System32', 'WindowsPowerShell', 'v1.0');
 fs.mkdirSync(powershellDir, { recursive: true });
 if ('${mode}' === 'not-a-file') {
@@ -541,7 +544,7 @@ if ('${mode}' === 'not-a-file') {
   fs.writeFileSync(join(powershellDir, 'powershell.exe'), '');
 }
 
-const bait = fs.mkdtempSync(join(realTmp, 'win-bait-'));
+const bait = fs.mkdtempSync(join(fixtureRoot, 'win-bait-'));
 fs.writeFileSync(join(bait, 'powershell.exe'), '');
 process.env.PATH = bait;
 process.chdir(bait);
@@ -779,6 +782,7 @@ function runGuardChild({
   if (allowedUrl !== undefined) env.NEXUS_WORKFLOW_ALLOWED_URL = allowedUrl;
   if (dshRealpath !== undefined) env.NEXUS_WORKFLOW_DSH_REALPATH = dshRealpath;
   if (spec !== undefined) env.GUARD_TEST_SPEC = JSON.stringify(spec);
+  env.GUARD_TEST_FIXTURE_ROOT = FIXTURE_ROOT;
   if (preloads.length > 0) env.NODE_OPTIONS = preloads.map((path) => `--import=${path}`).join(' ');
   const [command, args] = direct ? [entry, []] : [process.execPath, [entry]];
   return new Promise((resolvePromise) => {
