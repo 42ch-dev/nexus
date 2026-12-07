@@ -2708,10 +2708,13 @@ states:
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
         match &err {
-            PresetLoadError::YamlParse(e) => assert!(
-                e.location().is_none(),
-                "the strict-only rejection must not carry a source span: {e:?}"
-            ),
+            PresetLoadError::YamlParse(_) => {
+                let message = format!("{err}");
+                assert!(
+                    message.contains("integer") && message.contains("string"),
+                    "the strict rejection must identify the type mismatch: {message}"
+                );
+            }
             other => panic!("the strict-only rejection must keep the YamlParse shape: {other:?}"),
         }
     }
