@@ -110,9 +110,9 @@ function matches(schema, data, cache) {
     if (schema.maxLength !== undefined && scalarCount > schema.maxLength) {
       return false;
     }
-    if (Object.prototype.hasOwnProperty.call(schema, 'minLength') && data.trim() !== data) {
-      return false;
-    }
+    // Trimmed non-empty display names are a production rule
+    // (crates/nexus-local-db/src/character.rs), not a schema constraint:
+    // the schema declares length bounds only.
     if (schema.pattern && !new RegExp(schema.pattern).test(data)) {
       return false;
     }
@@ -197,9 +197,9 @@ function main() {
   assertReject(character, { ...validCharacter, display_name: 'a'.repeat(121) }, 'display name too long');
   assertAccept(character, { ...validCharacter, display_name: '你'.repeat(120) }, '120 CJK scalars');
   assertReject(character, { ...validCharacter, display_name: '你'.repeat(121) }, '121 CJK scalars');
-  assertReject(character, { ...validCharacter, display_name: ' Ada' }, 'leading whitespace');
-  assertReject(character, { ...validCharacter, display_name: 'Ada ' }, 'trailing whitespace');
-  assertReject(character, { ...validCharacter, display_name: '   ' }, 'whitespace only');
+  assertAccept(character, { ...validCharacter, display_name: ' Ada' }, 'leading whitespace is not a schema constraint');
+  assertAccept(character, { ...validCharacter, display_name: 'Ada ' }, 'trailing whitespace is not a schema constraint');
+  assertAccept(character, { ...validCharacter, display_name: '   ' }, 'whitespace-only name still meets minLength');
   assertReject(character, { ...validCharacter, persona: 'not-an-object' }, 'invalid persona metadata');
   assertReject(character, { ...validCharacter, character_id: 'chr_ABCDEF' }, 'uppercase hex id');
 
@@ -230,13 +230,13 @@ function main() {
   const pagination = { limit: 20, has_more: false };
   assertAccept(detail, { character: validCharacter }, 'character detail');
   assertAccept(detail, { character: { ...validCharacter, display_name: '你'.repeat(120) } }, 'detail 120 CJK');
-  assertReject(detail, { character: { ...validCharacter, display_name: ' Ada' } }, 'detail leading whitespace');
-  assertReject(detail, { character: { ...validCharacter, display_name: 'Ada ' } }, 'detail trailing whitespace');
+  assertAccept(detail, { character: { ...validCharacter, display_name: ' Ada' } }, 'detail leading whitespace satisfies declared bounds');
+  assertAccept(detail, { character: { ...validCharacter, display_name: 'Ada ' } }, 'detail trailing whitespace satisfies declared bounds');
   assertAccept(createRes, { character: validCharacter, binding: validBinding }, 'create response');
-  assertReject(
+  assertAccept(
     createRes,
     { character: { ...validCharacter, display_name: ' Ada' }, binding: validBinding },
-    'create response leading whitespace',
+    'create response leading whitespace satisfies declared bounds',
   );
   assertAccept(listRes, { items: [validCharacter], pagination }, 'list response');
   assertAccept(bindingDetail, { binding: validBinding }, 'binding detail');
@@ -244,10 +244,10 @@ function main() {
   assertAccept(updateBindingReq, { expected_revision: 0, world_sheet_entry_id: null }, 'update binding null clear');
   assertReject(updateBindingReq, { expected_revision: 0, extra: true }, 'update binding unknown member');
   assertReject(updateBindingReq, { expected_revision: 0, world_sheet_entry_id: 'x'.repeat(129) }, 'update binding sheet too long');
-  assertReject(
+  assertAccept(
     listRes,
     { items: [{ ...validCharacter, display_name: 'Ada ' }], pagination },
-    'list response trailing whitespace',
+    'list response trailing whitespace satisfies declared bounds',
   );
 
 
