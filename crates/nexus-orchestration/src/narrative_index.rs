@@ -1240,10 +1240,9 @@ mod tests {
                 section: "- F003: the dagger",
             },
         ];
-        let outcomes =
-            promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
-                .await
-                .unwrap();
+        let outcomes = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap();
 
         let allocated: Vec<&str> = outcomes
             .iter()
@@ -1287,10 +1286,9 @@ mod tests {
                 section: "- F003: the sword",
             },
         ];
-        let outcomes =
-            promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
-                .await
-                .unwrap();
+        let outcomes = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap();
 
         assert!(outcomes[0].allocated.is_empty());
         assert!(
@@ -1335,10 +1333,9 @@ mod tests {
                 section: "- F002: the prophecy",
             },
         ];
-        let outcomes =
-            promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
-                .await
-                .unwrap();
+        let outcomes = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap();
 
         assert!(outcomes[0].allocated.is_empty(), "rejected id not counted");
         assert!(
@@ -1352,7 +1349,11 @@ mod tests {
         );
         assert_eq!(outcomes[1].allocated, vec!["F002".to_string()]);
         assert!(outcomes[1].conflict.is_none());
-        assert_eq!(recording.commits().len(), 1, "valid row commits exactly once");
+        assert_eq!(
+            recording.commits().len(),
+            1,
+            "valid row commits exactly once"
+        );
 
         let written = fs::read_to_string(work.join("Outlines/foreshadowing.md")).unwrap();
         let rows = parse_foreshadowing_index(&written).unwrap();
@@ -1436,7 +1437,10 @@ mod tests {
             err.to_string().contains("no works row"),
             "expected port refusal, got: {err}"
         );
-        assert!(recording.commits().is_empty(), "refused commit not recorded");
+        assert!(
+            recording.commits().is_empty(),
+            "refused commit not recorded"
+        );
         assert_eq!(fs::read(&path).unwrap(), before, "index bytes untouched");
     }
 
@@ -1463,10 +1467,9 @@ mod tests {
                 section: "",
             },
         ];
-        let outcomes =
-            promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
-                .await
-                .unwrap();
+        let outcomes = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap();
         assert!(outcomes
             .iter()
             .all(|o| o.allocated.is_empty() && o.conflict.is_none()));
