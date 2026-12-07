@@ -278,13 +278,7 @@ impl CoreHomeService {
         }
 
         let cache_path = self.nexus_home.join("creator_identity_cache.json");
-        let mut cache = if cache_path.exists() {
-            load_identity_cache_strict(&cache_path)?
-        } else {
-            serde_json::json!({ "creators": {} })
-        };
-        set_cached_display_name(&mut cache, creator_id, display_name);
-        save_identity_cache(&cache_path, &cache)
+        update_identity_cache_display_name(&cache_path, creator_id, display_name)
     }
 
     /// Project the status/detail of one creator: identity-cache metadata,
@@ -346,8 +340,10 @@ impl CoreHomeService {
             }
         }
 
+        // Preflight the on-disk cache before the SQL write; the shared helper
+        // reloads and saves the cache after the SQL upsert.
         let cache_path = self.nexus_home.join("creator_identity_cache.json");
-        let mut cache = if cache_path.exists() {
+        let cache = if cache_path.exists() {
             load_identity_cache_strict(&cache_path)?
         } else {
             serde_json::json!({"creators": {}})
@@ -379,10 +375,8 @@ impl CoreHomeService {
                 return Err(err);
             }
             pool.close().await;
-            set_cached_display_name(&mut cache, creator_id, display_name);
+            update_identity_cache_display_name(&cache_path, creator_id, display_name)?;
         }
-
-        save_identity_cache(&cache_path, &cache)?;
 
         let cache = load_identity_cache(&self.nexus_home);
         let entry = get_identity_entry(&cache, creator_id);
@@ -776,6 +770,24 @@ fn atomic_write(path: &Path, contents: &str) -> std::io::Result<()> {
     }
 }
 
+/// Insert one creator's display name into the identity cache: load (or start
+/// empty), mutate, and save. Shared by every core cache mutation path; the
+/// load-modify-save sequence is intentionally unlocked until Task 2 adds the
+/// OS file lock.
+fn update_identity_cache_display_name(
+    cache_path: &Path,
+    creator_id: &str,
+    display_name: &str,
+) -> CoreResult<()> {
+    let mut cache = if cache_path.exists() {
+        load_identity_cache_strict(cache_path)?
+    } else {
+        serde_json::json!({ "creators": {} })
+    };
+    set_cached_display_name(&mut cache, creator_id, display_name);
+    save_identity_cache(cache_path, &cache)
+}
+
 /// Write the identity cache to disk with an atomic temp-file + rename.
 pub fn save_identity_cache(cache_path: &Path, cache: &serde_json::Value) -> CoreResult<()> {
     if let Some(parent) = cache_path.parent() {
@@ -1082,5 +1094,66 @@ mod tests {
             Some("corrupt"),
             "a rejected document is left untouched"
         );
+    }
+
+    /// I-000714: the shared cache helper's load-modify-save sequence is shared
+    /// by every core mutation path, so writers racing on distinct creator ids
+    /// must not lose each other's entries. Eight barrier-started writers each
+    /// update one creator id; the base entry plus all eight must survive.
+    ///
+    /// The helper is deliberately unlocked in Task 1, so this regression is RED
+    /// (lost updates) until Task 2 puts one OS lock around the sequence.
+    #[test]
+    fn concurrent_identity_cache_updates_preserve_all_entries() {
+        const WRITERS: usize = 8;
+        const ROUNDS: usize = 32;
+        const BASE: &str = "ctr_concurrentbase0";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let cache_path = tmp.path().join("creator_identity_cache.json");
+        let mut seed = serde_json::json!({ "creators": {} });
+        set_cached_display_name(&mut seed, BASE, "Base");
+        save_identity_cache(&cache_path, &seed).expect("seed identity cache");
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(WRITERS));
+        for round in 0..ROUNDS {
+            save_identity_cache(&cache_path, &seed).expect("reset identity cache");
+
+            let writers: Vec<_> = (0..WRITERS)
+                .map(|writer| {
+                    let cache_path = cache_path.clone();
+                    let barrier = std::sync::Arc::clone(&barrier);
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        let creator_id = format!("ctr_concurrentwriter{writer}0");
+                        let display_name = format!("Writer {writer}");
+                        update_identity_cache_display_name(&cache_path, &creator_id, &display_name)
+                    })
+                })
+                .collect();
+
+            // Collect every writer result: an errored update is a lost entry.
+            let results: Vec<_> = writers
+                .into_iter()
+                .map(|writer| writer.join().expect("writer thread"))
+                .collect();
+            let errors: Vec<_> = results
+                .iter()
+                .filter_map(|result| result.as_ref().err())
+                .collect();
+
+            let cache = load_identity_cache_strict(&cache_path).expect("identity cache");
+            let expected: Vec<String> = std::iter::once(BASE.to_string())
+                .chain((0..WRITERS).map(|writer| format!("ctr_concurrentwriter{writer}0")))
+                .collect();
+            let missing: Vec<_> = expected
+                .iter()
+                .filter(|creator_id| get_identity_entry(&cache, creator_id.as_str()).is_none())
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "round {round}: concurrent cache updates lost entries {missing:?}; writer errors: {errors:?}"
+            );
+        }
     }
 }
