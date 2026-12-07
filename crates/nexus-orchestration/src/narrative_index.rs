@@ -361,6 +361,12 @@ fn cell(cells: &[String], idx: usize) -> String {
     cells.get(idx).cloned().unwrap_or_default()
 }
 
+/// `true` when a description round-trips the pipe-delimited table: no column
+/// separator (`|`) and no line break (a row separator).
+fn description_is_table_safe(description: &str) -> bool {
+    !description.contains('|') && !description.contains('\n') && !description.contains('\r')
+}
+
 /// Serialize rows back into the canonical `foreshadowing.md` table.
 ///
 /// Emits the canonical header + separator (byte-identical to the scaffolded
@@ -581,44 +587,75 @@ fn foreshadowing_index_path(work_dir: &Path) -> PathBuf {
     work_dir.join("Outlines").join("foreshadowing.md")
 }
 
-/// Promote inline `F###` declarations from a chapter outline section into the
-/// Work's `foreshadowing.md` index.
+/// One chapter outline's `## Foreshadowing Touched (F###)` section, paired
+/// with the outline name used for per-outline error attribution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutlineSection<'a> {
+    /// Outline file name (or any caller label) for logging/attribution.
+    pub name: &'a str,
+    /// The extracted foreshadowing section body.
+    pub section: &'a str,
+}
+
+/// Outcome of promoting one outline inside [`promote_outlines_to_index`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlinePromotion {
+    /// The `name` supplied in the [`OutlineSection`].
+    pub name: String,
+    /// Newly appended `F###` ids from this outline.
+    pub allocated: Vec<String>,
+    /// Set when a conflicting description discarded this outline's rows.
+    pub conflict: Option<String>,
+}
+
+/// Promote inline `F###` declarations from several chapter outline sections
+/// into the Work's `foreshadowing.md` index in one sweep.
 ///
-/// Reads the current index (creating it fresh if absent), then for each
-/// declaration carrying an explicit `F###` token:
+/// Reads and parses the index once, merges every outline's declarations, and
+/// commits at most once (only when at least one row was appended). Per-outline
+/// isolation: a conflicting description or a description the table format
+/// cannot represent discards only that outline's rows (its already-appended ids
+/// are rolled back) and is reported in [`OutlinePromotion::conflict`]; other
+/// outlines still land in the same commit. Batch-level failures
+/// (unreadable/invalid index, missing executor, refused commit) return `Err`
+/// and write nothing.
 ///
-/// - `F###` not already in the index → append a new `planned` row.
+/// Merge rules per declaration carrying an explicit `F###` token:
+///
+/// - `F###` not already in the index (or appended by an earlier outline) →
+///   append a new `planned` row.
 /// - `F###` already present with the **same** description → no-op
 ///   (idempotent re-promotion).
-/// - `F###` already present with a **conflicting** description → error
-///   (overlay §3.1: "Duplicate id with conflicting description → fail …").
+/// - `F###` already present with a **conflicting** description → fail the
+///   current outline (overlay §3.1: "Duplicate id with conflicting
+///   description → fail …").
+/// - description contains `|` or a line break → fail the current outline (the
+///   pipe-delimited table cannot represent it, so serializing would corrupt
+///   the row).
 ///
 /// **W-2 policy**: only bullets containing an explicit `F###` token are
 /// eligible for promotion (see [`extract_inline_f_declarations`]). Notes,
 /// TODOs, and prose without the `F###` marker are ignored — they are NOT
-/// allocated a new id. This keeps the index free of spurious ids from
-/// non-declaration bullets.
+/// allocated a new id.
 ///
 /// The file is rewritten atomically through the injected Work artifact port
 /// (Work lock + durable atomic write, ADR #485 §6.1 P2 row 5) so a crash never
-/// leaves a torn index. Returns the list of **newly appended** `F###` ids
-/// (explicit ids that were not previously indexed).
+/// leaves a torn index. A no-op sweep neither writes nor touches the mtime.
 ///
 /// `workspace_dir` is the workspace root owning `Works/`; `work_ref` names the
 /// Work whose `Outlines/foreshadowing.md` receives the rows.
 ///
 /// # Errors
 ///
-/// Returns an error if the index file exists but cannot be read, the executor
-/// is not wired, the port refuses the commit, a data row has an invalid
-/// status cell (see [`IndexParseError`]), or a conflicting-description
-/// duplicate is detected.
-pub async fn promote_outline_to_index(
+/// Returns an error if the index file exists but cannot be read, a data row
+/// has an invalid status cell (see [`IndexParseError`]), the executor is not
+/// wired, or the port refuses the commit.
+pub async fn promote_outlines_to_index(
     workspace_dir: &Path,
     work_ref: &str,
-    outline_section: &str,
+    outlines: &[OutlineSection<'_>],
     executor: Option<&Arc<dyn WorkspaceExecutor>>,
-) -> Result<Vec<String>> {
+) -> Result<Vec<OutlinePromotion>> {
     let index_path = foreshadowing_index_path(&workspace_dir.join("Works").join(work_ref));
     let existing_content = match std::fs::read_to_string(&index_path) {
         Ok(c) => c,
@@ -630,36 +667,63 @@ pub async fn promote_outline_to_index(
     };
     let mut rows = parse_foreshadowing_index(&existing_content)?;
 
-    let declarations = extract_inline_f_declarations(outline_section);
-    let mut allocated = Vec::new();
-    for decl in declarations {
-        // W-2: `extract_inline_f_declarations` only yields declarations that
-        // carry an explicit `F###` token, so `decl.id` is always `Some`.
-        // Defensive guard: if a future change reintroduces id-less
-        // declarations, skip them rather than allocating silently.
-        let Some(id) = decl.id else {
-            continue;
-        };
-        if let Some(row) = rows.iter().find(|r| r.id == id) {
-            if row.description == decl.description {
-                // Idempotent: same id + same description already indexed.
+    let mut outcomes = Vec::with_capacity(outlines.len());
+    let mut changed = false;
+    for outline in outlines {
+        let before = rows.len();
+        let mut allocated = Vec::new();
+        let mut conflict = None;
+        for decl in extract_inline_f_declarations(outline.section) {
+            // W-2: `extract_inline_f_declarations` only yields declarations
+            // that carry an explicit `F###` token, so `decl.id` is always
+            // `Some`. Defensive guard: if a future change reintroduces id-less
+            // declarations, skip them rather than allocating silently.
+            let Some(id) = decl.id else {
                 continue;
+            };
+            if !description_is_table_safe(&decl.description) {
+                // A `|` or line break would split the serialized row; reject
+                // the outline rather than corrupt the table.
+                conflict = Some(format!(
+                    "foreshadowing id {id} description contains '|' or a line \
+                     break, which the pipe-delimited index table cannot \
+                     represent; rewrite the declaration so it round-trips"
+                ));
+                break;
             }
-            anyhow::bail!(
-                "foreshadowing id {id} already exists with a different \
-                 description (existing: {:?}, new: {:?}); reconcile the \
-                 outline or edit foreshadowing.md manually",
-                row.description,
-                decl.description
-            );
+            if let Some(row) = rows.iter().find(|r| r.id == id) {
+                if row.description == decl.description {
+                    // Idempotent: same id + same description already indexed.
+                    continue;
+                }
+                conflict = Some(format!(
+                    "foreshadowing id {id} already exists with a different \
+                     description (existing: {:?}, new: {:?}); reconcile the \
+                     outline or edit foreshadowing.md manually",
+                    row.description, decl.description
+                ));
+                break;
+            }
+            allocated.push(id.clone());
+            rows.push(ForeshadowingRow::new_allocated(id, decl.description));
         }
-        allocated.push(id.clone());
-        rows.push(ForeshadowingRow::new_allocated(id, decl.description));
+        if conflict.is_some() {
+            // Isolation: this outline contributes nothing; keep other outlines.
+            rows.truncate(before);
+            allocated.clear();
+        } else if !allocated.is_empty() {
+            changed = true;
+        }
+        outcomes.push(OutlinePromotion {
+            name: outline.name.to_string(),
+            allocated,
+            conflict,
+        });
     }
 
-    if allocated.is_empty() {
+    if !changed {
         // Nothing to do — avoid touching the file's mtime.
-        return Ok(Vec::new());
+        return Ok(outcomes);
     }
 
     let serialized = serialize_foreshadowing_index(&rows);
@@ -672,7 +736,53 @@ pub async fn promote_outline_to_index(
         &serialized,
     )
     .await?;
-    Ok(allocated)
+    Ok(outcomes)
+}
+
+/// Promote inline `F###` declarations from a single chapter outline section
+/// into the Work's `foreshadowing.md` index.
+///
+/// Thin wrapper over [`promote_outlines_to_index`]: a conflicting description
+/// or a description the table format cannot represent is returned as the same
+/// `anyhow` error message and no row is written.
+///
+/// This convenience entry point remains for the module's focused tests.
+/// Production sweeps should use [`promote_outlines_to_index`] to read and
+/// commit the index once for the whole batch.
+/// Returns the list of **newly appended** `F###` ids (explicit ids that were
+/// not previously indexed).
+///
+/// `workspace_dir` is the workspace root owning `Works/`; `work_ref` names the
+/// Work whose `Outlines/foreshadowing.md` receives the rows.
+///
+/// # Errors
+///
+/// Returns an error if the index file exists but cannot be read, the executor
+/// is not wired, the port refuses the commit, a data row has an invalid
+/// status cell (see [`IndexParseError`]), a conflicting-description duplicate
+/// is detected, or a description contains `|` / a line break (it cannot
+/// round-trip the table).
+pub async fn promote_outline_to_index(
+    workspace_dir: &Path,
+    work_ref: &str,
+    outline_section: &str,
+    executor: Option<&Arc<dyn WorkspaceExecutor>>,
+) -> Result<Vec<String>> {
+    let outlines = [OutlineSection {
+        name: "outline",
+        section: outline_section,
+    }];
+    let mut outcomes = promote_outlines_to_index(workspace_dir, work_ref, &outlines, executor)
+        .await?
+        .pop()
+        .into_iter();
+    let Some(outcome) = outcomes.next() else {
+        return Ok(Vec::new());
+    };
+    match outcome.conflict {
+        Some(conflict) => Err(anyhow::anyhow!(conflict)),
+        None => Ok(outcome.allocated),
+    }
 }
 
 /// Read `Works/<work_ref>/Outlines/foreshadowing.md` and return a compact
@@ -954,6 +1064,17 @@ mod tests {
         nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new()
     }
 
+    /// `rel_child` the port receives for `Outlines/foreshadowing.md`.
+    ///
+    /// `Path::new("Outlines").join("foreshadowing.md")` renders the platform
+    /// separator (`\` on Windows), so fixtures and assertions must match it
+    /// rather than a literal `/`.
+    const FORESHADOWING_REL_CHILD: &str = if cfg!(windows) {
+        "Outlines\\foreshadowing.md"
+    } else {
+        "Outlines/foreshadowing.md"
+    };
+
     #[tokio::test]
     async fn promote_outline_to_index_appends_new_f_ids() {
         let (tmp, work) = work_dir();
@@ -1071,7 +1192,7 @@ mod tests {
         assert_eq!(commits.len(), 1, "one artifact commit per promotion");
         let commit = &commits[0];
         assert_eq!(commit.work_ref, TEST_WORK_REF);
-        assert_eq!(commit.rel_child, "Outlines/foreshadowing.md");
+        assert_eq!(commit.rel_child, FORESHADOWING_REL_CHILD);
         assert_eq!(
             commit.workspace_root,
             tmp.path().to_str().unwrap(),
@@ -1101,6 +1222,264 @@ mod tests {
         assert_eq!(allocated, [] as [std::string::String; 0]);
         let mtime_after = fs::metadata(&path).unwrap().modified().unwrap();
         assert_eq!(mtime_before, mtime_after, "no-op must not rewrite the file");
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_to_index_batches_all_outlines_in_one_commit() {
+        let (tmp, work) = work_dir();
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new();
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        let outlines = [
+            OutlineSection {
+                name: "chapter-1-outline.md",
+                section: "- F001: the locket",
+            },
+            OutlineSection {
+                name: "chapter-2-outline.md",
+                section: "- F002: the prophecy",
+            },
+            OutlineSection {
+                name: "chapter-3-outline.md",
+                section: "- F003: the dagger",
+            },
+        ];
+        let outcomes = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap();
+
+        let allocated: Vec<&str> = outcomes
+            .iter()
+            .flat_map(|o| o.allocated.iter().map(String::as_str))
+            .collect();
+        assert_eq!(allocated, vec!["F001", "F002", "F003"]);
+        assert!(outcomes.iter().all(|o| o.conflict.is_none()));
+        assert_eq!(
+            recording.commits().len(),
+            1,
+            "three outlines commit the index once"
+        );
+
+        let rows = parse_foreshadowing_index(
+            &fs::read_to_string(work.join("Outlines/foreshadowing.md")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].id, "F001");
+        assert_eq!(rows[2].id, "F003");
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_to_index_conflict_does_not_discard_other_outlines() {
+        let (tmp, work) = work_dir();
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new();
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        promote_outline_to_index(tmp.path(), TEST_WORK_REF, "- F001: the locket", Some(&exec))
+            .await
+            .unwrap();
+        assert_eq!(recording.commits().len(), 1);
+
+        let outlines = [
+            OutlineSection {
+                name: "conflicting-outline.md",
+                section: "- F002: the dagger\n- F001: a different thing",
+            },
+            OutlineSection {
+                name: "valid-outline.md",
+                section: "- F003: the sword",
+            },
+        ];
+        let outcomes = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap();
+
+        assert_eq!(outcomes[0].allocated, Vec::<String>::new());
+        assert!(
+            outcomes[0]
+                .conflict
+                .as_deref()
+                .unwrap_or_default()
+                .contains("different description"),
+            "conflict reported for the offending outline: {:?}",
+            outcomes[0].conflict
+        );
+        assert_eq!(outcomes[1].allocated, vec!["F003".to_string()]);
+        assert!(outcomes[1].conflict.is_none());
+
+        assert_eq!(
+            recording.commits().len(),
+            2,
+            "the valid rows commit exactly once after seeding"
+        );
+        let rows = parse_foreshadowing_index(
+            &fs::read_to_string(work.join("Outlines/foreshadowing.md")).unwrap(),
+        )
+        .unwrap();
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec!["F001", "F003"], "conflicting outline rolled back");
+        assert_eq!(rows[0].description, "the locket");
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_to_index_rejects_pipe_description_without_losing_valid_outline() {
+        let (tmp, work) = work_dir();
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new();
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        let outlines = [
+            OutlineSection {
+                name: "bad-outline.md",
+                section: "- F001: the locket | and the key",
+            },
+            OutlineSection {
+                name: "valid-outline.md",
+                section: "- F002: the prophecy",
+            },
+        ];
+        let outcomes = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap();
+
+        assert!(outcomes[0].allocated.is_empty(), "rejected id not counted");
+        assert!(
+            outcomes[0]
+                .conflict
+                .as_deref()
+                .unwrap_or_default()
+                .contains("cannot represent"),
+            "pipe description reported for the offending outline: {:?}",
+            outcomes[0].conflict
+        );
+        assert_eq!(outcomes[1].allocated, vec!["F002".to_string()]);
+        assert!(outcomes[1].conflict.is_none());
+        assert_eq!(
+            recording.commits().len(),
+            1,
+            "valid row commits exactly once"
+        );
+
+        let written = fs::read_to_string(work.join("Outlines/foreshadowing.md")).unwrap();
+        let rows = parse_foreshadowing_index(&written).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "F002");
+        assert_eq!(rows[0].description, "the prophecy");
+
+        // Single-outline wrapper reports the same rejection as an error and
+        // does not rewrite the index.
+        let err = promote_outline_to_index(
+            tmp.path(),
+            TEST_WORK_REF,
+            "- F003: the sword | the shield",
+            Some(&exec),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("cannot represent"),
+            "expected representability error, got: {err}"
+        );
+        assert_eq!(recording.commits().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_to_index_invalid_index_leaves_bytes_unchanged() {
+        let (tmp, work) = work_dir();
+        let path = work.join("Outlines/foreshadowing.md");
+        let invalid = "\
+| ID | Description | Planted | Paid off | Status |
+| --- | --- | --- | --- | --- |
+| F001 | the locket | | | bogus |
+";
+        fs::write(&path, invalid).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new();
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        let outlines = [OutlineSection {
+            name: "chapter-1-outline.md",
+            section: "- F002: the prophecy",
+        }];
+        let err = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().contains("invalid foreshadowing status"),
+            "expected parse rejection, got: {err}"
+        );
+        assert!(recording.commits().is_empty(), "no artifact commit");
+        assert_eq!(fs::read(&path).unwrap(), before, "index bytes untouched");
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_to_index_refused_commit_leaves_bytes_unchanged() {
+        let (tmp, work) = work_dir();
+        let path = work.join("Outlines/foreshadowing.md");
+        let seeded = serialize_foreshadowing_index(&[ForeshadowingRow::new_allocated(
+            "F001".to_string(),
+            "the locket".to_string(),
+        )]);
+        fs::write(&path, &seeded).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::refusing(
+                FORESHADOWING_REL_CHILD,
+            );
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        let outlines = [OutlineSection {
+            name: "chapter-1-outline.md",
+            section: "- F002: the prophecy",
+        }];
+        let err = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().contains("no works row"),
+            "expected port refusal, got: {err}"
+        );
+        assert!(
+            recording.commits().is_empty(),
+            "refused commit not recorded"
+        );
+        assert_eq!(fs::read(&path).unwrap(), before, "index bytes untouched");
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_to_index_noop_sweep_does_not_write() {
+        let (tmp, work) = work_dir();
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new();
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        promote_outline_to_index(tmp.path(), TEST_WORK_REF, "- F001: the locket", Some(&exec))
+            .await
+            .unwrap();
+        let path = work.join("Outlines/foreshadowing.md");
+        let mtime_before = fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        let outlines = [
+            OutlineSection {
+                name: "chapter-1-outline.md",
+                section: "- F001: the locket",
+            },
+            OutlineSection {
+                name: "chapter-2-outline.md",
+                section: "",
+            },
+        ];
+        let outcomes = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap();
+        assert!(outcomes
+            .iter()
+            .all(|o| o.allocated.is_empty() && o.conflict.is_none()));
+        assert_eq!(recording.commits().len(), 1, "no-op sweep must not commit");
+        let mtime_after = fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(mtime_before, mtime_after, "no-op sweep must not rewrite");
     }
 
     #[test]

@@ -147,6 +147,22 @@ pub fn load_preset_from_str_with_limits(
     max_size: usize,
     max_depth: usize,
 ) -> Result<LoadedPreset, PresetLoadError> {
+    let yaml_value = parse_yaml_guarded(yaml, max_size, max_depth)?;
+    warn_unknown_top_level_keys(&yaml_value);
+
+    let manifest: PresetManifest =
+        serde_yaml::from_value(yaml_value).map_err(PresetLoadError::from)?;
+
+    load_preset_from_manifest(manifest, yaml, caps)
+}
+
+/// Enforce the size bound before any YAML parse, then parse once to a `Value`
+/// and reject over-deep documents before any typed deserialization.
+fn parse_yaml_guarded(
+    yaml: &str,
+    max_size: usize,
+    max_depth: usize,
+) -> Result<serde_yaml::Value, PresetLoadError> {
     if yaml.len() > max_size {
         return Err(PresetLoadError::YamlSizeExceeded {
             actual: yaml.len(),
@@ -163,11 +179,15 @@ pub fn load_preset_from_str_with_limits(
         });
     }
 
-    warn_unknown_top_level_keys(&yaml_value);
+    Ok(yaml_value)
+}
 
-    let manifest: PresetManifest =
-        serde_yaml::from_value(yaml_value).map_err(PresetLoadError::from)?;
-
+/// Validate an already-deserialized manifest and build the graph-free preset.
+fn load_preset_from_manifest(
+    manifest: PresetManifest,
+    yaml: &str,
+    caps: &dyn CapabilityCatalog,
+) -> Result<LoadedPreset, PresetLoadError> {
     let problems = validate_manifest(&manifest, caps);
     if !problems.is_empty() {
         return Err(PresetLoadError::Validation {
@@ -231,11 +251,88 @@ pub fn load_preset_from_str_with_limits(
     })
 }
 
+/// Run bundle-specific A3 checks (path safety, assets, ID vs directory).
+///
+/// Emits warnings and returns structured problems when any check fails.
+fn validate_bundle_a3(manifest: &PresetManifest, bundle_root: &Path) -> Option<PresetLoadError> {
+    // validate_path_safety() checks structural safety (no '..' traversal, no absolute paths).
+    // validate_assets_in_bundle() checks file existence + symlink escape + id vs directory.
+    let a3_path_result = super::validation::validate_path_safety(manifest);
+    let a3_asset_result = super::validation::validate_assets_in_bundle(manifest, bundle_root);
+
+    let mut a3_problems: Vec<ValidationProblem> = Vec::new();
+    for d in a3_path_result.errors().chain(a3_asset_result.errors()) {
+        a3_problems.push(ValidationProblem {
+            path: d.path.clone(),
+            error: d.message.clone(),
+        });
+    }
+    if !a3_problems.is_empty() {
+        return Some(PresetLoadError::Validation {
+            len: a3_problems.len(),
+            problems: a3_problems,
+        });
+    }
+
+    for d in a3_path_result.warnings().chain(a3_asset_result.warnings()) {
+        tracing::warn!(path = %d.path, message = %d.message, category = ?d.category, "A3 loader warning");
+    }
+    None
+}
+
+/// Accept an in-limit bundle document after both guards.
+///
+/// Both `serde_yaml` passes decide together (their intersection): the strict
+/// Value pass rejects unquoted scalars in string fields (`description: 42`),
+/// while the source-located pass rejects source-level constructs. Observed:
+/// the Value pass accepts an explicit `null` for a `Vec` field while the source
+/// pass rejects it. A strict-only failure still yields A3's structured errors
+/// before the original `YamlParse` error.
+fn accept_bundle_manifest(
+    yaml_value: serde_yaml::Value,
+    yaml: &str,
+    bundle_root: &Path,
+) -> Result<PresetManifest, PresetLoadError> {
+    let strict_result: Result<PresetManifest, serde_yaml::Error> =
+        serde_yaml::from_value(yaml_value);
+    let source_result: Result<PresetManifest, serde_yaml::Error> = serde_yaml::from_str(yaml);
+
+    match (strict_result, source_result) {
+        (Ok(strict), Ok(_)) => Ok(strict),
+        // The source pass rejects. Observed: the Value pass accepts an
+        // explicit null for a Vec field while the source pass rejects it; a
+        // document both passes reject lands here too. Its located error is
+        // authoritative either way.
+        (_, Err(source_err)) => Err(PresetLoadError::from(source_err)),
+        (Err(strict_err), Ok(source_manifest)) => {
+            // A3 diagnostics (e.g. ID vs directory) predate schema errors.
+            if let Some(err) = validate_bundle_a3(&source_manifest, bundle_root) {
+                return Err(err);
+            }
+            // The strict pass alone rejects scalar coercion (e.g. an unquoted
+            // integer in a string field). Public error shape is preserved: the
+            // original YamlParse error carries no source span.
+            Err(PresetLoadError::from(strict_err))
+        }
+    }
+}
+
 /// Load a preset from a bundle directory on disk.
 ///
-/// Reads `preset.yaml` from the bundle root and delegates to
-/// [`load_preset_from_str`]. Adds filesystem-level sandbox validation
-/// that `template_file` paths resolve within the bundle root.
+/// Reads `preset.yaml` from the bundle root, runs the default size and depth
+/// guards before either typed pass, then accepts the document only when both
+/// `serde_yaml` passes succeed. Bundle fields therefore follow the strict schema
+/// scalar types: an unquoted scalar in a string field (e.g. `description: 42`)
+/// is rejected even though the source reader coerces it, and source-level
+/// constructs such as an explicit `null` for a sequence field are rejected.
+/// This preserves the pre-refactor bundle contract, which also ran both a
+/// source-typed pass and the strict value pass. The raw-string entry points
+/// ([`load_preset_from_str`], [`load_preset_from_str_with_limits`]) keep their
+/// existing strict value-pass behavior. A strict-only schema failure (e.g. an
+/// unquoted integer in a string field) returns the original `YamlParse` error,
+/// which carries no source span or field path; this is a disclosed residual.
+/// Adds filesystem-level sandbox
+/// validation that `template_file` paths resolve within the bundle root.
 ///
 /// # Errors
 /// Returns [`PresetLoadError`] if file reading, parsing, or validation fails.
@@ -253,32 +350,15 @@ pub fn load_preset(
             }],
         })?;
 
-    let manifest: PresetManifest = serde_yaml::from_str(&yaml)?;
+    let guarded_value = parse_yaml_guarded(&yaml, DEFAULT_MAX_YAML_SIZE, DEFAULT_MAX_YAML_DEPTH)?;
+    warn_unknown_top_level_keys(&guarded_value);
+    let manifest = accept_bundle_manifest(guarded_value, &yaml, bundle_root)?;
 
-    // validate_path_safety() checks structural safety (no '..' traversal, no absolute paths).
-    // validate_assets_in_bundle() checks file existence + symlink escape + id vs directory.
-    let a3_path_result = super::validation::validate_path_safety(&manifest);
-    let a3_asset_result = super::validation::validate_assets_in_bundle(&manifest, bundle_root);
-
-    let mut a3_problems: Vec<ValidationProblem> = Vec::new();
-    for d in a3_path_result.errors().chain(a3_asset_result.errors()) {
-        a3_problems.push(ValidationProblem {
-            path: d.path.clone(),
-            error: d.message.clone(),
-        });
-    }
-    if !a3_problems.is_empty() {
-        return Err(PresetLoadError::Validation {
-            len: a3_problems.len(),
-            problems: a3_problems,
-        });
+    if let Some(err) = validate_bundle_a3(&manifest, bundle_root) {
+        return Err(err);
     }
 
-    for d in a3_path_result.warnings().chain(a3_asset_result.warnings()) {
-        tracing::warn!(path = %d.path, message = %d.message, category = ?d.category, "A3 loader warning");
-    }
-
-    let mut loaded = load_preset_from_str(&yaml, caps)?;
+    let mut loaded = load_preset_from_manifest(manifest, &yaml, caps)?;
     loaded.source_identity = Some(preset_source_identity(
         &loaded.manifest,
         Some(bundle_root),
@@ -2499,6 +2579,330 @@ states:
         let caps = test_capability_registry();
         let loaded = load_preset_from_str(minimal_valid_yaml(), &caps);
         assert!(loaded.is_ok(), "normal preset should load: {loaded:?}");
+    }
+
+    /// Oversize input must be rejected before YAML parsing, so invalid YAML
+    /// still reports the size error rather than a parse error.
+    #[test]
+    fn oversize_rejected_before_yaml_parse() {
+        let caps = test_capability_registry();
+        let invalid_yaml = "a: [".repeat(20);
+        let err =
+            load_preset_from_str_with_limits(&invalid_yaml, &caps, 10, DEFAULT_MAX_YAML_DEPTH)
+                .unwrap_err();
+        assert!(
+            matches!(&err, PresetLoadError::YamlSizeExceeded { actual, limit } if *actual == invalid_yaml.len() && *limit == 10),
+            "expected YamlSizeExceeded before parse: {err:?}"
+        );
+        assert!(
+            format!("{err}").contains("limit is 10 bytes"),
+            "public size message must be unchanged: {err}"
+        );
+    }
+
+    /// Bundle entry point must enforce the default size bound before parsing.
+    #[test]
+    fn load_preset_bundle_rejects_oversize_before_yaml_parse() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("oversize-bundle");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        let invalid_yaml = "a: [".repeat(DEFAULT_MAX_YAML_SIZE / 3 + 1);
+        assert!(invalid_yaml.len() > DEFAULT_MAX_YAML_SIZE);
+        std::fs::write(bundle_root.join("preset.yaml"), &invalid_yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        assert!(
+            matches!(&err, PresetLoadError::YamlSizeExceeded { actual, limit } if *actual > *limit && *limit == DEFAULT_MAX_YAML_SIZE),
+            "expected YamlSizeExceeded from bundle path: {err:?}"
+        );
+        assert!(format!("{err}").contains("Simplify"));
+    }
+
+    /// Bundle entry point must reject over-deep documents before typed
+    /// `PresetManifest` deserialization. The fixture has a matching bundle ID
+    /// and a known wrong-typed field (`preset.version`), so typed-first
+    /// ordering yields `YamlParse` while the guard yields `YamlDepthExceeded`.
+    #[test]
+    fn load_preset_bundle_rejects_overdeep_before_typed_parse() {
+        use std::fmt::Write as _;
+
+        let mut yaml = String::from("root:\n");
+        for i in 1..=15 {
+            let indent = "  ".repeat(i);
+            writeln!(yaml, "{indent}level{i}:").expect("writing to String should not fail");
+        }
+        yaml.push_str(
+            r"preset:
+  id: deep-bundle
+  version: not-a-number
+  kind: creator
+  description: deep
+  requires_capabilities: []
+  initial: a
+  terminal: b
+states:
+  - id: a
+    enter: []
+    exit_when: { kind: manual }
+    next: b
+  - id: b
+    terminal: true
+",
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("deep-bundle");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        assert!(
+            matches!(&err, PresetLoadError::YamlDepthExceeded { actual, limit } if *actual > *limit && *limit == DEFAULT_MAX_YAML_DEPTH),
+            "expected YamlDepthExceeded before typed parse: {err:?}"
+        );
+        assert!(
+            format!("{err}").contains("Flatten"),
+            "public depth message must be unchanged: {err}"
+        );
+    }
+
+    /// The source pass coerces an unquoted integer into a string field while
+    /// the strict value pass rejects it, so the bundle keeps the public
+    /// `YamlParse` shape (no source span) instead of loading.
+    #[test]
+    fn load_preset_bundle_rejects_scalar_in_string_field() {
+        let yaml = r"preset:
+  id: scalar-description
+  version: 1
+  kind: creator
+  description: 42
+  requires_capabilities: []
+  initial: a
+  terminal: b
+states:
+  - id: a
+    enter: []
+    exit_when: { kind: manual }
+    next: b
+  - id: b
+    terminal: true
+";
+
+        assert!(
+            serde_yaml::from_str::<PresetManifest>(yaml).is_ok(),
+            "source pass is expected to coerce the unquoted integer"
+        );
+        let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        assert!(
+            serde_yaml::from_value::<PresetManifest>(value).is_err(),
+            "strict value pass is expected to reject the integer"
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("scalar-description");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        match &err {
+            PresetLoadError::YamlParse(e) => {
+                assert!(
+                    e.location().is_none(),
+                    "the strict-only rejection must not carry a source span: {e:?}"
+                );
+                let message = format!("{err}");
+                assert!(
+                    message.contains("integer") && message.contains("string"),
+                    "the strict rejection must identify the type mismatch: {message}"
+                );
+            }
+            other => panic!("the strict-only rejection must keep the YamlParse shape: {other:?}"),
+        }
+
+        // Differential: serde_yaml does expose a location for source-typed
+        // failures, so the strict arm's missing span is meaningful, not a
+        // tautology of the error type.
+        let located_source = yaml.replace("version: 1", "version: not-a-number");
+        let source_err = serde_yaml::from_str::<PresetManifest>(&located_source)
+            .expect_err("a nonnumeric version must fail the source pass");
+        assert!(
+            source_err.location().is_some(),
+            "the source pass must expose a location for a typed failure"
+        );
+    }
+
+    /// Observed `(Ok strict, Err source)` trigger: the Value pass accepts an
+    /// explicit null for a `Vec` field while the source pass rejects it as a
+    /// unit value, with a field path and line/column, which the bundle returns.
+    #[test]
+    fn load_preset_bundle_rejects_null_vec_field_with_location() {
+        let yaml = r"preset:
+  id: null-caps
+  version: 1
+  kind: creator
+  description: null caps
+  requires_capabilities: null
+  initial: a
+  terminal: b
+states:
+  - id: a
+    enter: []
+    exit_when: { kind: manual }
+    next: b
+  - id: b
+    terminal: true
+";
+
+        let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        assert!(
+            serde_yaml::from_value::<PresetManifest>(value).is_ok(),
+            "strict value pass is expected to accept the explicit null"
+        );
+        assert!(
+            serde_yaml::from_str::<PresetManifest>(yaml).is_err(),
+            "source pass is expected to reject the explicit null"
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("null-caps");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        match &err {
+            PresetLoadError::YamlParse(e) => assert!(
+                e.location().is_some(),
+                "the source rejection must carry a source span: {e:?}"
+            ),
+            other => panic!("explicit null for a Vec field must be rejected: {other:?}"),
+        }
+    }
+
+    /// Duplicate mapping keys never reach the acceptance arms here: the
+    /// guarded `serde_yaml::from_str::<Value>` parse rejects them before
+    /// acceptance, so the bundle reports the duplicate with its source
+    /// location.
+    #[test]
+    fn load_preset_bundle_rejects_duplicate_description_with_location() {
+        let yaml = r"preset:
+  id: dup-description
+  version: 1
+  kind: creator
+  description: first
+  description: second
+  requires_capabilities: []
+  initial: a
+  terminal: b
+states:
+  - id: a
+    enter: []
+    exit_when: { kind: manual }
+    next: b
+  - id: b
+    terminal: true
+";
+
+        assert!(
+            serde_yaml::from_str::<serde_yaml::Value>(yaml).is_err(),
+            "the guarded Value parse is expected to reject duplicate keys"
+        );
+        assert!(
+            serde_yaml::from_str::<PresetManifest>(yaml).is_err(),
+            "the source pass is expected to reject duplicate keys"
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("dup-description");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        match &err {
+            PresetLoadError::YamlParse(e) => assert!(
+                e.location().is_some(),
+                "the duplicate rejection must carry a source span: {e:?}"
+            ),
+            other => panic!("duplicate mapping keys must be rejected: {other:?}"),
+        }
+    }
+
+    /// When the strict pass rejects but the source pass succeeds, A3
+    /// diagnostics (ID vs directory) take precedence over the schema error.
+    #[test]
+    fn load_preset_bundle_prefers_id_mismatch_over_scalar_description() {
+        let yaml = r"preset:
+  id: scalar-description
+  version: 1
+  kind: creator
+  description: 42
+  requires_capabilities: []
+  initial: a
+  terminal: b
+states:
+  - id: a
+    enter: []
+    exit_when: { kind: manual }
+    next: b
+  - id: b
+    terminal: true
+";
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("other-dir");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        let problems = err.problems();
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.error.contains("does not match bundle directory name")),
+            "expected structured ID mismatch from A3: {problems:?}"
+        );
+    }
+
+    /// In-limit bundles must keep the source-backed typed error: the field path
+    /// and line/column of a schema mismatch stay in the public message.
+    #[test]
+    fn load_preset_bundle_type_error_keeps_source_location() {
+        let yaml = r"preset:
+  id: bad-version
+  version: not-a-number
+  kind: creator
+  description: bad version
+  requires_capabilities: []
+  initial: a
+  terminal: b
+states:
+  - id: a
+    enter: []
+    exit_when: { kind: manual }
+    next: b
+  - id: b
+    terminal: true
+";
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("bad-version");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        match &err {
+            PresetLoadError::YamlParse(e) => assert!(
+                e.location().is_some(),
+                "the source error must carry a source span: {e:?}"
+            ),
+            other => panic!("expected YamlParse for an in-limit schema error: {other:?}"),
+        }
     }
 
     #[test]
