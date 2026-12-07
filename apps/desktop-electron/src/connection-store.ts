@@ -38,7 +38,7 @@ import {
   readlinkSync,
   rmSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, parse } from 'node:path';
+import { dirname, isAbsolute, join, parse, sep } from 'node:path';
 import { parseNativeCoreError, publishDocument } from '@42ch/nexus-native';
 import type { ConnectionCredentialUpdate, PublicConnectionConfig } from './desktop-contract.js';
 import { connectionEndpointOrigin, desktopError } from './desktop-contract.js';
@@ -70,6 +70,11 @@ export interface ConnectionStoreDeps {
   cleanupLegacy?: () => Promise<void>;
   removeFile?: (filePath: string) => void;
   publish?: PublishDocument;
+  /**
+   * Diagnostic-only symlink read (headless tests inject faults); it never
+   * affects publication and a failure only withholds the diagnostic conclusion.
+   */
+  readLink?: (filePath: string) => string;
 }
 
 /** Publishes complete `contents` at the absolute `filePath`. */
@@ -105,6 +110,7 @@ async function atomicWrite(
   publish: PublishDocument,
   filePath: string,
   contents: string,
+  readLink: (filePath: string) => string,
 ): Promise<void> {
   try {
     mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
@@ -115,8 +121,9 @@ async function atomicWrite(
     // Only an opaque native `internal` needs diagnosing: a read-only target is
     // hidden behind it. Known errno, install and load classes keep their own
     // classification, so an unrelated directory denial cannot reclassify them.
+    // Any diagnostic failure yields no conclusion and cannot replace this error.
     const opaqueNativeInternal = wire?.code === 'internal' && detail === null;
-    const probe = opaqueNativeInternal ? permanentlyRestrictedToken(filePath) : null;
+    const probe = opaqueNativeInternal ? permanentlyRestrictedToken(filePath, readLink) : null;
     const retained = detail ?? probe;
     const suffix = retained === null ? '' : ` (${retained})`;
     // Native `forbidden` is the permanent policy class; a raw errno refusal
@@ -145,6 +152,9 @@ async function atomicWrite(
 /** Link hops resolved before the chain is treated as unresolvable. */
 const MAX_LINK_HOPS = 40;
 
+/** Host component separators: a POSIX backslash is a literal filename byte. */
+const COMPONENT_SEPARATORS = sep === '\\' ? /[\\/]+/ : /\//;
+
 /**
  * Fully resolve a symlink chain the way the OS does, without requiring the
  * final target to exist.
@@ -155,12 +165,15 @@ const MAX_LINK_HOPS = 40;
  * lands beside that tree, not beside the link source. An absent component ends
  * resolution with the raw remaining tail intact.
  */
-function resolvePublishTarget(filePath: string): string {
+function resolvePublishTarget(
+  filePath: string,
+  readLink: (filePath: string) => string,
+): string {
   const root = parse(filePath).root;
   let resolvedDir = root;
   let pending = filePath
     .slice(root.length)
-    .split(/[\\/]+/)
+    .split(COMPONENT_SEPARATORS)
     .filter((component) => component.length > 0);
   let hops = 0;
   while (pending.length > 0) {
@@ -185,20 +198,20 @@ function resolvePublishTarget(filePath: string): string {
     }
     hops += 1;
     if (hops > MAX_LINK_HOPS) return candidate;
-    const link = readlinkSync(candidate);
+    const link = readLink(candidate);
     const linkRoot = isAbsolute(link) ? parse(link).root : '';
     if (linkRoot.length > 0) {
       resolvedDir = linkRoot;
       pending = [
         ...link
           .slice(linkRoot.length)
-          .split(/[\\/]+/)
+          .split(COMPONENT_SEPARATORS)
           .filter((component) => component.length > 0),
         ...pending,
       ];
     } else {
       pending = [
-        ...link.split(/[\\/]+/).filter((component) => component.length > 0),
+        ...link.split(COMPONENT_SEPARATORS).filter((component) => component.length > 0),
         ...pending,
       ];
     }
@@ -211,17 +224,27 @@ function resolvePublishTarget(filePath: string): string {
  * resolved target or its parent — never the link source or requested
  * directory. Returns only an errno token, never a message, path or contents.
  */
-function permanentlyRestrictedToken(filePath: string): string | null {
-  const target = resolvePublishTarget(filePath);
-  for (const candidate of [target, dirname(target)]) {
-    try {
-      accessSync(candidate, constants.W_OK);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException | null)?.code;
-      if (code === 'EROFS' || code === 'EACCES' || code === 'EPERM') return code;
+function permanentlyRestrictedToken(
+  filePath: string,
+  readLink: (filePath: string) => string,
+): string | null {
+  try {
+    const target = resolvePublishTarget(filePath, readLink);
+    for (const candidate of [target, dirname(target)]) {
+      try {
+        accessSync(candidate, constants.W_OK);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        if (code === 'EROFS' || code === 'EACCES' || code === 'EPERM') return code;
+      }
     }
+    return null;
+  } catch {
+    // A diagnostic failure (an I/O error on readLink, an unexpected fs fault)
+    // proves nothing: keep the native sanitized classification and never fall
+    // back to probing the link source.
+    return null;
   }
-  return null;
 }
 
 /** Errno tokens whose refusal is a permanent target policy, not a retryable fault. */
@@ -413,7 +436,12 @@ export class ConnectionStore {
     if (state.credential !== undefined) {
       deps.storage.decryptString(decodeCredential(state.credential));
     }
-    await atomicWrite(deps.publish ?? publishDocument, deps.filePath, serialized);
+    await atomicWrite(
+      deps.publish ?? publishDocument,
+      deps.filePath,
+      serialized,
+      deps.readLink ?? readlinkSync,
+    );
   }
 
   /**
@@ -538,6 +566,7 @@ export class ConnectionStore {
         this.deps.publish ?? publishDocument,
         join(dirname(this.deps.filePath), CLEARED_MARKER_NAME),
         '{"cleared":true}\n',
+        this.deps.readLink ?? readlinkSync,
       );
       const remove = this.deps.removeFile ?? rmSync;
       try {

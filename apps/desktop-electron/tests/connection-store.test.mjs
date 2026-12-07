@@ -1073,6 +1073,88 @@ test('a relative link whose .. follows a symlink resolves against the OS target'
   }
 });
 
+test('a diagnostic readlink EIO preserves the sanitized failed classification', async (t) => {
+  const deps = makeDeps(t);
+  const store = await ConnectionStore.open(deps);
+  await store.set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' });
+  const linkPath = join(dirname(deps.filePath), 'eio-link.enc');
+  symlinkSync(deps.filePath, linkPath);
+
+  const failing = await ConnectionStore.open({
+    ...deps,
+    filePath: linkPath,
+    readLink: () => {
+      throw Object.assign(
+        new Error('EIO: /secret/path sk-plaintext-sentinel ciphertext-sentinel'),
+        { code: 'EIO' },
+      );
+    },
+    publish: async () => {
+      throw new Error(
+        JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+      );
+    },
+  });
+  const error = await failing
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+
+  assert.equal(errorCode(error), 'secure_store_publish_failed');
+  assert.match(errorMessage(error), /internal publication fault/);
+  assert.match(errorMessage(error), /retry the operation/);
+  assert.ok(!errorMessage(error).includes('/secret/path'), 'the diagnostic path never surfaces');
+  assert.ok(!errorMessage(error).includes('EIO'), 'the diagnostic errno never surfaces');
+  assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
+  assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
+  assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
+  assert.equal(existsSync(deps.filePath), true, 'the encrypted store is still in place');
+  assert.equal(failing.getAuth()?.apiKey, 'sk-live-secret', 'the credential is preserved');
+});
+
+test('a POSIX literal backslash in a link target is not a separator', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX literal backslash semantics only');
+    return;
+  }
+  if (process.getuid?.() === 0) {
+    t.skip('write access cannot be denied to the superuser');
+    return;
+  }
+  const deps = makeDeps(t);
+  const dir = dirname(deps.filePath);
+  const roDir = join(dir, 'read-only-tree');
+  mkdirSync(join(roDir, 'subdir'), { recursive: true, mode: 0o700 });
+  // `lit\alias` is ONE POSIX filename component; splitting on '\' would lose it.
+  symlinkSync(join(roDir, 'subdir'), join(dir, 'lit\\alias'));
+  symlinkSync('lit\\alias/../new.enc', deps.filePath);
+  chmodSync(roDir, 0o500);
+  try {
+    const failing = await ConnectionStore.open({
+      ...deps,
+      publish: async () => {
+        throw new Error(
+          JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+        );
+      },
+    });
+    const error = await failing
+      .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+      .then(
+        () => null,
+        (rejection) => rejection,
+      );
+
+    assert.equal(errorCode(error), 'secure_store_publish_refused');
+    assert.match(errorMessage(error), /\(EACCES\)/);
+    assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
+  } finally {
+    chmodSync(roDir, 0o700);
+  }
+});
+
 test('an unwritable link directory never reclassifies a writable actual target', async (t) => {
   if (process.getuid?.() === 0) {
     t.skip('write access cannot be denied to the superuser');
