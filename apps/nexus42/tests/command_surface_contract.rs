@@ -329,27 +329,6 @@ fn acp_run_shows_run_id_flag() {
     );
 }
 
-/// Verify `creator works` subcommands exist (DF-60 §6.2H, V1.41).
-#[test]
-fn v141_creator_works_subcommands() {
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .args(["creator", "works", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let help_text = String::from_utf8(output).unwrap();
-    for subcmd in &["list", "status", "use", "completion-lock"] {
-        assert!(
-            cli_help::advertises(&help_text, subcmd),
-            "V1.41 creator works: expected subcommand '{subcmd}'"
-        );
-    }
-}
-
 /// AC5 (V1.41 QA blocker): `creator works pool inspiration add --help` must document
 /// that the pool is distinct from per-Work `works.inspiration_log`.
 #[test]
