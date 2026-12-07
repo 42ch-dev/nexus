@@ -147,6 +147,22 @@ pub fn load_preset_from_str_with_limits(
     max_size: usize,
     max_depth: usize,
 ) -> Result<LoadedPreset, PresetLoadError> {
+    let yaml_value = parse_yaml_guarded(yaml, max_size, max_depth)?;
+    warn_unknown_top_level_keys(&yaml_value);
+
+    let manifest: PresetManifest =
+        serde_yaml::from_value(yaml_value).map_err(PresetLoadError::from)?;
+
+    load_preset_from_manifest(manifest, yaml, caps)
+}
+
+/// Enforce the size bound before any YAML parse, then parse once to a `Value`
+/// and reject over-deep documents before any typed deserialization.
+fn parse_yaml_guarded(
+    yaml: &str,
+    max_size: usize,
+    max_depth: usize,
+) -> Result<serde_yaml::Value, PresetLoadError> {
     if yaml.len() > max_size {
         return Err(PresetLoadError::YamlSizeExceeded {
             actual: yaml.len(),
@@ -163,11 +179,15 @@ pub fn load_preset_from_str_with_limits(
         });
     }
 
-    warn_unknown_top_level_keys(&yaml_value);
+    Ok(yaml_value)
+}
 
-    let manifest: PresetManifest =
-        serde_yaml::from_value(yaml_value).map_err(PresetLoadError::from)?;
-
+/// Validate an already-deserialized manifest and build the graph-free preset.
+fn load_preset_from_manifest(
+    manifest: PresetManifest,
+    yaml: &str,
+    caps: &dyn CapabilityCatalog,
+) -> Result<LoadedPreset, PresetLoadError> {
     let problems = validate_manifest(&manifest, caps);
     if !problems.is_empty() {
         return Err(PresetLoadError::Validation {
@@ -253,7 +273,11 @@ pub fn load_preset(
             }],
         })?;
 
-    let manifest: PresetManifest = serde_yaml::from_str(&yaml)?;
+    let manifest: PresetManifest = {
+        let yaml_value = parse_yaml_guarded(&yaml, DEFAULT_MAX_YAML_SIZE, DEFAULT_MAX_YAML_DEPTH)?;
+        warn_unknown_top_level_keys(&yaml_value);
+        serde_yaml::from_value(yaml_value).map_err(PresetLoadError::from)?
+    };
 
     // validate_path_safety() checks structural safety (no '..' traversal, no absolute paths).
     // validate_assets_in_bundle() checks file existence + symlink escape + id vs directory.
@@ -278,7 +302,7 @@ pub fn load_preset(
         tracing::warn!(path = %d.path, message = %d.message, category = ?d.category, "A3 loader warning");
     }
 
-    let mut loaded = load_preset_from_str(&yaml, caps)?;
+    let mut loaded = load_preset_from_manifest(manifest, &yaml, caps)?;
     loaded.source_identity = Some(preset_source_identity(
         &loaded.manifest,
         Some(bundle_root),
@@ -2499,6 +2523,87 @@ states:
         let caps = test_capability_registry();
         let loaded = load_preset_from_str(minimal_valid_yaml(), &caps);
         assert!(loaded.is_ok(), "normal preset should load: {loaded:?}");
+    }
+
+    /// Oversize input must be rejected before YAML parsing, so invalid YAML
+    /// still reports the size error rather than a parse error.
+    #[test]
+    fn oversize_rejected_before_yaml_parse() {
+        let caps = test_capability_registry();
+        let invalid_yaml = "a: [".repeat(20);
+        let err = load_preset_from_str_with_limits(&invalid_yaml, &caps, 10, DEFAULT_MAX_YAML_DEPTH)
+            .unwrap_err();
+        assert!(
+            matches!(&err, PresetLoadError::YamlSizeExceeded { actual, limit } if *actual == invalid_yaml.len() && *limit == 10),
+            "expected YamlSizeExceeded before parse: {err:?}"
+        );
+        assert!(
+            format!("{err}").contains("limit is 10 bytes"),
+            "public size message must be unchanged: {err}"
+        );
+    }
+
+    /// Bundle entry point must enforce the default size bound before parsing.
+    #[test]
+    fn load_preset_bundle_rejects_oversize_before_yaml_parse() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("oversize-bundle");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        let invalid_yaml = "a: [".repeat(DEFAULT_MAX_YAML_SIZE / 3 + 1);
+        assert!(invalid_yaml.len() > DEFAULT_MAX_YAML_SIZE);
+        std::fs::write(bundle_root.join("preset.yaml"), &invalid_yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        assert!(
+            matches!(&err, PresetLoadError::YamlSizeExceeded { actual, limit } if *actual > *limit && *limit == DEFAULT_MAX_YAML_SIZE),
+            "expected YamlSizeExceeded from bundle path: {err:?}"
+        );
+        assert!(format!("{err}").contains("Simplify"));
+    }
+
+    /// Bundle entry point must reject over-deep documents before typed
+    /// `PresetManifest` deserialization. The extra `root` branch is ignored by
+    /// serde, so only the depth guard can catch it.
+    #[test]
+    fn load_preset_bundle_rejects_overdeep_before_typed_parse() {
+        use std::fmt::Write as _;
+
+        let mut yaml = String::from("root:\n");
+        for i in 1..=15 {
+            let indent = "  ".repeat(i);
+            writeln!(yaml, "{indent}level{i}:").expect("writing to String should not fail");
+        }
+        yaml.push_str(minimal_valid_yaml());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("deep-bundle");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        assert!(
+            matches!(&err, PresetLoadError::YamlDepthExceeded { actual, limit } if *actual > *limit && *limit == DEFAULT_MAX_YAML_DEPTH),
+            "expected YamlDepthExceeded before typed parse: {err:?}"
+        );
+        assert!(
+            format!("{err}").contains("Flatten"),
+            "public depth message must be unchanged: {err}"
+        );
+    }
+
+    /// A valid bundle still loads through the guarded path.
+    #[test]
+    fn load_preset_bundle_valid_input_loads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("tiny");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), minimal_valid_yaml()).unwrap();
+
+        let caps = test_capability_registry();
+        let loaded = load_preset(&bundle_root, &caps);
+        assert!(loaded.is_ok(), "valid bundle should load: {loaded:?}");
     }
 
     #[test]
