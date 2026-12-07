@@ -280,7 +280,7 @@ impl CoreHomeService {
         }
 
         let cache_path = self.nexus_home.join("creator_identity_cache.json");
-        update_identity_cache_display_name(&cache_path, creator_id, display_name)
+        update_identity_cache_display_name(&cache_path, creator_id, Some(display_name))
     }
 
     /// Project the status/detail of one creator: identity-cache metadata,
@@ -377,8 +377,9 @@ impl CoreHomeService {
                 return Err(err);
             }
             pool.close().await;
-            update_identity_cache_display_name(&cache_path, creator_id, display_name)?;
         }
+
+        update_identity_cache_display_name(&cache_path, creator_id, display_name.as_deref())?;
 
         let cache = load_identity_cache(&self.nexus_home);
         let entry = get_identity_entry(&cache, creator_id);
@@ -877,13 +878,16 @@ fn judge_lock_retry(
     }
 }
 
-/// Insert one creator's display name into the identity cache: load (or start
-/// empty), mutate, and save. Shared by every core cache mutation path, holding
-/// one lock across the whole sequence so no writer can interleave.
+/// Update the identity cache: load (or start empty), optionally set one
+/// creator's display name, and save. Shared by every core cache mutation path,
+/// holding one lock across the whole sequence so no writer can interleave.
+///
+/// `None` still reloads and saves the cache under the guard, so a call that
+/// omits the display name keeps the write-failure contract.
 fn update_identity_cache_display_name(
     cache_path: &Path,
     creator_id: &str,
-    display_name: &str,
+    display_name: Option<&str>,
 ) -> CoreResult<()> {
     let _lock = IdentityCacheLock::acquire(cache_path)?;
     let mut cache = if cache_path.exists() {
@@ -891,7 +895,9 @@ fn update_identity_cache_display_name(
     } else {
         serde_json::json!({ "creators": {} })
     };
-    set_cached_display_name(&mut cache, creator_id, display_name);
+    if let Some(display_name) = display_name {
+        set_cached_display_name(&mut cache, creator_id, display_name);
+    }
     save_identity_cache_unlocked(cache_path, &cache)
 }
 
@@ -1062,6 +1068,37 @@ mod tests {
             .expect("config.toml")
             .parse()
             .expect("valid toml")
+    }
+
+    /// QC2-F1: an omitted `display_name` still writes the cache, so a readable
+    /// cache with an unusable write destination surfaces `CACHE_WRITE_ERROR`
+    /// instead of reporting success.
+    #[tokio::test]
+    async fn patch_creator_without_display_name_propagates_cache_write_failure() {
+        const CREATOR: &str = "ctr_qc2f1cachewrite0";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let home = tmp.path().to_path_buf();
+        let nexus_home = home.join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).expect("nexus home");
+        seed_creator(&nexus_home, CREATOR);
+        // A directory at the atomic temp path blocks every cache save.
+        std::fs::create_dir(nexus_home.join("creator_identity_cache.tmp"))
+            .expect("block the temp path");
+
+        let svc = CoreHomeService::open(home).expect("open home");
+        let error = svc
+            .patch_creator(CREATOR, None)
+            .await
+            .expect_err("a failed cache save must not report success");
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_WRITE_ERROR:"),
+            "unexpected category: {category}"
+        );
     }
 
     /// MF-1 (I-000090): the active-creator commit and the slug reset are ONE
@@ -1242,7 +1279,11 @@ mod tests {
                     barrier.wait();
                     let creator_id = format!("ctr_concurrentwriter{writer}0");
                     let display_name = format!("Writer {writer}");
-                    update_identity_cache_display_name(&cache_path, &creator_id, &display_name)
+                    update_identity_cache_display_name(
+                        &cache_path,
+                        &creator_id,
+                        Some(&display_name),
+                    )
                 }));
             }
 
