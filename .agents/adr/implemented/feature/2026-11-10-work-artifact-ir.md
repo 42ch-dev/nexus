@@ -254,17 +254,32 @@ Derived completion-lock files remain projections of DB run state. The wider load
 
 ### 6.1 Direct-write guard (P5)
 
-P5 makes the Work port unconditional and default-on: no runtime flag, environment variable, or configuration selects a different Work byte writer. `tooling/check-work-artifact-writes.sh` statically scans the inventoried production Work-writer modules and fails new direct `std::fs::write`, `tokio::fs::write`, or imported `fs::write` calls outside exact path+symbol exemptions. CI proves the guard fails on synthetic direct-write and mixed port-plus-direct-write fixtures before requiring the repository scan to pass.
+P5 makes the Work port unconditional and default-on: no runtime flag, environment variable, or configuration selects a different Work byte writer. `tooling/check-work-artifact-writes.sh` statically scans an explicit inventory of production Work-writer modules and fails new direct `std::fs::write`, `tokio::fs::write`, or imported `fs::write` calls outside exact path+symbol exemptions. CI proves the guard fails on synthetic direct-write and mixed port-plus-direct-write fixtures before requiring the repository scan to pass.
 
-The allowlist contains exactly three synchronous rollback restores:
+The inventory is six named modules plus one glob:
+
+| Inventory entry | Coverage |
+| --- | --- |
+| `crates/nexus-core/src/owner/capabilities.rs` | Named module |
+| `crates/nexus-local-db/src/work_chapters.rs` | Named module |
+| `crates/nexus-orchestration/src/completion_lock.rs` | Named module |
+| `crates/nexus-orchestration/src/narrative_index.rs` | Named module |
+| `crates/nexus-orchestration/src/quality_loop.rs` | Named module |
+| `crates/nexus-capability/src/rules_layers.rs` | Named module |
+| `crates/nexus-capability/src/builtins/*.rs` | Glob: every file in the directory is scanned by default, so a new builtin writer needs no inventory edit |
+
+Those entries live in four crates — `nexus-core`, `nexus-local-db`, `nexus-orchestration`, and `nexus-capability`. The workspace has 34 members; the remaining 30 are unscanned: the crates `nexus-acp-host`, `nexus-agent-host`, `nexus-cloud-domain`, `nexus-cloud-sync`, `nexus-compute-policy`, `nexus-config-metadata`, `nexus-connect`, `nexus-contracts`, `nexus-core-node`, `nexus-creator`, `nexus-creator-memory`, `nexus-embedding`, `nexus-execution`, `nexus-home-layout`, `nexus-knowledge`, `nexus-memory-conformance`, `nexus-memory-provider`, `nexus-moment-context-assembly`, `nexus-narrative`, `nexus-pattern`, `nexus-preset`, `nexus-provider-conformance`, `nexus-provider-ports`, `nexus-session-storage`, `nexus-spoke-adapter`, `nexus-storage-guard`, `nexus-wasm-host`, `nexus-workflow-ir`, `nexus-workflow-simulate`, and the `apps/nexus42` application. The guard is therefore not repository-wide Work-writer coverage, and no claim in this record treats a write outside the inventory as guarded.
+
+The allowlist contains exactly four exemptions — three synchronous scaffold rollback restores and one test-support recorder:
 
 | Exact path | Exact symbol | Disposition |
 | --- | --- | --- |
-| `crates/nexus-orchestration/src/capability/builtins/essay_scaffold.rs` | `ScaffoldTransaction::drop` | Restore only pre-existing bytes during rollback; never create content |
-| `crates/nexus-orchestration/src/capability/builtins/game_bible_scaffold.rs` | `ScaffoldTransaction::drop` | Restore only pre-existing bytes during rollback; never create content |
-| `crates/nexus-orchestration/src/capability/builtins/script_scaffold.rs` | `ScaffoldTransaction::drop` | Restore only pre-existing bytes during rollback; never create content |
+| `crates/nexus-capability/src/builtins/essay_scaffold.rs` | `ScaffoldTransaction::drop` | Restore only pre-existing bytes during rollback; never create content |
+| `crates/nexus-capability/src/builtins/game_bible_scaffold.rs` | `ScaffoldTransaction::drop` | Restore only pre-existing bytes during rollback; never create content |
+| `crates/nexus-capability/src/builtins/script_scaffold.rs` | `ScaffoldTransaction::drop` | Restore only pre-existing bytes during rollback; never create content |
+| `crates/nexus-capability/src/builtins/work_commit.rs` | `RecordingExecutor::commit_work_artifact` | Test-support fixture recorder; its module is gated `cfg(any(test, feature = "test-hooks"))`, so the guard still scans it, and its writes land only in consumer-owned fixture directories |
 
-Each exemption is keyed by the same exact path and symbol in `tooling/work-artifact-write-allowlist.tsv` and leaves when scaffold rollback gains an async/port-based restore path. The removed `rules_history.rs` writer and migrated `work_chapters.rs` write have no exemptions. P5 does not claim that P3 production Simulate stub selection has shipped.
+Each exemption is keyed by the same exact path and symbol in `tooling/work-artifact-write-allowlist.tsv`, with an exact observed hit count; a stale row, duplicate row, or count mismatch fails the guard. The three rollback rows leave when scaffold rollback gains an async/port-based restore path; the recorder row leaves when that module stops compiling outside `cfg(test)`. The removed `rules_history.rs` writer and the migrated `work_chapters.rs` write have no exemptions. P5 does not claim that P3 production Simulate stub selection has shipped.
 
 ## Alternatives considered
 
@@ -292,7 +307,7 @@ The resulting standing behavior is:
 4. Novel sync still discovers canonical `Stories/*.md`.
 5. The Work port has no Workflow IR compile/runtime dependency.
 6. First-write parent creation matches prior tool behavior.
-7. The P5 guard rejects new direct writes outside the three exact rollback exemptions.
+7. The P5 guard rejects new direct writes outside its four exact exemptions — three scaffold rollback restores and the `work_commit.rs` test-support recorder — in the six named modules plus the `crates/nexus-capability/src/builtins/*.rs` glob; the other 30 workspace members, including `apps/nexus42`, are unscanned.
 
 The open costs and design sensitivities are explicit:
 
