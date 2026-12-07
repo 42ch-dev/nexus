@@ -47,9 +47,11 @@
  *     carry no group/other meaning, the attempt directory's DACL is verified
  *     instead: an Allow write grant to any identity other than the owner,
  *     SYSTEM or Administrators, and any ACL that cannot be proven, is an
- *     `attempt_dir_insecure` denial. The DACL is queried by a fixed,
- *     non-interactive PowerShell script that receives the directory as a
- *     literal positional argument and prints only SIDs.
+ *     `attempt_dir_insecure` denial. The DACL is queried by a fixed encoded
+ *     command run from the absolute system PowerShell under
+ *     `<SystemRoot>\System32\WindowsPowerShell\v1.0` — never PATH or the
+ *     working directory, and never a writable script file — with the directory
+ *     passed as a literal environment value and only SIDs printed.
  *  5. The request is forwarded opaque: `originalFetch(input, {...init,
  *     redirect: 'error'})`. `headers`, `body` and `signal` are the caller's own
  *     objects (same references, uninspected, unmodified); only `redirect` is
@@ -125,18 +127,15 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   realpathSync,
-  rmSync,
   statSync,
-  writeFileSync,
   writeSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 
 const EVENT_SCHEMA = 'nexus-request-guard-event/1';
@@ -175,12 +174,13 @@ const WINDOWS_ACL_ALLOWED_SIDS = new Set(['S-1-5-18', 'S-1-5-32-544']);
 /** Bound on the non-interactive ACL query; a hang is an unverifiable ACL. */
 const WINDOWS_ACL_TIMEOUT_MS = 10_000;
 /**
- * Fixed ACL query. The attempt directory is passed as a literal positional
- * argument to the script file — never interpolated into this text — and the
- * output is tab-delimited SIDs only, so no path reaches the output.
+ * Fixed ACL query, shipped as an encoded command so no writable script file is
+ * ever executed and no path is interpolated into command text. The attempt
+ * directory arrives as a literal environment value and the output is
+ * tab-delimited SIDs only, so no path reaches the output.
  */
 const WINDOWS_ACL_SCRIPT = `$ErrorActionPreference = 'Stop'
-$target = $args[0]
+$target = $env:NEXUS_GUARD_ACL_PATH
 $writeMask = 2 -bor 4 -bor 16 -bor 64 -bor 256 -bor 65536 -bor 262144 -bor 524288
 $acl = Get-Acl -LiteralPath $target
 $ownerSid = (New-Object System.Security.Principal.NTAccount($acl.Owner)).Translate([System.Security.Principal.SecurityIdentifier]).Value
@@ -312,62 +312,96 @@ function resolveObservedEntry() {
 }
 
 /**
+ * Resolves the Windows PowerShell the ACL query may run, from the trusted
+ * system location only. A bare `powershell.exe` is never executed: that would
+ * let PATH or the working directory supply the binary. Returns the absolute
+ * executable and its `SystemRoot`, or null when trust cannot be established —
+ * a missing, relative or unresolvable root, a missing/non-file executable, a
+ * reparse-point executable, or a resolved path that escapes `System32`.
+ */
+function resolveWindowsPowerShell() {
+  const systemRoot = process.env.SystemRoot ?? process.env.windir ?? null;
+  if (typeof systemRoot !== 'string' || systemRoot === '' || !isAbsolute(systemRoot)) return null;
+  const expected = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const expectedTail = ['WindowsPowerShell', 'v1.0', 'powershell.exe'].join(sep).toLowerCase();
+  try {
+    if (lstatSync(expected).isSymbolicLink()) return null;
+    if (!statSync(expected).isFile()) return null;
+    const resolved = realpathSync(expected);
+    const resolvedSystem32 = realpathSync(join(systemRoot, 'System32'));
+    if (!resolved.toLowerCase().startsWith(`${resolvedSystem32.toLowerCase()}${sep}`)) return null;
+    if (!resolved.toLowerCase().endsWith(expectedTail)) return null;
+    return { powershell: expected, systemRoot };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Proves a Windows attempt directory grants write access only to its owner,
  * SYSTEM (S-1-5-18) and Administrators (S-1-5-32-544). Returns a fixed problem
  * label when another identity could write or the ACL cannot be proven, and null
- * when it is verified. The DACL is queried by a fixed, non-interactive
- * PowerShell script that receives the directory as a literal positional
- * argument and prints SIDs only, so no path reaches the output.
+ * when it is verified.
+ *
+ * The query is a fixed encoded command (no script file, so nothing writable is
+ * executed and nothing is interpolated), run by the absolute system PowerShell
+ * resolved above with a minimal environment. The directory reaches the script
+ * as a literal environment value, never in the command line, and the script
+ * prints SIDs only — no path, no environment, no request data.
  */
 function validateWindowsAttemptDirAcl(dir) {
-  let scriptDir = null;
+  const trusted = resolveWindowsPowerShell();
+  if (trusted === null) return 'attempt_dir_acl_unverifiable';
+  let result;
   try {
-    scriptDir = mkdtempSync(join(tmpdir(), 'nexus-guard-acl-'));
-    const scriptPath = join(scriptDir, 'validate-attempt-dir.ps1');
-    writeFileSync(scriptPath, WINDOWS_ACL_SCRIPT, { mode: 0o600 });
-    const result = spawnSync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, dir],
-      { encoding: 'utf8', timeout: WINDOWS_ACL_TIMEOUT_MS, windowsHide: true },
+    const encoded = Buffer.from(WINDOWS_ACL_SCRIPT, 'utf16le').toString('base64');
+    result = spawnSync(
+      trusted.powershell,
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+      {
+        encoding: 'utf8',
+        timeout: WINDOWS_ACL_TIMEOUT_MS,
+        windowsHide: true,
+        env: {
+          SystemRoot: trusted.systemRoot,
+          windir: trusted.systemRoot,
+          TEMP: process.env.TEMP ?? trusted.systemRoot,
+          TMP: process.env.TMP ?? trusted.systemRoot,
+          NEXUS_GUARD_ACL_PATH: dir,
+        },
+      },
     );
-    if (result === null || result.error !== undefined || result.status !== 0) {
-      return 'attempt_dir_acl_unverifiable';
-    }
-    if (typeof result.stdout !== 'string') return 'attempt_dir_acl_unverifiable';
-    let ownerSid = null;
-    let currentSid = null;
-    let terminated = false;
-    const writers = [];
-    for (const line of result.stdout.split(/\r?\n/)) {
-      if (line === '') continue;
-      const tab = line.indexOf('\t');
-      if (tab < 0) return 'attempt_dir_acl_unverifiable';
-      const tag = line.slice(0, tab);
-      const value = line.slice(tab + 1);
-      if (tag === 'O' && ownerSid === null && value !== '') ownerSid = value;
-      else if (tag === 'C' && currentSid === null && value !== '') currentSid = value;
-      else if (tag === 'W' && value !== '') writers.push(value);
-      else if (tag === 'E' && value === 'ok') terminated = true;
-      else return 'attempt_dir_acl_unverifiable';
-    }
-    if (!terminated || ownerSid === null || currentSid === null || writers.length === 0) {
-      return 'attempt_dir_acl_unverifiable';
-    }
-    const allowed = new Set([ownerSid, currentSid, ...WINDOWS_ACL_ALLOWED_SIDS]);
-    for (const writer of writers) {
-      if (!allowed.has(writer)) return 'attempt_dir_acl_insecure';
-    }
-    return null;
   } catch {
     return 'attempt_dir_acl_unverifiable';
-  } finally {
-    if (scriptDir !== null) {
-      try {
-        rmSync(scriptDir, { recursive: true, force: true });
-      } catch {
-      }
-    }
   }
+  if (result === null || result.error !== undefined || result.status !== 0) {
+    return 'attempt_dir_acl_unverifiable';
+  }
+  if (typeof result.stdout !== 'string') return 'attempt_dir_acl_unverifiable';
+  let ownerSid = null;
+  let currentSid = null;
+  let terminated = false;
+  const writers = [];
+  for (const line of result.stdout.split(/\r?\n/)) {
+    if (line === '') continue;
+    const tab = line.indexOf('\t');
+    if (tab < 0) return 'attempt_dir_acl_unverifiable';
+    const tag = line.slice(0, tab);
+    const value = line.slice(tab + 1);
+    if (tag === 'O' && ownerSid === null && value !== '') ownerSid = value;
+    else if (tag === 'C' && currentSid === null && value !== '') currentSid = value;
+    else if (tag === 'W' && value !== '') writers.push(value);
+    else if (tag === 'E' && value === 'ok') terminated = true;
+    else return 'attempt_dir_acl_unverifiable';
+  }
+  if (!terminated || ownerSid === null || currentSid === null || writers.length === 0) {
+    return 'attempt_dir_acl_unverifiable';
+  }
+  const allowed = new Set([ownerSid, currentSid, ...WINDOWS_ACL_ALLOWED_SIDS]);
+  for (const writer of writers) {
+    if (!allowed.has(writer)) return 'attempt_dir_acl_insecure';
+  }
+  return null;
 }
 
 function validateAttemptDir(dir) {
