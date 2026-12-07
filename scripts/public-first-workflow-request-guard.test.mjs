@@ -284,6 +284,32 @@ globalThis.fetch = (input, init) => {
 };
 `;
 
+/** Preload that makes an event record's own fsync fail (write still lands). */
+const FSYNC_FAIL_SOURCE = `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, dirname } from 'node:path';
+
+const openPaths = new Map();
+const openSync = fs.openSync;
+const fsyncSync = fs.fsyncSync;
+
+fs.openSync = (path, flag, mode) => {
+  const fd = mode === undefined ? openSync(path, flag) : openSync(path, flag, mode);
+  openPaths.set(fd, String(path));
+  return fd;
+};
+fs.fsyncSync = (fd) => {
+  const path = openPaths.get(fd) ?? '';
+  if (basename(dirname(path)) === 'events') {
+    const error = new Error('injected event-record fsync failure');
+    error.code = 'EIO';
+    throw error;
+  }
+  return fsyncSync(fd);
+};
+syncBuiltinESMExports();
+`;
+
 /** Preload that removes global fetch before the guard loads (transport drift). */
 const STRIP_SOURCE = `delete globalThis.fetch;
 globalThis.__nexusFetchStripped = typeof globalThis.fetch;
@@ -316,6 +342,7 @@ const DOMAIN_ENTRY_PATH = join(FIXTURE_ROOT, 'foreign-entry.mjs');
 const LINKED_ENTRY_PATH = join(FIXTURE_ROOT, 'linked-entry.mjs');
 const SPY_PATH = join(FIXTURE_ROOT, 'spy.mjs');
 const SYNC_SPY_PATH = join(FIXTURE_ROOT, 'sync-spy.mjs');
+const FSYNC_FAIL_PATH = join(FIXTURE_ROOT, 'fsync-fail.mjs');
 const STRIP_PATH = join(FIXTURE_ROOT, 'strip-fetch.mjs');
 const SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'short-write.mjs');
 const STUCK_WRITE_PATH = join(FIXTURE_ROOT, 'stuck-write.mjs');
@@ -338,6 +365,7 @@ writeFileSync(PACKAGE_ENTRY_PATH, ENTRY_SOURCE);
 writeFileSync(PACKAGE_CHILD_PATH, ENTRY_SOURCE);
 writeFileSync(SPY_PATH, SPY_SOURCE);
 writeFileSync(SYNC_SPY_PATH, SYNC_SPY_SOURCE);
+writeFileSync(FSYNC_FAIL_PATH, FSYNC_FAIL_SOURCE);
 writeFileSync(STRIP_PATH, STRIP_SOURCE);
 writeFileSync(SHORT_WRITE_PATH, writeStubSource('short'));
 writeFileSync(STUCK_WRITE_PATH, writeStubSource('stuck'));
@@ -611,6 +639,7 @@ test(
   async () => {
     await withEndpoint('ok', async (endpoint) => {
       const attemptDir = makeAttemptDir();
+      const eventsDir = join(attemptDir, 'events');
       const child = await runGuardChild({
         attemptDir,
         allowedUrl: endpoint.url,
@@ -620,12 +649,32 @@ test(
       });
       assertChildRan(child, 'sync');
       assert.equal(firstAttempt(child).status, 200);
-      assert.deepEqual(child.result.trace, [
+
+      // Every write the guard reports as recorded is synced, in this order: the
+      // new `events` directory entry, the loaded record (file, then directory),
+      // the slot (file, then both directory entries), and only then the
+      // admitted record (file, then directory) — all before the dispatch.
+      const trace = child.result.trace;
+      assert.deepEqual(
+        trace.map((entry) => entry.kind),
+        ['sync', 'sync', 'sync', 'sync', 'sync', 'sync', 'sync', 'sync', 'dispatch'],
+        JSON.stringify(trace),
+      );
+      const [eventsEntry, loadedFile, loadedDir, spent, attemptEntry, parentEntry] = trace;
+      assert.equal(eventsEntry.path, attemptDir);
+      assert.equal(loadedDir.path, eventsDir);
+      assert.equal(loadedFile.path.startsWith(join(eventsDir, 'loaded-')), true, JSON.stringify(trace));
+      assert.equal(loadedFile.path.endsWith('.json'), true);
+      assert.deepEqual(trace.slice(3, 6), [
         { kind: 'sync', path: join(attemptDir, 'spent') },
         { kind: 'sync', path: attemptDir },
         { kind: 'sync', path: dirname(attemptDir) },
-        { kind: 'dispatch' },
       ]);
+      assert.equal(trace[6].path.startsWith(join(eventsDir, 'admitted-')), true, JSON.stringify(trace));
+      assert.equal(trace[7].path, eventsDir);
+      assert.equal(spent.path, join(attemptDir, 'spent'));
+      assert.equal(attemptEntry.path, attemptDir);
+      assert.equal(parentEntry.path, dirname(attemptDir));
     });
   },
 );
@@ -652,18 +701,19 @@ test(
       const syncs = entries.filter((entry) => entry.kind === 'sync');
       assert.ok(writes.length >= 2, JSON.stringify(entries));
       assert.equal(writes[0].wrote < writes[0].requested, true, JSON.stringify(entries));
-      const firstSync = kinds.indexOf('sync');
-      assert.equal(kinds.lastIndexOf('write') < firstSync, true, JSON.stringify(entries));
+      const spentSyncIndex = syncs.findIndex((entry) => entry.path === join(attemptDir, 'spent'));
+      assert.equal(spentSyncIndex >= 0, true, JSON.stringify(entries));
+      const firstSpentSync = entries.indexOf(syncs[spentSyncIndex]);
       const writtenBeforeSync = entries
-        .slice(0, firstSync)
+        .slice(0, firstSpentSync)
         .filter((entry) => entry.kind === 'write')
         .reduce((total, entry) => total + entry.wrote, 0);
       assert.equal(writtenBeforeSync, writes[0].requested, JSON.stringify(entries));
-      assert.equal(syncs[0].path, join(attemptDir, 'spent'), JSON.stringify(entries));
       assert.equal(syncs.filter((entry) => entry.path === join(attemptDir, 'spent')).length, 1);
       if (process.platform !== 'win32') {
+        // the slot's own record is synced before its directory entries
         assert.deepEqual(
-          syncs.map((entry) => entry.path),
+          syncs.slice(spentSyncIndex, spentSyncIndex + 3).map((entry) => entry.path),
           [join(attemptDir, 'spent'), attemptDir, dirname(attemptDir)],
           JSON.stringify(entries),
         );
@@ -693,7 +743,11 @@ test(
 
       assert.equal(firstAttempt(child).error?.code, 'filesystem_error');
       const entries = child.result.trace;
-      assert.equal(entries.filter((entry) => entry.kind === 'sync').length, 0, JSON.stringify(entries));
+      assert.equal(
+        entries.some((entry) => entry.kind === 'sync' && entry.path === join(attemptDir, 'spent')),
+        false,
+        JSON.stringify(entries),
+      );
       assert.equal(entries.some((entry) => entry.kind === 'dispatch'), false, JSON.stringify(entries));
       assert.equal(entries.filter((entry) => entry.kind === 'write').length, 1, JSON.stringify(entries));
       assert.equal(endpoint.requests.length, 0);
@@ -1222,6 +1276,34 @@ test('a loaded record that cannot be persisted taints the attempt and blocks dis
     assert.notEqual(marker, null, 'the unrecordable handshake left no trace');
     assert.equal(marker.reason, 'event_write_failed');
     assert.equal(marker.kind, 'loaded');
+  });
+});
+
+test('an event record whose sync fails is not reported durable, so the attempt taints', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, FSYNC_FAIL_PATH, GUARD_PATH],
+    });
+    assertChildRan(child, 'fsync-fail');
+
+    // The bytes were written and the file exists, but the unsynced record must
+    // not be read as evidence: the handshake is reported failed and the attempt
+    // is disqualified before anything reaches the transport.
+    assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed');
+    assert.equal(child.result.transport.dispatches, 0);
+    assert.equal(endpoint.requests.length, 0);
+    assert.equal(existsSync(join(attemptDir, 'spent')), false);
+    const marker = readMarker(attemptDir);
+    assert.notEqual(marker, null, 'the failed sync left no terminal trace');
+    assert.equal(marker.schema, MARKER_SCHEMA);
+    assert.equal(marker.reason, 'event_write_failed');
+    assert.equal(marker.kind, 'loaded');
+    assert.equal(child.result.attempts.length, 1);
   });
 });
 
