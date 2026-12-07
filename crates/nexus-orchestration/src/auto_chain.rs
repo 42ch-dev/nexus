@@ -1059,7 +1059,8 @@ async fn compute_open_findings_block_for_produce(
 /// outlines under `Works/<work_ref>/Outlines/chapters/`, this hook extracts
 /// every `## Foreshadowing Touched (F###)` section and promotes the inline
 /// `F###` declarations into `Works/<work_ref>/Outlines/foreshadowing.md` via
-/// [`crate::narrative_index::promote_outline_to_index`].
+/// [`crate::narrative_index::promote_outlines_to_index`] — one index read and
+/// at most one commit for the whole sweep.
 ///
 /// # Behavior
 ///
@@ -1067,8 +1068,10 @@ async fn compute_open_findings_block_for_produce(
 /// 2. Returns `Ok(0)` early when the preset is not `novel-writing`.
 /// 3. Loads the Work record for `work_ref`.
 /// 4. When `workspace_dir` is `Some`, scans every `Outlines/chapters/*.md`
-///    outline, extracts its foreshadowing section, and promotes it. Promotion
-///    is idempotent, so re-scanning all outlines on every produce run is safe.
+///    outline, extracts its foreshadowing section, and promotes them as one
+///    batch. Promotion is idempotent, so re-scanning all outlines on every
+///    produce run is safe. When no outline declares a section, the batch API
+///    is not invoked at all.
 /// 5. When `workspace_dir` is `None` (hermetic DB-only tests) or no outlines
 ///    declare foreshadowing, this is a no-op (`Ok(0)`).
 ///
@@ -1078,9 +1081,12 @@ async fn compute_open_findings_block_for_produce(
 /// # Errors
 ///
 /// Returns `AutoChainError::Database` if the schedule/Work lookup fails.
-/// Promotion-internal errors (e.g. conflicting-description duplicate) are
-/// logged at `warn!` and counted as zero for that outline so one bad outline
-/// does not abort the rest.
+/// A per-outline conflict (conflicting-description duplicate or a description
+/// containing `|` / a line break) is logged at `warn!` and counted as zero for
+/// that outline (its rows roll back) while the other outlines still commit; it
+/// never aborts the sweep. A batch-level failure (unreadable or invalid index,
+/// refused commit) is logged as a separate `warn!` and also counted as zero,
+/// leaving the index untouched.
 ///
 /// The index bytes commit through the injected workspace executor's Work
 /// artifact handle (ADR #485 §6.1 P2 row 5), never a local writer.
@@ -1171,12 +1177,14 @@ pub async fn promote_foreshadowing_for_schedule(
 }
 
 /// Scan every `*-outline.md` in `outlines_dir`, extract its foreshadowing
-/// section, and promote it into `Works/<work_ref>/Outlines/foreshadowing.md`.
+/// section, and promote them into `Works/<work_ref>/Outlines/foreshadowing.md`
+/// in one batch (single index read, at most one commit).
 ///
 /// Returns the total count of newly-allocated `F###` ids across all outlines.
-/// Per-outline promotion errors (e.g. conflicting-description duplicate) are
-/// logged at `warn!` and counted as zero so one bad outline does not abort the
-/// rest. Outline filenames are sorted for reproducible promotion order.
+/// Per-outline conflicts are logged at `warn!` and counted as zero so one bad
+/// outline does not discard valid rows from the others; a batch-level failure
+/// is logged and treated as zero promotions (non-fatal). Outline filenames are
+/// sorted for reproducible promotion order.
 async fn promote_outlines_in(
     workspace_dir: &std::path::Path,
     outlines_dir: &std::path::Path,
@@ -1195,44 +1203,76 @@ async fn promote_outlines_in(
         .collect();
     entries.sort();
 
-    let mut total = 0usize;
-    for name in &entries {
-        let path = outlines_dir.join(name);
-        let Ok(content) = std::fs::read_to_string(&path) else {
+    // Section bodies are owned here so the borrowed `OutlineSection` list can
+    // be handed to the batch promoter without copying them again.
+    let mut sections = Vec::new();
+    for name in entries {
+        let Ok(content) = std::fs::read_to_string(outlines_dir.join(&name)) else {
             continue;
         };
         let Some(section) = crate::narrative_index::extract_foreshadowing_section(&content) else {
             continue;
         };
-        match crate::narrative_index::promote_outline_to_index(
-            workspace_dir,
+        sections.push((name, section));
+    }
+    if sections.is_empty() {
+        // No outline declares foreshadowing: skip the batch API so an
+        // unreadable/invalid index cannot emit a spurious batch warning.
+        tracing::debug!(
+            schedule_id,
             work_ref,
-            &section,
-            executor,
-        )
-        .await
-        {
-            Ok(allocated) => {
-                total += allocated.len();
-                if !allocated.is_empty() {
-                    tracing::info!(
-                        schedule_id,
-                        work_ref,
-                        outline = %name,
-                        allocated = ?allocated,
-                        "foreshadowing-promote: promoted inline F### declarations"
-                    );
-                }
-            }
-            Err(e) => {
-                tracing::warn!(
-                    schedule_id,
-                    work_ref,
-                    outline = %name,
-                    error = %e,
-                    "foreshadowing-promote: promotion failed for one outline (non-fatal)"
-                );
-            }
+            "foreshadowing-promote: no outline declares foreshadowing; skipping"
+        );
+        return Ok(0);
+    }
+    let outlines: Vec<crate::narrative_index::OutlineSection<'_>> = sections
+        .iter()
+        .map(|(name, section)| crate::narrative_index::OutlineSection {
+            name: name.as_str(),
+            section: section.as_str(),
+        })
+        .collect();
+
+    let outcomes = match crate::narrative_index::promote_outlines_to_index(
+        workspace_dir,
+        work_ref,
+        &outlines,
+        executor,
+    )
+    .await
+    {
+        Ok(outcomes) => outcomes,
+        Err(e) => {
+            tracing::warn!(
+                schedule_id,
+                work_ref,
+                error = %e,
+                "foreshadowing-promote: batch promotion failed (non-fatal)"
+            );
+            return Ok(0);
+        }
+    };
+
+    let mut total = 0usize;
+    for outcome in outcomes {
+        total += outcome.allocated.len();
+        if !outcome.allocated.is_empty() {
+            tracing::info!(
+                schedule_id,
+                work_ref,
+                outline = %outcome.name,
+                allocated = ?outcome.allocated,
+                "foreshadowing-promote: promoted inline F### declarations"
+            );
+        }
+        if let Some(conflict) = outcome.conflict {
+            tracing::warn!(
+                schedule_id,
+                work_ref,
+                outline = %outcome.name,
+                error = %conflict,
+                "foreshadowing-promote: promotion failed for one outline (non-fatal)"
+            );
         }
     }
     Ok(total)
@@ -1942,6 +1982,57 @@ mod tests {
             novel_completion_status: None,
             lineage_from_work_id: None,
         }
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_in_batches_multiple_outlines_into_one_commit() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let chapters = tmp
+            .path()
+            .join("Works")
+            .join("test-novel")
+            .join("Outlines")
+            .join("chapters");
+        std::fs::create_dir_all(&chapters).unwrap();
+        let outline = |body: &str| {
+            format!("# Chapter Outline\n\n## Foreshadowing Touched (F###)\n\n{body}\n")
+        };
+        std::fs::write(
+            chapters.join("chapter-1-outline.md"),
+            outline("- F001: the locket"),
+        )
+        .unwrap();
+        std::fs::write(
+            chapters.join("chapter-2-outline.md"),
+            outline("- F002: the prophecy"),
+        )
+        .unwrap();
+        std::fs::write(
+            chapters.join("chapter-3-outline.md"),
+            outline("- F001: a different thing"),
+        )
+        .unwrap();
+
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new();
+        let exec: std::sync::Arc<dyn nexus_capability::WorkspaceExecutor> = recording.clone();
+        let count = promote_outlines_in(
+            tmp.path(),
+            &chapters,
+            "sch_test",
+            "test-novel",
+            Some(&exec),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(count, 2, "conflicting outline contributes zero ids");
+        let commits = recording.commits();
+        assert_eq!(commits.len(), 1, "one commit for the whole sweep");
+        assert_eq!(commits[0].rel_child, "Outlines/foreshadowing.md");
+        assert!(commits[0].content.contains("| F001 | the locket |"));
+        assert!(commits[0].content.contains("| F002 | the prophecy |"));
+        assert!(!commits[0].content.contains("a different thing"));
     }
 
     #[test]
