@@ -94,7 +94,7 @@ const DENIED_CATEGORIES = new Set([
 const CHILD_TIMEOUT_MS = 30_000;
 
 
-const ENTRY_SOURCE = `import { chmodSync } from 'node:fs';
+const ENTRY_SOURCE = `import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const spec = JSON.parse(process.env.GUARD_TEST_SPEC ?? '{}');
@@ -149,6 +149,18 @@ if (spec.mode === 'single' || spec.mode === 'sequence') {
   chmodSync(join(attemptDir, 'events'), 0o500);
   chmodSync(attemptDir, 0o500);
   await call('locked', spec.url, init);
+} else if (spec.mode === 'seed-marker-then-fetch') {
+  writeFileSync(
+    join(process.env.NEXUS_WORKFLOW_ATTEMPT_DIR, 'evidence-failed'),
+    JSON.stringify({
+      schema: 'nexus-request-guard-evidence-failed/1',
+      reason: 'event_write_failed',
+      kind: null,
+      pid: 1,
+      at: '1970-01-01T00:00:00.000Z',
+    }),
+  );
+  await call('after-marker', spec.url, init);
 } else if (spec.mode === 'tamper') {
   let assignThrew = null;
   try {
@@ -345,6 +357,49 @@ fs.fsyncSync = (fd) => {
 syncBuiltinESMExports();
 `;
 
+/**
+ * Preload that leaves a visible `evidence-failed` marker before the guard loads,
+ * as another process would. `breakChain` also fails every fsync of the attempt
+ * directory itself, so the marker's chain cannot be made durable here.
+ */
+const markerSeedSource = (breakChain) => `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+
+const attemptDir = process.env.NEXUS_WORKFLOW_ATTEMPT_DIR;
+fs.writeFileSync(
+  join(attemptDir, 'evidence-failed'),
+  JSON.stringify({
+    schema: 'nexus-request-guard-evidence-failed/1',
+    reason: 'event_write_failed',
+    kind: null,
+    pid: 1,
+    at: '1970-01-01T00:00:00.000Z',
+  }),
+);
+${
+  breakChain
+    ? `const openPaths = new Map();
+const openSync = fs.openSync;
+const fsyncSync = fs.fsyncSync;
+fs.openSync = (path, flag, m) => {
+  const fd = m === undefined ? openSync(path, flag) : openSync(path, flag, m);
+  openPaths.set(fd, String(path));
+  return fd;
+};
+fs.fsyncSync = (fd) => {
+  if ((openPaths.get(fd) ?? '') === attemptDir) {
+    const error = new Error('injected marker chain fsync failure');
+    error.code = 'EIO';
+    throw error;
+  }
+  return fsyncSync(fd);
+};
+syncBuiltinESMExports();`
+    : ''
+}
+`;
+
 /** Preload that removes global fetch before the guard loads (transport drift). */
 const STRIP_SOURCE = `delete globalThis.fetch;
 globalThis.__nexusFetchStripped = typeof globalThis.fetch;
@@ -386,6 +441,8 @@ const STARTUP_FSYNC_CASES = [
   ['parent-always', 'always', 'parent'],
 ];
 const startupFsyncPath = (name) => join(FIXTURE_ROOT, `startup-fsync-${name}.mjs`);
+const MARKER_SEED_PATH = join(FIXTURE_ROOT, 'marker-seed.mjs');
+const MARKER_SEED_BROKEN_PATH = join(FIXTURE_ROOT, 'marker-seed-broken.mjs');
 const STRIP_PATH = join(FIXTURE_ROOT, 'strip-fetch.mjs');
 const SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'short-write.mjs');
 const STUCK_WRITE_PATH = join(FIXTURE_ROOT, 'stuck-write.mjs');
@@ -412,6 +469,8 @@ writeFileSync(FSYNC_FAIL_PATH, FSYNC_FAIL_SOURCE);
 for (const [name, mode, target] of STARTUP_FSYNC_CASES) {
   writeFileSync(startupFsyncPath(name), startupFsyncFailSource(mode, target));
 }
+writeFileSync(MARKER_SEED_PATH, markerSeedSource(false));
+writeFileSync(MARKER_SEED_BROKEN_PATH, markerSeedSource(true));
 writeFileSync(STRIP_PATH, STRIP_SOURCE);
 writeFileSync(SHORT_WRITE_PATH, writeStubSource('short'));
 writeFileSync(STUCK_WRITE_PATH, writeStubSource('stuck'));
@@ -1393,6 +1452,104 @@ test('a startup directory sync failure leaves durable disqualifying evidence', a
         assert.equal(child.code, 78, `${label}: exit ${child.code}`);
       }
     }
+  });
+});
+
+test('a marker left by another process disqualifies a later process before any spend', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const spentPath = join(attemptDir, 'spent');
+    const markerPath = join(attemptDir, 'evidence-failed');
+
+    // 1. A process whose load-time directory sync fails leaves the marker.
+    const author = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, startupFsyncPath('attempt-once'), GUARD_PATH],
+    });
+    assertChildRan(author, 'marker-author');
+    assert.equal(firstAttempt(author).error?.code, 'evidence_write_failed');
+    assert.notEqual(readMarker(attemptDir), null, 'the author left no marker');
+    const markerBefore = readFileSync(markerPath, 'utf8');
+    assert.equal(existsSync(spentPath), false);
+
+    // 2. A clean process sharing the attempt must adopt that marker, before the
+    // slot is created and before anything reaches the transport.
+    const adopter = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+    });
+    assertChildRan(adopter, 'marker-adopter');
+    assert.equal(firstAttempt(adopter).error?.code, 'evidence_write_failed');
+    assert.equal(adopter.result.transport.dispatches, 0);
+    assert.equal(existsSync(spentPath), false);
+    assert.equal(endpoint.requests.length, 0);
+    assert.equal(readFileSync(markerPath, 'utf8'), markerBefore, 'the marker was rewritten');
+    assert.equal(summarize(readEvents(attemptDir)).admitted.length, 0);
+  });
+});
+
+test('a visible marker is synced before it is trusted, never overwritten', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const adoptable = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir: adoptable,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, MARKER_SEED_PATH, GUARD_PATH],
+    });
+    assertChildRan(child, 'seeded-marker');
+    assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed');
+    assert.equal(child.result.transport.dispatches, 0);
+    assert.equal(endpoint.requests.length, 0);
+    assert.equal(existsSync(join(adoptable, 'spent')), false);
+    const marker = readMarker(adoptable);
+    assert.notEqual(marker, null);
+    assert.deepEqual(Object.keys(marker).sort(), ['at', 'kind', 'pid', 'reason', 'schema']);
+    // the seeded record, not a rewritten one
+    assert.equal(marker.pid, 1);
+    assert.equal(marker.at, '1970-01-01T00:00:00.000Z');
+
+    // The same visible marker whose chain cannot be synced here is not trusted:
+    // the run ends through the existing unrecordable path.
+    const untrusted = makeAttemptDir();
+    const brokenChild = await runGuardChild({
+      attemptDir: untrusted,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, MARKER_SEED_BROKEN_PATH, GUARD_PATH],
+    });
+    assert.equal(brokenChild.result, null, 'the guard let the child continue');
+    assert.equal(brokenChild.code, 78, `exit ${brokenChild.code}`);
+    assert.equal(existsSync(join(untrusted, 'spent')), false);
+    assert.equal(readMarker(untrusted)?.pid, 1);
+  });
+});
+
+test('a marker appearing before an admission blocks the spend', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: { ...singleSpec(endpoint.url), mode: 'seed-marker-then-fetch' },
+    });
+    assertChildRan(child, 'mid-run-marker');
+
+    // The marker appeared after this process loaded: the admission itself must
+    // check it, so no slot is created and nothing is dispatched.
+    assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed');
+    assert.equal(child.result.transport.dispatches, 0);
+    assert.equal(endpoint.requests.length, 0);
+    assert.equal(existsSync(join(attemptDir, 'spent')), false);
+    assert.equal(readMarker(attemptDir)?.pid, 1);
   });
 });
 
