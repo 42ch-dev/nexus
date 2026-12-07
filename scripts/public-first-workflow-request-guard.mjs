@@ -53,12 +53,24 @@
  *     persisted (loaded, denied or admitted) the attempt is tainted: the
  *     `<attempt-dir>/evidence-failed` marker is written, every later request is
  *     denied before dispatch, and an admission whose own record could not be
- *     written is never dispatched. A run whose records are incomplete therefore
- *     cannot be read as a qualified one by counting events. If even the marker
- *     cannot be written, or if the ceiling cannot be **locked** (a pre-existing
- *     non-configurable `fetch`), the guard terminates the child with exit code
- *     78 instead of continuing — a replaceable wrapper or an unrecorded
- *     attempt must never be able to leave a green result behind.
+ *     written is never dispatched. Every event and marker record is created
+ *     `wx`/`0600` and made durable the way the slot is (all bytes, the file's
+ *     `fsync`, then its directory entry on POSIX), so a record that is merely
+ *     buffered in the page cache never counts as recorded. The marker goes
+ *     further, exactly like the slot: its own entry, the attempt directory entry
+ *     and the parent entry of that directory are all synced. The chain those
+ *     records hang off — the `events` entry, the attempt directory's entry and
+ *     the attempt directory's parent entry — is synced at load, before anything
+ *     is recorded; a load whose directory sync fails writes the marker (whose
+ *     own chain is synced the same way) and taints the attempt, and terminates
+ *     the child when even that marker cannot be made durable, so an attempt
+ *     whose evidence chain is not durable can never later read as clean. A run
+ *     whose records are incomplete therefore cannot be read as a qualified one
+ *     by counting events. If even the marker cannot be written, or if the
+ *     ceiling cannot be **locked** (a pre-existing non-configurable `fetch`),
+ *     the guard terminates the child with exit code 78 instead of continuing — a
+ *     replaceable wrapper or an unrecorded attempt must never be able to leave a
+ *     green result behind.
  *
  * Evidence (credential-free, in the attempt directory the driver allocates
  * once and never resets):
@@ -100,7 +112,6 @@ import {
   openSync,
   realpathSync,
   statSync,
-  writeFileSync,
   writeSync,
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -348,9 +359,19 @@ function initialize() {
       const eventsDir = join(values.attemptDir, 'events');
       try {
         mkdirSync(eventsDir, { recursive: true, mode: 0o700 });
+        // The whole chain a later record depends on, synced before anything is
+        // recorded: the `events` entry, the attempt directory's entry, and the
+        // attempt directory's own parent entry (the last one `spend` also syncs
+        // before it acknowledges an admission).
+        syncDirectoryEntry(values.attemptDir);
+        syncDirectoryEntry(dirname(values.attemptDir));
         state.eventsDir = eventsDir;
       } catch {
         state.problems.push('events_dir_unavailable');
+        // No event channel exists yet, so there is no `denied` record that could
+        // carry this failure: leave the durable disqualifier the taint path owns
+        // instead of an attempt that a later, durable run could read as clean.
+        taint(state, null, MARKER_REASONS.eventWriteFailed);
       }
     } else {
       state.problems.push(dir.problem);
@@ -372,6 +393,44 @@ function initialize() {
 }
 
 
+/**
+ * Flushes one directory entry to the device store. Windows cannot open a
+ * directory for `fsync`; there the platform's own metadata journaling is the
+ * durability story, exactly as the `spent` slot path already assumes.
+ */
+function syncDirectoryEntry(dirPath) {
+  if (process.platform === 'win32') return;
+  const dirFd = openSync(dirPath, 'r');
+  try {
+    fsyncSync(dirFd);
+  } finally {
+    closeSync(dirFd);
+  }
+}
+
+/**
+ * Creates `target` exclusively with owner-only bits and makes it durable before
+ * returning: every byte reaches the file, the file is synced, then each of
+ * `dirs` (child first) is synced so the new entries survive a power loss.
+ * Throws on any failure — including a write that cannot progress — so a caller
+ * never reports durability it does not have.
+ */
+function writeDurable(target, payload, dirs) {
+  const fd = openSync(target, 'wx', 0o600);
+  try {
+    let written = 0;
+    while (written < payload.length) {
+      const bytes = writeSync(fd, payload.slice(written));
+      if (!(bytes > 0)) throw new Error('guard record write made no progress');
+      written += bytes;
+    }
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  for (const dir of dirs) syncDirectoryEntry(dir);
+}
+
 function writeEvent(state, kind, category, problems = null) {
   if (state.eventsDir === null) return false;
   const name = `${kind}-${process.pid}-${state.eventCounter}-${randomUUID().slice(0, 8)}.json`;
@@ -385,7 +444,7 @@ function writeEvent(state, kind, category, problems = null) {
   };
   if (problems !== null) record.problems = problems;
   try {
-    writeFileSync(join(state.eventsDir, name), JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+    writeDurable(join(state.eventsDir, name), JSON.stringify(record), [state.eventsDir]);
     return true;
   } catch {
     return false;
@@ -403,7 +462,15 @@ function writeMarker(state, kind, reason) {
     at: new Date().toISOString(),
   };
   try {
-    writeFileSync(join(state.attemptDir, MARKER_NAME), JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+    // The marker is the disqualifier of an attempt whose directory chain just
+    // proved un-syncable, so its own chain must be synced to the end: the
+    // marker entry, the attempt directory entry and that directory's parent
+    // entry — the same chain `spend` syncs. A marker that only reached the page
+    // cache would let the attempt qualify again after a power loss.
+    writeDurable(join(state.attemptDir, MARKER_NAME), JSON.stringify(record), [
+      state.attemptDir,
+      dirname(state.attemptDir),
+    ]);
     state.markerWritten = true;
     return true;
   } catch (error) {
@@ -448,8 +515,9 @@ function persistEvent(state, kind, category, problems = null) {
  * The create is made durable before the caller may dispatch: an acknowledged
  * spend that a power loss can erase would leave the one authorized call spent
  * but not retryable. The token is written to its last byte, then synced, then
- * its directory entry is synced; a write that cannot progress denies instead of
- * syncing a truncation.
+ * its directory entry and the parent's entry for that directory are synced; a
+ * write that cannot progress denies instead of syncing a truncation. Event and
+ * marker records use the same sequence, so their evidence is durable too.
  */
 function spend(state) {
   const spentPath = join(state.attemptDir, SPENT_NAME);
@@ -459,52 +527,14 @@ function spend(state) {
     at: new Date().toISOString(),
     category: ADMITTED_CATEGORY,
   });
-  let fd = null;
   try {
-    try {
-      fd = openSync(spentPath, 'wx', 0o600);
-    } catch (error) {
-      if (error !== null && typeof error === 'object' && error.code === 'EEXIST') {
-        return DENY.alreadySpent;
-      }
-      return DENY.filesystemError;
-    }
-    let written = 0;
-    while (written < payload.length) {
-      const bytes = writeSync(fd, payload.slice(written));
-      if (!(bytes > 0)) return DENY.filesystemError;
-      written += bytes;
-    }
-    fsyncSync(fd);
-    try {
-      closeSync(fd);
-    } finally {
-      fd = null;
-    }
-    if (process.platform !== 'win32') {
-      const dirFd = openSync(state.attemptDir, 'r');
-      try {
-        fsyncSync(dirFd);
-      } finally {
-        closeSync(dirFd);
-      }
-      const parentFd = openSync(dirname(state.attemptDir), 'r');
-      try {
-        fsyncSync(parentFd);
-      } finally {
-        closeSync(parentFd);
-      }
-    }
+    writeDurable(spentPath, payload, [state.attemptDir, dirname(state.attemptDir)]);
     return null;
-  } catch {
-    return DENY.filesystemError;
-  } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {
-      }
+  } catch (error) {
+    if (error !== null && typeof error === 'object' && error.code === 'EEXIST') {
+      return DENY.alreadySpent;
     }
+    return DENY.filesystemError;
   }
 }
 
