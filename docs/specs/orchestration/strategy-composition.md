@@ -39,8 +39,9 @@ fails to canonicalize, is listed unavailable with a fixed reason that carries no
 peers still list. That row is built before the manifest is read, so its declared fields are null or empty
 — `id`, `version`, `description`, `effect_class` and `content_hash` are null, `slots` and
 `requires_capabilities` are empty — and only `package_dir`, `available: false` and the fixed `reason`
-carry values; the summary schema's field descriptions state the same rule. A package-directory symlink
-whose target resolves inside the root remains usable.
+carry values; the summary schema's field descriptions state the same rule. A non-UTF-8 directory name is
+reported unavailable before containment is checked, so its row carries the same null or empty
+declarations. A package-directory symlink whose target resolves inside the root remains usable.
 
 **Canonical package-directory containment** is what is enforced: the package directory's canonical target
 is the root itself or a directory under it, and that check precedes any member read. It is not sealed
