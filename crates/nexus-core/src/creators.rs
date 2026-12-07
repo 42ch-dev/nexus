@@ -1002,25 +1002,32 @@ fn save_identity_cache_unlocked(cache_path: &Path, cache: &serde_json::Value) ->
 
 /// Best-effort unlink of staged cache siblings left by a crashed save.
 ///
-/// Only names that extend this cache file's stem with `.tmp.` are touched, and
-/// the current write has not staged anything yet (the caller holds the lock
-/// and calls this before opening its own temp), so no live sibling can match.
+/// Only names of the exact shape `<cache stem>.tmp.<uuid>` are touched: the
+/// suffix must parse as a UUID, so a user file such as
+/// `creator_identity_cache.tmp.backup` survives. The current write has not
+/// staged anything yet (the caller holds the lock and calls this before
+/// opening its own temp), and a same-shaped directory is left in place
+/// because `remove_file` refuses it.
 fn remove_stale_cache_staging_files(cache_path: &Path) {
     let (Some(parent), Some(stem)) = (cache_path.parent(), cache_path.file_stem()) else {
         return;
     };
-    let mut prefix = stem.to_os_string();
-    prefix.push(".tmp.");
+    let Some(stem) = stem.to_str() else {
+        return;
+    };
+    let prefix = format!("{stem}.tmp.");
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;
     };
     for entry in entries.flatten() {
-        if entry
-            .file_name()
-            .as_os_str()
-            .as_encoded_bytes()
-            .starts_with(prefix.as_os_str().as_encoded_bytes())
-        {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(suffix) = name.strip_prefix(prefix.as_str()) else {
+            continue;
+        };
+        if uuid::Uuid::parse_str(suffix).is_ok() {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -1258,6 +1265,13 @@ mod tests {
         for path in &stale {
             std::fs::write(path, "crashed writer bytes").expect("seed stale sibling");
         }
+        // Not a UUID suffix: this is a user file, not our staging residue.
+        let user_file = nexus_home.join("creator_identity_cache.tmp.backup");
+        std::fs::write(&user_file, "user bytes").expect("seed non-UUID sibling");
+        // A UUID-shaped directory is also not removable staging residue.
+        let uuid_directory =
+            nexus_home.join("creator_identity_cache.tmp.00000000-0000-4000-8000-000000000003");
+        std::fs::create_dir(&uuid_directory).expect("seed UUID-named directory");
         let unrelated = nexus_home.join("creator_identity_cache.json.bak");
         std::fs::write(&unrelated, "keep me").expect("seed unrelated file");
 
@@ -1273,6 +1287,14 @@ mod tests {
                 path.display()
             );
         }
+        assert_eq!(
+            std::fs::read_to_string(&user_file).expect("non-UUID sibling survives"),
+            "user bytes"
+        );
+        assert!(
+            uuid_directory.is_dir(),
+            "a UUID-named directory is not staging residue"
+        );
         assert_eq!(
             std::fs::read_to_string(&unrelated).expect("unrelated file survives"),
             "keep me"
