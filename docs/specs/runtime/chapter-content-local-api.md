@@ -35,7 +35,6 @@ The surface is intentionally split:
 ### 2. Existing implementation facts this contract builds on
 
 - `work_chapters` is the chapter metadata SSOT: `chapter`, `volume`, `slug`, `planned_word_count`, `actual_word_count`, `status`, `outline_path`, `body_path`, `created_at`, `updated_at`.
-- Reconcile diff computation loads all chapter metadata for a Work in one query, keyed by `(volume, chapter)`. It reads and retains only each chapter's closed frontmatter block for parsing, then streams the remaining bytes through a fixed-size UTF-8 validation buffer. Body text is never retained or decoded; invalid UTF-8 anywhere still skips the chapter, preserving dry-run/apply parity and legacy skip behavior. Unclosed or opening-less blocks are read to EOF so their existing skip and word-count decisions remain unchanged.
 - `seed_chapters` initializes `outline_path` as `Works/{work_ref}/Outlines/chapters/chNN-outline.md` and `body_path` as `Works/{work_ref}/Stories/chNN-{slug}.md`.
 - `work_chapters::update_paths` and `update_status` update DB metadata with `updated_at`.
 - P0 reuses `nexus_core::outline::persist_chapter_outline_content`, which already writes per-chapter outline prose through `nexus_core::content::atomic_write_text` (sibling temp file, flush, atomic rename, and best-effort temp cleanup on failure).
