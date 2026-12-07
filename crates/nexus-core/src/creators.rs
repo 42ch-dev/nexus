@@ -280,7 +280,17 @@ impl CoreHomeService {
         }
 
         let cache_path = self.nexus_home.join("creator_identity_cache.json");
-        update_identity_cache_display_name(&cache_path, creator_id, Some(display_name))
+        let creator_id_owned = creator_id.to_string();
+        let display_name_owned = display_name.to_string();
+        tokio::task::spawn_blocking(move || {
+            update_identity_cache_display_name(
+                &cache_path,
+                &creator_id_owned,
+                Some(&display_name_owned),
+            )
+        })
+        .await
+        .map_err(|join| cache_task_error(&join))?
     }
 
     /// Project the status/detail of one creator: identity-cache metadata,
@@ -379,7 +389,16 @@ impl CoreHomeService {
             pool.close().await;
         }
 
-        update_identity_cache_display_name(&cache_path, creator_id, display_name.as_deref())?;
+        let creator_id_owned = creator_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            update_identity_cache_display_name(
+                &cache_path,
+                &creator_id_owned,
+                display_name.as_deref(),
+            )
+        })
+        .await
+        .map_err(|join| cache_task_error(&join))??;
 
         let cache = load_identity_cache(&self.nexus_home);
         let entry = get_identity_entry(&cache, creator_id);
@@ -860,6 +879,15 @@ fn lock_timeout_error(lock_path: &Path, timeout: Duration) -> CoreError {
     )
 }
 
+/// A panicked or cancelled blocking cache task: the existing internal carrier
+/// (the cache errors themselves keep their own mapping).
+fn cache_task_error(join: &tokio::task::JoinError) -> CoreError {
+    internal(
+        "CACHE_WRITE_ERROR",
+        format!("cache write task failed: {join}"),
+    )
+}
+
 /// Judge one contended retry: `true` means the guard was acquired inside the
 /// budget; `false` means still contended. A retry that only succeeds at or
 /// after `deadline` becomes the timeout error, never a late write.
@@ -1099,6 +1127,39 @@ mod tests {
             category.starts_with("CACHE_WRITE_ERROR:"),
             "unexpected category: {category}"
         );
+    }
+
+    /// SEC-01: the cache RMW runs on Tokio's blocking pool, so a held cache
+    /// lock leaves the async patch future pending without blocking the
+    /// executor worker. A synchronous RMW here would stall the current-thread
+    /// runtime until the lock timed out.
+    #[tokio::test]
+    async fn patch_creator_keeps_the_async_executor_responsive_while_the_cache_lock_is_held() {
+        const CREATOR: &str = "ctr_sec01responsiveness0";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let home = tmp.path().to_path_buf();
+        let nexus_home = home.join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).expect("nexus home");
+        seed_creator(&nexus_home, CREATOR);
+        let svc = CoreHomeService::open(home).expect("open home");
+
+        let cache_path = nexus_home.join("creator_identity_cache.json");
+        let holder = IdentityCacheLock::acquire(&cache_path).expect("hold the cache lock");
+        let mut patch = std::pin::pin!(svc.patch_creator(CREATOR, None));
+
+        tokio::select! {
+            result = &mut patch => {
+                panic!("patch completed while the cache lock was held: {result:?}")
+            }
+            () = tokio::time::sleep(Duration::from_millis(200)) => {}
+        }
+
+        drop(holder);
+        let detail = patch
+            .await
+            .expect("patch succeeds once the lock is released");
+        assert_eq!(detail.creator_id, CREATOR);
     }
 
     /// MF-1 (I-000090): the active-creator commit and the slug reset are ONE
