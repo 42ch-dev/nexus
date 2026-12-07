@@ -229,4 +229,166 @@ describe('useApplyStrategy', () => {
       applied: appliedRow('apl_newest'),
     });
   });
+
+  it('keeps the newer result when the older same-preset request succeeds after it', async () => {
+    const first = withResolvers<AppliedStrategy>();
+    const second = withResolvers<AppliedStrategy>();
+    applyStrategy
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let firstCall!: Promise<AppliedStrategy>;
+    act(() => {
+      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    let secondCall!: Promise<AppliedStrategy>;
+    act(() => {
+      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+    });
+
+    // The newer request finishes first; the older one lands afterwards.
+    await act(async () => {
+      second.resolve(appliedRow('apl_newest'));
+      await secondCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_newest'),
+    });
+
+    await act(async () => {
+      first.resolve(appliedRow('apl_older'));
+      await firstCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_newest'),
+    });
+  });
+
+  it('keeps the newer result when the older same-preset request is refused after it', async () => {
+    const first = withResolvers<AppliedStrategy>();
+    const second = withResolvers<AppliedStrategy>();
+    applyStrategy
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let firstCall!: Promise<unknown>;
+    act(() => {
+      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) }).catch((error) => error);
+    });
+    let secondCall!: Promise<AppliedStrategy>;
+    act(() => {
+      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+    });
+
+    await act(async () => {
+      second.resolve(appliedRow('apl_newest'));
+      await secondCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_newest'),
+    });
+
+    await act(async () => {
+      first.reject(
+        new NexusClientError(422, 'invalid_input', 'input validation failed', {
+          code: 'apply_refused',
+          reason: 'already_applied',
+        }),
+      );
+      await firstCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_newest'),
+    });
+  });
+
+  it('keeps request ownership across dismissals: old success while the newer request is pending', async () => {
+    const first = withResolvers<AppliedStrategy>();
+    const second = withResolvers<AppliedStrategy>();
+    applyStrategy
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let firstCall!: Promise<AppliedStrategy>;
+    act(() => {
+      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    act(() => {
+      result.current.dismissApplication();
+    });
+
+    let secondCall!: Promise<AppliedStrategy>;
+    act(() => {
+      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+    });
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    await act(async () => {
+      first.resolve(appliedRow('apl_first'));
+      await firstCall;
+    });
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    await act(async () => {
+      second.resolve(appliedRow('apl_second'));
+      await secondCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_second'),
+    });
+  });
+
+  it('ignores an older success after both feedbacks were dismissed and shows the newer result', async () => {
+    const first = withResolvers<AppliedStrategy>();
+    const second = withResolvers<AppliedStrategy>();
+    applyStrategy
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let firstCall!: Promise<AppliedStrategy>;
+    act(() => {
+      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    act(() => {
+      result.current.dismissApplication();
+    });
+
+    let secondCall!: Promise<AppliedStrategy>;
+    act(() => {
+      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+    });
+    act(() => {
+      result.current.dismissApplication();
+    });
+    expect(result.current.application).toBeNull();
+
+    // The first request's success is stale: it must neither display nor claim identity.
+    await act(async () => {
+      first.resolve(appliedRow('apl_first'));
+      await firstCall;
+    });
+    expect(result.current.application).toBeNull();
+
+    await act(async () => {
+      second.resolve(appliedRow('apl_second'));
+      await secondCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_second'),
+    });
+  });
 });
