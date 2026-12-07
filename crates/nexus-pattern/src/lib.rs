@@ -572,7 +572,7 @@ mod tests {
     use std::os::unix::ffi::OsStringExt;
     use std::path::Path;
 
-    use super::package_entry;
+    use super::{package_entry, PatternSummary};
 
     /// APFS rejects these names, so the classification is exercised without a filesystem.
     #[test]
@@ -600,6 +600,16 @@ mod tests {
                 "{:?}",
                 entry.reason
             );
+
+            let summary = PatternSummary::from(entry);
+            assert!(!summary.available);
+            assert_eq!(summary.id, None);
+            assert_eq!(summary.version, None);
+            assert_eq!(summary.description, None);
+            assert_eq!(summary.effect_class, None);
+            assert_eq!(summary.content_hash, None);
+            assert!(summary.slots.is_empty());
+            assert_eq!(summary.requires_capabilities, Vec::<String>::new());
         }
         assert_ne!(entries[0].reason, entries[1].reason);
     }

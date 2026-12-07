@@ -20,15 +20,15 @@ export interface NexusPatternSummary {
    */
   package_dir: string;
   /**
-   * Declared package id; null when the package was rejected before its manifest was read (canonicalization or containment failure), or when the manifest is unreadable or invalid.
+   * Declared package id; null when the package was rejected before its manifest was read (a non-UTF-8 directory name, canonicalization or containment failure), or when the manifest is unreadable or invalid.
    */
   id: string | null;
   /**
-   * Declared version label; null when the package was rejected before its manifest was read (canonicalization or containment failure), or when the manifest is unreadable or invalid.
+   * Declared version label; null when the package was rejected before its manifest was read (a non-UTF-8 directory name, canonicalization or containment failure), or when the manifest is unreadable or invalid.
    */
   version: string | null;
   /**
-   * Declared human label; null when the package was rejected before its manifest was read (canonicalization or containment failure), or when the manifest is unreadable or invalid.
+   * Declared human label; null when the package was rejected before its manifest was read (a non-UTF-8 directory name, canonicalization or containment failure), or when the manifest is unreadable or invalid.
    */
   description: string | null;
   /**
@@ -36,19 +36,19 @@ export interface NexusPatternSummary {
    */
   content_hash: string | null;
   /**
-   * Declared effect class, which must equal the reader's rollup of the fragment. The vocabulary is the IR document's node `effect_class` set, owned by `nexus_workflow_ir::effect` (that rollup), so a vocabulary change there is a change here. Null when the package was rejected before its manifest was read (canonicalization or containment failure), or when the manifest itself was unreadable or invalid: a package whose manifest parsed keeps its declared class even when the package is unavailable for another reason.
+   * Declared effect class, which must equal the reader's rollup of the fragment. The vocabulary is the IR document's node `effect_class` set, owned by `nexus_workflow_ir::effect` (that rollup), so a vocabulary change there is a change here. Null when the package was rejected before its manifest was read (a non-UTF-8 directory name, canonicalization or containment failure), or when the manifest itself was unreadable or invalid: a package whose manifest parsed keeps its declared class even when the package is unavailable for another reason.
    */
   effect_class: "pure" | "read" | "write_candidate" | "external" | null;
   /**
-   * Declared slots. Empty when the package was rejected before its manifest was read (canonicalization or containment failure), or when the manifest itself was unreadable or invalid; a package whose manifest parsed keeps its declarations even when the package is unavailable for another reason.
+   * Declared slots. Empty when the package was rejected before its manifest was read (a non-UTF-8 directory name, canonicalization or containment failure), or when the manifest itself was unreadable or invalid; a package whose manifest parsed keeps its declarations even when the package is unavailable for another reason.
    */
   slots: NexusPatternSlot[];
   /**
-   * Declared capability ids. Empty when the package was rejected before its manifest was read (canonicalization or containment failure), or when the manifest itself was unreadable or invalid; a package whose manifest parsed keeps its declarations even when the package is unavailable for another reason.
+   * Declared capability ids. Empty when the package was rejected before its manifest was read (a non-UTF-8 directory name, canonicalization or containment failure), or when the manifest itself was unreadable or invalid; a package whose manifest parsed keeps its declarations even when the package is unavailable for another reason.
    */
   requires_capabilities: string[];
   /**
-   * True only when the manifest parsed, every enforced field was valid, the member files were regular and within the reader's size ceiling, the fragment hash was computed and the declared effect class agreed with the rollup. It never means published or trusted. A false item still reports whatever its manifest declared when it parsed; only a pre-manifest canonicalization or containment refusal, or an unreadable or invalid manifest, leaves those fields null or empty.
+   * True only when the manifest parsed, every enforced field was valid, the member files were regular and within the reader's size ceiling, the fragment hash was computed and the declared effect class agreed with the rollup. It never means published or trusted. A false item still reports whatever its manifest declared when it parsed; only a pre-manifest refusal (a non-UTF-8 directory name, canonicalization or containment failure), or an unreadable or invalid manifest, leaves those fields null or empty.
    */
   available: boolean;
   /**
