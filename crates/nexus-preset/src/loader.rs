@@ -251,13 +251,32 @@ fn load_preset_from_manifest(
     })
 }
 
+/// Deserialize a guarded bundle document.
+///
+/// The Value pass is the strict acceptance authority (it is what directory
+/// scanning historically used). When it fails, retry the source text only to
+/// attach a field path and line/column: if the laxer source pass accepts the
+/// document, the strict Value error is returned unchanged.
+fn deserialize_bundle_manifest(
+    yaml_value: serde_yaml::Value,
+    yaml: &str,
+) -> Result<PresetManifest, PresetLoadError> {
+    match serde_yaml::from_value(yaml_value) {
+        Ok(manifest) => Ok(manifest),
+        Err(strict_err) => match serde_yaml::from_str::<PresetManifest>(yaml) {
+            Ok(_) => Err(PresetLoadError::from(strict_err)),
+            Err(located) => Err(PresetLoadError::from(located)),
+        },
+    }
+}
+
 /// Load a preset from a bundle directory on disk.
 ///
 /// Reads `preset.yaml` from the bundle root, runs the default size and depth
-/// guards before typed deserialization, then deserializes `PresetManifest`
-/// from the source text so field-type errors keep their YAML location. Adds
-/// filesystem-level sandbox validation that `template_file` paths resolve
-/// within the bundle root.
+/// guards before typed deserialization, then performs the strict Value-based
+/// typed acceptance pass; a failed pass retries the source text only to attach
+/// a field path and line/column to the error. Adds filesystem-level sandbox
+/// validation that `template_file` paths resolve within the bundle root.
 ///
 /// # Errors
 /// Returns [`PresetLoadError`] if file reading, parsing, or validation fails.
@@ -275,11 +294,11 @@ pub fn load_preset(
             }],
         })?;
 
-    // Guards run on a throwaway Value; the typed pass uses the source text so
-    // schema errors still carry the field path and line/column.
+    // Guards run before typed deserialization. The strict Value pass is the
+    // acceptance authority; source text is retried only for a located message.
     let guarded_value = parse_yaml_guarded(&yaml, DEFAULT_MAX_YAML_SIZE, DEFAULT_MAX_YAML_DEPTH)?;
     warn_unknown_top_level_keys(&guarded_value);
-    let manifest: PresetManifest = serde_yaml::from_str(&yaml)?;
+    let manifest = deserialize_bundle_manifest(guarded_value, &yaml)?;
 
     // validate_path_safety() checks structural safety (no '..' traversal, no absolute paths).
     // validate_assets_in_bundle() checks file existence + symlink escape + id vs directory.
@@ -2610,6 +2629,41 @@ states:
         assert!(
             format!("{err}").contains("Flatten"),
             "public depth message must be unchanged: {err}"
+        );
+    }
+
+    /// Bundle acceptance must stay strict: a scalar in a string field that the
+    /// laxer source-text parse tolerates is still rejected by the strict Value
+    /// acceptance pass, matching directory scanning.
+    #[test]
+    fn load_preset_bundle_rejects_scalar_in_string_field() {
+        let yaml = r#"preset:
+  id: scalar-description
+  version: 1
+  kind: creator
+  description: 42
+  requires_capabilities: []
+  initial: a
+  terminal: b
+states:
+  - id: a
+    enter: []
+    exit_when: { kind: manual }
+    next: b
+  - id: b
+    terminal: true
+"#;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("scalar-description");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        assert!(
+            matches!(&err, PresetLoadError::YamlParse(_)),
+            "scalar in a string field must be rejected as YamlParse: {err:?}"
         );
     }
 
