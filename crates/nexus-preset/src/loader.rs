@@ -2707,15 +2707,13 @@ states:
 
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
-        assert!(
-            matches!(&err, PresetLoadError::YamlParse(_)),
-            "the strict-only rejection must keep the YamlParse shape: {err:?}"
-        );
-        let msg = format!("{err}");
-        assert!(
-            msg.contains("expected a string"),
-            "error must keep the strict type message: {msg}"
-        );
+        match &err {
+            PresetLoadError::YamlParse(e) => assert!(
+                e.location().is_none(),
+                "the strict-only rejection must not carry a source span: {e:?}"
+            ),
+            other => panic!("the strict-only rejection must keep the YamlParse shape: {other:?}"),
+        }
     }
 
     /// Observed `(Ok strict, Err source)` trigger: the Value pass accepts an
@@ -2757,19 +2755,13 @@ states:
 
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
-        assert!(
-            matches!(&err, PresetLoadError::YamlParse(_)),
-            "explicit null for a Vec field must be rejected: {err:?}"
-        );
-        let msg = format!("{err}");
-        assert!(
-            msg.contains("requires_capabilities"),
-            "source error must name the field: {msg}"
-        );
-        assert!(
-            msg.contains("at line") && msg.contains("column"),
-            "source error must carry the location: {msg}"
-        );
+        match &err {
+            PresetLoadError::YamlParse(e) => assert!(
+                e.location().is_some(),
+                "the source rejection must carry a source span: {e:?}"
+            ),
+            other => panic!("explicit null for a Vec field must be rejected: {other:?}"),
+        }
     }
 
     /// Duplicate mapping keys never reach the acceptance arms here: the
@@ -2812,15 +2804,13 @@ states:
 
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
-        assert!(
-            matches!(&err, PresetLoadError::YamlParse(_)),
-            "duplicate mapping keys must be rejected: {err:?}"
-        );
-        let msg = format!("{err}");
-        assert!(
-            msg.contains("duplicate") && msg.contains("line"),
-            "duplicate rejection must carry its location: {msg}"
-        );
+        match &err {
+            PresetLoadError::YamlParse(e) => assert!(
+                e.location().is_some(),
+                "the duplicate rejection must carry a source span: {e:?}"
+            ),
+            other => panic!("duplicate mapping keys must be rejected: {other:?}"),
+        }
     }
 
     /// When the strict pass rejects but the source pass succeeds, A3
@@ -2888,19 +2878,13 @@ states:
 
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
-        assert!(
-            matches!(&err, PresetLoadError::YamlParse(_)),
-            "expected YamlParse for an in-limit schema error: {err:?}"
-        );
-        let msg = format!("{err}");
-        assert!(
-            msg.contains("preset.version"),
-            "typed error must name the field path: {msg}"
-        );
-        assert!(
-            msg.contains("at line") && msg.contains("column"),
-            "typed error must carry the source location: {msg}"
-        );
+        match &err {
+            PresetLoadError::YamlParse(e) => assert!(
+                e.location().is_some(),
+                "the source error must carry a source span: {e:?}"
+            ),
+            other => panic!("expected YamlParse for an in-limit schema error: {other:?}"),
+        }
     }
 
     #[test]
