@@ -9,7 +9,7 @@
  * message, so `already_applied` never renders as a generic failure. Nothing
  * auto-retries; the applied identity comes from the response, never a reload.
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import type { StrategyAppliedStatus } from '@42ch/nexus-contracts';
@@ -33,28 +33,46 @@ export function applyRefusalMessage(error: NexusClientError): string {
   return typeof reason === 'string' && reason !== '' ? reason : error.message;
 }
 
+/** Render state tagged with the preset that produced it; a target switch must not show it. */
+type ScopedApplyState = { presetId: string; state: ApplyRenderState };
+
 export function useApplyStrategy(presetId: string) {
   const client = useNexusClient();
   const queryClient = useQueryClient();
-  const [state, setState] = useState<ApplyRenderState | null>(null);
+  const [stored, setStored] = useState<ScopedApplyState | null>(null);
+  const activePreset = useRef(presetId);
+  activePreset.current = presetId;
+
+  // Derived, not cleared in an effect: the mismatch is hidden from the first render after a switch.
+  const application = stored?.presetId === presetId ? stored.state : null;
 
   const apply = useCallback(
     async (approval: { content_hash: string }) => {
-      setState({ kind: 'pending' });
+      const target = presetId;
+      setStored({ presetId: target, state: { kind: 'pending' } });
       try {
-        const applied = await client.applyStrategy(presetId, {
+        const applied = await client.applyStrategy(target, {
           approval_content_hash: approval.content_hash,
         });
-        setState({ kind: 'applied', applied });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.strategies.applied(presetId) });
+        // The old target's applied query still needs the refresh even after a switch.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.strategies.applied(target) });
+        if (activePreset.current === target) {
+          setStored({ presetId: target, state: { kind: 'applied', applied } });
+        }
         return applied;
       } catch (error) {
-        if (error instanceof NexusClientError) {
-          setState({ kind: 'refused', message: applyRefusalMessage(error) });
-        } else {
-          setState({
-            kind: 'refused',
-            message: error instanceof Error ? error.message : String(error),
+        if (activePreset.current === target) {
+          setStored({
+            presetId: target,
+            state: {
+              kind: 'refused',
+              message:
+                error instanceof NexusClientError
+                  ? applyRefusalMessage(error)
+                  : error instanceof Error
+                    ? error.message
+                    : String(error),
+            },
           });
         }
         throw error;
@@ -64,8 +82,8 @@ export function useApplyStrategy(presetId: string) {
   );
 
   return {
-    application: state,
+    application,
     apply,
-    dismissApplication: useCallback(() => setState(null), []),
+    dismissApplication: useCallback(() => setStored(null), []),
   };
 }
