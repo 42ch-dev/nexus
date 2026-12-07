@@ -1060,6 +1060,17 @@ mod tests {
         nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new()
     }
 
+    /// `rel_child` the port receives for `Outlines/foreshadowing.md`.
+    ///
+    /// `Path::new("Outlines").join("foreshadowing.md")` renders the platform
+    /// separator (`\` on Windows), so fixtures and assertions must match it
+    /// rather than a literal `/`.
+    const FORESHADOWING_REL_CHILD: &str = if cfg!(windows) {
+        "Outlines\\foreshadowing.md"
+    } else {
+        "Outlines/foreshadowing.md"
+    };
+
     #[tokio::test]
     async fn promote_outline_to_index_appends_new_f_ids() {
         let (tmp, work) = work_dir();
@@ -1177,7 +1188,7 @@ mod tests {
         assert_eq!(commits.len(), 1, "one artifact commit per promotion");
         let commit = &commits[0];
         assert_eq!(commit.work_ref, TEST_WORK_REF);
-        assert_eq!(commit.rel_child, "Outlines/foreshadowing.md");
+        assert_eq!(commit.rel_child, FORESHADOWING_REL_CHILD);
         assert_eq!(
             commit.workspace_root,
             tmp.path().to_str().unwrap(),
@@ -1364,6 +1375,69 @@ mod tests {
             "expected representability error, got: {err}"
         );
         assert_eq!(recording.commits().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_to_index_invalid_index_leaves_bytes_unchanged() {
+        let (tmp, work) = work_dir();
+        let path = work.join("Outlines/foreshadowing.md");
+        let invalid = "\
+| ID | Description | Planted | Paid off | Status |
+| --- | --- | --- | --- | --- |
+| F001 | the locket | | | bogus |
+";
+        fs::write(&path, invalid).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new();
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        let outlines = [OutlineSection {
+            name: "chapter-1-outline.md",
+            section: "- F002: the prophecy",
+        }];
+        let err = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().contains("invalid foreshadowing status"),
+            "expected parse rejection, got: {err}"
+        );
+        assert!(recording.commits().is_empty(), "no artifact commit");
+        assert_eq!(fs::read(&path).unwrap(), before, "index bytes untouched");
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_to_index_refused_commit_leaves_bytes_unchanged() {
+        let (tmp, work) = work_dir();
+        let path = work.join("Outlines/foreshadowing.md");
+        let seeded = serialize_foreshadowing_index(&[ForeshadowingRow::new_allocated(
+            "F001".to_string(),
+            "the locket".to_string(),
+        )]);
+        fs::write(&path, &seeded).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::refusing(
+                FORESHADOWING_REL_CHILD,
+            );
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        let outlines = [OutlineSection {
+            name: "chapter-1-outline.md",
+            section: "- F002: the prophecy",
+        }];
+        let err = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().contains("no works row"),
+            "expected port refusal, got: {err}"
+        );
+        assert!(recording.commits().is_empty(), "refused commit not recorded");
+        assert_eq!(fs::read(&path).unwrap(), before, "index bytes untouched");
     }
 
     #[tokio::test]

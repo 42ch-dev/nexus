@@ -282,10 +282,11 @@ fn validate_bundle_a3(manifest: &PresetManifest, bundle_root: &Path) -> Option<P
 
 /// Accept an in-limit bundle document after both guards.
 ///
-/// Runs both typed passes: the strict Value pass is the acceptance authority
-/// for scalar coercion, while the source pass preserves explicit-null
-/// rejection and provides located errors. The strict manifest is used whenever
-/// both pass; a strict-only failure still yields A3's structured errors first.
+/// Both `serde_yaml` passes decide together (their intersection): the strict
+/// Value pass rejects unquoted scalars in string fields (`description: 42`),
+/// while the source-located pass rejects source-level constructs the Value pass
+/// folds away (an explicit `null` for a `Vec` field). A strict-only failure
+/// still yields A3's structured errors before the original `YamlParse` error.
 fn accept_bundle_manifest(
     yaml_value: serde_yaml::Value,
     yaml: &str,
@@ -297,17 +298,18 @@ fn accept_bundle_manifest(
 
     match (strict_result, source_result) {
         (Ok(strict), Ok(_)) => Ok(strict),
-        // Strict pass is laxer here (e.g. explicit null for a Vec field):
-        // keep the source rejection, which carries field path and location.
-        (Ok(_), Err(source_err)) => Err(PresetLoadError::from(source_err)),
-        // Both reject: the source error is the located diagnostic.
-        (Err(_), Err(source_err)) => Err(PresetLoadError::from(source_err)),
+        // The source pass rejects: an explicit null for a Vec field (which the
+        // Value pass defaults) or a document both passes reject. Its located
+        // error is authoritative either way.
+        (_, Err(source_err)) => Err(PresetLoadError::from(source_err)),
         (Err(strict_err), Ok(source_manifest)) => {
             // A3 diagnostics (e.g. ID vs directory) predate schema errors.
             if let Some(err) = validate_bundle_a3(&source_manifest, bundle_root) {
                 return Err(err);
             }
-            // Otherwise keep the strict rejection (e.g. numeric description).
+            // The strict pass alone rejects scalar coercion (e.g. an unquoted
+            // integer in a string field). Public error shape is preserved: the
+            // original YamlParse error carries no source span.
             Err(PresetLoadError::from(strict_err))
         }
     }
@@ -316,10 +318,19 @@ fn accept_bundle_manifest(
 /// Load a preset from a bundle directory on disk.
 ///
 /// Reads `preset.yaml` from the bundle root, runs the default size and depth
-/// guards before either typed pass, then accepts the document using both the
-/// strict Value pass and the source-located pass. Adds filesystem-level
-/// sandbox validation that `template_file` paths resolve within the bundle
-/// root.
+/// guards before either typed pass, then accepts the document only when both
+/// `serde_yaml` passes succeed. Bundle fields therefore follow the strict schema
+/// scalar types: an unquoted scalar in a string field (e.g. `description: 42`)
+/// is rejected even though the source reader coerces it, and source-level
+/// constructs such as an explicit `null` for a sequence field are rejected.
+/// This preserves the pre-refactor bundle contract, which also ran both a
+/// source-typed pass and the strict value pass. The raw-string entry points
+/// ([`load_preset_from_str`], [`load_preset_from_str_with_limits`]) keep their
+/// existing strict value-pass behavior. A strict-only schema failure (e.g. an
+/// unquoted integer in a string field) returns the original `YamlParse` error,
+/// which carries no source span or field path; this is a disclosed residual.
+/// Adds filesystem-level sandbox
+/// validation that `template_file` paths resolve within the bundle root.
 ///
 /// # Errors
 /// Returns [`PresetLoadError`] if file reading, parsing, or validation fails.
@@ -2620,7 +2631,7 @@ states:
             writeln!(yaml, "{indent}level{i}:").expect("writing to String should not fail");
         }
         yaml.push_str(
-            r#"preset:
+            r"preset:
   id: deep-bundle
   version: not-a-number
   kind: creator
@@ -2635,7 +2646,7 @@ states:
     next: b
   - id: b
     terminal: true
-"#,
+",
         );
 
         let tmp = tempfile::tempdir().unwrap();
@@ -2655,12 +2666,12 @@ states:
         );
     }
 
-    /// Bundle acceptance must stay strict: a scalar in a string field that the
-    /// laxer source-text parse tolerates is still rejected by the strict Value
-    /// acceptance pass, matching directory scanning.
+    /// The source pass coerces an unquoted integer into a string field while
+    /// the strict value pass rejects it, so the bundle keeps the public
+    /// `YamlParse` shape (no source span) instead of loading.
     #[test]
     fn load_preset_bundle_rejects_scalar_in_string_field() {
-        let yaml = r#"preset:
+        let yaml = r"preset:
   id: scalar-description
   version: 1
   kind: creator
@@ -2675,7 +2686,17 @@ states:
     next: b
   - id: b
     terminal: true
-"#;
+";
+
+        assert!(
+            serde_yaml::from_str::<PresetManifest>(yaml).is_ok(),
+            "source pass is expected to coerce the unquoted integer"
+        );
+        let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        assert!(
+            serde_yaml::from_value::<PresetManifest>(value).is_err(),
+            "strict value pass is expected to reject the integer"
+        );
 
         let tmp = tempfile::tempdir().unwrap();
         let bundle_root = tmp.path().join("scalar-description");
@@ -2686,15 +2707,25 @@ states:
         let err = load_preset(&bundle_root, &caps).unwrap_err();
         assert!(
             matches!(&err, PresetLoadError::YamlParse(_)),
-            "scalar in a string field must be rejected as YamlParse: {err:?}"
+            "the strict-only rejection must keep the YamlParse shape: {err:?}"
+        );
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("expected a string"),
+            "error must keep the strict type message: {msg}"
+        );
+        assert!(
+            !msg.contains("at line"),
+            "known limitation: the strict-only error carries no source span: {msg}"
         );
     }
 
-    /// Explicit null for a sequence field is accepted by the strict Value pass
-    /// but rejected by the source pass; the source error and its location win.
+    /// The real `(Ok strict, Err source)` trigger: an explicit null for a `Vec`
+    /// field. The value pass defaults it; the source pass rejects it with a
+    /// field path and line/column, which the bundle returns.
     #[test]
     fn load_preset_bundle_rejects_null_vec_field_with_location() {
-        let yaml = r#"preset:
+        let yaml = r"preset:
   id: null-caps
   version: 1
   kind: creator
@@ -2709,7 +2740,17 @@ states:
     next: b
   - id: b
     terminal: true
-"#;
+";
+
+        let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        assert!(
+            serde_yaml::from_value::<PresetManifest>(value).is_ok(),
+            "strict value pass is expected to accept the explicit null"
+        );
+        assert!(
+            serde_yaml::from_str::<PresetManifest>(yaml).is_err(),
+            "source pass is expected to reject the explicit null"
+        );
 
         let tmp = tempfile::tempdir().unwrap();
         let bundle_root = tmp.path().join("null-caps");
@@ -2733,11 +2774,61 @@ states:
         );
     }
 
+    /// Duplicate mapping keys never reach the acceptance arms: the guard's
+    /// `Value` parse rejects them first, so the bundle still reports the
+    /// duplicate with its source location.
+    #[test]
+    fn load_preset_bundle_rejects_duplicate_description_with_location() {
+        let yaml = r"preset:
+  id: dup-description
+  version: 1
+  kind: creator
+  description: first
+  description: second
+  requires_capabilities: []
+  initial: a
+  terminal: b
+states:
+  - id: a
+    enter: []
+    exit_when: { kind: manual }
+    next: b
+  - id: b
+    terminal: true
+";
+
+        assert!(
+            serde_yaml::from_str::<serde_yaml::Value>(yaml).is_err(),
+            "the guarded Value parse is expected to reject duplicate keys"
+        );
+        assert!(
+            serde_yaml::from_str::<PresetManifest>(yaml).is_err(),
+            "the source pass is expected to reject duplicate keys"
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle_root = tmp.path().join("dup-description");
+        std::fs::create_dir_all(&bundle_root).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), yaml).unwrap();
+
+        let caps = test_capability_registry();
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        assert!(
+            matches!(&err, PresetLoadError::YamlParse(_)),
+            "duplicate mapping keys must be rejected: {err:?}"
+        );
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("duplicate") && msg.contains("line"),
+            "duplicate rejection must carry its location: {msg}"
+        );
+    }
+
     /// When the strict pass rejects but the source pass succeeds, A3
     /// diagnostics (ID vs directory) take precedence over the schema error.
     #[test]
     fn load_preset_bundle_prefers_id_mismatch_over_scalar_description() {
-        let yaml = r#"preset:
+        let yaml = r"preset:
   id: scalar-description
   version: 1
   kind: creator
@@ -2752,7 +2843,7 @@ states:
     next: b
   - id: b
     terminal: true
-"#;
+";
 
         let tmp = tempfile::tempdir().unwrap();
         let bundle_root = tmp.path().join("other-dir");
@@ -2774,7 +2865,7 @@ states:
     /// and line/column of a schema mismatch stay in the public message.
     #[test]
     fn load_preset_bundle_type_error_keeps_source_location() {
-        let yaml = r#"preset:
+        let yaml = r"preset:
   id: bad-version
   version: not-a-number
   kind: creator
@@ -2789,7 +2880,7 @@ states:
     next: b
   - id: b
     terminal: true
-"#;
+";
 
         let tmp = tempfile::tempdir().unwrap();
         let bundle_root = tmp.path().join("bad-version");
