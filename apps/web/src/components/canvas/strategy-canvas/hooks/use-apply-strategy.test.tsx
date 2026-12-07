@@ -229,4 +229,86 @@ describe('useApplyStrategy', () => {
       applied: appliedRow('apl_newest'),
     });
   });
+
+  it('keeps request ownership across dismissals: old success while the newer request is pending', async () => {
+    const first = withResolvers<AppliedStrategy>();
+    const second = withResolvers<AppliedStrategy>();
+    applyStrategy
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let firstCall!: Promise<AppliedStrategy>;
+    act(() => {
+      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    act(() => {
+      result.current.dismissApplication();
+    });
+
+    let secondCall!: Promise<AppliedStrategy>;
+    act(() => {
+      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+    });
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    await act(async () => {
+      first.resolve(appliedRow('apl_first'));
+      await firstCall;
+    });
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    await act(async () => {
+      second.resolve(appliedRow('apl_second'));
+      await secondCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_second'),
+    });
+  });
+
+  it('ignores an older success after both feedbacks were dismissed and shows the newer result', async () => {
+    const first = withResolvers<AppliedStrategy>();
+    const second = withResolvers<AppliedStrategy>();
+    applyStrategy
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let firstCall!: Promise<AppliedStrategy>;
+    act(() => {
+      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    act(() => {
+      result.current.dismissApplication();
+    });
+
+    let secondCall!: Promise<AppliedStrategy>;
+    act(() => {
+      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+    });
+    act(() => {
+      result.current.dismissApplication();
+    });
+    expect(result.current.application).toBeNull();
+
+    // The first request's success is stale: it must neither display nor claim identity.
+    await act(async () => {
+      first.resolve(appliedRow('apl_first'));
+      await firstCall;
+    });
+    expect(result.current.application).toBeNull();
+
+    await act(async () => {
+      second.resolve(appliedRow('apl_second'));
+      await secondCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_second'),
+    });
+  });
 });
