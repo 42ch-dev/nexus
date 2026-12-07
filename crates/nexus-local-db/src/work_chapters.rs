@@ -824,8 +824,8 @@ pub async fn ensure_novel_profile(pool: &SqlitePool, work_id: &str) -> Result<()
 /// ordered list of [`ReconcileOp`]s that [`apply_reconcile_diff`] will execute.
 /// Performs **no** writes (no `INSERT`/`UPDATE`, no file frontmatter rewrite),
 /// so it is safe to run **without** the runtime lock. The slow part of
-/// reconcile (filesystem walk + per-chapter DB reads) lives here precisely so
-/// it can run unlocked.
+/// reconcile (filesystem walk + one batched chapter-row read) lives here
+/// precisely so it can run unlocked.
 ///
 /// The trade-off is documented in the plan: under concurrent reconcile +
 /// mutate from the same client, the diff may be stale by the time
@@ -861,6 +861,15 @@ pub async fn compute_reconcile_diff(
         source: e,
     })?;
 
+    // One query for every row this walk can match, keyed exactly like the PK
+    // (`get_chapter` semantics: a row without a volume is never matched).
+    let chapter_rows: std::collections::HashMap<(i32, i32), WorkChapterRecord> =
+        list_chapters(pool, work_id)
+            .await?
+            .into_iter()
+            .filter_map(|r| r.volume.map(|v| ((v, r.chapter), r)))
+            .collect();
+
     for entry in entries.flatten() {
         let path: std::path::PathBuf = entry.path();
         if !path.is_file() {
@@ -880,7 +889,7 @@ pub async fn compute_reconcile_diff(
             continue;
         };
 
-        let Ok(content) = std::fs::read_to_string(&path) else {
+        let Ok(content) = read_frontmatter_region(&path) else {
             continue;
         };
         let fm = parse_frontmatter(&content);
@@ -902,8 +911,8 @@ pub async fn compute_reconcile_diff(
             1
         };
 
-        // Check if row exists (volume-aware: use frontmatter volume).
-        let existing = get_chapter(pool, work_id, ch_num, fm_volume).await?;
+        // Match the row exactly as `get_chapter` would (volume-aware).
+        let existing = chapter_rows.get(&(fm_volume, ch_num));
 
         match existing {
             None => {
@@ -2679,6 +2688,123 @@ mod tests {
             std::fs::read_to_string(&broken_path).unwrap(),
             broken,
             "the file's frontmatter status is unchanged"
+        );
+    }
+
+    // The read phase stops at the closing `---`, so body bytes never have to
+    // decode. A binary body that a full-file read would reject must not hide a
+    // chapter whose frontmatter is perfectly parseable.
+    #[tokio::test]
+    async fn test_reconcile_reads_only_frontmatter_block() {
+        let (dir, pool) = fresh_pool().await;
+        insert_test_work(&pool, "wrk_recon_region").await;
+
+        let stories_dir = dir.path().join("Works").join("my-novel").join("Stories");
+        std::fs::create_dir_all(&stories_dir).unwrap();
+        let mut bytes = b"---\ntitle: Binary\nchapter: 1\nstatus: draft\n---\n".to_vec();
+        bytes.extend_from_slice(&[0xff, 0xfe, 0x00]);
+        std::fs::write(stories_dir.join("ch01-binary.md"), bytes).unwrap();
+
+        let diff = compute_reconcile_diff(&pool, "wrk_recon_region", "my-novel", dir.path())
+            .await
+            .unwrap();
+        assert_eq!(
+            diff.to_report().created,
+            1,
+            "the frontmatter is readable; only the body is binary: {:?}",
+            diff.ops
+        );
+        assert!(
+            diff.ops.iter().any(|op| matches!(
+                op,
+                ReconcileOp::CreateChapter {
+                    chapter: 1,
+                    volume: 1,
+                    status: Some(s),
+                    ..
+                } if s == "draft"
+            )),
+            "the chapter must be created from its frontmatter: {:?}",
+            diff.ops
+        );
+    }
+
+    // Rows are loaded once and keyed by `(volume, chapter)`, exactly like the
+    // per-file `get_chapter` PK lookup it replaces: the same chapter number in
+    // two volumes must match each volume's own row.
+    #[tokio::test]
+    async fn test_reconcile_matches_rows_by_volume_and_chapter() {
+        let (dir, pool) = fresh_pool().await;
+        insert_test_work(&pool, "wrk_recon_vkey").await;
+        seed_chapters_multi_volume(
+            &pool,
+            "wrk_recon_vkey",
+            "my-novel",
+            2,
+            1,
+            "2026-06-07T10:00:00Z",
+        )
+        .await
+        .unwrap();
+        update_status(
+            &pool,
+            "wrk_recon_vkey",
+            1,
+            2,
+            "draft",
+            None,
+            "2026-06-07T10:00:00Z",
+        )
+        .await
+        .unwrap();
+
+        let stories_dir = dir.path().join("Works").join("my-novel").join("Stories");
+        std::fs::create_dir_all(&stories_dir).unwrap();
+        std::fs::write(
+            stories_dir.join("ch01-v1.md"),
+            "---\ntitle: V1\nchapter: 1\nstatus: draft\n---\nBody",
+        )
+        .unwrap();
+        std::fs::write(
+            stories_dir.join("ch01-v2.md"),
+            "---\ntitle: V2\nchapter: 1\nvolume: 2\nstatus: not_started\n---\nBody",
+        )
+        .unwrap();
+
+        let diff = compute_reconcile_diff(&pool, "wrk_recon_vkey", "my-novel", dir.path())
+            .await
+            .unwrap();
+        assert_eq!(
+            diff.to_report().created,
+            0,
+            "both files have a row: {:?}",
+            diff.ops
+        );
+        assert_eq!(
+            diff.to_report().resynced,
+            2,
+            "each file conflicts with its own volume's row: {:?}",
+            diff.ops
+        );
+        assert!(
+            diff.ops.iter().any(|op| matches!(
+                op,
+                ReconcileOp::ResyncFileStatus { rel_child, db_status }
+                    if rel_child == std::path::Path::new("Stories/ch01-v1.md")
+                        && db_status == "not_started"
+            )),
+            "volume 1 chapter 1 must resync to volume 1's row: {:?}",
+            diff.ops
+        );
+        assert!(
+            diff.ops.iter().any(|op| matches!(
+                op,
+                ReconcileOp::ResyncFileStatus { rel_child, db_status }
+                    if rel_child == std::path::Path::new("Stories/ch01-v2.md")
+                        && db_status == "draft"
+            )),
+            "volume 2 chapter 1 must resync to volume 2's row: {:?}",
+            diff.ops
         );
     }
 
