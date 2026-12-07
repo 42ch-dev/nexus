@@ -842,21 +842,39 @@ mod tests {
     #[serial_test::serial]
     async fn generated_at_is_set_once_per_invocation() {
         let cap = RegistryRefresh::new();
+        let parse = |out: &serde_json::Value| {
+            out["generatedAt"]
+                .as_str()
+                .expect("generatedAt present")
+                .parse::<chrono::DateTime<chrono::FixedOffset>>()
+                .expect("generatedAt parses as RFC 3339")
+        };
+
         let first = cap.run(serde_json::json!({})).await.unwrap();
-        let first = first["generatedAt"]
-            .as_str()
-            .expect("generatedAt present")
-            .parse::<chrono::DateTime<chrono::FixedOffset>>()
-            .expect("generatedAt parses as RFC 3339");
+        let first_ts = parse(&first);
+        let sampled_after_first = chrono::Utc::now();
+
+        // Move the wall clock out of the first stamp's instant so the second
+        // invocation has an independently observable window; a reused first
+        // timestamp then falls outside it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut window_start = chrono::Utc::now();
+        while window_start <= sampled_after_first || window_start <= first_ts {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "wall clock did not advance past {sampled_after_first}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            window_start = chrono::Utc::now();
+        }
+
         let second = cap.run(serde_json::json!({})).await.unwrap();
-        let second = second["generatedAt"]
-            .as_str()
-            .expect("generatedAt present")
-            .parse::<chrono::DateTime<chrono::FixedOffset>>()
-            .expect("generatedAt parses as RFC 3339");
+        let window_end = chrono::Utc::now();
+        let second_ts = parse(&second);
         assert!(
-            second >= first,
-            "each invocation stamps its own timestamp: {first} then {second}"
+            second_ts >= window_start && second_ts <= window_end,
+            "second generatedAt {second_ts} is outside its invocation window \
+             [{window_start}, {window_end}]; first stamp was {first_ts}"
         );
     }
 
