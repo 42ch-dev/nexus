@@ -7,7 +7,9 @@
 use crate::config::nexus_home;
 use crate::errors::Result;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::fs::{File, TryLockError};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Single creator identity entry in the CLI-local cache.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -32,6 +34,8 @@ pub struct CreatorIdentityCache {
 
 /// File name for the identity cache, next to `auth.json` and `config.toml`.
 const FILENAME: &str = "creator-identities.json";
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Return the path to `~/.nexus42/creator-identities.json`.
 ///
@@ -47,23 +51,52 @@ pub fn cache_path() -> Result<PathBuf> {
 /// Returns an empty cache if the file is missing or cannot be parsed.
 #[must_use]
 pub fn load_creator_identity_cache() -> CreatorIdentityCache {
-    let Ok(path) = cache_path() else {
-        return CreatorIdentityCache::default();
+    cache_path()
+        .and_then(|path| load_creator_identity_cache_from_path(&path, false))
+        .unwrap_or_default()
+}
+
+// Mutation callers distinguish a missing cache from an existing cache that
+// cannot be read. Corrupt or non-UTF-8 bytes are quarantined before reset so the
+// original bytes survive without a timestamp collision overwriting an older copy.
+fn load_creator_identity_cache_for_mutation(path: &Path) -> Result<CreatorIdentityCache> {
+    load_creator_identity_cache_from_path(path, true)
+}
+
+fn load_creator_identity_cache_from_path(
+    path: &Path,
+    repair_corrupt: bool,
+) -> Result<CreatorIdentityCache> {
+    let mut cache: CreatorIdentityCache = match std::fs::read(path) {
+        Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => CreatorIdentityCache::default(),
+        Ok(bytes) => match std::str::from_utf8(&bytes) {
+            Ok(content) => match serde_json::from_str(content) {
+                Ok(cache) => cache,
+                Err(error) if repair_corrupt => {
+                    tracing::warn!(
+                        "Creator identity cache at {} is corrupt: {error}; quarantining",
+                        path.display()
+                    );
+                    quarantine_corrupt_cache(path, &bytes)?;
+                    CreatorIdentityCache::default()
+                }
+                Err(_) => CreatorIdentityCache::default(),
+            },
+            Err(_) if repair_corrupt => {
+                tracing::warn!(
+                    "Creator identity cache at {} is not valid UTF-8; quarantining",
+                    path.display()
+                );
+                quarantine_corrupt_cache(path, &bytes)?;
+                CreatorIdentityCache::default()
+            }
+            Err(_) => CreatorIdentityCache::default(),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            CreatorIdentityCache::default()
+        }
+        Err(error) => return Err(error.into()),
     };
-
-    if !path.exists() {
-        return CreatorIdentityCache::default();
-    }
-
-    let Ok(content) = std::fs::read_to_string(&path) else {
-        return CreatorIdentityCache::default();
-    };
-
-    if content.trim().is_empty() {
-        return CreatorIdentityCache::default();
-    }
-
-    let mut cache: CreatorIdentityCache = serde_json::from_str(&content).unwrap_or_default();
 
     // A corrupt cache may contain entries with unsafe IDs (path traversal, etc.)
     // that bypass the write-time validate_creator_id_safe() check.
@@ -79,60 +112,130 @@ pub fn load_creator_identity_cache() -> CreatorIdentityCache {
         cache.creators.remove(id);
     }
 
-    cache
+    Ok(cache)
 }
 
-/// Save the creator identity cache to disk atomically with advisory file locking.
+fn quarantine_corrupt_cache(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..100 {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let quarantine_path = path.with_extension(format!("json.corrupt.{unique}.{sequence}"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&quarantine_path)
+        {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(bytes) {
+                    let _ = std::fs::remove_file(&quarantine_path);
+                    return Err(error.into());
+                }
+                drop(file);
+                tracing::warn!(
+                    "Quarantined corrupt creator identity cache at {}",
+                    quarantine_path.display()
+                );
+                return Ok(());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!(
+            "could not allocate a quarantine path for {}",
+            path.display()
+        ),
+    )
+    .into())
+}
+
+/// Save the creator identity cache to disk atomically under an exclusive file lock.
 ///
-/// Uses an advisory lock file (`creator-identities.json.lock`) to prevent
-/// data loss from concurrent CLI invocations. The lock is best-effort —
-/// if the lock cannot be acquired, the write proceeds anyway with a warning.
+/// Uses a persistent lock file (`creator-identities.json.lock`) to prevent
+/// data loss from concurrent CLI invocations. Lock acquisition polls for up
+/// to five seconds and returns an error naming the lock path on timeout.
 ///
 /// # Errors
 ///
-/// Returns an error if the file cannot be written.
+/// Returns an error if the lock cannot be acquired or the cache cannot be written.
 pub fn save_creator_identity_cache(cache: &CreatorIdentityCache) -> Result<()> {
     let path = cache_path()?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    let _lock_guard = CacheLock::acquire(&path)?;
+    save_creator_identity_cache_unlocked(&path, cache)
+}
 
-    let lock_path = path.with_extension("json.lock");
-    let _lock_guard = AdvisoryLock::acquire(&lock_path);
-
+// The caller must hold the cache lock for `path`.
+fn save_creator_identity_cache_unlocked(path: &Path, cache: &CreatorIdentityCache) -> Result<()> {
     let json = serde_json::to_string_pretty(cache)?;
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let tmp_path = path.with_extension(format!("json.tmp.{unique}"));
     std::fs::write(&tmp_path, &json)?;
-    std::fs::rename(&tmp_path, &path)?;
+    std::fs::rename(&tmp_path, path)?;
     Ok(())
 }
 
-/// Advisory file lock using a `.lock` file. Best-effort — logs a warning on
-/// failure and proceeds without locking (better than blocking the CLI).
-struct AdvisoryLock {
-    _lock_file: std::fs::File,
+/// Exclusive OS file lock using a persistent sibling `.lock` file.
+struct CacheLock {
+    lock_file: File,
 }
 
-impl AdvisoryLock {
-    /// Try to acquire an exclusive advisory lock. Returns `None` (with a warning)
-    /// if the lock cannot be acquired — the write proceeds without locking.
-    fn acquire(lock_path: &std::path::Path) -> Option<Self> {
+impl CacheLock {
+    fn acquire(cache_path: &Path) -> Result<Self> {
+        Self::acquire_with_timeout(cache_path, LOCK_TIMEOUT)
+    }
+
+    fn acquire_with_timeout(cache_path: &Path, timeout: Duration) -> Result<Self> {
+        let lock_path = cache_path.with_extension("json.lock");
+        if let Some(parent) = lock_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
         let file = std::fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
-            .open(lock_path)
-            .ok()?;
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        let error = std::io::Error::new(
+                            std::io::ErrorKind::WouldBlock,
+                            format!(
+                                "timed out after {timeout:?} waiting for creator identity cache lock at {}",
+                                lock_path.display()
+                            ),
+                        );
+                        return Err(error.into());
+                    }
+                    std::thread::sleep(
+                        LOCK_POLL_INTERVAL.min(deadline.saturating_duration_since(now)),
+                    );
+                }
+                Err(TryLockError::Error(error)) => return Err(error.into()),
+            }
+        }
 
-        Some(Self { _lock_file: file })
+        Ok(Self { lock_file: file })
     }
 }
 
-impl Drop for AdvisoryLock {
+impl Drop for CacheLock {
     fn drop(&mut self) {
-        // The File handle is closed when _lock_file is dropped.
+        let _ = self.lock_file.unlock();
     }
 }
 
@@ -149,11 +252,13 @@ pub fn get_creator_identity<'a>(
 ///
 /// # Errors
 ///
-/// Returns an error if the cache cannot be saved to disk.
+/// Returns an error if the lock cannot be acquired or the cache cannot be saved to disk.
 pub fn set_creator_identity(entry: CreatorIdentityEntry) -> Result<()> {
-    let mut cache = load_creator_identity_cache();
+    let path = cache_path()?;
+    let _lock_guard = CacheLock::acquire(&path)?;
+    let mut cache = load_creator_identity_cache_for_mutation(&path)?;
     cache.creators.insert(entry.creator_id.clone(), entry);
-    save_creator_identity_cache(&cache)
+    save_creator_identity_cache_unlocked(&path, &cache)
 }
 
 /// Resolve a user-provided `creator_ref` to a canonical `creator_id`.
@@ -252,6 +357,36 @@ mod tests {
         assert!(cache.creators.is_empty());
     }
 
+    #[cfg(not(windows))]
+    fn assert_empty_cache_self_heals(contents: &str) {
+        let path = cache_path().expect("cache path");
+        std::fs::create_dir_all(path.parent().expect("cache parent")).expect("create cache dir");
+        std::fs::write(&path, contents).expect("write empty cache");
+
+        set_creator_identity(sample_entry("ctr_healed", Some("healed"), None))
+            .expect("empty cache should self-heal on mutation");
+
+        let loaded = load_creator_identity_cache();
+        assert!(
+            loaded.creators.contains_key("ctr_healed"),
+            "the healing mutation should be persisted"
+        );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn empty_cache_file_self_heals_on_mutation() {
+        let _home = crate::testutil::isolated_home();
+        assert_empty_cache_self_heals("");
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn whitespace_cache_file_self_heals_on_mutation() {
+        let _home = crate::testutil::isolated_home();
+        assert_empty_cache_self_heals(" \n\t ");
+    }
+
     #[test]
     fn resolve_exact_creator_id() {
         let mut cache = CreatorIdentityCache::default();
@@ -321,11 +456,237 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_writes_dont_corrupt_file() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
-
+    #[cfg(not(windows))]
+    fn lock_acquisition_failure_is_visible() {
         let _home = crate::testutil::isolated_home();
+        let path = cache_path().expect("cache path");
+        std::fs::create_dir_all(path.parent().expect("cache parent")).expect("create cache dir");
+
+        let lock_path = path.with_extension("json.lock");
+        std::fs::create_dir(&lock_path).expect("create conflicting lock path");
+
+        let result = save_creator_identity_cache(&CreatorIdentityCache::default());
+        assert!(result.is_err(), "save must report lock-acquisition failure");
+        assert!(
+            lock_path.is_dir(),
+            "conflicting lock path must remain intact"
+        );
+    }
+
+    #[test]
+    fn cache_lock_owns_os_lock_until_drop() {
+        let home = tempfile::tempdir().expect("create lock-test home");
+        let path = home.path().join(FILENAME);
+        let lock = CacheLock::acquire(&path).expect("acquire cache lock");
+        let lock_path = path.with_extension("json.lock");
+        let contender = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)
+            .expect("open separate lock handle");
+
+        assert!(
+            contender.try_lock().is_err(),
+            "a separate handle must not acquire an already-held cache lock"
+        );
+        drop(lock);
+        contender
+            .try_lock()
+            .expect("the lock must be available after CacheLock is dropped");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn cache_lock_times_out_with_lock_path() {
+        use std::sync::mpsc;
+        use std::thread;
+
+        let home = tempfile::tempdir().expect("create lock-timeout home");
+        let path = home.path().join(FILENAME);
+        let _holder = CacheLock::acquire(&path).expect("acquire initial cache lock");
+        let (sender, receiver) = mpsc::channel();
+        let contender_path = path.clone();
+
+        thread::spawn(move || {
+            let started = Instant::now();
+            let result =
+                CacheLock::acquire_with_timeout(&contender_path, Duration::from_millis(25))
+                    .map(|_| ());
+            let elapsed = started.elapsed();
+            let _ = sender.send((result, elapsed));
+        });
+
+        let (result, elapsed) = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap_or_else(|error| {
+                panic!("contended cache lock did not return within 1 second: {error}");
+            });
+        assert!(
+            elapsed >= Duration::from_millis(20),
+            "timeout returned before its 25ms budget: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "timeout exceeded the independent 1s deadline: {elapsed:?}"
+        );
+
+        let error = result.expect_err("contended cache lock must time out");
+        let display = error.to_string();
+        assert!(display.contains("timed out"), "unexpected error: {display}");
+        assert!(
+            display.contains(&path.with_extension("json.lock").display().to_string()),
+            "timeout error must name the lock path: {display}"
+        );
+    }
+
+    #[cfg(not(windows))]
+    fn quarantined_paths(parent: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(parent)
+            .expect("read cache directory")
+            .map(|entry| entry.expect("cache directory entry").path())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("creator-identities.json.corrupt."))
+            })
+            .collect()
+    }
+
+    #[cfg(not(windows))]
+    fn assert_quarantined_cache_heals(corrupt: &[u8]) {
+        let _home = crate::testutil::isolated_home();
+        let path = cache_path().expect("cache path");
+        std::fs::create_dir_all(path.parent().expect("cache parent")).expect("create cache dir");
+        std::fs::write(&path, corrupt).expect("write corrupt cache");
+
+        set_creator_identity(sample_entry("ctr_new", None, None))
+            .expect("mutating a corrupt cache must quarantine it and self-heal");
+        let live: CreatorIdentityCache =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read repaired cache"))
+                .expect("parse repaired cache");
+        assert!(live.creators.contains_key("ctr_new"));
+
+        let quarantined = quarantined_paths(path.parent().expect("cache parent"));
+        assert_eq!(
+            quarantined.len(),
+            1,
+            "corrupt bytes must be quarantined once"
+        );
+        assert_eq!(
+            std::fs::read(&quarantined[0]).expect("read quarantined cache"),
+            corrupt,
+            "quarantine must preserve the exact corrupt bytes"
+        );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn set_quarantines_corrupt_cache_and_heals() {
+        assert_quarantined_cache_heals(b"not valid json{{{");
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn set_quarantines_non_utf8_cache_and_heals() {
+        assert_quarantined_cache_heals(&[0xFF, 0xFE, b'{']);
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn quarantine_keeps_live_cache_until_atomic_replace() {
+        let _home = crate::testutil::isolated_home();
+        let path = cache_path().expect("cache path");
+        std::fs::create_dir_all(path.parent().expect("cache parent")).expect("create cache dir");
+        let corrupt = b"not valid json{{{";
+        std::fs::write(&path, corrupt).expect("write corrupt cache");
+
+        quarantine_corrupt_cache(&path, corrupt).expect("quarantine corrupt cache");
+        assert_eq!(
+            std::fs::read(&path).expect("read live cache after quarantine"),
+            corrupt,
+            "the live file must remain until the atomic save replaces it"
+        );
+        let quarantined = quarantined_paths(path.parent().expect("cache parent"));
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(
+            std::fs::read(&quarantined[0]).expect("read quarantined cache"),
+            corrupt
+        );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn concurrent_writes_dont_corrupt_file() {
+        use std::process::Command;
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        const CHILD_ENV: &str = "NEXUS42_CREATOR_IDENTITY_CONCURRENCY_CHILD";
+        const SENTINEL_ENV: &str = "NEXUS42_CREATOR_IDENTITY_CONCURRENCY_SENTINEL";
+        const TEST_NAME: &str = "creator_identity::tests::concurrent_writes_dont_corrupt_file";
+
+        if std::env::var_os(CHILD_ENV).is_some() {
+            run_concurrent_writes_scenario();
+            let sentinel = std::env::var_os(SENTINEL_ENV).expect("child sentinel path");
+            std::fs::write(sentinel, b"passed").expect("write child success sentinel");
+            return;
+        }
+
+        let home = tempfile::tempdir().expect("create private concurrent-test home");
+        let sentinel = home.path().join("concurrent-writes-passed");
+        let mut command = Command::new(std::env::current_exe().expect("current test binary"));
+        command
+            .args(["--exact", TEST_NAME])
+            .env("HOME", home.path())
+            .env(CHILD_ENV, "1")
+            .env(SENTINEL_ENV, &sentinel);
+        let mut child = command.spawn().expect("spawn concurrent writer child");
+        let deadline = Instant::now() + Duration::from_secs(30);
+
+        loop {
+            if let Some(status) = child.try_wait().expect("check concurrent writer child") {
+                assert!(
+                    status.success(),
+                    "concurrent writer child failed with {status}"
+                );
+                assert!(
+                    sentinel.is_file(),
+                    "concurrent writer child exited without running the scenario"
+                );
+                return;
+            }
+
+            let now = Instant::now();
+            if now >= deadline {
+                let _ = child.kill();
+                let status = child.wait().expect("reap timed out creator-cache child");
+                panic!("concurrent writer child exceeded 30 seconds; killed with {status}");
+            }
+            thread::sleep(Duration::from_millis(10).min(deadline.saturating_duration_since(now)));
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn collect_writer_results(receiver: &std::sync::mpsc::Receiver<Result<()>>) -> Vec<Result<()>> {
+        use std::time::{Duration, Instant};
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut write_results = Vec::with_capacity(8);
+        for _ in 0..8 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let result = receiver.recv_timeout(remaining).unwrap_or_else(|error| {
+                panic!("concurrent writers did not complete within 10 seconds: {error}");
+            });
+            write_results.push(result);
+        }
+        write_results
+    }
+
+    #[cfg(not(windows))]
+    fn run_concurrent_writes_scenario() {
+        use std::sync::{mpsc, Arc, Barrier};
 
         let mut initial = CreatorIdentityCache::default();
         initial
@@ -333,49 +694,38 @@ mod tests {
             .insert("ctr_base".to_string(), sample_entry("ctr_base", None, None));
         save_creator_identity_cache(&initial).expect("initial save");
 
-        let success_count = Arc::new(AtomicUsize::new(0));
-        let mut handles = Vec::new();
+        let barrier = Arc::new(Barrier::new(8));
+        let (sender, receiver) = mpsc::channel();
 
-        for i in 0..4 {
-            let success_count = Arc::clone(&success_count);
-            handles.push(std::thread::spawn(move || {
+        for i in 0..8 {
+            let writer_sender = sender.clone();
+            let writer_barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
                 let entry = CreatorIdentityEntry {
                     creator_id: format!("ctr_thread_{i}"),
                     handle: None,
                     display_name: Some(format!("Thread {i}")),
                 };
-                match set_creator_identity(entry) {
-                    Ok(()) => {
-                        success_count.fetch_add(1, Ordering::Relaxed);
-                    }
-                    Err(e) => {
-                        eprintln!("Thread {i} failed: {e}");
-                    }
-                }
-            }));
+                writer_barrier.wait();
+                let result = set_creator_identity(entry);
+                let _ = writer_sender.send(result);
+            });
         }
 
-        for h in handles {
-            h.join().expect("thread should not panic");
-        }
-
-        let successes = success_count.load(Ordering::Relaxed);
-        assert!(
-            successes > 0,
-            "At least one concurrent write should succeed"
-        );
+        let write_results = collect_writer_results(&receiver);
 
         let final_cache = load_creator_identity_cache();
-        assert!(
-            final_cache.creators.contains_key("ctr_base"),
-            "base entry should survive concurrent writes"
+        let mut actual_ids: Vec<_> = final_cache.creators.keys().cloned().collect();
+        actual_ids.sort_unstable();
+        let mut expected_ids = vec!["ctr_base".to_string()];
+        expected_ids.extend((0..8).map(|i| format!("ctr_thread_{i}")));
+        expected_ids.sort_unstable();
+        assert_eq!(
+            actual_ids, expected_ids,
+            "all nine entries should survive concurrent writes; writer results: {write_results:?}"
         );
-        assert!(
-            final_cache
-                .creators
-                .keys()
-                .any(|k| k.starts_with("ctr_thread_")),
-            "at least one thread entry should be present"
-        );
+        for result in write_results {
+            result.expect("concurrent write should succeed");
+        }
     }
 }

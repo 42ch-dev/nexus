@@ -864,8 +864,10 @@ async fn register_creator(
                 handle: handle.clone(),
                 display_name: Some(name.clone()),
             };
-            if let Err(e) = creator_identity::set_creator_identity(identity_entry) {
-                tracing::warn!("Failed to cache creator identity: {e}");
+            if let Err(error) = creator_identity::set_creator_identity(identity_entry) {
+                eprintln!(
+                    "Warning: creator verification succeeded, but the local identity cache could not be updated: {error}"
+                );
             }
 
             CliConfig::mutate(|config| {
