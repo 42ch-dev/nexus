@@ -991,9 +991,39 @@ fn save_identity_cache_unlocked(cache_path: &Path, cache: &serde_json::Value) ->
     if let Some(parent) = cache_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| internal("CACHE_DIR_ERROR", e))?;
     }
+    // The lock is ours, so no live writer owns a staged sibling: any
+    // `<stem>.tmp.*` match is residue from a crashed save and can be
+    // reclaimed. Best-effort only — a failed unlink must never fail the save.
+    remove_stale_cache_staging_files(cache_path);
     let json =
         serde_json::to_string_pretty(cache).map_err(|e| internal("CACHE_SERIALIZE_ERROR", e))?;
     atomic_write(cache_path, &json).map_err(|e| internal("CACHE_WRITE_ERROR", e))
+}
+
+/// Best-effort unlink of staged cache siblings left by a crashed save.
+///
+/// Only names that extend this cache file's stem with `.tmp.` are touched, and
+/// the current write has not staged anything yet (the caller holds the lock
+/// and calls this before opening its own temp), so no live sibling can match.
+fn remove_stale_cache_staging_files(cache_path: &Path) {
+    let (Some(parent), Some(stem)) = (cache_path.parent(), cache_path.file_stem()) else {
+        return;
+    };
+    let mut prefix = stem.to_os_string();
+    prefix.push(".tmp.");
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .as_os_str()
+            .as_encoded_bytes()
+            .starts_with(prefix.as_os_str().as_encoded_bytes())
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Update the SQL `creators` row for `creator_id`, inserting a minimal active
@@ -1202,6 +1232,51 @@ mod tests {
             .expect("unique temp naming must ignore legacy residue");
 
         assert_eq!(detail.creator_id, CREATOR);
+        let cache: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(nexus_home.join("creator_identity_cache.json"))
+                .expect("read cache"),
+        )
+        .expect("cache is valid json");
+        assert_eq!(cache["creators"][CREATOR]["creator_id"], CREATOR);
+    }
+
+    /// Inspector: staged siblings left by a crashed save are reclaimed under
+    /// the cache lock, while the save succeeds and unrelated files survive.
+    #[tokio::test]
+    async fn cache_save_reclaims_stale_staging_siblings() {
+        const CREATOR: &str = "ctr_inspectorresidue0";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let home = tmp.path().to_path_buf();
+        let nexus_home = home.join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).expect("nexus home");
+        seed_creator(&nexus_home, CREATOR);
+        let stale = [
+            nexus_home.join("creator_identity_cache.tmp.00000000-0000-4000-8000-000000000001"),
+            nexus_home.join("creator_identity_cache.tmp.00000000-0000-4000-8000-000000000002"),
+        ];
+        for path in &stale {
+            std::fs::write(path, "crashed writer bytes").expect("seed stale sibling");
+        }
+        let unrelated = nexus_home.join("creator_identity_cache.json.bak");
+        std::fs::write(&unrelated, "keep me").expect("seed unrelated file");
+
+        let svc = CoreHomeService::open(home).expect("open home");
+        svc.patch_creator(CREATOR, None)
+            .await
+            .expect("the save reclaims residue and succeeds");
+
+        for path in &stale {
+            assert!(
+                !path.exists(),
+                "stale staging sibling reclaimed: {}",
+                path.display()
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&unrelated).expect("unrelated file survives"),
+            "keep me"
+        );
         let cache: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(nexus_home.join("creator_identity_cache.json"))
                 .expect("read cache"),
