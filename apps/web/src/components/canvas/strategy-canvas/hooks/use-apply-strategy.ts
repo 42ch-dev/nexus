@@ -34,30 +34,26 @@ export function applyRefusalMessage(error: NexusClientError): string {
 }
 
 /**
- * Render state owned by the preset that requested it and the request that wrote it.
- * A target keeps its own row, so a switch shows nothing new while a returning target
- * still sees its real outcome rather than the pending state its request left behind.
+ * Render state is kept per preset so a switch shows nothing new and a returning
+ * target sees its real outcome. Ownership lives in `latestRequest`, not in the
+ * visible rows: dismissing feedback clears the display only, never the identity
+ * of the newest request, so an older response can never be mistaken for it.
  */
-type TargetApplyState = { requestId: number; state: ApplyRenderState };
-
 export function useApplyStrategy(presetId: string) {
   const client = useNexusClient();
   const queryClient = useQueryClient();
-  const [states, setStates] = useState<Record<string, TargetApplyState>>({});
+  const [states, setStates] = useState<Record<string, ApplyRenderState>>({});
+  const latestRequest = useRef<Record<string, number>>({});
   const requestCounter = useRef(0);
 
   // Derived per target, not cleared in an effect: another preset's row can never render here.
-  const application = states[presetId]?.state ?? null;
+  const application = states[presetId] ?? null;
 
-  const writeIfCurrent = useCallback(
+  const writeIfLatest = useCallback(
     (target: string, requestId: number, state: ApplyRenderState) => {
-      setStates((prev) => {
-        const current = prev[target];
-        // A newer request's row wins. An absent row means the user dismissed the
-        // pending feedback, not that the settled outcome is unwanted.
-        if (current !== undefined && current.requestId !== requestId) return prev;
-        return { ...prev, [target]: { requestId, state } };
-      });
+      // Only the target's newest request may settle its row, present or dismissed.
+      if (latestRequest.current[target] !== requestId) return;
+      setStates((prev) => ({ ...prev, [target]: state }));
     },
     [],
   );
@@ -66,17 +62,18 @@ export function useApplyStrategy(presetId: string) {
     async (approval: { content_hash: string }) => {
       const target = presetId;
       const requestId = ++requestCounter.current;
-      setStates((prev) => ({ ...prev, [target]: { requestId, state: { kind: 'pending' } } }));
+      latestRequest.current[target] = requestId;
+      setStates((prev) => ({ ...prev, [target]: { kind: 'pending' } }));
       try {
         const applied = await client.applyStrategy(target, {
           approval_content_hash: approval.content_hash,
         });
         // The applied query belongs to the target, so it refreshes even after a switch.
         void queryClient.invalidateQueries({ queryKey: queryKeys.strategies.applied(target) });
-        writeIfCurrent(target, requestId, { kind: 'applied', applied });
+        writeIfLatest(target, requestId, { kind: 'applied', applied });
         return applied;
       } catch (error) {
-        writeIfCurrent(target, requestId, {
+        writeIfLatest(target, requestId, {
           kind: 'refused',
           message:
             error instanceof NexusClientError
@@ -88,7 +85,7 @@ export function useApplyStrategy(presetId: string) {
         throw error;
       }
     },
-    [client, presetId, queryClient, writeIfCurrent],
+    [client, presetId, queryClient, writeIfLatest],
   );
 
   const dismissApplication = useCallback(() => {
