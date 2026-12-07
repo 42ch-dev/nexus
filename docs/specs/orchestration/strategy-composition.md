@@ -61,7 +61,8 @@ is an in-root regular file: on Unix a member must itself be a regular file.
 Two layouts that used to load stop loading. A package directory symlinked to a location outside the
 canonical root becomes unavailable; materialize the package under the root. A member that is a symlink
 becomes unavailable on Unix, including one whose target is in-root; replace the link with a regular file
-or an in-package copy. In-root package-directory symlinks keep working.
+or an in-package copy. In-root package-directory symlinks keep working when the target manifest's `id`
+matches the link entry's name; a mismatch is reported as `IdMismatch`.
 
 Non-Unix platforms open with the portable `File::open` and check the same descriptor afterwards. They
 have neither guarantee above: a member symlink is followed to its target — which may be outside the
