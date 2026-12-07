@@ -196,12 +196,9 @@ describe('useApplyStrategy', () => {
     });
   });
 
-  it('does not let a superseded request overwrite the newer row', async () => {
-    const first = withResolvers<AppliedStrategy>();
-    const second = withResolvers<AppliedStrategy>();
-    applyStrategy
-      .mockImplementationOnce(() => first.promise)
-      .mockImplementationOnce(() => second.promise);
+  it('coalesces concurrent applies for one preset into a single request and resolves both', async () => {
+    const target = withResolvers<AppliedStrategy>();
+    applyStrategy.mockReturnValue(target.promise);
 
     const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
 
@@ -214,147 +211,51 @@ describe('useApplyStrategy', () => {
       secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
     });
 
-    await act(async () => {
-      first.resolve(appliedRow('apl_superseded'));
-      await firstCall;
-    });
-    expect(result.current.application).toEqual({ kind: 'pending' });
+    // The duplicate never reaches the daemon: it reuses the in-flight operation.
+    expect(applyStrategy).toHaveBeenCalledTimes(1);
+    expect(secondCall).toBe(firstCall);
 
     await act(async () => {
-      second.resolve(appliedRow('apl_newest'));
-      await secondCall;
+      target.resolve(appliedRow('apl_shared'));
+      await Promise.all([firstCall, secondCall]);
     });
+
+    expect(await firstCall).toEqual(appliedRow('apl_shared'));
+    expect(await secondCall).toEqual(appliedRow('apl_shared'));
     expect(result.current.application).toEqual({
       kind: 'applied',
-      applied: appliedRow('apl_newest'),
+      applied: appliedRow('apl_shared'),
     });
   });
 
-  it('keeps the newer result when the older same-preset request succeeds after it', async () => {
-    const first = withResolvers<AppliedStrategy>();
-    const second = withResolvers<AppliedStrategy>();
+  it('lets a later apply after the first settles issue its own request and show its result', async () => {
     applyStrategy
-      .mockImplementationOnce(() => first.promise)
-      .mockImplementationOnce(() => second.promise);
+      .mockResolvedValueOnce(appliedRow('apl_first'))
+      .mockResolvedValueOnce(appliedRow('apl_second'));
 
     const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
 
-    let firstCall!: Promise<AppliedStrategy>;
-    act(() => {
-      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) });
-    });
-    let secondCall!: Promise<AppliedStrategy>;
-    act(() => {
-      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
-    });
-
-    // The newer request finishes first; the older one lands afterwards.
     await act(async () => {
-      second.resolve(appliedRow('apl_newest'));
-      await secondCall;
+      await result.current.apply({ content_hash: 'a'.repeat(64) });
     });
     expect(result.current.application).toEqual({
       kind: 'applied',
-      applied: appliedRow('apl_newest'),
+      applied: appliedRow('apl_first'),
     });
 
     await act(async () => {
-      first.resolve(appliedRow('apl_older'));
-      await firstCall;
+      await result.current.apply({ content_hash: 'b'.repeat(64) });
     });
-    expect(result.current.application).toEqual({
-      kind: 'applied',
-      applied: appliedRow('apl_newest'),
-    });
-  });
-
-  it('keeps the newer result when the older same-preset request is refused after it', async () => {
-    const first = withResolvers<AppliedStrategy>();
-    const second = withResolvers<AppliedStrategy>();
-    applyStrategy
-      .mockImplementationOnce(() => first.promise)
-      .mockImplementationOnce(() => second.promise);
-
-    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
-
-    let firstCall!: Promise<unknown>;
-    act(() => {
-      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) }).catch((error) => error);
-    });
-    let secondCall!: Promise<AppliedStrategy>;
-    act(() => {
-      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
-    });
-
-    await act(async () => {
-      second.resolve(appliedRow('apl_newest'));
-      await secondCall;
-    });
-    expect(result.current.application).toEqual({
-      kind: 'applied',
-      applied: appliedRow('apl_newest'),
-    });
-
-    await act(async () => {
-      first.reject(
-        new NexusClientError(422, 'invalid_input', 'input validation failed', {
-          code: 'apply_refused',
-          reason: 'already_applied',
-        }),
-      );
-      await firstCall;
-    });
-    expect(result.current.application).toEqual({
-      kind: 'applied',
-      applied: appliedRow('apl_newest'),
-    });
-  });
-
-  it('keeps request ownership across dismissals: old success while the newer request is pending', async () => {
-    const first = withResolvers<AppliedStrategy>();
-    const second = withResolvers<AppliedStrategy>();
-    applyStrategy
-      .mockImplementationOnce(() => first.promise)
-      .mockImplementationOnce(() => second.promise);
-
-    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
-
-    let firstCall!: Promise<AppliedStrategy>;
-    act(() => {
-      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) });
-    });
-    act(() => {
-      result.current.dismissApplication();
-    });
-
-    let secondCall!: Promise<AppliedStrategy>;
-    act(() => {
-      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
-    });
-    expect(result.current.application).toEqual({ kind: 'pending' });
-
-    await act(async () => {
-      first.resolve(appliedRow('apl_first'));
-      await firstCall;
-    });
-    expect(result.current.application).toEqual({ kind: 'pending' });
-
-    await act(async () => {
-      second.resolve(appliedRow('apl_second'));
-      await secondCall;
-    });
+    expect(applyStrategy).toHaveBeenCalledTimes(2);
     expect(result.current.application).toEqual({
       kind: 'applied',
       applied: appliedRow('apl_second'),
     });
   });
 
-  it('ignores an older success after both feedbacks were dismissed and shows the newer result', async () => {
-    const first = withResolvers<AppliedStrategy>();
-    const second = withResolvers<AppliedStrategy>();
-    applyStrategy
-      .mockImplementationOnce(() => first.promise)
-      .mockImplementationOnce(() => second.promise);
+  it('keeps one shared request across dismissals and still shows its outcome', async () => {
+    const target = withResolvers<AppliedStrategy>();
+    applyStrategy.mockReturnValue(target.promise);
 
     const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
 
@@ -375,20 +276,17 @@ describe('useApplyStrategy', () => {
     });
     expect(result.current.application).toBeNull();
 
-    // The first request's success is stale: it must neither display nor claim identity.
-    await act(async () => {
-      first.resolve(appliedRow('apl_first'));
-      await firstCall;
-    });
-    expect(result.current.application).toBeNull();
+    // Repeated applies while one request is in flight never reach the daemon.
+    expect(applyStrategy).toHaveBeenCalledTimes(1);
+    expect(secondCall).toBe(firstCall);
 
     await act(async () => {
-      second.resolve(appliedRow('apl_second'));
-      await secondCall;
+      target.resolve(appliedRow('apl_shared'));
+      await firstCall;
     });
     expect(result.current.application).toEqual({
       kind: 'applied',
-      applied: appliedRow('apl_second'),
+      applied: appliedRow('apl_shared'),
     });
   });
 });

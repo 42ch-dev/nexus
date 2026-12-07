@@ -38,12 +38,16 @@ export function applyRefusalMessage(error: NexusClientError): string {
  * target sees its real outcome. Ownership lives in `latestRequest`, not in the
  * visible rows: dismissing feedback clears the display only, never the identity
  * of the newest request, so an older response can never be mistaken for it.
+ * A second apply for a target that already has a request in flight reuses it:
+ * the duplicate never reaches the daemon, so its `already_applied` refusal can
+ * never replace the real success both callers are waiting on.
  */
 export function useApplyStrategy(presetId: string) {
   const client = useNexusClient();
   const queryClient = useQueryClient();
   const [states, setStates] = useState<Record<string, ApplyRenderState>>({});
   const latestRequest = useRef<Record<string, number>>({});
+  const inFlight = useRef<Record<string, Promise<AppliedStrategy>>>({});
   const requestCounter = useRef(0);
 
   // Derived per target, not cleared in an effect: another preset's row can never render here.
@@ -59,31 +63,45 @@ export function useApplyStrategy(presetId: string) {
   );
 
   const apply = useCallback(
-    async (approval: { content_hash: string }) => {
+    (approval: { content_hash: string }): Promise<AppliedStrategy> => {
       const target = presetId;
+      const pending = inFlight.current[target];
+      if (pending !== undefined) return pending;
+
       const requestId = ++requestCounter.current;
       latestRequest.current[target] = requestId;
       setStates((prev) => ({ ...prev, [target]: { kind: 'pending' } }));
-      try {
-        const applied = await client.applyStrategy(target, {
-          approval_content_hash: approval.content_hash,
-        });
-        // The applied query belongs to the target, so it refreshes even after a switch.
-        void queryClient.invalidateQueries({ queryKey: queryKeys.strategies.applied(target) });
-        writeIfLatest(target, requestId, { kind: 'applied', applied });
-        return applied;
-      } catch (error) {
-        writeIfLatest(target, requestId, {
-          kind: 'refused',
-          message:
-            error instanceof NexusClientError
-              ? applyRefusalMessage(error)
-              : error instanceof Error
-                ? error.message
-                : String(error),
-        });
-        throw error;
-      }
+
+      const request = (async () => {
+        try {
+          const applied = await client.applyStrategy(target, {
+            approval_content_hash: approval.content_hash,
+          });
+          // The applied query belongs to the target, so it refreshes even after a switch.
+          void queryClient.invalidateQueries({ queryKey: queryKeys.strategies.applied(target) });
+          writeIfLatest(target, requestId, { kind: 'applied', applied });
+          return applied;
+        } catch (error) {
+          writeIfLatest(target, requestId, {
+            kind: 'refused',
+            message:
+              error instanceof NexusClientError
+                ? applyRefusalMessage(error)
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
+          });
+          throw error;
+        }
+      })();
+
+      inFlight.current[target] = request;
+      void request
+        .finally(() => {
+          if (inFlight.current[target] === request) delete inFlight.current[target];
+        })
+        .catch(() => {});
+      return request;
     },
     [client, presetId, queryClient, writeIfLatest],
   );
