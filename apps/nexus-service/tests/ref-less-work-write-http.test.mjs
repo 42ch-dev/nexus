@@ -8,11 +8,12 @@ import { after, before, describe, test } from 'node:test';
 import { spawnChecked } from './helpers/spawn.mjs';
 
 /**
- * This is a self-contained file per the `apps/nexus-service/tests/` convention
- * (no shared fixture module exists; every sibling file seeds + starts its own
- * bounded service). It mirrors the `domain-http.test.mjs` server fixture but
- * keeps its own home so the refusal assertions do not couple to that suite's
- * shared, order-dependent Work state.
+ * This is a self-contained file per the `apps/nexus-service/tests/` convention:
+ * each file owns its service fixture (it seeds and starts its own bounded
+ * service); `helpers/spawn.mjs` is shared child-process exit checking, not a
+ * fixture. It mirrors the `domain-http.test.mjs` server fixture but keeps its
+ * own home so the refusal assertions do not couple to that suite's
+ * order-dependent Work state.
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
