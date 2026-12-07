@@ -1184,11 +1184,10 @@ mod tests {
             .expect("valid toml")
     }
 
-    /// QC2-F1: an omitted `display_name` still writes the cache, so an
-    /// unusable cache write surface surfaces `CACHE_WRITE_ERROR` instead of
-    /// reporting success.
+    /// The cache lock path being unusable is a lock failure, not a write
+    /// failure; it still surfaces the `CACHE_WRITE_ERROR` carrier.
     #[tokio::test]
-    async fn patch_creator_without_display_name_propagates_cache_write_failure() {
+    async fn patch_creator_without_display_name_fails_when_the_cache_lock_is_unavailable() {
         const CREATOR: &str = "ctr_qc2f1cachewrite0";
 
         let tmp = tempfile::tempdir().expect("temp home");
@@ -1213,6 +1212,61 @@ mod tests {
         assert!(
             category.starts_with("CACHE_WRITE_ERROR:"),
             "unexpected category: {category}"
+        );
+    }
+
+    /// QC2-F1: a cache WRITE failure (not a lock failure) still surfaces as
+    /// `CACHE_WRITE_ERROR`. Pre-creating the lock file and profile tree lets
+    /// the read and lock stages succeed; the read-only cache directory then
+    /// makes the exclusive staging open fail inside the write mapping.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn patch_creator_without_display_name_propagates_cache_write_failure() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const CREATOR: &str = "ctr_qc2f1cachewrite1";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let home = tmp.path().to_path_buf();
+        let nexus_home = home.join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).expect("nexus home");
+        seed_creator(&nexus_home, CREATOR);
+        // `patch_creator` creates the profile tree before the cache save.
+        std::fs::create_dir_all(
+            nexus_home
+                .join("creators")
+                .join(CREATOR)
+                .join("workspaces")
+                .join("default"),
+        )
+        .expect("profile tree");
+        // An existing lock file opens without needing a writable directory.
+        std::fs::write(nexus_home.join("creator_identity_cache.json.lock"), "")
+            .expect("pre-create the lock file");
+
+        let svc = CoreHomeService::open(home).expect("open home");
+        std::fs::set_permissions(&nexus_home, std::fs::Permissions::from_mode(0o500))
+            .expect("make the cache directory unwritable");
+
+        let error = svc
+            .patch_creator(CREATOR, None)
+            .await
+            .expect_err("a failed cache write must not report success");
+
+        std::fs::set_permissions(&nexus_home, std::fs::Permissions::from_mode(0o755))
+            .expect("restore directory permissions");
+
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_WRITE_ERROR:"),
+            "unexpected category: {category}"
+        );
+        assert!(
+            !category.contains("identity cache lock"),
+            "the failure must come from the write mapping, not lock acquisition: {category}"
         );
     }
 
