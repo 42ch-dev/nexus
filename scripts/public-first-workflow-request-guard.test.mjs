@@ -61,7 +61,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -508,24 +508,54 @@ syncBuiltinESMExports();
 
 /**
  * Preloads that present the guard with a Windows runtime without a live Windows
- * host: they pin `process.platform` to `win32` and answer the fixed PowerShell
- * ACL query. `allowed` grants write only to the owner plus SYSTEM and
- * Administrators, `inherited` also grants it to BUILTIN\\Users, and
- * `unverifiable` makes the query fail. The real import is never touched, so no
- * live host, shell or path ever takes part.
+ * host: they pin `process.platform` to `win32`, build a fake `SystemRoot` whose
+ * `System32\WindowsPowerShell\v1.0\powershell.exe` is real, put a hostile
+ * `powershell.exe` on `PATH` and in the working directory, and answer the fixed
+ * encoded ACL query. `allowed` grants write only to the owner plus SYSTEM and
+ * Administrators, `inherited` also grants it to BUILTIN\Users, `unverifiable`
+ * makes the query fail, `missing-root` removes SystemRoot, and `not-a-file`
+ * makes the expected executable a directory. No live host, shell or real
+ * PowerShell ever takes part.
  */
 const windowsAclSource = (mode) => `import cp from 'node:child_process';
+import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-// A Windows host always has a temp directory configured; pin one from the real
-// platform before the simulated one, so the guard's script file has a home.
 const realTmp = tmpdir();
 process.env.TMPDIR = realTmp;
 process.env.TEMP = realTmp;
 process.env.TMP = realTmp;
-Object.defineProperty(process, 'platform', { value: 'win32' });
 
+const root = fs.mkdtempSync(join(realTmp, 'win-root-'));
+const powershellDir = join(root, 'System32', 'WindowsPowerShell', 'v1.0');
+fs.mkdirSync(powershellDir, { recursive: true });
+if ('${mode}' === 'not-a-file') {
+  fs.mkdirSync(join(powershellDir, 'powershell.exe'));
+} else if ('${mode}' === 'symlink-exe') {
+  const elsewhere = join(root, 'elsewhere.exe');
+  fs.writeFileSync(elsewhere, '');
+  fs.symlinkSync(elsewhere, join(powershellDir, 'powershell.exe'));
+} else {
+  fs.writeFileSync(join(powershellDir, 'powershell.exe'), '');
+}
+
+const bait = fs.mkdtempSync(join(realTmp, 'win-bait-'));
+fs.writeFileSync(join(bait, 'powershell.exe'), '');
+process.env.PATH = bait;
+process.chdir(bait);
+
+if ('${mode}' === 'missing-root') {
+  delete process.env.SystemRoot;
+  delete process.env.windir;
+} else {
+  process.env.SystemRoot = root;
+  process.env.windir = root;
+}
+
+const trace = [];
+globalThis.__nexusGuardTrace = trace;
 const owner = 'S-1-5-21-111-222-333-1001';
 const lines = ['O\\t' + owner, 'C\\t' + owner, 'W\\t' + owner, 'W\\tS-1-5-18'];
 if ('${mode}' === 'allowed') lines.push('W\\tS-1-5-32-544');
@@ -537,15 +567,17 @@ cp.spawnSync = (command, args, options) => {
   if (!String(command).toLowerCase().endsWith('powershell.exe')) {
     return realSpawnSync(command, args, options);
   }
+  trace.push({ kind: 'acl-exec', command: String(command), args: args.map(String) });
   if ('${mode}' === 'unverifiable') {
     return { status: 1, stdout: '', stderr: '', error: undefined };
   }
   return { status: 0, stdout: lines.join('\\r\\n') + '\\r\\n', stderr: '', error: undefined };
 };
 syncBuiltinESMExports();
+Object.defineProperty(process, 'platform', { value: 'win32' });
 `;
 
-/** Preload that removes global fetch before the guard loads (transport drift). */
+/** Preload that removes global fetch before the guard loads (transport drift). *//** Preload that removes global fetch before the guard loads (transport drift). */
 const STRIP_SOURCE = `delete globalThis.fetch;
 globalThis.__nexusFetchStripped = typeof globalThis.fetch;
 `;
@@ -590,9 +622,16 @@ const MARKER_SEED_PATH = join(FIXTURE_ROOT, 'marker-seed.mjs');
 const MARKER_SEED_BROKEN_PATH = join(FIXTURE_ROOT, 'marker-seed-broken.mjs');
 const MARKER_RACE_PATH = join(FIXTURE_ROOT, 'marker-race.mjs');
 const MARKER_DURING_ADMITTED_PATH = join(FIXTURE_ROOT, 'marker-during-admitted.mjs');
-const WINDOWS_ACL_ALLOWED_PATH = join(FIXTURE_ROOT, 'windows-acl-allowed.mjs');
-const WINDOWS_ACL_INHERITED_PATH = join(FIXTURE_ROOT, 'windows-acl-inherited.mjs');
-const WINDOWS_ACL_UNVERIFIABLE_PATH = join(FIXTURE_ROOT, 'windows-acl-unverifiable.mjs');
+/** `[mode, expected denial, whether a PowerShell is executed]` ACL cases. */
+const WINDOWS_ACL_CASES = [
+  ['allowed', null, true],
+  ['inherited', 'attempt_dir_insecure', true],
+  ['unverifiable', 'attempt_dir_insecure', true],
+  ['missing-root', 'attempt_dir_insecure', false],
+  ['not-a-file', 'attempt_dir_insecure', false],
+  ['symlink-exe', 'attempt_dir_insecure', false],
+];
+const windowsAclPath = (mode) => join(FIXTURE_ROOT, `windows-acl-${mode}.mjs`);
 const NON_ASCII_SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'non-ascii-short-write.mjs');
 const STRIP_PATH = join(FIXTURE_ROOT, 'strip-fetch.mjs');
 const SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'short-write.mjs');
@@ -624,9 +663,9 @@ writeFileSync(MARKER_SEED_PATH, markerSeedSource(false));
 writeFileSync(MARKER_SEED_BROKEN_PATH, markerSeedSource(true));
 writeFileSync(MARKER_RACE_PATH, MARKER_RACE_SOURCE);
 writeFileSync(MARKER_DURING_ADMITTED_PATH, MARKER_DURING_ADMITTED_SOURCE);
-writeFileSync(WINDOWS_ACL_ALLOWED_PATH, windowsAclSource('allowed'));
-writeFileSync(WINDOWS_ACL_INHERITED_PATH, windowsAclSource('inherited'));
-writeFileSync(WINDOWS_ACL_UNVERIFIABLE_PATH, windowsAclSource('unverifiable'));
+for (const [mode] of WINDOWS_ACL_CASES) {
+  writeFileSync(windowsAclPath(mode), windowsAclSource(mode));
+}
 writeFileSync(NON_ASCII_SHORT_WRITE_PATH, NON_ASCII_SHORT_WRITE_SOURCE);
 writeFileSync(STRIP_PATH, STRIP_SOURCE);
 writeFileSync(SHORT_WRITE_PATH, writeStubSource('short'));
@@ -1832,15 +1871,10 @@ test('a marker landing during the admitted record write denies before the transp
 
 test('a simulated Windows ACL decides attempt-directory trust', async () => {
   await withEndpoint('ok', async (endpoint) => {
-    // The Windows path is exercised through the injected platform and ACL
-    // query, not a live Windows host: owner + SYSTEM + Administrators is
-    // trusted, an inherited BUILTIN\\Users write grant and an unverifiable
-    // query both deny with attempt_dir_insecure.
-    for (const [label, preload, denial] of [
-      ['allowed', WINDOWS_ACL_ALLOWED_PATH, null],
-      ['inherited', WINDOWS_ACL_INHERITED_PATH, 'attempt_dir_insecure'],
-      ['unverifiable', WINDOWS_ACL_UNVERIFIABLE_PATH, 'attempt_dir_insecure'],
-    ]) {
+    // The Windows path is exercised through the injected platform, a fake
+    // SystemRoot and a stubbed ACL query — never a live Windows host, PATH or
+    // working-directory `powershell.exe`, or a real script file.
+    for (const [mode, denial, executes] of WINDOWS_ACL_CASES) {
       const attemptDir = makeAttemptDir();
       const requestsBefore = endpoint.requests.length;
       const child = await runGuardChild({
@@ -1848,20 +1882,42 @@ test('a simulated Windows ACL decides attempt-directory trust', async () => {
         allowedUrl: endpoint.url,
         dshRealpath: ENTRY_PATH,
         spec: singleSpec(endpoint.url),
-        preloads: [SPY_PATH, preload, GUARD_PATH],
+        preloads: [SPY_PATH, windowsAclPath(mode), GUARD_PATH],
       });
-      assertChildRan(child, `windows-acl-${label}`);
+      assertChildRan(child, `windows-acl-${mode}`);
+
+      const execs = child.result.trace.filter((entry) => entry.kind === 'acl-exec');
+      if (executes) {
+        // Only the absolute system PowerShell may run, with the fixed encoded
+        // command: no script file, and no attempt path in the command line.
+        assert.equal(execs.length, 1, mode);
+        const [exec] = execs;
+        assert.equal(isAbsolute(exec.command), true, mode);
+        assert.equal(
+          exec.command.endsWith(
+            sep + ['System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'].join(sep),
+          ),
+          true,
+          `${mode}: ${exec.command}`,
+        );
+        assert.deepEqual(exec.args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand'], mode);
+        assert.equal(exec.args.includes('-File'), false, mode);
+        assert.equal(exec.args.join(' ').includes(attemptDir), false, mode);
+        assert.equal(exec.args.at(-1).length > 20, true, mode);
+      } else {
+        assert.equal(execs.length, 0, `${mode}: an untrusted executable was run`);
+      }
 
       if (denial === null) {
-        assert.equal(firstAttempt(child).status, 200, label);
-        assert.equal(endpoint.requests.length, requestsBefore + 1, label);
-        assert.equal(existsSync(join(attemptDir, 'spent')), true, label);
+        assert.equal(firstAttempt(child).status, 200, mode);
+        assert.equal(endpoint.requests.length, requestsBefore + 1, mode);
+        assert.equal(existsSync(join(attemptDir, 'spent')), true, mode);
         continue;
       }
-      assert.equal(firstAttempt(child).error?.code, denial, label);
-      assert.equal(child.result.transport.dispatches, 0, label);
-      assert.equal(endpoint.requests.length, requestsBefore, label);
-      assert.equal(existsSync(join(attemptDir, 'spent')), false, label);
+      assert.equal(firstAttempt(child).error?.code, denial, mode);
+      assert.equal(child.result.transport.dispatches, 0, mode);
+      assert.equal(endpoint.requests.length, requestsBefore, mode);
+      assert.equal(existsSync(join(attemptDir, 'spent')), false, mode);
     }
   });
 });
