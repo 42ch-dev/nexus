@@ -21,11 +21,11 @@
 //! regular file no larger than [`MAX_MEMBER_BYTES`], and the read is capped at one byte past that
 //! ceiling. How the open behaves is platform-specific: on Unix it is read-only with no-follow,
 //! non-blocking and close-on-exec before any check, so a FIFO is refused as a non-regular file
-//! without waiting for a writer and a symlinked member is refused rather than followed; that
-//! non-stall guarantee is FIFO-specific and Unix-only, and any other non-regular member is rejected
-//! once its open returns. Elsewhere the member is opened portably and the type and size checks are
-//! post-open, so a blocking member such as a FIFO can stall the scan and a member symlink is
-//! followed.
+//! without waiting for a writer, a symlinked member is refused rather than followed, and a socket
+//! open failure is reported as a non-regular file; that non-stall guarantee is FIFO-specific and
+//! Unix-only, and any other non-regular descriptor is rejected after open. Elsewhere the member is
+//! opened portably and the type and size checks are post-open, so a blocking member such as a FIFO
+//! can stall the scan and a member symlink is followed.
 //!
 //! see docs/specs/orchestration/strategy-composition.md.
 
@@ -426,7 +426,9 @@ fn read_text(directory: &Path, file: &'static str) -> Result<String, Unavailable
         )
         .map(std::fs::File::from)
         .map_err(|source| match source {
-            rustix::io::Errno::LOOP => Unavailable::NotRegularFile { file },
+            rustix::io::Errno::LOOP | rustix::io::Errno::NXIO | rustix::io::Errno::OPNOTSUPP => {
+                Unavailable::NotRegularFile { file }
+            }
             source => Unavailable::Read {
                 file,
                 source: source.into(),

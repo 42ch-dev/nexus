@@ -568,6 +568,37 @@ fn a_fifo_member_is_unavailable_without_stalling_the_scan() {
         .any(|package| package.package_dir() == "peer" && package.available()));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_socket_member_is_unavailable_as_non_regular() {
+    use std::os::unix::net::UnixListener;
+
+    let root = tempfile::tempdir().expect("temp root");
+    valid_package(root.path(), "peer", "pure");
+    let socket_package = root.path().join("socket-manifest");
+    fs::create_dir(&socket_package).expect("package directory");
+    let _listener =
+        UnixListener::bind(socket_package.join("pattern.toml")).expect("bind Unix socket member");
+
+    let packages = scan_pattern_packages(root.path(), IR_VERSION).expect("scan");
+    assert_eq!(packages.len(), 2);
+    let package = packages
+        .iter()
+        .find(|package| package.package_dir() == "socket-manifest")
+        .expect("socket package discovered");
+    assert!(!package.available());
+    assert!(package.manifest().is_none());
+    assert!(package.fragment().is_none());
+    assert_eq!(package.content_hash(), None);
+    assert_eq!(
+        reason(&packages, "socket-manifest"),
+        "`pattern.toml` is not a regular file"
+    );
+    assert!(packages
+        .iter()
+        .any(|package| package.package_dir() == "peer" && package.available()));
+}
+
 #[test]
 fn an_oversized_member_is_unavailable_without_being_read() {
     let root = tempfile::tempdir().expect("temp root");
