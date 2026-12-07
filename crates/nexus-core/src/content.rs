@@ -280,13 +280,22 @@ pub async fn create_parent_dirs(parent: &Path) -> std::io::Result<()> {
     tokio::fs::create_dir_all(parent).await
 }
 
+/// Short, destination-independent prefix for a staged sibling.
+///
+/// A staging name derived from the destination stem can outgrow the
+/// filesystem's per-component limit even when the destination itself is
+/// legal (a 223-byte `*.md` name is valid; its old `*.md.tmp.<uuid>` sibling
+/// was 264 bytes). This fixed prefix plus the UUID stays far below the limit
+/// and keeps the sibling in the same directory for the rename.
+const ATOMIC_TEMP_PREFIX: &str = ".nexus-atomic-";
+
 /// A fresh sibling temp path for one staged write.
 ///
 /// The kernel creates this path exclusively, so a per-call name is required:
-/// two concurrent writers must never share a staged file, and a `md.tmp.*`
-/// file left by a crashed writer must never make later writes fail.
+/// two concurrent writers must never share a staged file, and a staged file
+/// left by a crashed writer must never make later writes fail.
 fn staged_temp_path(target: &Path) -> PathBuf {
-    target.with_extension(format!("md.tmp.{}", uuid::Uuid::new_v4()))
+    target.with_file_name(format!("{ATOMIC_TEMP_PREFIX}{}.tmp", uuid::Uuid::new_v4()))
 }
 
 /// Durability mechanics shared by every chapter/outline markdown write:
@@ -1294,7 +1303,7 @@ mod tests {
     }
 
     /// Dropping `fsync_write_atomic` while its prepare stage is still queued
-    /// on the blocking pool leaves the target untouched and no `md.tmp.*`
+    /// on the blocking pool leaves the target untouched and no staged sibling
     /// file behind — proven after the cancelled task has fully exited, not
     /// just after its bytes landed.
     ///
@@ -1347,7 +1356,7 @@ mod tests {
                 .expect("read temp dir")
                 .map(|entry| entry.expect("dir entry").file_name())
                 .map(|name| name.to_string_lossy().into_owned())
-                .filter(|name| name.contains(".md.tmp."))
+                .filter(|name| name.contains(ATOMIC_TEMP_PREFIX))
                 .collect();
             assert!(
                 residual.is_empty(),
@@ -1374,7 +1383,7 @@ mod tests {
             .expect("read temp dir")
             .map(|entry| entry.expect("dir entry").file_name())
             .map(|name| name.to_string_lossy().into_owned())
-            .filter(|name| name.contains(".md.tmp."))
+            .filter(|name| name.contains(ATOMIC_TEMP_PREFIX))
             .collect();
         assert!(
             residual.is_empty(),
@@ -1382,29 +1391,86 @@ mod tests {
         );
     }
 
-    /// AUDIT-005: every staged write gets its own sibling temp path, so two
-    /// writers never share a file and crash residue is never reused.
-    #[test]
-    fn staged_temp_paths_are_unique_per_call() {
+    /// AUDIT-005: overlapping writes to one destination each publish through
+    /// a private staging file. Every write succeeds, the destination ends
+    /// with one writer's complete bytes, and no staging sibling survives.
+    #[tokio::test]
+    async fn concurrent_writes_publish_and_leave_no_staging_residue() {
         let dir = tempfile::tempdir().expect("temp dir");
         let target = dir.path().join("chapter.md");
+        std::fs::write(&target, "old bytes").expect("seed target");
 
-        let paths: std::collections::HashSet<_> =
-            (0..32).map(|_| staged_temp_path(&target)).collect();
+        let mut writes = Vec::new();
+        for index in 0..8 {
+            let target = target.clone();
+            writes.push(tokio::spawn(async move {
+                fsync_write_atomic(target, format!("writer-{index}"))
+                    .await
+                    .expect("each overlapping write publishes");
+            }));
+        }
+        for write in writes {
+            write.await.expect("write task joins");
+        }
+
+        let published = std::fs::read_to_string(&target).expect("read target");
+        assert!(
+            (0..8).any(|index| published == format!("writer-{index}")),
+            "the destination holds one writer's complete bytes: {published:?}"
+        );
+        let entries: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("read temp dir")
+            .map(|entry| {
+                entry
+                    .expect("dir entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            entries,
+            vec!["chapter.md".to_string()],
+            "no staging sibling survives a successful write: {entries:?}"
+        );
+    }
+
+    /// QC3-F01: a 223-byte `*.md` component is legal, so staging must not
+    /// derive its name from that stem and push past the 255-byte component
+    /// limit. The write publishes and cleans up like any other.
+    #[tokio::test]
+    async fn long_valid_destination_name_still_publishes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join(format!("ch01-{}.md", "a".repeat(215)));
+        assert_eq!(
+            target.file_name().expect("file name").len(),
+            223,
+            "the destination component stays a legal 223 bytes"
+        );
+
+        fsync_write_atomic(target.clone(), "chapter bytes".to_string())
+            .await
+            .expect("a valid long destination must not limit the staging name");
 
         assert_eq!(
-            paths.len(),
-            32,
-            "each call must mint a distinct temp path: {paths:?}"
+            std::fs::read_to_string(&target).expect("read target"),
+            "chapter bytes"
         );
-        for path in &paths {
-            assert_eq!(path.parent(), target.parent());
-            assert!(
-                path.to_string_lossy().contains(".md.tmp."),
-                "unexpected temp name: {}",
-                path.display()
-            );
-        }
+        let entries: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("read temp dir")
+            .map(|entry| {
+                entry
+                    .expect("dir entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            entries.len(),
+            1,
+            "the long-name write leaves only its destination: {entries:?}"
+        );
     }
 
     #[test]

@@ -3663,6 +3663,40 @@ mod tests {
         );
     }
 
+    /// AUDIT-003: a refusal the handler decides after admission also survives
+    /// a failed audit write. `nexus.work.get` passes all five gates and then
+    /// refuses a missing Work itself, so the error is the handler's own
+    /// `Forbidden`, not an admission decision.
+    #[tokio::test]
+    async fn audit_write_failure_preserves_a_handler_refusal() {
+        let fixture = fixture(false).await;
+        sqlx::query("DROP TABLE acp_tool_audit_log")
+            .execute(&fixture.pool)
+            .await
+            .expect("drop the audit table to force audit writes to fail");
+
+        let refused = execute_tool(
+            &fixture.context,
+            &ToolsApi {
+                caller_kind: None,
+                parameters: serde_json::json!({ "work_id": "wrk_missing" }),
+                request_id: None,
+                session_id: None,
+                tool_name: "nexus.work.get".to_string(),
+            },
+        )
+        .await
+        .expect_err("the handler refusal survives a failed audit write");
+
+        match refused {
+            NexusApiError::Forbidden { resource } => assert!(
+                resource.contains("work not found"),
+                "unexpected refusal: {resource}"
+            ),
+            other => panic!("expected the handler's Forbidden, got {other:?}"),
+        }
+    }
+
     fn assert_case_variant_works_refusal(error: NexusApiError, path: &str) {
         match error {
             NexusApiError::Forbidden { resource } => assert!(
