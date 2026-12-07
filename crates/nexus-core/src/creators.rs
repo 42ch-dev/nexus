@@ -817,7 +817,7 @@ impl IdentityCacheLock {
     fn acquire_with_timeout(cache_path: &Path, timeout: Duration) -> CoreResult<Self> {
         let lock_path = identity_cache_lock_path(cache_path);
         if let Some(parent) = lock_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| lock_error(&lock_path, e))?;
+            std::fs::create_dir_all(parent).map_err(|e| internal("CACHE_DIR_ERROR", e))?;
         }
         let file = std::fs::OpenOptions::new()
             .write(true)
@@ -1460,6 +1460,27 @@ mod tests {
                 "round {round}: concurrent cache updates lost entries {missing:?}; writer errors: {errors:?}"
             );
         }
+    }
+
+    /// I-000719: an uncreatable cache parent is the directory error, not a lock
+    /// error; lock-file open and `try_lock` failures keep `CACHE_WRITE_ERROR`.
+    #[test]
+    fn identity_cache_lock_reports_an_uncreatable_parent_as_cache_dir_error() {
+        let tmp = tempfile::tempdir().expect("temp home");
+        let blocked_parent = tmp.path().join("blocked-parent");
+        std::fs::write(&blocked_parent, b"not a directory").expect("block the parent path");
+        let cache_path = blocked_parent.join("creator_identity_cache.json");
+
+        let error = save_identity_cache(&cache_path, &serde_json::json!({ "creators": {} }))
+            .expect_err("an uncreatable cache parent must fail");
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_DIR_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_DIR_ERROR:"),
+            "unexpected category: {category}"
+        );
     }
 
     /// I-000714: the guard is an OS lock, so a separate handle cannot enter the
