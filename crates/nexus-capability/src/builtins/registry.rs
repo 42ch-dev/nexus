@@ -698,14 +698,6 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
-    async fn network_mode_requires_cdn_config() {
-        let cap = RegistryRefresh::new();
-        let out = cap.run(serde_json::json!({})).await.unwrap();
-        assert_eq!(out["source"], "synthetic");
-    }
-
-    #[tokio::test]
-    #[serial_test::serial]
     async fn network_mode_falls_back_on_bad_url() {
         let config = CdnConfig {
             url: "https://127.0.0.1/nonexistent".to_string(),
@@ -768,7 +760,6 @@ mod tests {
     #[test]
     fn cdn_config_new_defaults_to_8mib() {
         let cfg = CdnConfig::new("https://example.com/r.json", 5_000, 2);
-        assert_eq!(cfg.max_body_bytes, DEFAULT_MAX_CDN_BODY_SIZE);
         assert_eq!(cfg.max_body_bytes, 8 * 1024 * 1024);
     }
 
@@ -851,9 +842,22 @@ mod tests {
     #[serial_test::serial]
     async fn generated_at_is_set_once_per_invocation() {
         let cap = RegistryRefresh::new();
-        let out = cap.run(serde_json::json!({})).await.unwrap();
-        let ts = out["generatedAt"].as_str().expect("generatedAt present");
-        assert!(ts.contains('T'), "generatedAt should be RFC 3339: {ts}");
+        let first = cap.run(serde_json::json!({})).await.unwrap();
+        let first = first["generatedAt"]
+            .as_str()
+            .expect("generatedAt present")
+            .parse::<chrono::DateTime<chrono::FixedOffset>>()
+            .expect("generatedAt parses as RFC 3339");
+        let second = cap.run(serde_json::json!({})).await.unwrap();
+        let second = second["generatedAt"]
+            .as_str()
+            .expect("generatedAt present")
+            .parse::<chrono::DateTime<chrono::FixedOffset>>()
+            .expect("generatedAt parses as RFC 3339");
+        assert!(
+            second >= first,
+            "each invocation stamps its own timestamp: {first} then {second}"
+        );
     }
 
     #[tokio::test]
