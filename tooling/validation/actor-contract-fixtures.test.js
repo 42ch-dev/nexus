@@ -199,6 +199,10 @@ function main() {
   assertReject(character, { ...validCharacter, display_name: ' Ada' }, 'leading whitespace violates trim pattern');
   assertReject(character, { ...validCharacter, display_name: 'Ada ' }, 'trailing whitespace violates trim pattern');
   assertReject(character, { ...validCharacter, display_name: '   ' }, 'whitespace-only violates trim pattern');
+  assertAccept(character, { ...validCharacter, display_name: '\uFEFFAda' }, 'leading U+FEFF is not White_Space');
+  assertAccept(character, { ...validCharacter, display_name: 'Ada\uFEFF' }, 'trailing U+FEFF is not White_Space');
+  assertReject(character, { ...validCharacter, display_name: '\u0085Ada' }, 'leading U+0085 is White_Space');
+  assertReject(character, { ...validCharacter, display_name: 'Ada\u0085' }, 'trailing U+0085 is White_Space');
   assertReject(character, { ...validCharacter, persona: 'not-an-object' }, 'invalid persona metadata');
   assertReject(character, { ...validCharacter, character_id: 'chr_ABCDEF' }, 'uppercase hex id');
 

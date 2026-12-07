@@ -142,9 +142,18 @@ impl ::std::convert::TryFrom<&str> for NexusCharacterDisplayName {
             return Err("shorter than 1 characters".into());
         }
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(||
-        { ::regress::Regex::with_flags("^\\S(?:[\\s\\S]*\\S)?$", "u").unwrap() });
+        {
+            ::regress::Regex::with_flags(
+                    "^[^\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000](?:[\\s\\S]*[^\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])?$",
+                    "u",
+                )
+                .unwrap()
+        });
         if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^\\S(?:[\\s\\S]*\\S)?$\"".into());
+            return Err(
+                "doesn't match pattern \"^[^\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000](?:[\\s\\S]*[^\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])?$\""
+                    .into(),
+            );
         }
         Ok(Self(value.to_string()))
     }
