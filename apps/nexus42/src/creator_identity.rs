@@ -113,7 +113,8 @@ pub fn load_creator_identity_cache() -> CreatorIdentityCache {
 }
 
 // Mutation callers distinguish a missing cache from an existing cache that
-// cannot be read. Corrupt JSON is quarantined before reset so its bytes survive.
+// cannot be read. Corrupt or non-UTF-8 bytes are quarantined before reset so the
+// original bytes survive without a timestamp collision overwriting an older copy.
 fn load_creator_identity_cache_for_mutation(path: &Path) -> Result<CreatorIdentityCache> {
     load_creator_identity_cache_from_path(path, true)
 }
@@ -122,16 +123,27 @@ fn load_creator_identity_cache_from_path(
     path: &Path,
     repair_corrupt: bool,
 ) -> Result<CreatorIdentityCache> {
-    let mut cache: CreatorIdentityCache = match std::fs::read_to_string(path) {
-        Ok(content) if content.trim().is_empty() => CreatorIdentityCache::default(),
-        Ok(content) => match serde_json::from_str(&content) {
-            Ok(cache) => cache,
-            Err(error) if repair_corrupt => {
+    let mut cache: CreatorIdentityCache = match std::fs::read(path) {
+        Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => CreatorIdentityCache::default(),
+        Ok(bytes) => match std::str::from_utf8(&bytes) {
+            Ok(content) => match serde_json::from_str(content) {
+                Ok(cache) => cache,
+                Err(error) if repair_corrupt => {
+                    tracing::warn!(
+                        "Creator identity cache at {} is corrupt: {error}; quarantining",
+                        path.display()
+                    );
+                    quarantine_corrupt_cache(path, &bytes)?;
+                    CreatorIdentityCache::default()
+                }
+                Err(_) => CreatorIdentityCache::default(),
+            },
+            Err(_) if repair_corrupt => {
                 tracing::warn!(
-                    "Creator identity cache at {} is corrupt: {error}; quarantining",
+                    "Creator identity cache at {} is not valid UTF-8; quarantining",
                     path.display()
                 );
-                quarantine_corrupt_cache(path)?;
+                quarantine_corrupt_cache(path, &bytes)?;
                 CreatorIdentityCache::default()
             }
             Err(_) => CreatorIdentityCache::default(),
@@ -161,17 +173,47 @@ fn load_creator_identity_cache_from_path(
     Ok(cache)
 }
 
-fn quarantine_corrupt_cache(path: &Path) -> Result<()> {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos());
-    let quarantine_path = path.with_extension(format!("json.corrupt.{unique}"));
-    std::fs::rename(path, &quarantine_path)?;
-    tracing::warn!(
-        "Quarantined corrupt creator identity cache at {}",
-        quarantine_path.display()
-    );
-    Ok(())
+fn quarantine_corrupt_cache(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..100 {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let quarantine_path = path.with_extension(format!("json.corrupt.{unique}.{sequence}"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&quarantine_path)
+        {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(bytes) {
+                    let _ = std::fs::remove_file(&quarantine_path);
+                    return Err(error.into());
+                }
+                drop(file);
+                std::fs::remove_file(path)?;
+                tracing::warn!(
+                    "Quarantined corrupt creator identity cache at {}",
+                    quarantine_path.display()
+                );
+                return Ok(());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!(
+            "could not allocate a quarantine path for {}",
+            path.display()
+        ),
+    )
+    .into())
 }
 
 /// Save the creator identity cache to disk atomically under an exclusive file lock.
@@ -590,13 +632,11 @@ mod tests {
         );
     }
 
-    #[test]
     #[cfg(not(windows))]
-    fn set_quarantines_corrupt_cache_and_heals() {
+    fn assert_quarantined_cache_heals(corrupt: &[u8]) {
         let _home = crate::testutil::isolated_home();
         let path = cache_path().expect("cache path");
         std::fs::create_dir_all(path.parent().expect("cache parent")).expect("create cache dir");
-        let corrupt = "not valid json{{{";
         std::fs::write(&path, corrupt).expect("write corrupt cache");
 
         set_creator_identity(sample_entry("ctr_new", None, None))
@@ -623,10 +663,22 @@ mod tests {
             "corrupt bytes must be quarantined once"
         );
         assert_eq!(
-            std::fs::read_to_string(&quarantined[0]).expect("read quarantined cache"),
+            std::fs::read(&quarantined[0]).expect("read quarantined cache"),
             corrupt,
             "quarantine must preserve the exact corrupt bytes"
         );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn set_quarantines_corrupt_cache_and_heals() {
+        assert_quarantined_cache_heals(b"not valid json{{{");
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn set_quarantines_non_utf8_cache_and_heals() {
+        assert_quarantined_cache_heals(&[0xFF, 0xFE, b'{']);
     }
 
     #[test]
