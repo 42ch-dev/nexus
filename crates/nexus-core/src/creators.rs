@@ -1432,12 +1432,29 @@ mod tests {
             "timeout must name the lock path: {category}"
         );
 
-        // Inside the budget the same success is still accepted.
-        let deadline = Instant::now() + TIMEOUT;
+        // One clock sample drives the three boundary cases explicitly.
+        let now = Instant::now();
         assert!(
-            judge_lock_retry(Ok(()), Instant::now(), deadline, &lock_path, TIMEOUT)
-                .expect("an in-budget success is accepted"),
-            "an in-budget retry must be accepted"
+            judge_lock_retry(
+                Ok(()),
+                now,
+                now + Duration::from_secs(1),
+                &lock_path,
+                TIMEOUT
+            )
+            .expect("a retry before the deadline is accepted"),
+            "a success before the deadline must be accepted"
+        );
+        assert!(
+            judge_lock_retry(Ok(()), now, now, &lock_path, TIMEOUT).is_err(),
+            "a success exactly at the deadline must time out"
+        );
+        let past_deadline = now
+            .checked_sub(Duration::from_secs(1))
+            .expect("a one-second-old deadline exists");
+        assert!(
+            judge_lock_retry(Ok(()), now, past_deadline, &lock_path, TIMEOUT).is_err(),
+            "a success after the deadline must time out"
         );
     }
 }
