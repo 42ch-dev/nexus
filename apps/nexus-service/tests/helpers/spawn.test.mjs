@@ -65,21 +65,36 @@ test('a runner error with a zero status is a failure', () => {
     assertSpawnSucceeded(spawnResult({ error, stdout: 'partial' }), 'node', ['runner.js'], 'runner'),
   );
 
-  assert.match(message, /^runner \(node runner\.js\) failed to spawn: ETIMEDOUT$/m);
+  assert.match(message, /^runner \(node runner\.js\) failed: ETIMEDOUT$/m);
   assert.match(message, /\npartial$/);
 });
 
-test('a nonzero exit that also carries an error keeps both causes and the output', () => {
-  const error = Object.assign(new Error('spawnSync node EACCES'), { code: 'EACCES' });
+test('a timeout that kept the exit code reports both causes and the output', () => {
+  // Child exited 3, but descendants held the pipes, so the runner still timed out.
+  const error = Object.assign(new Error('spawnSync node ETIMEDOUT'), { code: 'ETIMEDOUT' });
   const message = failureMessage(() =>
     assertSpawnSucceeded(
-      spawnResult({ status: 3, signal: 'SIGTERM', stdout: 'out\n', stderr: 'err\n', error }),
+      spawnResult({ status: 3, error, stdout: 'out\n', stderr: 'err\n' }),
       'node',
       ['runner.js'],
     ),
   );
 
-  assert.match(message, /^node runner\.js failed to spawn: EACCES, signal SIGTERM, exit 3$/m);
+  assert.match(message, /^node runner\.js failed: ETIMEDOUT, exit 3$/m);
+  assert.match(message, /\nout\nerr$/);
+});
+
+test('a signal-killed child reports the signal and the captured output', () => {
+  // Node's real signal shape: no error, no exit code, only the terminating signal.
+  const message = failureMessage(() =>
+    assertSpawnSucceeded(
+      spawnResult({ status: null, signal: 'SIGTERM', stdout: 'out\n', stderr: 'err\n' }),
+      'node',
+      ['runner.js'],
+    ),
+  );
+
+  assert.match(message, /^node runner\.js failed: signal SIGTERM$/m);
   assert.match(message, /\nout\nerr$/);
 });
 
