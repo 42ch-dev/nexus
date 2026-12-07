@@ -1932,28 +1932,50 @@ fn parse_chapter_from_filename(filename: &str) -> Option<i32> {
     num_str.parse().ok()
 }
 
-/// Read only the part of a chapter file that can hold its frontmatter.
+/// Read the part of a chapter file that can hold its frontmatter, and verify
+/// the rest of the file is UTF-8.
 ///
-/// Returns everything up to and including the closing `---` delimiter, so the
-/// body beyond it is never read. A file whose block never closes (or never
-/// opens) is read to EOF — the same bytes the legacy full read parsed — which
-/// keeps the unrenderable-block skip and word-count mirroring decisions
+/// Returns everything up to and including the closing `---` delimiter; the body
+/// is never retained or decoded into a string. Body bytes are still read and
+/// validated incrementally (the legacy full read rejected invalid UTF-8
+/// anywhere in the file), so an invalid body still skips the chapter exactly as
+/// before. A file whose block never closes (or never opens) is read to EOF,
+/// keeping the unrenderable-block skip and word-count mirroring decisions
 /// unchanged.
 fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
     use std::io::BufRead;
 
+    fn invalid_utf8(e: std::str::Utf8Error) -> std::io::Error {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, e)
+    }
+
+    let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
     let mut region = String::new();
     let mut delimiters = 0u8;
-    for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
-        let line = line?;
-        region.push_str(&line);
-        region.push('\n');
-        if line.trim() == "---" {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let text = std::str::from_utf8(&line).map_err(invalid_utf8)?;
+        region.push_str(text);
+        if text.trim() == "---" {
             delimiters += 1;
             if delimiters == 2 {
                 break;
             }
         }
+    }
+    // Validate the body incrementally without keeping or decoding it: an
+    // invalid byte sequence anywhere in the chapter skips it, as the legacy
+    // whole-file read did.
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        std::str::from_utf8(&line).map_err(invalid_utf8)?;
     }
     Ok(region)
 }
@@ -2691,19 +2713,24 @@ mod tests {
         );
     }
 
-    // The read phase stops at the closing `---`, so body bytes never have to
-    // decode. A binary body that a full-file read would reject must not hide a
-    // chapter whose frontmatter is perfectly parseable.
+    // The read phase validates body bytes without decoding them. A chapter whose
+    // body is not valid UTF-8 is skipped exactly as the legacy whole-file read
+    // skipped it, while a sibling chapter with a valid body still reconciles.
     #[tokio::test]
-    async fn test_reconcile_reads_only_frontmatter_block() {
+    async fn test_reconcile_skips_invalid_utf8_body() {
         let (dir, pool) = fresh_pool().await;
         insert_test_work(&pool, "wrk_recon_region").await;
 
         let stories_dir = dir.path().join("Works").join("my-novel").join("Stories");
         std::fs::create_dir_all(&stories_dir).unwrap();
-        let mut bytes = b"---\ntitle: Binary\nchapter: 1\nstatus: draft\n---\n".to_vec();
-        bytes.extend_from_slice(&[0xff, 0xfe, 0x00]);
-        std::fs::write(stories_dir.join("ch01-binary.md"), bytes).unwrap();
+        let mut invalid = b"---\ntitle: Binary\nchapter: 1\nstatus: draft\n---\n".to_vec();
+        invalid.extend_from_slice(&[0xff, 0xfe, 0x00]);
+        std::fs::write(stories_dir.join("ch01-binary.md"), invalid).unwrap();
+        std::fs::write(
+            stories_dir.join("ch02-ok.md"),
+            "---\ntitle: Ok\nchapter: 2\nstatus: not_started\n---\nBody",
+        )
+        .unwrap();
 
         let diff = compute_reconcile_diff(&pool, "wrk_recon_region", "my-novel", dir.path())
             .await
@@ -2711,20 +2738,22 @@ mod tests {
         assert_eq!(
             diff.to_report().created,
             1,
-            "the frontmatter is readable; only the body is binary: {:?}",
+            "the invalid-UTF-8 body still skips its chapter: {:?}",
             diff.ops
         );
         assert!(
-            diff.ops.iter().any(|op| matches!(
-                op,
-                ReconcileOp::CreateChapter {
-                    chapter: 1,
-                    volume: 1,
-                    status: Some(s),
-                    ..
-                } if s == "draft"
-            )),
-            "the chapter must be created from its frontmatter: {:?}",
+            diff.ops
+                .iter()
+                .any(|op| matches!(op, ReconcileOp::CreateChapter { chapter: 2, .. })),
+            "the valid chapter is still created: {:?}",
+            diff.ops
+        );
+        assert!(
+            !diff
+                .ops
+                .iter()
+                .any(|op| matches!(op, ReconcileOp::CreateChapter { chapter: 1, .. })),
+            "the binary-body chapter must be skipped: {:?}",
             diff.ops
         );
     }
@@ -2806,6 +2835,48 @@ mod tests {
             "volume 2 chapter 1 must resync to volume 2's row: {:?}",
             diff.ops
         );
+    }
+
+    // A status conflict previews exactly the resync + word-count decisions its
+    // apply reports: the dry-run counts and the apply counts must agree.
+    #[tokio::test]
+    async fn test_reconcile_status_conflict_dry_run_matches_apply() {
+        let (dir, pool) = fresh_pool().await;
+        insert_test_work(&pool, "wrk_recon_parity").await;
+        seed_chapters(
+            &pool,
+            "wrk_recon_parity",
+            "my-novel",
+            1,
+            "2026-06-07T10:00:00Z",
+        )
+        .await
+        .unwrap();
+
+        let stories_dir = dir.path().join("Works").join("my-novel").join("Stories");
+        std::fs::create_dir_all(&stories_dir).unwrap();
+        std::fs::write(
+            stories_dir.join("ch01-intro.md"),
+            "---\ntitle: Intro\nchapter: 1\nstatus: draft\nword_count: 2100\n---\nBody",
+        )
+        .unwrap();
+
+        let diff = compute_reconcile_diff(&pool, "wrk_recon_parity", "my-novel", dir.path())
+            .await
+            .unwrap();
+        let preview = diff.to_report();
+        assert_eq!(preview.resynced, 1, "the conflict previews one resync");
+        assert_eq!(preview.updated, 1, "the word count previews one update");
+
+        let report =
+            apply_reconcile_diff(&pool, "wrk_recon_parity", "2026-06-07T11:00:00Z", &diff)
+                .await
+                .unwrap();
+        assert_eq!(report.created, preview.created);
+        assert_eq!(report.updated, preview.updated);
+        assert_eq!(report.resynced, preview.resynced);
+        assert_eq!(report.preserved, preview.preserved);
+        assert_eq!(report.skipped, preview.skipped);
     }
 
     // Frontmatter re-sync rendering is pure (V1.48 P4-fix1 W-1 qc2). The atomic
