@@ -282,7 +282,7 @@ fn validate_bundle_a3(manifest: &PresetManifest, bundle_root: &Path) -> Option<P
 
 /// Accept an in-limit bundle document after both guards.
 ///
-/// Both serde_yaml passes decide together (their intersection): the strict
+/// Both `serde_yaml` passes decide together (their intersection): the strict
 /// Value pass rejects unquoted scalars in string fields (`description: 42`),
 /// while the source-located pass rejects source-level constructs the Value pass
 /// folds away (an explicit `null` for a `Vec` field). A strict-only failure
@@ -298,11 +298,10 @@ fn accept_bundle_manifest(
 
     match (strict_result, source_result) {
         (Ok(strict), Ok(_)) => Ok(strict),
-        // An explicit null for a Vec field: the Value pass defaults it, the
-        // source pass rejects it; keep the located rejection.
-        (Ok(_), Err(source_err)) => Err(PresetLoadError::from(source_err)),
-        // Both reject: the source error is the located diagnostic.
-        (Err(_), Err(source_err)) => Err(PresetLoadError::from(source_err)),
+        // The source pass rejects: an explicit null for a Vec field (which the
+        // Value pass defaults) or a document both passes reject. Its located
+        // error is authoritative either way.
+        (_, Err(source_err)) => Err(PresetLoadError::from(source_err)),
         (Err(strict_err), Ok(source_manifest)) => {
             // A3 diagnostics (e.g. ID vs directory) predate schema errors.
             if let Some(err) = validate_bundle_a3(&source_manifest, bundle_root) {
@@ -320,7 +319,7 @@ fn accept_bundle_manifest(
 ///
 /// Reads `preset.yaml` from the bundle root, runs the default size and depth
 /// guards before either typed pass, then accepts the document only when both
-/// serde_yaml passes succeed. Bundle fields therefore follow the strict schema
+/// `serde_yaml` passes succeed. Bundle fields therefore follow the strict schema
 /// scalar types: an unquoted scalar in a string field (e.g. `description: 42`)
 /// is rejected even though the source reader coerces it, and source-level
 /// constructs such as an explicit `null` for a sequence field are rejected.
@@ -2632,7 +2631,7 @@ states:
             writeln!(yaml, "{indent}level{i}:").expect("writing to String should not fail");
         }
         yaml.push_str(
-            r#"preset:
+            r"preset:
   id: deep-bundle
   version: not-a-number
   kind: creator
@@ -2647,7 +2646,7 @@ states:
     next: b
   - id: b
     terminal: true
-"#,
+",
         );
 
         let tmp = tempfile::tempdir().unwrap();
@@ -2672,7 +2671,7 @@ states:
     /// `YamlParse` shape (no source span) instead of loading.
     #[test]
     fn load_preset_bundle_rejects_scalar_in_string_field() {
-        let yaml = r#"preset:
+        let yaml = r"preset:
   id: scalar-description
   version: 1
   kind: creator
@@ -2687,7 +2686,7 @@ states:
     next: b
   - id: b
     terminal: true
-"#;
+";
 
         assert!(
             serde_yaml::from_str::<PresetManifest>(yaml).is_ok(),
@@ -2726,7 +2725,7 @@ states:
     /// field path and line/column, which the bundle returns.
     #[test]
     fn load_preset_bundle_rejects_null_vec_field_with_location() {
-        let yaml = r#"preset:
+        let yaml = r"preset:
   id: null-caps
   version: 1
   kind: creator
@@ -2741,7 +2740,7 @@ states:
     next: b
   - id: b
     terminal: true
-"#;
+";
 
         let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
         assert!(
@@ -2780,7 +2779,7 @@ states:
     /// duplicate with its source location.
     #[test]
     fn load_preset_bundle_rejects_duplicate_description_with_location() {
-        let yaml = r#"preset:
+        let yaml = r"preset:
   id: dup-description
   version: 1
   kind: creator
@@ -2796,7 +2795,7 @@ states:
     next: b
   - id: b
     terminal: true
-"#;
+";
 
         assert!(
             serde_yaml::from_str::<serde_yaml::Value>(yaml).is_err(),
@@ -2829,7 +2828,7 @@ states:
     /// diagnostics (ID vs directory) take precedence over the schema error.
     #[test]
     fn load_preset_bundle_prefers_id_mismatch_over_scalar_description() {
-        let yaml = r#"preset:
+        let yaml = r"preset:
   id: scalar-description
   version: 1
   kind: creator
@@ -2844,7 +2843,7 @@ states:
     next: b
   - id: b
     terminal: true
-"#;
+";
 
         let tmp = tempfile::tempdir().unwrap();
         let bundle_root = tmp.path().join("other-dir");
@@ -2866,7 +2865,7 @@ states:
     /// and line/column of a schema mismatch stay in the public message.
     #[test]
     fn load_preset_bundle_type_error_keeps_source_location() {
-        let yaml = r#"preset:
+        let yaml = r"preset:
   id: bad-version
   version: not-a-number
   kind: creator
@@ -2881,7 +2880,7 @@ states:
     next: b
   - id: b
     terminal: true
-"#;
+";
 
         let tmp = tempfile::tempdir().unwrap();
         let bundle_root = tmp.path().join("bad-version");
