@@ -2855,28 +2855,75 @@ mod tests {
 
         let stories_dir = dir.path().join("Works").join("my-novel").join("Stories");
         std::fs::create_dir_all(&stories_dir).unwrap();
+        let file = stories_dir.join("ch01-intro.md");
         std::fs::write(
-            stories_dir.join("ch01-intro.md"),
+            &file,
             "---\ntitle: Intro\nchapter: 1\nstatus: draft\nword_count: 2100\n---\nBody",
         )
         .unwrap();
 
+        // Preview: the counts describe the conflict, and nothing mutates.
         let diff = compute_reconcile_diff(&pool, "wrk_recon_parity", "my-novel", dir.path())
             .await
             .unwrap();
         let preview = diff.to_report();
         assert_eq!(preview.resynced, 1, "the conflict previews one resync");
         assert_eq!(preview.updated, 1, "the word count previews one update");
+        let preview_row = get_chapter(&pool, "wrk_recon_parity", 1, 1)
+            .await
+            .unwrap()
+            .expect("ch1");
+        assert_eq!(
+            preview_row.status, "not_started",
+            "the preview must not change the DB status"
+        );
+        assert_eq!(
+            preview_row.actual_word_count, None,
+            "the preview must not mirror the word count"
+        );
+        assert!(
+            std::fs::read_to_string(&file).unwrap().contains("status: draft"),
+            "the preview must not rewrite the chapter file"
+        );
 
-        let report =
-            apply_reconcile_diff(&pool, "wrk_recon_parity", "2026-06-07T11:00:00Z", &diff)
-                .await
-                .unwrap();
+        // Apply: the same decisions, now observable in the DB and the file.
+        let report = reconcile_for_test(
+            &pool,
+            "wrk_recon_parity",
+            "my-novel",
+            dir.path(),
+            "2026-06-07T11:00:00Z",
+        )
+        .await
+        .unwrap();
         assert_eq!(report.created, preview.created);
         assert_eq!(report.updated, preview.updated);
         assert_eq!(report.resynced, preview.resynced);
         assert_eq!(report.preserved, preview.preserved);
         assert_eq!(report.skipped, preview.skipped);
+
+        let applied_row = get_chapter(&pool, "wrk_recon_parity", 1, 1)
+            .await
+            .unwrap()
+            .expect("ch1");
+        assert_eq!(
+            applied_row.status, "not_started",
+            "apply keeps the DB status as the SSOT"
+        );
+        assert_eq!(
+            applied_row.actual_word_count,
+            Some(2100),
+            "apply mirrors the file word count into the DB"
+        );
+        let applied = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            applied.contains("status: not_started"),
+            "apply resyncs the file frontmatter to the DB status: {applied}"
+        );
+        assert!(
+            applied.contains("Body"),
+            "apply preserves the chapter body: {applied}"
+        );
     }
 
     // Frontmatter re-sync rendering is pure (V1.48 P4-fix1 W-1 qc2). The atomic
