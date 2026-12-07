@@ -31,8 +31,12 @@ function recordUnconfirmedClose(error) {
   return error;
 }
 
-function baseUrl() {
+function requireServiceClean() {
   if (unconfirmedClose) throw unconfirmedClose;
+}
+
+function baseUrl() {
+  requireServiceClean();
   return sharedUrl;
 }
 
@@ -318,6 +322,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('configured key, wrong key, origin, SSE, and TLS are denied before fixture mutation', async () => {
+    requireServiceClean();
     await stopSharedService();
     const deniedHome = seedHome();
     const previous = process.env.NEXUS42_DAEMON_API_KEY;
@@ -370,6 +375,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('prompt streams to terminal over TCP SSE without duplicate terminal', async () => {
+    requireServiceClean();
     const { sessionId, operationId } = await providerFlow(baseUrl());
     const { raw } = await rawSseGet(baseUrl(), `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`);
     const events = parseSseChunks(raw.split(/\r?\n\r?\n/).slice(1).join('\r\n\r\n'));
@@ -380,6 +386,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('pausing the TCP reader stops further pulls until drain resumes', async () => {
+    requireServiceClean();
     await stopSharedService();
     const envHome = seedHome({ OVERSIZED_UPDATE: '1' });
     const prevHwm = process.env.NEXUS_SSE_SOCKET_HWM;
@@ -416,6 +423,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('invalid, future, and equal SSE cursors behave exactly', async () => {
+    requireServiceClean();
     const { sessionId, operationId } = await providerFlow(baseUrl());
     assert.equal((await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}&cursor=not-a-cursor`)).status, 400);
     const { raw } = await rawSseGet(baseUrl(), `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`);
@@ -436,6 +444,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('Last-Event-ID resumes after that id and outranks the query cursor', async () => {
+    requireServiceClean();
     const { sessionId, operationId } = await providerFlow(baseUrl());
     const eventsPath = `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`;
     const idsOf = (body) => parseSseChunks(body.split(/\r?\n\r?\n/).slice(1).join('\r\n\r\n')).map((frame) => frame.id);
@@ -459,6 +468,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('subscriber cap returns 409', async () => {
+    requireServiceClean();
     await stopSharedService();
     const envHome = seedHome();
     const sockets = [];
@@ -492,6 +502,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('sequential completed SSE requests over keep-alive never exhaust the subscriber cap', async () => {
+    requireServiceClean();
     const { sessionId, operationId } = await providerFlow(baseUrl());
     const eventsUrl = `${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`;
     const first = await fetch(eventsUrl, { headers: { Accept: 'text/event-stream' }, signal: AbortSignal.timeout(10_000) });
@@ -505,6 +516,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('a completed SSE stream frees its admission for the next live subscriber', async () => {
+    requireServiceClean();
     await stopSharedService();
     const envHome = seedHome();
     const held = [];
@@ -555,6 +567,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('disconnect yields inspectable terminal without duplicated transcript', async () => {
+    requireServiceClean();
     const { sessionId, operationId } = await providerFlow(baseUrl());
     const eventsUrl = new URL(`/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`, baseUrl());
     const socket = trackSocket(net.connect(Number(eventsUrl.port), eventsUrl.hostname));
@@ -570,12 +583,14 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('cross-session operation SSE is forbidden before headers', async () => {
+    requireServiceClean();
     const a = await providerFlow(baseUrl());
     const b = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
     assert.equal((await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${b.payload.session_id}/events?operation_id=${a.operationId}`)).status, 403);
   });
 
   test('DSH cancellation is explicitly denied', async () => {
+    requireServiceClean();
     await stopSharedService();
     const py = resolvePython();
     const dshHome = seedHome({}, `\n[[providers]]\nid = "dsh-native"\nprotocol = "acp"\ncommand = ${JSON.stringify(py)}\nargs = [${JSON.stringify(fixture)}]\nenabled = true\n`);
@@ -592,6 +607,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('accepted cancel settles session and operation to cancelled truth', async () => {
+    requireServiceClean();
     await stopSharedService();
     const blockHome = seedHome({ BLOCK_PROMPT: '1' });
     const local = await startProviderService(blockHome.home, 0);
@@ -609,6 +625,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('list/get/shutdown responses match generated schema keys', async () => {
+    requireServiceClean();
     const created = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
     const sessionId = created.payload.session_id;
     assert.deepEqual(Object.keys(created.payload).sort(), ['provider_id', 'session_id', 'state']);
@@ -930,6 +947,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('active provider operation cap returns transport busy before dispatch', async () => {
+    requireServiceClean();
     await stopSharedService();
     const blockHome = seedHome({ BLOCK_PROMPT: '1' });
     const local = await startProviderService(blockHome.home, 0);
@@ -949,6 +967,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('cold registry hydrates a live operation from native truth before SSE', async () => {
+    requireServiceClean();
     await stopSharedService();
     const blockHome = seedHome({ BLOCK_PROMPT: '1' });
     const local = await startProviderService(blockHome.home, 0);
@@ -987,6 +1006,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('cancel rejects a terminal-status operation hydrated without a local event', async () => {
+    requireServiceClean();
     const created = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
     const sessionId = created.payload.session_id;
     const operationId = '00000000-0000-4000-8000-00000000c001';
@@ -1126,6 +1146,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('actor/viewpoint create reaches the core authority instead of a blanket not_migrated', async () => {
+    requireServiceClean();
     // now reaches the Actor Host authority, whose stored admission refuses an
     // unowned Actor/World before any Host or provider effect. This home has no
     // Character fixture, so both denials below are store-level `not_found`s —
@@ -1141,6 +1162,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('generated root branch viewpoints reach the core authority', async () => {
+    requireServiceClean();
     const worlds = await jsonFetch(`${baseUrl()}/v1/daemon/narrative/worlds`);
     assert.equal(worlds.status, 200, worlds.text);
     const world = worlds.payload.worlds.find(({ title }) => title === 'Root Timeline World');
@@ -1165,6 +1187,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('malformed create/execute bodies are typed invalid_input before any provider effect', async () => {
+    requireServiceClean();
     await stopSharedService();
     const home = seedHome();
     const local = await startProviderService(home.home, 0);
@@ -1221,6 +1244,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('legacy prompt cannot claim Character memory capture', async () => {
+    requireServiceClean();
     const { sessionId } = await providerFlow(baseUrl());
     const res = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}/operations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { kind: 'prompt', content: 'hi', remember: true } });
     assert.equal(res.status, 422);
@@ -1228,6 +1252,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('native interrupted operation is terminal for hydrate, cancel, and active count', async () => {
+    requireServiceClean();
     const created = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
     const sessionId = created.payload.session_id;
     const operationId = '00000000-0000-4000-8000-00000000d001';
@@ -1290,6 +1315,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('Character journey uses pinned cwd and truthful ACP outcomes', async () => {
+    requireServiceClean();
     await stopSharedService();
     const journeyDir = mkdtempSync(join(tmpdir(), 'nexus-character-journey-'));
     const journeyLog = join(journeyDir, 'fixture.log');
@@ -1433,6 +1459,7 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('Character admission and remember refusal have zero effects', async () => {
+    requireServiceClean();
     await stopSharedService();
     const home = seedHome({}, '', 8);
     const local = await startProviderService(home.home, 0);
@@ -1614,6 +1641,7 @@ describe('security-stream (P4-T2)', () => {
         'the failing close throws its own error',
       );
       assert.equal(unconfirmedClose, injected, 'the first unconfirmed close is recorded for the suite');
+      assert.throws(() => requireServiceClean(), (error) => error === injected, 'a later test-start guard throws the original close error');
       assert.throws(() => baseUrl(), (error) => error === injected, 'a later baseUrl read fails with the original close error');
       await assert.rejects(
         () => startSharedService(homeCtx.home, 0),
