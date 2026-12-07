@@ -251,6 +251,18 @@ impl CoreHomeService {
     ) -> CoreResult<()> {
         std::fs::create_dir_all(&self.nexus_home)
             .map_err(|e| internal("HOME_DIR_CREATE_ERROR", e))?;
+
+        // A malformed cache must refuse before the identity insert: otherwise
+        // the create occupies the unique display name and only fails in the
+        // locked cache write, leaving an identity the user cannot see or reuse.
+        let cache_path = self.nexus_home.join("creator_identity_cache.json");
+        let cache = if cache_path.exists() {
+            load_identity_cache_strict(&cache_path)?
+        } else {
+            serde_json::json!({ "creators": {} })
+        };
+        validate_identity_cache_shape(&cache)?;
+
         let global_db = self.nexus_home.join("state.db");
         let pool = nexus_local_db::init_pool(&global_db)
             .await
@@ -279,7 +291,6 @@ impl CoreHomeService {
             return Err(crate::error::local_db_err(err));
         }
 
-        let cache_path = self.nexus_home.join("creator_identity_cache.json");
         let creator_id_owned = creator_id.to_string();
         let display_name_owned = display_name.to_string();
         tokio::task::spawn_blocking(move || {
@@ -1172,21 +1183,55 @@ mod tests {
         assert_eq!(detail.creator_id, CREATOR);
     }
 
+    /// BUG-01: a malformed cache refuses the first create before the identity
+    /// insert, so the display name is never occupied; after the cache is
+    /// repaired the same name creates successfully.
+    #[tokio::test]
+    async fn create_creator_rejects_invalid_cache_shape_before_occupying_the_name() {
+        const DISPLAY_NAME: &str = "Repair Shape";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let home = tmp.path().to_path_buf();
+        let nexus_home = home.join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).expect("nexus home");
+        let cache_path = nexus_home.join("creator_identity_cache.json");
+        std::fs::write(&cache_path, r#"{"creators":42}"#).expect("seed invalid cache");
+
+        let svc = CoreHomeService::open(home).expect("open home");
+        let error = svc
+            .create_creator(DISPLAY_NAME.to_string())
+            .await
+            .expect_err("a malformed cache must refuse the first create");
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_FORMAT_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_FORMAT_ERROR:"),
+            "unexpected category: {category}"
+        );
+
+        std::fs::write(&cache_path, r#"{"creators":{}}"#).expect("repair cache");
+        let created = svc
+            .create_creator(DISPLAY_NAME.to_string())
+            .await
+            .expect("the same name must be creatable once the cache is repaired");
+        assert_eq!(created.display_name.as_deref(), Some(DISPLAY_NAME));
+    }
+
     /// DEBT-01: the locked reload revalidates the cache shape, so a stale
     /// preflight cannot mutate or rewrite a malformed cache.
     #[test]
     fn locked_cache_reload_rejects_invalid_shape_without_rewriting() {
         const CREATOR: &str = "ctr_debt01shape0";
-        let invalid_shapes = [
-            serde_json::json!([1, 2, 3]),
-            serde_json::json!({ "creators": 42 }),
-        ];
+        // Noncanonical bytes the production pretty-printer would rewrite, so an
+        // exact comparison catches any save after the rejection.
+        let invalid_documents = ["[1,2,3]", r#"{"creators":42}"#];
 
-        for invalid in invalid_shapes {
+        for original in invalid_documents {
             let tmp = tempfile::tempdir().expect("temp home");
             let cache_path = tmp.path().join("creator_identity_cache.json");
-            let original = serde_json::to_string_pretty(&invalid).expect("invalid cache json");
-            std::fs::write(&cache_path, &original).expect("seed invalid cache");
+            std::fs::write(&cache_path, original).expect("seed invalid cache");
 
             let error = update_identity_cache_display_name(&cache_path, CREATOR, Some("Name"))
                 .expect_err("a malformed cache must be rejected under the lock");
