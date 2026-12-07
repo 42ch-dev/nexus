@@ -1788,6 +1788,8 @@ describe('security-stream (P4-T2)', () => {
 
   test('an unconfirmed close is recorded once and rethrown to later service-dependent work', async () => {
     const previous = unconfirmedClose;
+    const previousService = service;
+    const previousUrl = sharedUrl;
     unconfirmedClose = null;
     try {
       const injected = new Error('injected service.close failure');
@@ -1800,18 +1802,23 @@ describe('security-stream (P4-T2)', () => {
       assert.throws(() => requireServiceClean(), (error) => error === injected, 'a later test-start guard throws the original close error');
       assert.throws(() => baseUrl(), (error) => error === injected, 'a later baseUrl read fails with the original close error');
       const starts = [];
+      const fakeService = { url: 'http://127.0.0.1:1/injected-shared', close: async () => ({ state: 'closed', cleanup_confirmed: true }) };
       await assert.rejects(
-        () => startSharedService(homeCtx.home, 0, undefined, undefined, async () => { starts.push('start'); }),
+        () => startSharedService(homeCtx.home, 0, undefined, undefined, async () => { starts.push('start'); return fakeService; }),
         (error) => error === injected,
         'a later shared start refuses with the original close error',
       );
       assert.deepEqual(starts, [], 'the guard refuses before any provider start is attempted');
+      assert.equal(service, previousService, 'the guard leaves the live shared service untouched');
+      assert.equal(sharedUrl, previousUrl, 'the guard leaves the shared URL untouched');
 
       const unconfirmedService = { close: async () => ({ state: 'stopped', cleanup_confirmed: false }) };
       await assert.rejects(() => closeServiceBounded(unconfirmedService), (error) => error.message.includes('cleanup not confirmed'));
       assert.equal(unconfirmedClose, injected, 'only the first unconfirmed close is recorded');
     } finally {
       unconfirmedClose = previous;
+      service = previousService;
+      sharedUrl = previousUrl;
     }
   });
 });
