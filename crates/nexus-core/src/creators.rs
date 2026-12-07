@@ -361,18 +361,7 @@ impl CoreHomeService {
             serde_json::json!({"creators": {}})
         };
 
-        if !cache.is_object() {
-            return Err(internal(
-                "CACHE_FORMAT_ERROR",
-                "Identity cache root is not an object",
-            ));
-        }
-        if cache.get("creators").is_none_or(|v| !v.is_object()) {
-            return Err(internal(
-                "CACHE_FORMAT_ERROR",
-                "Identity cache creators field is not an object",
-            ));
-        }
+        validate_identity_cache_shape(&cache)?;
 
         if let Some(ref display_name) = display_name {
             let db_path = self
@@ -906,6 +895,24 @@ fn judge_lock_retry(
     }
 }
 
+/// The identity cache shape shared by the preflight read and the locked
+/// reload: an object root with an object `creators` field.
+fn validate_identity_cache_shape(cache: &serde_json::Value) -> CoreResult<()> {
+    if !cache.is_object() {
+        return Err(internal(
+            "CACHE_FORMAT_ERROR",
+            "Identity cache root is not an object",
+        ));
+    }
+    if cache.get("creators").is_none_or(|v| !v.is_object()) {
+        return Err(internal(
+            "CACHE_FORMAT_ERROR",
+            "Identity cache creators field is not an object",
+        ));
+    }
+    Ok(())
+}
+
 /// Update the identity cache: load (or start empty), optionally set one
 /// creator's display name, and save. Shared by every core cache mutation path,
 /// holding one lock across the whole sequence so no writer can interleave.
@@ -923,6 +930,9 @@ fn update_identity_cache_display_name(
     } else {
         serde_json::json!({ "creators": {} })
     };
+    // The preflight read may be stale by the time the lock is ours: revalidate
+    // the reloaded snapshot before mutating or saving it.
+    validate_identity_cache_shape(&cache)?;
     if let Some(display_name) = display_name {
         set_cached_display_name(&mut cache, creator_id, display_name);
     }
@@ -1160,6 +1170,40 @@ mod tests {
             .await
             .expect("patch succeeds once the lock is released");
         assert_eq!(detail.creator_id, CREATOR);
+    }
+
+    /// DEBT-01: the locked reload revalidates the cache shape, so a stale
+    /// preflight cannot mutate or rewrite a malformed cache.
+    #[test]
+    fn locked_cache_reload_rejects_invalid_shape_without_rewriting() {
+        const CREATOR: &str = "ctr_debt01shape0";
+        let invalid_shapes = [
+            serde_json::json!([1, 2, 3]),
+            serde_json::json!({ "creators": 42 }),
+        ];
+
+        for invalid in invalid_shapes {
+            let tmp = tempfile::tempdir().expect("temp home");
+            let cache_path = tmp.path().join("creator_identity_cache.json");
+            let original = serde_json::to_string_pretty(&invalid).expect("invalid cache json");
+            std::fs::write(&cache_path, &original).expect("seed invalid cache");
+
+            let error = update_identity_cache_display_name(&cache_path, CREATOR, Some("Name"))
+                .expect_err("a malformed cache must be rejected under the lock");
+            let category = match error {
+                CoreError::Internal { category } => category,
+                other => panic!("expected the CACHE_FORMAT_ERROR carrier, got {other:?}"),
+            };
+            assert!(
+                category.starts_with("CACHE_FORMAT_ERROR:"),
+                "unexpected category: {category}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&cache_path).expect("read cache"),
+                original,
+                "a rejected cache must be left untouched"
+            );
+        }
     }
 
     /// MF-1 (I-000090): the active-creator commit and the slug reset are ONE
