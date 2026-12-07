@@ -394,7 +394,10 @@ impl ToolContext {
 ///
 /// # Errors
 /// The admission refusal at gate, the handler's own refusal, or `Coded`
-/// `not_supported` for an id the spine cannot resolve.
+/// `not_supported` for an id the spine cannot resolve. An audit-write failure
+/// is logged and never replaces that outcome: the dispatch has already
+/// happened (or the refusal is already decided), so silently swapping it for
+/// `AUDIT_LOG_FAILED` would misreport a real result.
 pub async fn execute_tool(
     context: &ToolContext,
     request: &ToolsApi,
@@ -408,7 +411,9 @@ pub async fn execute_tool(
     let (creator_id, _workspace_slug) = match admission_pipeline(request, context).await {
         Ok(pair) => pair,
         Err(err) => {
-            audit_tool_execution(request, "denied", Some(err_code(&err)), context).await?;
+            log_audit_failure(
+                audit_tool_execution(request, "denied", Some(err_code(&err)), context).await,
+            );
             return Err(err);
         }
     };
@@ -417,13 +422,27 @@ pub async fn execute_tool(
     let result = reg.dispatch(request, context, &creator_id).await;
 
     match &result {
-        Ok(_) => audit_tool_execution(request, "success", None, context).await?,
-        Err(err) => {
-            audit_tool_execution(request, "denied", Some(err_code(err)), context).await?;
-        }
+        Ok(_) => log_audit_failure(audit_tool_execution(request, "success", None, context).await),
+        Err(err) => log_audit_failure(
+            audit_tool_execution(request, "denied", Some(err_code(err)), context).await,
+        ),
     }
 
     result
+}
+
+/// Report a failed audit write without touching the dispatched outcome.
+///
+/// Accountability is best-effort at this boundary: the tool already ran (or
+/// already refused), and there is no retry — one loud log line is the only
+/// honest signal left.
+fn log_audit_failure(result: Result<(), NexusApiError>) {
+    if let Err(err) = result {
+        tracing::error!(
+            error = %err,
+            "tool audit row could not be written; preserving the dispatched outcome"
+        );
+    }
 }
 
 /// The audit label for a refusal.
@@ -3606,6 +3625,75 @@ mod tests {
             request_id: None,
             session_id: None,
             tool_name: "fs/read_text_file".to_string(),
+        }
+    }
+
+    fn tools_request(tool_name: &str) -> ToolsApi {
+        ToolsApi {
+            caller_kind: None,
+            parameters: serde_json::json!({}),
+            request_id: None,
+            session_id: None,
+            tool_name: tool_name.to_string(),
+        }
+    }
+
+    /// AUDIT-003: a failed audit write must not replace the outcome the
+    /// dispatcher already produced. Dropping the table makes every audit
+    /// insert fail; the real result and the real refusal both survive.
+    #[tokio::test]
+    async fn audit_write_failure_preserves_the_dispatched_outcome() {
+        let fixture = fixture(false).await;
+        sqlx::query("DROP TABLE acp_tool_audit_log")
+            .execute(&fixture.pool)
+            .await
+            .expect("drop the audit table to force audit writes to fail");
+
+        let whoami = execute_tool(&fixture.context, &tools_request("nexus.context.whoami"))
+            .await
+            .expect("the dispatched result survives a failed audit write");
+        assert_eq!(whoami["creator_id"], CREATOR);
+
+        let refused = execute_tool(&fixture.context, &tools_request("nexus.unknown.tool"))
+            .await
+            .expect_err("the dispatched refusal survives a failed audit write");
+        assert!(
+            matches!(refused, NexusApiError::Coded { ref code, .. } if code == "not_supported"),
+            "unexpected refusal: {refused:?}"
+        );
+    }
+
+    /// AUDIT-003: a refusal the handler decides after admission also survives
+    /// a failed audit write. `nexus.work.get` passes all five gates and then
+    /// refuses a missing Work itself, so the error is the handler's own
+    /// `Forbidden`, not an admission decision.
+    #[tokio::test]
+    async fn audit_write_failure_preserves_a_handler_refusal() {
+        let fixture = fixture(false).await;
+        sqlx::query("DROP TABLE acp_tool_audit_log")
+            .execute(&fixture.pool)
+            .await
+            .expect("drop the audit table to force audit writes to fail");
+
+        let refused = execute_tool(
+            &fixture.context,
+            &ToolsApi {
+                caller_kind: None,
+                parameters: serde_json::json!({ "work_id": "wrk_missing" }),
+                request_id: None,
+                session_id: None,
+                tool_name: "nexus.work.get".to_string(),
+            },
+        )
+        .await
+        .expect_err("the handler refusal survives a failed audit write");
+
+        match refused {
+            NexusApiError::Forbidden { resource } => assert!(
+                resource.contains("work not found"),
+                "unexpected refusal: {resource}"
+            ),
+            other => panic!("expected the handler's Forbidden, got {other:?}"),
         }
     }
 
