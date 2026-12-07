@@ -280,6 +280,15 @@ pub async fn create_parent_dirs(parent: &Path) -> std::io::Result<()> {
     tokio::fs::create_dir_all(parent).await
 }
 
+/// A fresh sibling temp path for one staged write.
+///
+/// The kernel creates this path exclusively, so a per-call name is required:
+/// two concurrent writers must never share a staged file, and a `md.tmp.*`
+/// file left by a crashed writer must never make later writes fail.
+fn staged_temp_path(target: &Path) -> PathBuf {
+    target.with_extension(format!("md.tmp.{}", uuid::Uuid::new_v4()))
+}
+
 /// Durability mechanics shared by every chapter/outline markdown write:
 /// temp file + fsync + atomic rename + final-file fsync + parent-dir fsync.
 /// The caller owns path-guard resolution, parent-directory creation and the
@@ -299,12 +308,7 @@ pub async fn create_parent_dirs(parent: &Path) -> std::io::Result<()> {
 /// like the old `tokio::fs::rename`. A panic mid-commit would surface as a
 /// join error with the rename potentially already applied, not a rollback.
 pub async fn fsync_write_atomic(target: PathBuf, content: String) -> std::io::Result<()> {
-    let tmp_extension = format!(
-        "md.tmp.{}.{}",
-        std::process::id(),
-        chrono::Utc::now().timestamp_millis()
-    );
-    let temp_path = target.with_extension(&tmp_extension);
+    let temp_path = staged_temp_path(&target);
 
     let cancelled = Arc::new(AtomicBool::new(false));
     let mut guard = TempFileGuard {
@@ -1268,6 +1272,31 @@ mod tests {
             residual.is_empty(),
             "failed commit leaves no staged temp file: {residual:?}"
         );
+    }
+
+    /// AUDIT-005: every staged write gets its own sibling temp path, so two
+    /// writers never share a file and crash residue is never reused.
+    #[test]
+    fn staged_temp_paths_are_unique_per_call() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join("chapter.md");
+
+        let paths: std::collections::HashSet<_> =
+            (0..32).map(|_| staged_temp_path(&target)).collect();
+
+        assert_eq!(
+            paths.len(),
+            32,
+            "each call must mint a distinct temp path: {paths:?}"
+        );
+        for path in &paths {
+            assert_eq!(path.parent(), target.parent());
+            assert!(
+                path.to_string_lossy().contains(".md.tmp."),
+                "unexpected temp name: {}",
+                path.display()
+            );
+        }
     }
 
     #[test]

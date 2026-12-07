@@ -769,7 +769,10 @@ pub fn load_identity_cache_strict(cache_path: &Path) -> CoreResult<serde_json::V
 /// also means the parent existed, which leaves only transient resource and
 /// permission failures here.
 fn atomic_write(path: &Path, contents: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
+    // The kernel creates the temp file exclusively, so it must be a fresh
+    // name: a fixed `.tmp` sibling left by a crash would otherwise fail every
+    // later save.
+    let tmp = path.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
     match crate::atomic_write::atomic_write(path, &tmp, contents.as_bytes(), false) {
         Ok(()) => Ok(()),
         Err(e)
@@ -788,7 +791,10 @@ fn atomic_write(path: &Path, contents: &str) -> std::io::Result<()> {
             }
             Ok(())
         }
-        Err(e) => Err(crate::atomic_write::AtomicWriteError::into_io(e)),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(crate::atomic_write::AtomicWriteError::into_io(e))
+        }
     }
 }
 
@@ -1137,9 +1143,9 @@ mod tests {
             .expect("valid toml")
     }
 
-    /// QC2-F1: an omitted `display_name` still writes the cache, so a readable
-    /// cache with an unusable write destination surfaces `CACHE_WRITE_ERROR`
-    /// instead of reporting success.
+    /// QC2-F1: an omitted `display_name` still writes the cache, so an
+    /// unusable cache write surface surfaces `CACHE_WRITE_ERROR` instead of
+    /// reporting success.
     #[tokio::test]
     async fn patch_creator_without_display_name_propagates_cache_write_failure() {
         const CREATOR: &str = "ctr_qc2f1cachewrite0";
@@ -1149,9 +1155,10 @@ mod tests {
         let nexus_home = home.join(".nexus42");
         std::fs::create_dir_all(&nexus_home).expect("nexus home");
         seed_creator(&nexus_home, CREATOR);
-        // A directory at the atomic temp path blocks every cache save.
-        std::fs::create_dir(nexus_home.join("creator_identity_cache.tmp"))
-            .expect("block the temp path");
+        // A directory at the cache lock path blocks every cache save before
+        // it can report success.
+        std::fs::create_dir(nexus_home.join("creator_identity_cache.json.lock"))
+            .expect("block the cache lock path");
 
         let svc = CoreHomeService::open(home).expect("open home");
         let error = svc
@@ -1166,6 +1173,37 @@ mod tests {
             category.starts_with("CACHE_WRITE_ERROR:"),
             "unexpected category: {category}"
         );
+    }
+
+    /// AUDIT-005: crash residue at the legacy fixed temp name must not block
+    /// every later cache save — each write now stages under a unique name.
+    #[tokio::test]
+    async fn cache_save_ignores_residue_at_the_legacy_temp_path() {
+        const CREATOR: &str = "ctr_audit005residue0";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let home = tmp.path().to_path_buf();
+        let nexus_home = home.join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).expect("nexus home");
+        seed_creator(&nexus_home, CREATOR);
+        // The old writer staged at this fixed sibling; a crash could leave a
+        // file (or, here, a directory) that made every later save fail.
+        std::fs::create_dir(nexus_home.join("creator_identity_cache.tmp"))
+            .expect("seed legacy residue");
+
+        let svc = CoreHomeService::open(home).expect("open home");
+        let detail = svc
+            .patch_creator(CREATOR, None)
+            .await
+            .expect("unique temp naming must ignore legacy residue");
+
+        assert_eq!(detail.creator_id, CREATOR);
+        let cache: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(nexus_home.join("creator_identity_cache.json"))
+                .expect("read cache"),
+        )
+        .expect("cache is valid json");
+        assert_eq!(cache["creators"][CREATOR]["creator_id"], CREATOR);
     }
 
     /// SEC-01: the cache RMW runs on Tokio's blocking pool, so a held cache

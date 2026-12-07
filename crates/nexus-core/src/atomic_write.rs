@@ -8,17 +8,21 @@
 //! target except through the rename itself, and it does not clean up the
 //! caller's temp path on failure — each wrapper keeps its own rollback
 //! policy. The stage-tagged error lets callers keep their legacy error codes.
+//!
+//! The temp file is created exclusively (`create_new`), so the caller must
+//! hand in a path that does not exist: a unique per-call name is what keeps
+//! concurrent writers and leftover crash residue from colliding or being
+//! followed.
 
 use std::io;
+use std::io::Write as _;
 use std::path::Path;
 
 /// Which stage of the atomic write produced the error.
 #[derive(Debug)]
 pub enum Stage {
-    /// Writing the caller's temp file failed.
+    /// Creating or writing the caller's temp file failed.
     Write,
-    /// Opening the temp file for fsync failed.
-    TempOpen,
     /// `sync_all` on the temp file failed.
     TempSync,
     /// Renaming the temp file over the target failed.
@@ -59,18 +63,21 @@ impl std::fmt::Display for AtomicWriteError {
 
 /// Stage one: write `content` to `tmp_path` and fsync it.
 ///
-/// `tmp_path` must be a sibling of the eventual target on the same
-/// filesystem; it is created and owned by the caller, and is left in place
-/// on failure for the caller's cleanup policy to handle. Nothing about the
-/// target changes in this stage, so an async caller dropped before its
-/// [`commit`] leaves the previous content intact.
+/// `tmp_path` must be a fresh sibling of the eventual target on the same
+/// filesystem; it is created exclusively and owned by the caller, and is
+/// left in place on failure for the caller's cleanup policy to handle.
+/// Nothing about the target changes in this stage, so an async caller
+/// dropped before its [`commit`] leaves the previous content intact.
 pub fn prepare_temp(tmp_path: &Path, content: &[u8]) -> Result<(), AtomicWriteError> {
-    std::fs::write(tmp_path, content).map_err(AtomicWriteError::at(Stage::Write))?;
-
-    let file = std::fs::OpenOptions::new()
+    // `create_new` is `O_CREAT | O_EXCL`: it never truncates a stale temp
+    // file and never follows a symlink planted at the temp path.
+    let mut file = std::fs::OpenOptions::new()
         .write(true)
+        .create_new(true)
         .open(tmp_path)
-        .map_err(AtomicWriteError::at(Stage::TempOpen))?;
+        .map_err(AtomicWriteError::at(Stage::Write))?;
+    file.write_all(content)
+        .map_err(AtomicWriteError::at(Stage::Write))?;
     file.sync_all()
         .map_err(AtomicWriteError::at(Stage::TempSync))?;
 
@@ -162,5 +169,50 @@ mod tests {
             "commit replaces the target"
         );
         assert!(!tmp.exists(), "commit consumes the temp file");
+    }
+
+    /// AUDIT-005: a stale file at the caller's temp path must not be truncated
+    /// or silently reused — exclusive creation makes the collision visible.
+    #[test]
+    fn prepare_refuses_to_reuse_an_existing_temp_path() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let tmp = dir.path().join("chapter.md.tmp.stale");
+        std::fs::write(&tmp, b"stale residue").expect("seed stale temp");
+
+        let error = prepare_temp(&tmp, b"new content").expect_err("exclusive creation rejects it");
+
+        assert!(
+            matches!(error.stage, Stage::Write),
+            "unexpected stage: {error:?}"
+        );
+        assert_eq!(error.source.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            std::fs::read(&tmp).expect("read stale temp"),
+            b"stale residue",
+            "the stale file's bytes are untouched"
+        );
+    }
+
+    /// AUDIT-005: `create_new` is `O_EXCL`, so a symlink planted at the temp
+    /// path is refused instead of being followed and written through.
+    #[cfg(unix)]
+    #[test]
+    fn prepare_does_not_follow_a_symlink_temp_path() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, b"do not touch").expect("seed victim");
+        let tmp = dir.path().join("chapter.md.tmp.link");
+        symlink(&victim, &tmp).expect("plant symlink at the temp path");
+
+        let error = prepare_temp(&tmp, b"clobbered").expect_err("O_EXCL refuses a symlink");
+
+        assert_eq!(error.source.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            std::fs::read(&victim).expect("read victim"),
+            b"do not touch",
+            "the symlink target is untouched"
+        );
     }
 }
