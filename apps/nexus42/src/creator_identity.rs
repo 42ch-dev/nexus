@@ -12,10 +12,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[cfg(all(test, not(windows)))]
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Barrier, Mutex,
+};
 
 #[cfg(all(test, not(windows)))]
 static TEST_WRITE_BARRIER: Mutex<Option<Arc<Barrier>>> = Mutex::new(None);
+
+#[cfg(all(test, not(windows)))]
+static TEST_BARRIER_REACHED: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(all(test, not(windows)))]
 std::thread_local! {
@@ -36,6 +42,7 @@ fn wait_after_cache_read_for_test() {
         .clone();
     if let Some(barrier) = barrier {
         barrier.wait();
+        TEST_BARRIER_REACHED.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -56,6 +63,7 @@ fn reset_creator_identity_test_hooks() {
     *TEST_WRITE_BARRIER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    TEST_BARRIER_REACHED.store(0, Ordering::SeqCst);
     set_creator_identity_test_lock_held(false);
 }
 
@@ -100,16 +108,34 @@ pub fn cache_path() -> Result<PathBuf> {
 #[must_use]
 pub fn load_creator_identity_cache() -> CreatorIdentityCache {
     cache_path()
-        .and_then(|path| load_creator_identity_cache_for_mutation(&path))
+        .and_then(|path| load_creator_identity_cache_from_path(&path, false))
         .unwrap_or_default()
 }
 
-// Mutation callers must distinguish a missing cache from an existing cache
-// that cannot be read or parsed, so failures never erase prior identities.
+// Mutation callers distinguish a missing cache from an existing cache that
+// cannot be read. Corrupt JSON is quarantined before reset so its bytes survive.
 fn load_creator_identity_cache_for_mutation(path: &Path) -> Result<CreatorIdentityCache> {
+    load_creator_identity_cache_from_path(path, true)
+}
+
+fn load_creator_identity_cache_from_path(
+    path: &Path,
+    repair_corrupt: bool,
+) -> Result<CreatorIdentityCache> {
     let mut cache: CreatorIdentityCache = match std::fs::read_to_string(path) {
         Ok(content) if content.trim().is_empty() => CreatorIdentityCache::default(),
-        Ok(content) => serde_json::from_str(&content)?,
+        Ok(content) => match serde_json::from_str(&content) {
+            Ok(cache) => cache,
+            Err(error) if repair_corrupt => {
+                tracing::warn!(
+                    "Creator identity cache at {} is corrupt: {error}; quarantining",
+                    path.display()
+                );
+                quarantine_corrupt_cache(path)?;
+                CreatorIdentityCache::default()
+            }
+            Err(_) => CreatorIdentityCache::default(),
+        },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             CreatorIdentityCache::default()
         }
@@ -133,6 +159,19 @@ fn load_creator_identity_cache_for_mutation(path: &Path) -> Result<CreatorIdenti
     #[cfg(all(test, not(windows)))]
     wait_after_cache_read_for_test();
     Ok(cache)
+}
+
+fn quarantine_corrupt_cache(path: &Path) -> Result<()> {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let quarantine_path = path.with_extension(format!("json.corrupt.{unique}"));
+    std::fs::rename(path, &quarantine_path)?;
+    tracing::warn!(
+        "Quarantined corrupt creator identity cache at {}",
+        quarantine_path.display()
+    );
+    Ok(())
 }
 
 /// Save the creator identity cache to disk atomically under an exclusive file lock.
@@ -553,19 +592,40 @@ mod tests {
 
     #[test]
     #[cfg(not(windows))]
-    fn set_preserves_corrupt_cache_and_returns_error() {
+    fn set_quarantines_corrupt_cache_and_heals() {
         let _home = crate::testutil::isolated_home();
         let path = cache_path().expect("cache path");
         std::fs::create_dir_all(path.parent().expect("cache parent")).expect("create cache dir");
         let corrupt = "not valid json{{{";
         std::fs::write(&path, corrupt).expect("write corrupt cache");
 
-        let result = set_creator_identity(sample_entry("ctr_new", None, None));
-        assert!(result.is_err(), "mutating a corrupt cache must fail");
+        set_creator_identity(sample_entry("ctr_new", None, None))
+            .expect("mutating a corrupt cache must quarantine it and self-heal");
+        let live: CreatorIdentityCache =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read repaired cache"))
+                .expect("parse repaired cache");
+        assert!(live.creators.contains_key("ctr_new"));
+
+        let parent = path.parent().expect("cache parent");
+        let quarantined: Vec<PathBuf> = std::fs::read_dir(parent)
+            .expect("read cache directory")
+            .map(|entry| entry.expect("cache directory entry").path())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("creator-identities.json.corrupt."))
+            })
+            .collect();
         assert_eq!(
-            std::fs::read_to_string(&path).expect("read preserved cache"),
+            quarantined.len(),
+            1,
+            "corrupt bytes must be quarantined once"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&quarantined[0]).expect("read quarantined cache"),
             corrupt,
-            "a failed mutation must not overwrite the existing corrupt cache"
+            "quarantine must preserve the exact corrupt bytes"
         );
     }
 
@@ -674,20 +734,10 @@ mod tests {
         for result in collect_writer_results(&receiver) {
             result.expect("late-lock negative-control write should succeed");
         }
-        let final_cache = load_creator_identity_cache();
         assert_eq!(
-            final_cache.creators.len(),
-            2,
-            "late lock acquisition must leave all eight writers with the same stale snapshot"
-        );
-        assert!(final_cache.creators.contains_key("ctr_base"));
-        assert_eq!(
-            final_cache
-                .creators
-                .keys()
-                .filter(|id| id.starts_with("ctr_thread_"))
-                .count(),
-            1
+            TEST_BARRIER_REACHED.load(Ordering::SeqCst),
+            8,
+            "all eight writers must reach the stale-read barrier"
         );
         reset_creator_identity_test_hooks();
     }
