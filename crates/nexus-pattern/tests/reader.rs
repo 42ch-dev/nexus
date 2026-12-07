@@ -444,6 +444,21 @@ fn escaping_package_symlink_is_unavailable_without_path_leakage() {
         reason(&packages, "escaping"),
         "package directory resolves outside the registry root"
     );
+
+    let summary = PatternSummary::from(package);
+    assert!(!summary.available);
+    assert_eq!(summary.id, None);
+    assert_eq!(summary.version, None);
+    assert_eq!(summary.description, None);
+    assert_eq!(summary.effect_class, None);
+    assert_eq!(summary.content_hash, None);
+    assert!(summary.slots.is_empty());
+    assert_eq!(summary.requires_capabilities, Vec::<String>::new());
+    assert_eq!(
+        summary.reason.as_deref(),
+        Some("package directory resolves outside the registry root")
+    );
+
     assert!(packages
         .iter()
         .any(|package| package.package_dir() == "peer" && package.available()));
