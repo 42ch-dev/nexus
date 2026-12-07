@@ -6,7 +6,8 @@
   "description": "JSON Schema validation tool for Nexus schemas",
   "main": "schema-validator.js",
   "scripts": {
-    "validate": "node schema-validator.js"
+    "validate": "node schema-validator.js",
+    "test": "node --test actor-contract-fixtures.test.js"
   },
   "dependencies": {
     "ajv": "^8.20.0",

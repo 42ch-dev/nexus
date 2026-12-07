@@ -903,10 +903,6 @@ fn atomic_write_with_dir_fsync(
                         e.source
                     ),
                 )),
-                Stage::TempOpen => Err(internal(
-                    "FILE_SYNC_ERROR",
-                    format!("cannot open temp file for fsync: {}", e.source),
-                )),
                 Stage::TempSync => Err(internal(
                     "FILE_SYNC_ERROR",
                     format!("cannot fsync temp file: {}", e.source),

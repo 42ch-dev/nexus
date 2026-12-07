@@ -384,17 +384,26 @@ impl ToolContext {
     }
 }
 
-/// Dispatch one tool request through the spine and write the audit row.
+/// Dispatch one tool request through the spine and attempt one audit row.
 ///
 /// The single caller entry point both transports use: the admission pipeline
 /// runs first (five gates), then the registry resolves and invokes, then the
-/// outcome is audited. A refusal at ANY stage still writes its audit row —
-/// an unattempted-looking denial is exactly the accountability hole the audit
-/// gate exists to close.
+/// outcome is audited. Every outcome path makes exactly ONE insert attempt and
+/// there is no retry; what happens to a failed attempt depends on the outcome:
+///
+/// - A **successful dispatch** already produced its side effect, so the audit
+///   insert is best-effort: a failure is logged with the request and outcome
+///   fields and the real result is still returned. Replacing a completed tool
+///   result with an audit error would misreport the work.
+/// - A **refusal** produced no side effect, so the audit row IS the
+///   accountability record: its insert failure propagates as
+///   `AUDIT_LOG_FAILED` instead of returning a denial nobody recorded.
 ///
 /// # Errors
 /// The admission refusal at gate, the handler's own refusal, or `Coded`
-/// `not_supported` for an id the spine cannot resolve.
+/// `not_supported` for an id the spine cannot resolve — unless the audit row
+/// for that refusal could not be written, in which case `AUDIT_LOG_FAILED`
+/// replaces it.
 pub async fn execute_tool(
     context: &ToolContext,
     request: &ToolsApi,
@@ -408,7 +417,10 @@ pub async fn execute_tool(
     let (creator_id, _workspace_slug) = match admission_pipeline(request, context).await {
         Ok(pair) => pair,
         Err(err) => {
-            audit_tool_execution(request, "denied", Some(err_code(&err)), context).await?;
+            let code = err_code(&err);
+            // No side effect was dispatched: the refusal must not outlive an
+            // unwritten accountability row, so this failure is visible.
+            audit_tool_execution(request, "denied", Some(code), context).await?;
             return Err(err);
         }
     };
@@ -417,13 +429,59 @@ pub async fn execute_tool(
     let result = reg.dispatch(request, context, &creator_id).await;
 
     match &result {
-        Ok(_) => audit_tool_execution(request, "success", None, context).await?,
+        Ok(_) => log_audit_failure(
+            request,
+            "success",
+            None,
+            audit_tool_execution(request, "success", None, context).await,
+        ),
         Err(err) => {
+            // The handler refused before/without a side effect we must report;
+            // propagate the audit failure like the admission refusal above.
             audit_tool_execution(request, "denied", Some(err_code(err)), context).await?;
         }
     }
 
     result
+}
+
+/// Report a failed audit write for a dispatch whose side effect already
+/// happened, without touching its result.
+///
+/// Success is the only best-effort outcome: the tool ran, and there is no
+/// retry — one loud log line is the only honest signal left. The fields
+/// identify WHICH dispatch went unaudited (overlapping calls are otherwise
+/// indistinguishable); parameter values stay out of the log exactly as they
+/// stay out of the audit row.
+fn log_audit_failure(
+    request: &ToolsApi,
+    decision: &str,
+    error_code: Option<&str>,
+    result: Result<(), NexusApiError>,
+) {
+    if let Err(err) = result {
+        tracing::error!(
+            tool_name = %request.tool_name,
+            session_id = %request.session_id.as_deref().unwrap_or_default(),
+            request_id = %request.request_id.as_deref().unwrap_or_default(),
+            outcome = %audit_outcome(decision, error_code),
+            error = %err,
+            "tool audit row could not be written; preserving the dispatched outcome"
+        );
+    }
+}
+
+/// The `outcome` label the audit row persists (and the failure log repeats).
+///
+/// Kept in one place so the log line can never disagree with the row the
+/// write attempted: success is `success`, every refusal is
+/// `denied:<err_code>`.
+fn audit_outcome(decision: &str, error_code: Option<&str>) -> String {
+    if decision == "success" {
+        "success".to_string()
+    } else {
+        format!("denied:{}", error_code.unwrap_or("UNKNOWN"))
+    }
 }
 
 /// The audit label for a refusal.
@@ -1353,11 +1411,7 @@ pub(crate) async fn audit_tool_execution(
         .as_object()
         .map_or_default(|obj| obj.keys().cloned().collect::<Vec<_>>());
 
-    let outcome = if decision == "success" {
-        "success".to_string()
-    } else {
-        format!("denied:{}", error_code.unwrap_or("UNKNOWN"))
-    };
+    let outcome = audit_outcome(decision, error_code);
 
     // SAFETY: audit log INSERT — column names are static.
     sqlx::query(
@@ -3607,6 +3661,75 @@ mod tests {
             session_id: None,
             tool_name: "fs/read_text_file".to_string(),
         }
+    }
+
+    fn tools_request(tool_name: &str) -> ToolsApi {
+        ToolsApi {
+            caller_kind: None,
+            parameters: serde_json::json!({}),
+            request_id: None,
+            session_id: None,
+            tool_name: tool_name.to_string(),
+        }
+    }
+
+    fn assert_audit_log_failed(error: NexusApiError) {
+        match error {
+            NexusApiError::Internal { category } => assert!(
+                category.starts_with("AUDIT_LOG_FAILED:"),
+                "unexpected category: {category}"
+            ),
+            other => panic!("expected the AUDIT_LOG_FAILED carrier, got {other:?}"),
+        }
+    }
+
+    /// AUDIT-003: a successful dispatch already produced its side effect, so
+    /// a failed audit write is logged and the real result is still returned.
+    #[tokio::test]
+    async fn audit_write_failure_preserves_the_dispatched_result() {
+        let fixture = fixture(false).await;
+        sqlx::query("DROP TABLE acp_tool_audit_log")
+            .execute(&fixture.pool)
+            .await
+            .expect("drop the audit table to force audit writes to fail");
+
+        let whoami = execute_tool(&fixture.context, &tools_request("nexus.context.whoami"))
+            .await
+            .expect("the dispatched result survives a failed audit write");
+        assert_eq!(whoami["creator_id"], CREATOR);
+    }
+
+    /// AUDIT-003: a refusal has no side effect, so its audit row is the
+    /// accountability record: an insert failure is fail-visible and replaces
+    /// the denial with `AUDIT_LOG_FAILED`, for both the admission refusal and
+    /// the post-admission handler refusal.
+    #[tokio::test]
+    async fn audit_write_failure_propagates_for_refusals() {
+        let fixture = fixture(false).await;
+        sqlx::query("DROP TABLE acp_tool_audit_log")
+            .execute(&fixture.pool)
+            .await
+            .expect("drop the audit table to force audit writes to fail");
+
+        let admission_refusal =
+            execute_tool(&fixture.context, &tools_request("nexus.unknown.tool"))
+                .await
+                .expect_err("an unwritten admission-refusal row must not look audited");
+        assert_audit_log_failed(admission_refusal);
+
+        let handler_refusal = execute_tool(
+            &fixture.context,
+            &ToolsApi {
+                caller_kind: None,
+                parameters: serde_json::json!({ "work_id": "wrk_missing" }),
+                request_id: None,
+                session_id: None,
+                tool_name: "nexus.work.get".to_string(),
+            },
+        )
+        .await
+        .expect_err("an unwritten handler-refusal row must not look audited");
+        assert_audit_log_failed(handler_refusal);
     }
 
     fn assert_case_variant_works_refusal(error: NexusApiError, path: &str) {

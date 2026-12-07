@@ -110,9 +110,6 @@ function matches(schema, data, cache) {
     if (schema.maxLength !== undefined && scalarCount > schema.maxLength) {
       return false;
     }
-    if (Object.prototype.hasOwnProperty.call(schema, 'minLength') && data.trim() !== data) {
-      return false;
-    }
     if (schema.pattern && !new RegExp(schema.pattern).test(data)) {
       return false;
     }
@@ -155,6 +152,7 @@ function main() {
   const character = compile('schemas/domain/character.schema.json', cache);
   const binding = compile('schemas/domain/actor-world-binding.schema.json', cache);
   const createReq = compile('schemas/daemon-api/characters/create-character-request.schema.json', cache);
+  const updateCharacterReq = compile('schemas/daemon-api/characters/update-character-request.schema.json', cache);
   const bindingDetail = compile('schemas/daemon-api/characters/character-binding-detail.schema.json', cache);
   const updateBindingReq = compile('schemas/daemon-api/characters/update-character-binding-request.schema.json', cache);
   const detail = compile('schemas/daemon-api/characters/character-detail.schema.json', cache);
@@ -197,9 +195,19 @@ function main() {
   assertReject(character, { ...validCharacter, display_name: 'a'.repeat(121) }, 'display name too long');
   assertAccept(character, { ...validCharacter, display_name: '你'.repeat(120) }, '120 CJK scalars');
   assertReject(character, { ...validCharacter, display_name: '你'.repeat(121) }, '121 CJK scalars');
-  assertReject(character, { ...validCharacter, display_name: ' Ada' }, 'leading whitespace');
-  assertReject(character, { ...validCharacter, display_name: 'Ada ' }, 'trailing whitespace');
-  assertReject(character, { ...validCharacter, display_name: '   ' }, 'whitespace only');
+  assertAccept(character, { ...validCharacter, display_name: 'A' }, 'single scalar name');
+  assertAccept(character, { ...validCharacter, display_name: 'A B' }, 'internal whitespace allowed');
+  assertReject(character, { ...validCharacter, display_name: ' Ada' }, 'leading whitespace violates trim pattern');
+  assertReject(character, { ...validCharacter, display_name: 'Ada ' }, 'trailing whitespace violates trim pattern');
+  assertReject(character, { ...validCharacter, display_name: '   ' }, 'whitespace-only violates trim pattern');
+  assertAccept(character, { ...validCharacter, display_name: '\uFEFFAda' }, 'leading U+FEFF is not White_Space');
+  assertAccept(character, { ...validCharacter, display_name: 'Ada\uFEFF' }, 'trailing U+FEFF is not White_Space');
+  assertReject(character, { ...validCharacter, display_name: '\u0085Ada' }, 'leading U+0085 is White_Space');
+  assertReject(character, { ...validCharacter, display_name: 'Ada\u0085' }, 'trailing U+0085 is White_Space');
+  assertReject(character, { ...validCharacter, display_name: 'Ada\n' }, 'trailing LF violates absolute end');
+  assertReject(character, { ...validCharacter, display_name: 'Ada\r' }, 'trailing CR violates absolute end');
+  assertReject(character, { ...validCharacter, display_name: 'Ada\u2028' }, 'trailing U+2028 violates absolute end');
+  assertReject(character, { ...validCharacter, display_name: 'Ada\u2029' }, 'trailing U+2029 violates absolute end');
   assertReject(character, { ...validCharacter, persona: 'not-an-object' }, 'invalid persona metadata');
   assertReject(character, { ...validCharacter, character_id: 'chr_ABCDEF' }, 'uppercase hex id');
 
@@ -226,6 +234,16 @@ function main() {
   );
   assertReject(createReq, { display_name: '', world_id: WLD }, 'create empty name');
   assertReject(createReq, { display_name: 'Ada', world_id: WLD, persona: [] }, 'create invalid persona');
+  assertReject(createReq, { display_name: 'Ada\n', world_id: WLD }, 'create trailing LF violates absolute end');
+
+  assertAccept(updateCharacterReq, { expected_revision: 0, display_name: 'Ada' }, 'update character display name');
+  assertReject(updateCharacterReq, { expected_revision: 0, display_name: ' Ada' }, 'update leading whitespace');
+  assertReject(updateCharacterReq, { expected_revision: 0, display_name: 'Ada ' }, 'update trailing whitespace');
+  assertReject(updateCharacterReq, { expected_revision: 0, display_name: '   ' }, 'update whitespace-only');
+  assertAccept(updateCharacterReq, { expected_revision: 0, display_name: '\uFEFFAda' }, 'update leading U+FEFF is not White_Space');
+  assertAccept(updateCharacterReq, { expected_revision: 0, display_name: 'Ada\uFEFF' }, 'update trailing U+FEFF is not White_Space');
+  assertReject(updateCharacterReq, { expected_revision: 0, display_name: '\u0085Ada' }, 'update leading U+0085 is White_Space');
+  assertReject(updateCharacterReq, { expected_revision: 0, display_name: 'Ada\n' }, 'update trailing LF violates absolute end');
 
   const pagination = { limit: 20, has_more: false };
   assertAccept(detail, { character: validCharacter }, 'character detail');

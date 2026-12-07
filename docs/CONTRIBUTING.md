@@ -706,7 +706,7 @@ cargo test -p nexus-core --features provider-host,compute \
 
 ### Documentation-only changes
 
-CI ignores pushes that only touch paths such as `docs/**` or certain `README.md` / `AGENTS.md` files (see `paths-ignore` in `.github/workflows/ci.yml`). Doc-only PRs may not run the full pipeline automatically; note in the PR description if reviewers should run checks locally.
+`.github/workflows/ci.yml` has no `paths`/`paths-ignore` workflow keys: the `changes` job runs `dorny/paths-filter` with `predicate-quantifier: some-with-excludes`, and every other job is gated on its own `needs.changes.outputs.*` flag — with one transitive exception: `verify-codegen` also `needs: validate-schemas`, so a change that selects `codegen` without `typescript` (for example one confined to `crates/nexus-contracts/src/generated/**`) skips it through needs propagation. The `typescript`, `rust`, `codegen` and `module-dx` filters each end with `!**/*.md`, so a Markdown-only change that matches no filter's positive pattern (for example an edit confined to `docs/CONTRIBUTING.md`) runs only the `changes` job. The exceptions are non-exhaustive: `docs/specs/**` selects `docs-specs`; the root `DESIGN.md`/`DESIGN.dark.md` files and the Markdown-permitting `tooling/design-tokens/**` and `.github/actions/**` globs select `design-tokens`, and `.github/actions/**` also selects `scripts-hermetic`. `workflow_dispatch` runs every job here. Other workflows may use their own workflow-level `paths` (for example `rft-native-proof.yml`). Note in the PR description if reviewers should run the checks locally.
 
 ## Security and dependencies
 

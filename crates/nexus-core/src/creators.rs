@@ -769,7 +769,10 @@ pub fn load_identity_cache_strict(cache_path: &Path) -> CoreResult<serde_json::V
 /// also means the parent existed, which leaves only transient resource and
 /// permission failures here.
 fn atomic_write(path: &Path, contents: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
+    // The kernel creates the temp file exclusively, so it must be a fresh
+    // name: a fixed `.tmp` sibling left by a crash would otherwise fail every
+    // later save.
+    let tmp = path.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
     match crate::atomic_write::atomic_write(path, &tmp, contents.as_bytes(), false) {
         Ok(()) => Ok(()),
         Err(e)
@@ -788,7 +791,14 @@ fn atomic_write(path: &Path, contents: &str) -> std::io::Result<()> {
             }
             Ok(())
         }
-        Err(e) => Err(crate::atomic_write::AtomicWriteError::into_io(e)),
+        Err(e) => {
+            // A refused exclusive open means the staging path belongs to
+            // someone else; only a temp this call created may be unlinked.
+            if e.temp_created {
+                let _ = std::fs::remove_file(&tmp);
+            }
+            Err(crate::atomic_write::AtomicWriteError::into_io(e))
+        }
     }
 }
 
@@ -981,9 +991,49 @@ fn save_identity_cache_unlocked(cache_path: &Path, cache: &serde_json::Value) ->
     if let Some(parent) = cache_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| internal("CACHE_DIR_ERROR", e))?;
     }
+    // The lock is ours, so no live writer owns a staged sibling: any
+    // `<stem>.tmp.*` match is residue from a crashed save and can be
+    // reclaimed. Best-effort only — a failed unlink must never fail the save.
+    remove_stale_cache_staging_files(cache_path);
     let json =
         serde_json::to_string_pretty(cache).map_err(|e| internal("CACHE_SERIALIZE_ERROR", e))?;
     atomic_write(cache_path, &json).map_err(|e| internal("CACHE_WRITE_ERROR", e))
+}
+
+/// Best-effort unlink of staged cache siblings left by a crashed save.
+///
+/// Only names of the exact shape `<cache stem>.tmp.<canonical lowercase
+/// hyphenated uuid>` are touched: the suffix must both parse as a UUID and
+/// render back to itself in hyphenated lowercase form, so user files such as
+/// `creator_identity_cache.tmp.backup`, `.tmp.<32-hex>`, `.tmp.{uuid}`, or an
+/// uppercase UUID survive. The current write has not staged anything yet (the
+/// caller holds the lock and calls this before opening its own temp), and a
+/// same-shaped directory is left in place because `remove_file` refuses it.
+fn remove_stale_cache_staging_files(cache_path: &Path) {
+    let (Some(parent), Some(stem)) = (cache_path.parent(), cache_path.file_stem()) else {
+        return;
+    };
+    let Some(stem) = stem.to_str() else {
+        return;
+    };
+    let prefix = format!("{stem}.tmp.");
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(suffix) = name.strip_prefix(prefix.as_str()) else {
+            continue;
+        };
+        if uuid::Uuid::parse_str(suffix)
+            .is_ok_and(|parsed| parsed.hyphenated().to_string() == suffix)
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Update the SQL `creators` row for `creator_id`, inserting a minimal active
@@ -1137,11 +1187,10 @@ mod tests {
             .expect("valid toml")
     }
 
-    /// QC2-F1: an omitted `display_name` still writes the cache, so a readable
-    /// cache with an unusable write destination surfaces `CACHE_WRITE_ERROR`
-    /// instead of reporting success.
+    /// The cache lock path being unusable is a lock failure, not a write
+    /// failure; it still surfaces the `CACHE_WRITE_ERROR` carrier.
     #[tokio::test]
-    async fn patch_creator_without_display_name_propagates_cache_write_failure() {
+    async fn patch_creator_without_display_name_fails_when_the_cache_lock_is_unavailable() {
         const CREATOR: &str = "ctr_qc2f1cachewrite0";
 
         let tmp = tempfile::tempdir().expect("temp home");
@@ -1149,9 +1198,10 @@ mod tests {
         let nexus_home = home.join(".nexus42");
         std::fs::create_dir_all(&nexus_home).expect("nexus home");
         seed_creator(&nexus_home, CREATOR);
-        // A directory at the atomic temp path blocks every cache save.
-        std::fs::create_dir(nexus_home.join("creator_identity_cache.tmp"))
-            .expect("block the temp path");
+        // A directory at the cache lock path blocks every cache save before
+        // it can report success.
+        std::fs::create_dir(nexus_home.join("creator_identity_cache.json.lock"))
+            .expect("block the cache lock path");
 
         let svc = CoreHomeService::open(home).expect("open home");
         let error = svc
@@ -1166,6 +1216,152 @@ mod tests {
             category.starts_with("CACHE_WRITE_ERROR:"),
             "unexpected category: {category}"
         );
+    }
+
+    /// QC2-F1: the cache WRITE mapping — not lock acquisition — reports a
+    /// failed final rename. A directory at the cache destination makes
+    /// `rename` fail for root and non-root alike, while the cache lock (a
+    /// separate sibling path) is acquired normally.
+    ///
+    /// `patch_creator` preflights by reading that same destination, so a
+    /// directory there fails earlier as `CACHE_READ_ERROR`; this regression
+    /// drives the locked save seam the patch path uses, where the write
+    /// mapping is reachable.
+    #[tokio::test]
+    async fn save_identity_cache_reports_a_write_stage_failure() {
+        let tmp = tempfile::tempdir().expect("temp home");
+        let cache_path = tmp.path().join("creator_identity_cache.json");
+        // The destination is a directory: the temp stages fine, but the final
+        // rename cannot replace a directory.
+        std::fs::create_dir(&cache_path).expect("occupy the cache destination");
+
+        let error = save_identity_cache(&cache_path, &serde_json::json!({ "creators": {} }))
+            .expect_err("a failed cache write must not report success");
+
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_WRITE_ERROR:"),
+            "unexpected category: {category}"
+        );
+        assert!(
+            !category.contains("identity cache lock"),
+            "the failure must come from the write mapping, not lock acquisition: {category}"
+        );
+        assert!(
+            cache_path.is_dir(),
+            "the failed rename leaves the destination untouched"
+        );
+    }
+
+    /// AUDIT-005: crash residue at the legacy fixed temp name must not block
+    /// every later cache save — each write now stages under a unique name.
+    #[tokio::test]
+    async fn cache_save_ignores_residue_at_the_legacy_temp_path() {
+        const CREATOR: &str = "ctr_audit005residue0";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let home = tmp.path().to_path_buf();
+        let nexus_home = home.join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).expect("nexus home");
+        seed_creator(&nexus_home, CREATOR);
+        // The old writer staged at this fixed sibling; a crash could leave a
+        // file (or, here, a directory) that made every later save fail.
+        std::fs::create_dir(nexus_home.join("creator_identity_cache.tmp"))
+            .expect("seed legacy residue");
+
+        let svc = CoreHomeService::open(home).expect("open home");
+        let detail = svc
+            .patch_creator(CREATOR, None)
+            .await
+            .expect("unique temp naming must ignore legacy residue");
+
+        assert_eq!(detail.creator_id, CREATOR);
+        let cache: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(nexus_home.join("creator_identity_cache.json"))
+                .expect("read cache"),
+        )
+        .expect("cache is valid json");
+        assert_eq!(cache["creators"][CREATOR]["creator_id"], CREATOR);
+    }
+
+    /// Inspector: staged siblings left by a crashed save are reclaimed under
+    /// the cache lock, while the save succeeds and unrelated files survive.
+    #[tokio::test]
+    async fn cache_save_reclaims_stale_staging_siblings() {
+        const CREATOR: &str = "ctr_inspectorresidue0";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let home = tmp.path().to_path_buf();
+        let nexus_home = home.join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).expect("nexus home");
+        seed_creator(&nexus_home, CREATOR);
+        let stale = [
+            nexus_home.join("creator_identity_cache.tmp.00000000-0000-4000-8000-000000000001"),
+            nexus_home.join("creator_identity_cache.tmp.00000000-0000-4000-8000-000000000002"),
+        ];
+        for path in &stale {
+            std::fs::write(path, "crashed writer bytes").expect("seed stale sibling");
+        }
+        // Not a UUID suffix: this is a user file, not our staging residue.
+        let user_file = nexus_home.join("creator_identity_cache.tmp.backup");
+        std::fs::write(&user_file, "user bytes").expect("seed non-UUID sibling");
+        // UUID-shaped but non-canonical forms the writer never emits.
+        let non_canonical = [
+            nexus_home.join("creator_identity_cache.tmp.00000000000040008000000000000001"),
+            nexus_home.join("creator_identity_cache.tmp.{00000000-0000-4000-8000-000000000004}"),
+            nexus_home.join("creator_identity_cache.tmp.ABCDEF00-0000-4000-8000-000000000006"),
+        ];
+        for path in &non_canonical {
+            std::fs::write(path, "user bytes").expect("seed non-canonical sibling");
+        }
+        // A UUID-shaped directory is also not removable staging residue.
+        let uuid_directory =
+            nexus_home.join("creator_identity_cache.tmp.00000000-0000-4000-8000-000000000003");
+        std::fs::create_dir(&uuid_directory).expect("seed UUID-named directory");
+        let unrelated = nexus_home.join("creator_identity_cache.json.bak");
+        std::fs::write(&unrelated, "keep me").expect("seed unrelated file");
+
+        let svc = CoreHomeService::open(home).expect("open home");
+        svc.patch_creator(CREATOR, None)
+            .await
+            .expect("the save reclaims residue and succeeds");
+
+        for path in &stale {
+            assert!(
+                !path.exists(),
+                "stale staging sibling reclaimed: {}",
+                path.display()
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&user_file).expect("non-UUID sibling survives"),
+            "user bytes"
+        );
+        for path in &non_canonical {
+            assert_eq!(
+                std::fs::read_to_string(path).expect("non-canonical sibling survives"),
+                "user bytes",
+                "{}",
+                path.display()
+            );
+        }
+        assert!(
+            uuid_directory.is_dir(),
+            "a UUID-named directory is not staging residue"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&unrelated).expect("unrelated file survives"),
+            "keep me"
+        );
+        let cache: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(nexus_home.join("creator_identity_cache.json"))
+                .expect("read cache"),
+        )
+        .expect("cache is valid json");
+        assert_eq!(cache["creators"][CREATOR]["creator_id"], CREATOR);
     }
 
     /// SEC-01: the cache RMW runs on Tokio's blocking pool, so a held cache

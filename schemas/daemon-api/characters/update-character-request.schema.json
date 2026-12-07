@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "expected_revision": {"type": "integer", "minimum": 0, "maximum": 9223372036854775806},
-    "display_name": {"type": "string", "minLength": 1, "maxLength": 120},
+    "display_name": {"type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000](?:[\\s\\S]*[^\\t\\n\\v\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])?(?![\\s\\S])"},
     "image_uri": {"type": ["string", "null"], "maxLength": 2048},
     "persona": {"type": ["object", "null"], "additionalProperties": true}
   }

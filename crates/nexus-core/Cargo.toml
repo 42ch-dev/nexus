@@ -151,7 +151,7 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"], o
 nexus-provider-ports = { path = "../nexus-provider-ports", optional = true }
 # graph-flow is the engine's session backend: the execution layer names
 # `SessionStorage` directly (the engine trait surface does not re-export it).
-graph-flow = { version = "~0.8.1", default-features = false, optional = true }
+graph-flow = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 nexus-agent-host = { path = "../nexus-agent-host", optional = true }
 nexus-acp-host = { path = "../nexus-acp-host", optional = true }
@@ -180,7 +180,7 @@ spoke-operations.workspace = true
 #            workspace-authority lease. Unix-only, so it is declared under
 #            `cfg(unix)` and its `dep:nix` edge only resolves there.
 hex = { version = "0.4", optional = true }
-base64 = { version = "0.23", optional = true }
+base64 = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 serde.workspace = true
 # §3.2 endpoint discipline: the raw endpoint is validated with the same

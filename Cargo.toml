@@ -130,6 +130,11 @@ blake3 = "1"
 # 0.10.9 transitively via cranelift/sqlx — those are upstream constraints,
 # not a repo pin.
 sha2 = "0.11"
+# I-000646 P3-015/016: one workspace pin each; members inherit via
+# `workspace = true` (graph-flow's `postgres`/`rig` defaults stay off) so a
+# >patch split cannot resolve two type-incompatible copies.
+graph-flow = { version = "~0.8.1", default-features = false }
+base64 = "0.23"
 rustix = { version = "1", features = ["fs", "process"] }
 handlebars = "6"
 which = "8"

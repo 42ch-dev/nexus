@@ -171,6 +171,8 @@ jobs:
           rust-toolchain: ""
       - name: Validate schemas
         run: pnpm run validate-schemas
+      - name: Run actor contract fixtures
+        run: pnpm --filter nexus-schema-validator test
 
   verify-codegen:
     name: Verify Codegen Output

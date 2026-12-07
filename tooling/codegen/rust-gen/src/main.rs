@@ -276,6 +276,38 @@ fn inject_character_display_name_trim(file: &mut syn::File) -> Result<(), String
     }
 }
 
+/// typify emits a pattern `static PATTERN` *after* the trim/length statements in
+/// `TryFrom<&str>`, which `clippy::items_after_statements` rejects under
+/// `-D warnings`. Only order-independent item kinds are hoisted — `static` and
+/// `const`, which cannot capture locals; textually scoped `use` and
+/// `macro_rules!` items keep their original position.
+fn hoist_items_before_statements(file: &mut syn::File) {
+    fn is_order_independent(stmt: &syn::Stmt) -> bool {
+        matches!(
+            stmt,
+            syn::Stmt::Item(syn::Item::Static(_) | syn::Item::Const(_))
+        )
+    }
+    for item in &mut file.items {
+        let syn::Item::Impl(block) = item else {
+            continue;
+        };
+        for impl_item in &mut block.items {
+            let syn::ImplItem::Fn(function) = impl_item else {
+                continue;
+            };
+            let stmts = &mut function.block.stmts;
+            if !stmts.iter().any(is_order_independent) {
+                continue;
+            }
+            let (items, rest): (Vec<_>, Vec<_>) = std::mem::take(stmts)
+                .into_iter()
+                .partition(is_order_independent);
+            stmts.extend(items.into_iter().chain(rest));
+        }
+    }
+}
+
 /// Schema extension marker (`x-nexus-tri-state: true`) for nullable PATCH
 /// properties whose three wire states — omitted (keep), `null` (clear),
 /// value (set) — must survive serde. A plain optional property deserializes
@@ -1082,6 +1114,7 @@ fn render_module_body(
     inject_character_display_name_trim(file)?;
     restore_primitive_newtype_try_from(file)?;
     dedupe_ref_targets(file, self_module, index)?;
+    hoist_items_before_statements(file);
     Ok(prettyplease::unparse(file))
 }
 
