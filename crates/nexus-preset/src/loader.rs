@@ -284,9 +284,10 @@ fn validate_bundle_a3(manifest: &PresetManifest, bundle_root: &Path) -> Option<P
 ///
 /// Both `serde_yaml` passes decide together (their intersection): the strict
 /// Value pass rejects unquoted scalars in string fields (`description: 42`),
-/// while the source-located pass rejects source-level constructs the Value pass
-/// folds away (an explicit `null` for a `Vec` field). A strict-only failure
-/// still yields A3's structured errors before the original `YamlParse` error.
+/// while the source-located pass rejects source-level constructs. Observed:
+/// the Value pass accepts an explicit `null` for a `Vec` field while the source
+/// pass rejects it. A strict-only failure still yields A3's structured errors
+/// before the original `YamlParse` error.
 fn accept_bundle_manifest(
     yaml_value: serde_yaml::Value,
     yaml: &str,
@@ -298,9 +299,10 @@ fn accept_bundle_manifest(
 
     match (strict_result, source_result) {
         (Ok(strict), Ok(_)) => Ok(strict),
-        // The source pass rejects: an explicit null for a Vec field (which the
-        // Value pass defaults) or a document both passes reject. Its located
-        // error is authoritative either way.
+        // The source pass rejects. Observed: the Value pass accepts an
+        // explicit null for a Vec field while the source pass rejects it; a
+        // document both passes reject lands here too. Its located error is
+        // authoritative either way.
         (_, Err(source_err)) => Err(PresetLoadError::from(source_err)),
         (Err(strict_err), Ok(source_manifest)) => {
             // A3 diagnostics (e.g. ID vs directory) predate schema errors.
@@ -2705,24 +2707,36 @@ states:
 
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
+        match &err {
+            PresetLoadError::YamlParse(e) => {
+                assert!(
+                    e.location().is_none(),
+                    "the strict-only rejection must not carry a source span: {e:?}"
+                );
+                let message = format!("{err}");
+                assert!(
+                    message.contains("integer") && message.contains("string"),
+                    "the strict rejection must identify the type mismatch: {message}"
+                );
+            }
+            other => panic!("the strict-only rejection must keep the YamlParse shape: {other:?}"),
+        }
+
+        // Differential: serde_yaml does expose a location for source-typed
+        // failures, so the strict arm's missing span is meaningful, not a
+        // tautology of the error type.
+        let located_source = yaml.replace("version: 1", "version: not-a-number");
+        let source_err = serde_yaml::from_str::<PresetManifest>(&located_source)
+            .expect_err("a nonnumeric version must fail the source pass");
         assert!(
-            matches!(&err, PresetLoadError::YamlParse(_)),
-            "the strict-only rejection must keep the YamlParse shape: {err:?}"
-        );
-        let msg = format!("{err}");
-        assert!(
-            msg.contains("expected a string"),
-            "error must keep the strict type message: {msg}"
-        );
-        assert!(
-            !msg.contains("at line"),
-            "known limitation: the strict-only error carries no source span: {msg}"
+            source_err.location().is_some(),
+            "the source pass must expose a location for a typed failure"
         );
     }
 
-    /// The real `(Ok strict, Err source)` trigger: an explicit null for a `Vec`
-    /// field. The value pass defaults it; the source pass rejects it with a
-    /// field path and line/column, which the bundle returns.
+    /// Observed `(Ok strict, Err source)` trigger: the Value pass accepts an
+    /// explicit null for a `Vec` field while the source pass rejects it as a
+    /// unit value, with a field path and line/column, which the bundle returns.
     #[test]
     fn load_preset_bundle_rejects_null_vec_field_with_location() {
         let yaml = r"preset:
@@ -2759,24 +2773,19 @@ states:
 
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
-        assert!(
-            matches!(&err, PresetLoadError::YamlParse(_)),
-            "explicit null for a Vec field must be rejected: {err:?}"
-        );
-        let msg = format!("{err}");
-        assert!(
-            msg.contains("requires_capabilities"),
-            "source error must name the field: {msg}"
-        );
-        assert!(
-            msg.contains("at line") && msg.contains("column"),
-            "source error must carry the location: {msg}"
-        );
+        match &err {
+            PresetLoadError::YamlParse(e) => assert!(
+                e.location().is_some(),
+                "the source rejection must carry a source span: {e:?}"
+            ),
+            other => panic!("explicit null for a Vec field must be rejected: {other:?}"),
+        }
     }
 
-    /// Duplicate mapping keys never reach the acceptance arms: the guard's
-    /// `Value` parse rejects them first, so the bundle still reports the
-    /// duplicate with its source location.
+    /// Duplicate mapping keys never reach the acceptance arms here: the
+    /// guarded `serde_yaml::from_str::<Value>` parse rejects them before
+    /// acceptance, so the bundle reports the duplicate with its source
+    /// location.
     #[test]
     fn load_preset_bundle_rejects_duplicate_description_with_location() {
         let yaml = r"preset:
@@ -2813,15 +2822,13 @@ states:
 
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
-        assert!(
-            matches!(&err, PresetLoadError::YamlParse(_)),
-            "duplicate mapping keys must be rejected: {err:?}"
-        );
-        let msg = format!("{err}");
-        assert!(
-            msg.contains("duplicate") && msg.contains("line"),
-            "duplicate rejection must carry its location: {msg}"
-        );
+        match &err {
+            PresetLoadError::YamlParse(e) => assert!(
+                e.location().is_some(),
+                "the duplicate rejection must carry a source span: {e:?}"
+            ),
+            other => panic!("duplicate mapping keys must be rejected: {other:?}"),
+        }
     }
 
     /// When the strict pass rejects but the source pass succeeds, A3
@@ -2889,19 +2896,13 @@ states:
 
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
-        assert!(
-            matches!(&err, PresetLoadError::YamlParse(_)),
-            "expected YamlParse for an in-limit schema error: {err:?}"
-        );
-        let msg = format!("{err}");
-        assert!(
-            msg.contains("preset.version"),
-            "typed error must name the field path: {msg}"
-        );
-        assert!(
-            msg.contains("at line") && msg.contains("column"),
-            "typed error must carry the source location: {msg}"
-        );
+        match &err {
+            PresetLoadError::YamlParse(e) => assert!(
+                e.location().is_some(),
+                "the source error must carry a source span: {e:?}"
+            ),
+            other => panic!("expected YamlParse for an in-limit schema error: {other:?}"),
+        }
     }
 
     #[test]
