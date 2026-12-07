@@ -31,9 +31,12 @@ test('a nonzero exit reports the command, the code and the captured output', () 
     }),
   );
 
-  assert.ok(message.includes(process.execPath), `expected the command in: ${message}`);
-  assert.match(message, /exited 7/);
-  assert.match(message, /seed exploded/);
+  const [commandLine, firstOutputLine] = message.split('\n');
+  assert.ok(commandLine.includes(process.execPath), `expected the command in: ${commandLine}`);
+  assert.match(commandLine, / exited 7$/);
+  // The same text sits inside the `-e` argument, so only the captured output
+  // section proves the helper reported stderr (line 0 is the command).
+  assert.equal(firstOutputLine, 'seed exploded');
 });
 
 test('a timeout reports ETIMEDOUT and the signal that killed the child', () => {
