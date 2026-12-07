@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { spawnChecked } from './spawn.mjs';
+import { assertSpawnSucceeded, spawnChecked } from './spawn.mjs';
 
 const MISSING_BINARY = 'nexus-definitely-missing-binary-i000431';
+
+function spawnResult(overrides) {
+  return { status: 0, signal: null, stdout: null, stderr: null, error: null, ...overrides };
+}
 
 function failureMessage(run) {
   try {
@@ -51,6 +55,32 @@ test('a timeout reports ETIMEDOUT and the signal that killed the child', () => {
   assert.match(message, /ETIMEDOUT/);
   // The kill signal is the actionable cause; it must not be dropped for the code.
   assert.match(message, /signal SIGKILL/);
+});
+
+test('a runner error with a zero status is a failure', () => {
+  // Node's sync runner can report ETIMEDOUT with status 0 when descendants
+  // keep the stdio pipes open; a status-only check would call that a success.
+  const error = Object.assign(new Error('spawnSync node ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  const message = failureMessage(() =>
+    assertSpawnSucceeded(spawnResult({ error, stdout: 'partial' }), 'node', ['runner.js'], 'runner'),
+  );
+
+  assert.match(message, /^runner \(node runner\.js\) failed to spawn: ETIMEDOUT$/m);
+  assert.match(message, /\npartial$/);
+});
+
+test('a nonzero exit that also carries an error keeps both causes and the output', () => {
+  const error = Object.assign(new Error('spawnSync node EACCES'), { code: 'EACCES' });
+  const message = failureMessage(() =>
+    assertSpawnSucceeded(
+      spawnResult({ status: 3, signal: 'SIGTERM', stdout: 'out\n', stderr: 'err\n', error }),
+      'node',
+      ['runner.js'],
+    ),
+  );
+
+  assert.match(message, /^node runner\.js failed to spawn: EACCES, signal SIGTERM, exit 3$/m);
+  assert.match(message, /\nout\nerr$/);
 });
 
 test('a zero exit returns the result unchanged', () => {
