@@ -29,8 +29,17 @@
  * module builds and tests headless under plain Node.
  */
 
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import {
+  accessSync,
+  constants,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseNativeCoreError, publishDocument } from '@42ch/nexus-native';
 import type { ConnectionCredentialUpdate, PublicConnectionConfig } from './desktop-contract.js';
 import { connectionEndpointOrigin, desktopError } from './desktop-contract.js';
@@ -104,11 +113,18 @@ async function atomicWrite(
   } catch (err) {
     const wire = parseNativeCoreError(err);
     const detail = publishFailureDetail(err);
-    const suffix = detail === null ? '' : ` (${detail})`;
+    // A native `internal` is opaque, so a read-only filesystem can hide behind
+    // it. Probe the actual symlink-resolved target and its directory without
+    // writing: only an affirmative restriction reclassifies the fault.
+    const probe = wire?.code === 'forbidden' ? null : permanentlyRestrictedToken(filePath);
+    const retained = detail ?? probe;
+    const suffix = retained === null ? '' : ` (${retained})`;
     // Native `forbidden` is the permanent policy class; a raw errno refusal
-    // from the injected publisher or mkdir is permanent for the same reason.
+    // from the injected publisher or mkdir is permanent for the same reason,
+    // and so is a target the probe finds permanently restricted.
     const permanent =
       wire?.code === 'forbidden' ||
+      probe !== null ||
       (wire === null && detail !== null && Object.hasOwn(PERMANENT_PUBLISH_ERRNOS, detail));
     if (permanent) {
       throw desktopError(
@@ -124,6 +140,44 @@ async function atomicWrite(
         'retry the operation, and reinstall the app if it persists',
     );
   }
+}
+
+/** The symlink-resolved target and its directory, then the requested directory. */
+function publishProbePaths(filePath: string): string[] {
+  let target = filePath;
+  try {
+    target = realpathSync(filePath);
+  } catch {
+    try {
+      if (lstatSync(filePath).isSymbolicLink()) {
+        const link = readlinkSync(filePath);
+        target = isAbsolute(link) ? link : resolve(dirname(filePath), link);
+      }
+    } catch {
+      // The requested path is absent or unreadable; probing its directory still
+      // detects a read-only or unwritable mount.
+    }
+  }
+  return [target, dirname(target), dirname(filePath)];
+}
+
+/**
+ * Non-writing probe for a permanent filesystem restriction.
+ *
+ * Returns only an errno token — never a message, path or contents — and only
+ * when access to the resolved target or its directory is denied. A missing
+ * target is not a restriction: its directory decides.
+ */
+function permanentlyRestrictedToken(filePath: string): string | null {
+  for (const candidate of publishProbePaths(filePath)) {
+    try {
+      accessSync(candidate, constants.W_OK);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === 'EROFS' || code === 'EACCES' || code === 'EPERM') return code;
+    }
+  }
+  return null;
 }
 
 /** Errno tokens whose refusal is a permanent target policy, not a retryable fault. */

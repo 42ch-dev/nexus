@@ -21,6 +21,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -830,7 +831,7 @@ test('a native internal publication fault reports secure_store_publish_failed wi
   assert.ok(error, 'an internal fault must be reported');
   assert.equal(errorCode(error), 'secure_store_publish_failed');
   assert.match(errorMessage(error), /internal/);
-  assert.match(errorMessage(error), /retry/);
+  assert.match(errorMessage(error), /retry the operation/);
   assert.match(errorMessage(error), /reinstall/);
   assert.ok(!errorMessage(error).includes('sk-live-secret'), 'the key never surfaces');
   assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
@@ -930,6 +931,69 @@ test('a failed clear on an internal marker fault preserves the credential and ne
   assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
   assert.equal(existsSync(deps.filePath), true, 'the encrypted store is still in place');
   assert.equal(failing.getAuth()?.apiKey, 'sk-live-secret', 'the credential is preserved');
+});
+
+test('a native internal fault on a symlink to a non-writable target is still refused', async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('write access cannot be denied to the superuser');
+    return;
+  }
+  const deps = makeDeps(t);
+  const store = await ConnectionStore.open(deps);
+  await store.set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' });
+  const linkPath = join(dirname(deps.filePath), 'connection-config-link.enc');
+  symlinkSync(deps.filePath, linkPath);
+  chmodSync(deps.filePath, 0o444);
+  const before = readFileSync(deps.filePath);
+
+  const failing = await ConnectionStore.open({
+    ...deps,
+    filePath: linkPath,
+    publish: async () => {
+      // Rust maps a read-only target to `internal` without an errno; the
+      // desktop probe must still find the resolved target non-writable.
+      throw new Error(
+        JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+      );
+    },
+  });
+  const error = await failing
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+
+  assert.equal(errorCode(error), 'secure_store_publish_refused');
+  assert.match(errorMessage(error), /\(EACCES\)/);
+  assert.deepEqual(readFileSync(deps.filePath), before, 'the previous ciphertext survives');
+  assert.equal(failing.getAuth()?.apiKey, 'sk-live-secret', 'the in-memory state survives');
+  assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
+});
+
+test('the native publisher keeps a refused classification for a symlink to a non-writable target', async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('write access cannot be denied to the superuser');
+    return;
+  }
+  const deps = makeDeps(t);
+  const store = await ConnectionStore.open(deps);
+  await store.set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' });
+  const linkPath = join(dirname(deps.filePath), 'connection-config-link.enc');
+  symlinkSync(deps.filePath, linkPath);
+  chmodSync(deps.filePath, 0o444);
+
+  const failing = await ConnectionStore.open({ ...deps, filePath: linkPath });
+  const error = await failing
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+
+  assert.equal(errorCode(error), 'secure_store_publish_refused');
+  assert.equal(failing.getAuth()?.apiKey, 'sk-live-secret', 'the credential is preserved');
+  assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
 });
 
 test('an existing 0640 store keeps its mode and group on set', async (t) => {
