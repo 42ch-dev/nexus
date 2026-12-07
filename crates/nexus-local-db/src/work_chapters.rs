@@ -1937,13 +1937,15 @@ fn parse_chapter_from_filename(filename: &str) -> Option<i32> {
 ///
 /// Returns everything up to and including the closing `---` delimiter; the body
 /// is never retained or decoded into a string. Body bytes are still read and
-/// validated incrementally (the legacy full read rejected invalid UTF-8
-/// anywhere in the file), so an invalid body still skips the chapter exactly as
-/// before. A file whose block never closes (or never opens) is read to EOF,
-/// keeping the unrenderable-block skip and word-count mirroring decisions
-/// unchanged.
+/// validated (the legacy full read rejected invalid UTF-8 anywhere in the
+/// file), so an invalid body still skips the chapter exactly as before. Body
+/// validation uses a fixed-size scratch buffer and carries an incomplete UTF-8
+/// sequence into the next chunk, so scratch memory stays constant regardless of
+/// body line length. A file whose block never closes (or never opens) is read
+/// to EOF, keeping the unrenderable-block skip and word-count mirroring
+/// decisions unchanged.
 fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
-    use std::io::BufRead;
+    use std::io::{BufRead, Read};
 
     fn invalid_utf8(e: std::str::Utf8Error) -> std::io::Error {
         std::io::Error::new(std::io::ErrorKind::InvalidData, e)
@@ -1967,15 +1969,35 @@ fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
             }
         }
     }
-    // Validate the body incrementally without keeping or decoding it: an
-    // invalid byte sequence anywhere in the chapter skips it, as the legacy
-    // whole-file read did.
+    // Validate the body in fixed-size chunks without keeping or decoding it.
+    // A sequence split across chunks is copied to the front of the scratch
+    // buffer and completed by the next read, so a long single-line body costs
+    // one constant-size buffer, never a line-sized allocation. An invalid byte
+    // sequence anywhere in the chapter still skips it, as the legacy whole-file
+    // read did.
+    const CHUNK: usize = 8 * 1024;
+    let mut scratch = [0u8; CHUNK];
+    let mut carry = 0usize;
     loop {
-        line.clear();
-        if reader.read_until(b'\n', &mut line)? == 0 {
+        let read = reader.read(&mut scratch[carry..])?;
+        if read == 0 {
+            if carry > 0 {
+                // A sequence still incomplete at EOF is invalid UTF-8.
+                std::str::from_utf8(&scratch[..carry]).map_err(invalid_utf8)?;
+            }
             break;
         }
-        std::str::from_utf8(&line).map_err(invalid_utf8)?;
+        let filled = carry + read;
+        match std::str::from_utf8(&scratch[..filled]) {
+            Ok(_) => carry = 0,
+            Err(e) if e.error_len().is_some() => return Err(invalid_utf8(e)),
+            Err(e) => {
+                let valid = e.valid_up_to();
+                carry = filled - valid;
+                debug_assert!(carry <= 3, "an incomplete UTF-8 sequence is at most 3 bytes");
+                scratch.copy_within(valid..filled, 0);
+            }
+        }
     }
     Ok(region)
 }
@@ -2754,6 +2776,68 @@ mod tests {
                 .iter()
                 .any(|op| matches!(op, ReconcileOp::CreateChapter { chapter: 1, .. })),
             "the binary-body chapter must be skipped: {:?}",
+            diff.ops
+        );
+    }
+
+    // Body validation streams fixed-size chunks instead of whole lines: a long
+    // single line must validate across chunk boundaries (2/3/4-byte sequences
+    // straddling them), and invalid bytes — mid-body or a sequence truncated at
+    // EOF — must still skip the chapter exactly as the legacy full read did.
+    #[tokio::test]
+    async fn test_reconcile_validates_long_single_line_body_in_fixed_chunks() {
+        let (dir, pool) = fresh_pool().await;
+        insert_test_work(&pool, "wrk_recon_long").await;
+
+        let stories_dir = dir.path().join("Works").join("my-novel").join("Stories");
+        std::fs::create_dir_all(&stories_dir).unwrap();
+
+        // One body line, no newline, > 8 KiB so many chunks see partial
+        // sequences.
+        let mut valid = String::from("---\ntitle: Long\nchapter: 1\nstatus: draft\n---\n");
+        for i in 0..(1024 * 1024 / 6) {
+            match i % 3 {
+                0 => valid.push('é'),
+                1 => valid.push('漢'),
+                _ => valid.push('🎉'),
+            }
+        }
+        std::fs::write(stories_dir.join("ch01-long.md"), valid.as_bytes()).unwrap();
+
+        // Invalid byte in the middle of an otherwise valid long line.
+        let mut invalid = b"---\ntitle: Bad\nchapter: 2\nstatus: draft\n---\n".to_vec();
+        invalid.resize(invalid.len() + 900_000, b'a');
+        invalid.push(0xff);
+        invalid.resize(invalid.len() + 1000, b'a');
+        std::fs::write(stories_dir.join("ch02-invalid.md"), &invalid).unwrap();
+
+        // Valid prefix, sequence truncated at EOF.
+        let mut truncated = b"---\ntitle: Trunc\nchapter: 3\nstatus: draft\n---\nabc".to_vec();
+        truncated.extend_from_slice(&[0xe6, 0xbc]);
+        std::fs::write(stories_dir.join("ch03-truncated.md"), &truncated).unwrap();
+
+        let diff = compute_reconcile_diff(&pool, "wrk_recon_long", "my-novel", dir.path())
+            .await
+            .unwrap();
+        assert_eq!(
+            diff.to_report().created,
+            1,
+            "only the valid long body reconciles: {:?}",
+            diff.ops
+        );
+        assert!(
+            diff.ops
+                .iter()
+                .any(|op| matches!(op, ReconcileOp::CreateChapter { chapter: 1, .. })),
+            "the valid long line must validate across chunks: {:?}",
+            diff.ops
+        );
+        assert!(
+            diff.ops.iter().all(|op| !matches!(
+                op,
+                ReconcileOp::CreateChapter { chapter: 2 | 3, .. }
+            )),
+            "invalid and truncated bodies must still be skipped: {:?}",
             diff.ops
         );
     }
