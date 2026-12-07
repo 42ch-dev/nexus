@@ -821,13 +821,14 @@ impl IdentityCacheLock {
                 return Err(lock_timeout_error(&lock_path, timeout));
             }
             std::thread::sleep(IDENTITY_CACHE_LOCK_POLL_INTERVAL.min(remaining));
-            match file.try_lock() {
-                // A retry that only lands after the deadline must surface as a
-                // timeout, never as a late write; dropping `file` releases it.
-                Ok(()) if Instant::now() < deadline => return Ok(Self { lock_file: file }),
-                Ok(()) => return Err(lock_timeout_error(&lock_path, timeout)),
-                Err(TryLockError::WouldBlock) => {}
-                Err(TryLockError::Error(error)) => return Err(lock_error(&lock_path, error)),
+            if judge_lock_retry(
+                file.try_lock(),
+                Instant::now(),
+                deadline,
+                &lock_path,
+                timeout,
+            )? {
+                return Ok(Self { lock_file: file });
             }
         }
     }
@@ -856,6 +857,24 @@ fn lock_timeout_error(lock_path: &Path, timeout: Duration) -> CoreError {
         lock_path,
         format!("timed out after {timeout:?} waiting for the cache lock"),
     )
+}
+
+/// Judge one contended retry: `true` means the guard was acquired inside the
+/// budget; `false` means still contended. A retry that only succeeds at or
+/// after `deadline` becomes the timeout error, never a late write.
+fn judge_lock_retry(
+    retry: Result<(), TryLockError>,
+    now: Instant,
+    deadline: Instant,
+    lock_path: &Path,
+    timeout: Duration,
+) -> CoreResult<bool> {
+    match retry {
+        Ok(()) if now < deadline => Ok(true),
+        Ok(()) => Err(lock_timeout_error(lock_path, timeout)),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(error)) => Err(lock_error(lock_path, error)),
+    }
 }
 
 /// Insert one creator's display name into the identity cache: load (or start
@@ -1359,41 +1378,43 @@ mod tests {
         );
     }
 
-    /// I-000714 F1: a holder that releases only after the contender's deadline
-    /// must not hand the late waiter a guard; the waiter returns the timeout
-    /// error naming the lock path instead of writing.
+    /// I-000714 F1: after initial contention, a successful retry at or after
+    /// the deadline must surface as the timeout `CACHE_WRITE_ERROR` naming the
+    /// lock path instead of an acquired guard.
     #[test]
-    fn identity_cache_lock_released_after_deadline_still_times_out() {
-        use std::sync::mpsc;
-        use std::thread;
-
+    fn identity_cache_lock_late_retry_after_deadline_is_the_timeout_error() {
         const TIMEOUT: Duration = Duration::from_millis(25);
-        const RELEASE_AFTER: Duration = Duration::from_millis(250);
 
         let tmp = tempfile::tempdir().expect("temp home");
         let cache_path = tmp.path().join("creator_identity_cache.json");
         let lock_path = identity_cache_lock_path(&cache_path);
         let holder = IdentityCacheLock::acquire(&cache_path).expect("acquire cache lock");
-        let (sender, receiver) = mpsc::channel();
+        let contender = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .expect("open contender handle");
 
-        thread::spawn(move || {
-            let started = Instant::now();
-            let result = IdentityCacheLock::acquire_with_timeout(&cache_path, TIMEOUT).map(|_| ());
-            let _ = sender.send((result, started.elapsed()));
-        });
+        // Initial contention: the held lock refuses the retry, which the real
+        // loop would keep polling.
+        let still_polling = judge_lock_retry(
+            contender.try_lock(),
+            Instant::now(),
+            Instant::now() + TIMEOUT,
+            &lock_path,
+            TIMEOUT,
+        )
+        .expect("contention is not an error");
+        assert!(!still_polling, "the held lock must contend");
 
-        // The holder outlives the contender's entire budget.
-        thread::sleep(RELEASE_AFTER);
+        // The holder releases, so the next retry succeeds — but the deadline
+        // handed to the waiter has already passed.
         drop(holder);
-
-        let (result, elapsed) = receiver
-            .recv_timeout(Duration::from_secs(1))
-            .expect("contended cache lock did not return within 1 second");
-        assert!(
-            elapsed < RELEASE_AFTER,
-            "the waiter blocked until the late release instead of timing out: {elapsed:?}"
-        );
-        let error = result.expect_err("a release after the deadline must not satisfy the waiter");
+        let deadline = Instant::now();
+        let retry = contender.try_lock();
+        let error = judge_lock_retry(retry, Instant::now(), deadline, &lock_path, TIMEOUT)
+            .expect_err("a retry after the deadline must time out");
         let category = match error {
             CoreError::Internal { category } => category,
             other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
@@ -1409,6 +1430,14 @@ mod tests {
         assert!(
             category.contains(&lock_path.display().to_string()),
             "timeout must name the lock path: {category}"
+        );
+
+        // Inside the budget the same success is still accepted.
+        let deadline = Instant::now() + TIMEOUT;
+        assert!(
+            judge_lock_retry(Ok(()), Instant::now(), deadline, &lock_path, TIMEOUT)
+                .expect("an in-budget success is accepted"),
+            "an in-budget retry must be accepted"
         );
     }
 }
