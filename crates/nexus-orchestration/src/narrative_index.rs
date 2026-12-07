@@ -1367,6 +1367,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn promote_outlines_to_index_invalid_index_leaves_bytes_unchanged() {
+        let (tmp, work) = work_dir();
+        let path = work.join("Outlines/foreshadowing.md");
+        let invalid = "\
+| ID | Description | Planted | Paid off | Status |
+| --- | --- | --- | --- | --- |
+| F001 | the locket | | | bogus |
+";
+        fs::write(&path, invalid).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new();
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        let outlines = [OutlineSection {
+            name: "chapter-1-outline.md",
+            section: "- F002: the prophecy",
+        }];
+        let err = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().contains("invalid foreshadowing status"),
+            "expected parse rejection, got: {err}"
+        );
+        assert!(recording.commits().is_empty(), "no artifact commit");
+        assert_eq!(fs::read(&path).unwrap(), before, "index bytes untouched");
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_to_index_refused_commit_leaves_bytes_unchanged() {
+        let (tmp, work) = work_dir();
+        let path = work.join("Outlines/foreshadowing.md");
+        let seeded = serialize_foreshadowing_index(&[ForeshadowingRow::new_allocated(
+            "F001".to_string(),
+            "the locket".to_string(),
+        )]);
+        fs::write(&path, &seeded).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::refusing(
+                "Outlines/foreshadowing.md",
+            );
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        let outlines = [OutlineSection {
+            name: "chapter-1-outline.md",
+            section: "- F002: the prophecy",
+        }];
+        let err = promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().contains("no works row"),
+            "expected port refusal, got: {err}"
+        );
+        assert!(recording.commits().is_empty(), "refused commit not recorded");
+        assert_eq!(fs::read(&path).unwrap(), before, "index bytes untouched");
+    }
+
+    #[tokio::test]
     async fn promote_outlines_to_index_noop_sweep_does_not_write() {
         let (tmp, work) = work_dir();
         let recording =

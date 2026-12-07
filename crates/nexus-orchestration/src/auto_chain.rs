@@ -2035,6 +2035,53 @@ mod tests {
         assert!(!commits[0].content.contains("a different thing"));
     }
 
+    #[tokio::test]
+    async fn promote_outlines_in_returns_zero_after_refused_commit() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let work_outlines = tmp
+            .path()
+            .join("Works")
+            .join("test-novel")
+            .join("Outlines");
+        let chapters = work_outlines.join("chapters");
+        std::fs::create_dir_all(&chapters).unwrap();
+        std::fs::write(
+            chapters.join("chapter-1-outline.md"),
+            "# Chapter Outline\n\n## Foreshadowing Touched (F###)\n\n- F002: the prophecy\n",
+        )
+        .unwrap();
+        let path = work_outlines.join("foreshadowing.md");
+        let seeded = crate::narrative_index::serialize_foreshadowing_index(&[
+            crate::narrative_index::ForeshadowingRow {
+                id: "F001".to_string(),
+                description: "the locket".to_string(),
+                planted: String::new(),
+                paid_off: String::new(),
+                status: crate::narrative_index::ForeshadowingStatus::Planned,
+            },
+        ]);
+        std::fs::write(&path, &seeded).unwrap();
+        let before = std::fs::read(&path).unwrap();
+
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::refusing(
+                "Outlines/foreshadowing.md",
+            );
+        let exec: std::sync::Arc<dyn nexus_capability::WorkspaceExecutor> = recording.clone();
+        let count =
+            promote_outlines_in(tmp.path(), &chapters, "sch_test", "test-novel", Some(&exec))
+                .await
+                .unwrap();
+
+        assert_eq!(count, 0, "refused commit contributes zero promotions");
+        assert!(recording.commits().is_empty(), "refused commit not recorded");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "index bytes untouched"
+        );
+    }
+
     #[test]
     fn intake_complete_advances_to_research() {
         let work = work_at("intake", "complete", 0, 10);
