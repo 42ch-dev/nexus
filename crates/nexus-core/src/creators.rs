@@ -806,28 +806,30 @@ impl IdentityCacheLock {
             .open(&lock_path)
             .map_err(|e| lock_error(&lock_path, e))?;
 
+        // The first attempt is unconditional: an uncontended writer must not pay
+        // a clock read. Every retry below must still land inside the budget.
+        match file.try_lock() {
+            Ok(()) => return Ok(Self { lock_file: file }),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(error)) => return Err(lock_error(&lock_path, error)),
+        }
+
         let deadline = Instant::now() + timeout;
         loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(lock_timeout_error(&lock_path, timeout));
+            }
+            std::thread::sleep(IDENTITY_CACHE_LOCK_POLL_INTERVAL.min(remaining));
             match file.try_lock() {
-                Ok(()) => break,
-                Err(TryLockError::WouldBlock) => {
-                    let now = Instant::now();
-                    if now >= deadline {
-                        return Err(lock_error(
-                            &lock_path,
-                            format!("timed out after {timeout:?} waiting for the cache lock"),
-                        ));
-                    }
-                    std::thread::sleep(
-                        IDENTITY_CACHE_LOCK_POLL_INTERVAL
-                            .min(deadline.saturating_duration_since(now)),
-                    );
-                }
+                // A retry that only lands after the deadline must surface as a
+                // timeout, never as a late write; dropping `file` releases it.
+                Ok(()) if Instant::now() < deadline => return Ok(Self { lock_file: file }),
+                Ok(()) => return Err(lock_timeout_error(&lock_path, timeout)),
+                Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(error)) => return Err(lock_error(&lock_path, error)),
             }
         }
-
-        Ok(Self { lock_file: file })
     }
 }
 
@@ -846,6 +848,13 @@ fn lock_error(lock_path: &Path, message: impl std::fmt::Display) -> CoreError {
     internal(
         "CACHE_WRITE_ERROR",
         format!("identity cache lock at {}: {message}", lock_path.display()),
+    )
+}
+
+fn lock_timeout_error(lock_path: &Path, timeout: Duration) -> CoreError {
+    lock_error(
+        lock_path,
+        format!("timed out after {timeout:?} waiting for the cache lock"),
     )
 }
 
@@ -1332,6 +1341,59 @@ mod tests {
         );
 
         let error = result.expect_err("contended cache lock must time out");
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_WRITE_ERROR:"),
+            "unexpected category: {category}"
+        );
+        assert!(
+            category.contains("timed out"),
+            "unexpected failure: {category}"
+        );
+        assert!(
+            category.contains(&lock_path.display().to_string()),
+            "timeout must name the lock path: {category}"
+        );
+    }
+
+    /// I-000714 F1: a holder that releases only after the contender's deadline
+    /// must not hand the late waiter a guard; the waiter returns the timeout
+    /// error naming the lock path instead of writing.
+    #[test]
+    fn identity_cache_lock_released_after_deadline_still_times_out() {
+        use std::sync::mpsc;
+        use std::thread;
+
+        const TIMEOUT: Duration = Duration::from_millis(25);
+        const RELEASE_AFTER: Duration = Duration::from_millis(250);
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let cache_path = tmp.path().join("creator_identity_cache.json");
+        let lock_path = identity_cache_lock_path(&cache_path);
+        let holder = IdentityCacheLock::acquire(&cache_path).expect("acquire cache lock");
+        let (sender, receiver) = mpsc::channel();
+
+        thread::spawn(move || {
+            let started = Instant::now();
+            let result = IdentityCacheLock::acquire_with_timeout(&cache_path, TIMEOUT).map(|_| ());
+            let _ = sender.send((result, started.elapsed()));
+        });
+
+        // The holder outlives the contender's entire budget.
+        thread::sleep(RELEASE_AFTER);
+        drop(holder);
+
+        let (result, elapsed) = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .expect("contended cache lock did not return within 1 second");
+        assert!(
+            elapsed < RELEASE_AFTER,
+            "the waiter blocked until the late release instead of timing out: {elapsed:?}"
+        );
+        let error = result.expect_err("a release after the deadline must not satisfy the waiter");
         let category = match error {
             CoreError::Internal { category } => category,
             other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
