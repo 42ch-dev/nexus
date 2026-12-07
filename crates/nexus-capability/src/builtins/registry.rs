@@ -843,11 +843,8 @@ mod tests {
     async fn generated_at_is_set_once_per_invocation() {
         let cap = RegistryRefresh::new();
         let parse = |out: &serde_json::Value| {
-            out["generatedAt"]
-                .as_str()
-                .expect("generatedAt present")
-                .parse::<chrono::DateTime<chrono::FixedOffset>>()
-                .expect("generatedAt parses as RFC 3339")
+            let ts = out["generatedAt"].as_str().expect("generatedAt present");
+            chrono::DateTime::parse_from_rfc3339(ts).expect("generatedAt parses as RFC 3339")
         };
 
         let first = cap.run(serde_json::json!({})).await.unwrap();
