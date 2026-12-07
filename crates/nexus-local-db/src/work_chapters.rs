@@ -1994,7 +1994,10 @@ fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
             Err(e) => {
                 let valid = e.valid_up_to();
                 carry = filled - valid;
-                debug_assert!(carry <= 3, "an incomplete UTF-8 sequence is at most 3 bytes");
+                debug_assert!(
+                    carry <= 3,
+                    "an incomplete UTF-8 sequence is at most 3 bytes"
+                );
                 scratch.copy_within(valid..filled, 0);
             }
         }
@@ -2833,10 +2836,9 @@ mod tests {
             diff.ops
         );
         assert!(
-            diff.ops.iter().all(|op| !matches!(
-                op,
-                ReconcileOp::CreateChapter { chapter: 2 | 3, .. }
-            )),
+            diff.ops
+                .iter()
+                .all(|op| !matches!(op, ReconcileOp::CreateChapter { chapter: 2 | 3, .. })),
             "invalid and truncated bodies must still be skipped: {:?}",
             diff.ops
         );
@@ -2966,7 +2968,9 @@ mod tests {
             "the preview must not mirror the word count"
         );
         assert!(
-            std::fs::read_to_string(&file).unwrap().contains("status: draft"),
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("status: draft"),
             "the preview must not rewrite the chapter file"
         );
 

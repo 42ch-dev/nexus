@@ -2027,15 +2027,10 @@ mod tests {
         let recording =
             nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new();
         let exec: std::sync::Arc<dyn nexus_capability::WorkspaceExecutor> = recording.clone();
-        let count = promote_outlines_in(
-            tmp.path(),
-            &chapters,
-            "sch_test",
-            "test-novel",
-            Some(&exec),
-        )
-        .await
-        .unwrap();
+        let count =
+            promote_outlines_in(tmp.path(), &chapters, "sch_test", "test-novel", Some(&exec))
+                .await
+                .unwrap();
 
         assert_eq!(count, 2, "conflicting outline contributes zero ids");
         let commits = recording.commits();
@@ -2049,11 +2044,7 @@ mod tests {
     #[tokio::test]
     async fn promote_outlines_in_returns_zero_after_refused_commit() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let work_outlines = tmp
-            .path()
-            .join("Works")
-            .join("test-novel")
-            .join("Outlines");
+        let work_outlines = tmp.path().join("Works").join("test-novel").join("Outlines");
         let chapters = work_outlines.join("chapters");
         std::fs::create_dir_all(&chapters).unwrap();
         std::fs::write(
@@ -2085,7 +2076,10 @@ mod tests {
                 .unwrap();
 
         assert_eq!(count, 0, "refused commit contributes zero promotions");
-        assert!(recording.commits().is_empty(), "refused commit not recorded");
+        assert!(
+            recording.commits().is_empty(),
+            "refused commit not recorded"
+        );
         assert_eq!(
             std::fs::read(&path).unwrap(),
             before,
