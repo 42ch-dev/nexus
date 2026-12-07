@@ -278,10 +278,16 @@ fn inject_character_display_name_trim(file: &mut syn::File) -> Result<(), String
 
 /// typify emits a pattern `static PATTERN` *after* the trim/length statements in
 /// `TryFrom<&str>`, which `clippy::items_after_statements` rejects under
-/// `-D warnings`. Items cannot capture locals, so moving every item declaration
-/// to the front of its block is semantically neutral and keeps the generated
-/// output warning-clean without per-file allows.
+/// `-D warnings`. Only order-independent item kinds are hoisted — `static` and
+/// `const`, which cannot capture locals; textually scoped `use` and
+/// `macro_rules!` items keep their original position.
 fn hoist_items_before_statements(file: &mut syn::File) {
+    fn is_order_independent(stmt: &syn::Stmt) -> bool {
+        matches!(
+            stmt,
+            syn::Stmt::Item(syn::Item::Static(_) | syn::Item::Const(_))
+        )
+    }
     for item in &mut file.items {
         let syn::Item::Impl(block) = item else {
             continue;
@@ -291,12 +297,12 @@ fn hoist_items_before_statements(file: &mut syn::File) {
                 continue;
             };
             let stmts = &mut function.block.stmts;
-            if !stmts.iter().any(|stmt| matches!(stmt, syn::Stmt::Item(_))) {
+            if !stmts.iter().any(is_order_independent) {
                 continue;
             }
             let (items, rest): (Vec<_>, Vec<_>) = std::mem::take(stmts)
                 .into_iter()
-                .partition(|stmt| matches!(stmt, syn::Stmt::Item(_)));
+                .partition(is_order_independent);
             stmts.extend(items.into_iter().chain(rest));
         }
     }
