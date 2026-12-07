@@ -1923,6 +1923,32 @@ fn parse_chapter_from_filename(filename: &str) -> Option<i32> {
     num_str.parse().ok()
 }
 
+/// Read only the part of a chapter file that can hold its frontmatter.
+///
+/// Returns everything up to and including the closing `---` delimiter, so the
+/// body beyond it is never read. A file whose block never closes (or never
+/// opens) is read to EOF — the same bytes the legacy full read parsed — which
+/// keeps the unrenderable-block skip and word-count mirroring decisions
+/// unchanged.
+fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::BufRead;
+
+    let mut region = String::new();
+    let mut delimiters = 0u8;
+    for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
+        let line = line?;
+        region.push_str(&line);
+        region.push('\n');
+        if line.trim() == "---" {
+            delimiters += 1;
+            if delimiters == 2 {
+                break;
+            }
+        }
+    }
+    Ok(region)
+}
+
 /// Minimal YAML frontmatter parser (key: value pairs only).
 /// Returns a `HashMap` of key-value pairs from between `---` delimiters.
 fn parse_frontmatter(content: &str) -> std::collections::HashMap<String, String> {
