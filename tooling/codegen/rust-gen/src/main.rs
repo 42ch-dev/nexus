@@ -276,6 +276,32 @@ fn inject_character_display_name_trim(file: &mut syn::File) -> Result<(), String
     }
 }
 
+/// typify emits a pattern `static PATTERN` *after* the trim/length statements in
+/// `TryFrom<&str>`, which `clippy::items_after_statements` rejects under
+/// `-D warnings`. Items cannot capture locals, so moving every item declaration
+/// to the front of its block is semantically neutral and keeps the generated
+/// output warning-clean without per-file allows.
+fn hoist_items_before_statements(file: &mut syn::File) {
+    for item in &mut file.items {
+        let syn::Item::Impl(block) = item else {
+            continue;
+        };
+        for impl_item in &mut block.items {
+            let syn::ImplItem::Fn(function) = impl_item else {
+                continue;
+            };
+            let stmts = &mut function.block.stmts;
+            if !stmts.iter().any(|stmt| matches!(stmt, syn::Stmt::Item(_))) {
+                continue;
+            }
+            let (items, rest): (Vec<_>, Vec<_>) = std::mem::take(stmts)
+                .into_iter()
+                .partition(|stmt| matches!(stmt, syn::Stmt::Item(_)));
+            stmts.extend(items.into_iter().chain(rest));
+        }
+    }
+}
+
 /// Schema extension marker (`x-nexus-tri-state: true`) for nullable PATCH
 /// properties whose three wire states — omitted (keep), `null` (clear),
 /// value (set) — must survive serde. A plain optional property deserializes
@@ -1082,6 +1108,7 @@ fn render_module_body(
     inject_character_display_name_trim(file)?;
     restore_primitive_newtype_try_from(file)?;
     dedupe_ref_targets(file, self_module, index)?;
+    hoist_items_before_statements(file);
     Ok(prettyplease::unparse(file))
 }
 
