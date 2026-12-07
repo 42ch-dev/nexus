@@ -106,7 +106,7 @@ describe('useApplyStrategy', () => {
     expect(applyStrategy).toHaveBeenCalledWith('preset-b', { approval_content_hash: 'b'.repeat(64) });
   });
 
-  it('restores the completed result when returning to a target whose request finished elsewhere', async () => {
+  it('does not re-present a settled result after leaving the target, where status may have changed out of band', async () => {
     const target = withResolvers<AppliedStrategy>();
     applyStrategy.mockReturnValue(target.promise);
 
@@ -129,11 +129,10 @@ describe('useApplyStrategy', () => {
       await call;
     });
 
+    // The confirmation belonged to the earlier visit: the applied status may have
+    // changed out of band, so returning shows nothing rather than a stale result.
     rerender({ presetId: 'preset-a' });
-    expect(result.current.application).toEqual({
-      kind: 'applied',
-      applied: appliedRow('apl_preset_a'),
-    });
+    expect(result.current.application).toBeNull();
   });
 
   it('still shows pending when returning to a target whose request is in flight', async () => {
@@ -216,7 +215,7 @@ describe('useApplyStrategy', () => {
     expect(applyStrategy).toHaveBeenCalledWith('preset-a', {
       approval_content_hash: 'a'.repeat(64),
     });
-    expect(secondCall).toBe(firstCall);
+    expect(result.current.application).toEqual({ kind: 'pending' });
 
     await act(async () => {
       target.resolve(appliedRow('apl_shared'));
@@ -256,7 +255,7 @@ describe('useApplyStrategy', () => {
     });
   });
 
-  it('keeps one shared request across dismissals and still shows its outcome', async () => {
+  it('restores pending when the same approval is re-applied after a dismissal', async () => {
     const target = withResolvers<AppliedStrategy>();
     applyStrategy.mockReturnValue(target.promise);
 
@@ -269,23 +268,19 @@ describe('useApplyStrategy', () => {
     act(() => {
       result.current.dismissApplication();
     });
+    expect(result.current.application).toBeNull();
 
     let secondCall!: Promise<AppliedStrategy>;
     act(() => {
       secondCall = result.current.apply({ content_hash: 'a'.repeat(64) });
     });
-    act(() => {
-      result.current.dismissApplication();
-    });
-    expect(result.current.application).toBeNull();
-
-    // Repeated applies while one request is in flight never reach the daemon.
+    // The re-apply is the same request: pending again, no duplicate on the wire.
+    expect(result.current.application).toEqual({ kind: 'pending' });
     expect(applyStrategy).toHaveBeenCalledTimes(1);
-    expect(secondCall).toBe(firstCall);
 
     await act(async () => {
       target.resolve(appliedRow('apl_shared'));
-      await firstCall;
+      await Promise.all([firstCall, secondCall]);
     });
     expect(result.current.application).toEqual({
       kind: 'applied',
@@ -313,7 +308,7 @@ describe('useApplyStrategy', () => {
 
     // A different approval is not a duplicate: both reach the daemon.
     expect(applyStrategy).toHaveBeenCalledTimes(2);
-    expect(newerCall).not.toBe(olderCall);
+    expect(result.current.application).toEqual({ kind: 'pending' });
 
     await act(async () => {
       newer.resolve(appliedRow('apl_newer'));

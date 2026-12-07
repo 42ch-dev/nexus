@@ -34,32 +34,53 @@ export function applyRefusalMessage(error: NexusClientError): string {
 }
 
 /**
- * Render state is kept per preset so a switch shows nothing new and a returning
- * target sees its real outcome. Ownership lives in `latestRequest`, not in the
- * visible rows: dismissing feedback clears the display only, never the identity
- * of the newest request, so an older response can never be mistaken for it.
+ * Render state is kept per preset so a switch shows nothing new. Ownership lives
+ * in `latestRequest`, not in the visible rows: dismissing feedback clears the
+ * display only, never the identity of the newest request, so an older response
+ * can never be mistaken for it. A settled row is a confirmation for the visit
+ * that produced it, never authoritative status: leaving the target and coming
+ * back does not re-present a result that may have changed out of band.
  * A second apply for the same target and approval that already has a request in
  * flight reuses it: the duplicate never reaches the daemon, so its
  * `already_applied` refusal can never replace the real success both callers are
  * waiting on. A different approval is a genuinely new request, keeps its own
  * identity and is subject to the newest-wins guard.
  */
+type TargetRow = { visit: number; state: ApplyRenderState };
+
 export function useApplyStrategy(presetId: string) {
   const client = useNexusClient();
   const queryClient = useQueryClient();
-  const [states, setStates] = useState<Map<string, ApplyRenderState>>(() => new Map());
+  const [rows, setRows] = useState<Map<string, TargetRow>>(() => new Map());
   const latestRequest = useRef(new Map<string, number>());
-  const inFlight = useRef(new Map<string, Map<string, Promise<AppliedStrategy>>>());
+  const inFlight = useRef(
+    new Map<string, Map<string, { requestId: number; promise: Promise<AppliedStrategy> }>>(),
+  );
+  const visits = useRef(new Map<string, number>());
+  const renderedPreset = useRef<string | null>(null);
   const requestCounter = useRef(0);
 
-  // Derived per target, not cleared in an effect: another preset's row can never render here.
-  const application = states.get(presetId) ?? null;
+  // A preset gets a new visit each time it becomes the rendered target; a settled
+  // row stamped with an earlier visit is a stale confirmation, not a status.
+  if (renderedPreset.current !== presetId) {
+    renderedPreset.current = presetId;
+    visits.current.set(presetId, (visits.current.get(presetId) ?? 0) + 1);
+  }
+
+  const row = rows.get(presetId);
+  const application =
+    row === undefined ||
+    (row.state.kind !== 'pending' && row.visit !== (visits.current.get(presetId) ?? 0))
+      ? null
+      : row.state;
 
   const writeIfLatest = useCallback(
     (target: string, requestId: number, state: ApplyRenderState) => {
       // Only the target's newest request may settle its row, present or dismissed.
       if (latestRequest.current.get(target) !== requestId) return;
-      setStates((prev) => new Map(prev).set(target, state));
+      setRows((prev) =>
+        new Map(prev).set(target, { visit: visits.current.get(target) ?? 0, state }),
+      );
     },
     [],
   );
@@ -69,11 +90,27 @@ export function useApplyStrategy(presetId: string) {
       const target = presetId;
       const { content_hash: contentHash } = approval;
       const pending = inFlight.current.get(target)?.get(contentHash);
-      if (pending !== undefined) return pending;
+      if (pending !== undefined) {
+        // A re-apply after dismissal must look like the request it is: pending
+        // again, and the owner again, without sending a duplicate to the daemon.
+        latestRequest.current.set(target, pending.requestId);
+        setRows((prev) =>
+          new Map(prev).set(target, {
+            visit: visits.current.get(target) ?? 0,
+            state: { kind: 'pending' },
+          }),
+        );
+        return pending.promise;
+      }
 
       const requestId = ++requestCounter.current;
       latestRequest.current.set(target, requestId);
-      setStates((prev) => new Map(prev).set(target, { kind: 'pending' }));
+      setRows((prev) =>
+        new Map(prev).set(target, {
+          visit: visits.current.get(target) ?? 0,
+          state: { kind: 'pending' },
+        }),
+      );
 
       const request = (async () => {
         try {
@@ -99,11 +136,11 @@ export function useApplyStrategy(presetId: string) {
       })();
 
       const byHash = inFlight.current.get(target) ?? new Map();
-      byHash.set(contentHash, request);
+      byHash.set(contentHash, { requestId, promise: request });
       inFlight.current.set(target, byHash);
       void request
         .finally(() => {
-          if (inFlight.current.get(target)?.get(contentHash) === request) {
+          if (inFlight.current.get(target)?.get(contentHash)?.promise === request) {
             inFlight.current.get(target)?.delete(contentHash);
           }
         })
@@ -114,7 +151,7 @@ export function useApplyStrategy(presetId: string) {
   );
 
   const dismissApplication = useCallback(() => {
-    setStates((prev) => {
+    setRows((prev) => {
       if (!prev.has(presetId)) return prev;
       const next = new Map(prev);
       next.delete(presetId);
