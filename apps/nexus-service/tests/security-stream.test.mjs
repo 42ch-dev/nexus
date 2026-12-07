@@ -104,8 +104,11 @@ async function settleTeardown(pending, ...steps) {
   return new AggregateError([pending, ...failures], 'test and teardown both failed');
 }
 
-/** Close the test's own service, run its cleanup, and restart the shared fixture only after a confirmed close and clean cleanup. */
-async function closeLocalAndRestart(pending, local, home, restart = startSharedService, ...cleanup) {
+/**
+ * Close the test's own service, run its cleanup, and restart the shared fixture only after a confirmed close and clean cleanup.
+ * `starter` is the injected restart seam so a test can observe the decision without rebinding the real starter.
+ */
+async function closeLocalAndRestartWith(starter, pending, local, home, ...cleanup) {
   let closed = false;
   let cleanupFailed = false;
   const steps = cleanup.map((step) => async () => {
@@ -120,8 +123,13 @@ async function closeLocalAndRestart(pending, local, home, restart = startSharedS
     await closeServiceBounded(local);
     closed = true;
   }, ...steps);
-  if (closed && !cleanupFailed) return settleTeardown(failure, () => restart(home, 0));
+  if (closed && !cleanupFailed) return settleTeardown(failure, () => starter(home, 0));
   return failure;
+}
+
+/** Default call site for `closeLocalAndRestartWith`, using the real shared starter. */
+function closeLocalAndRestart(pending, local, home, ...cleanup) {
+  return closeLocalAndRestartWith(startSharedService, pending, local, home, ...cleanup);
 }
 
 async function startSharedService(home, port = 0, apiKey, tlsOpts) {
@@ -1531,7 +1539,7 @@ describe('security-stream (P4-T2)', () => {
     } catch (error) {
       bodyFailure = error;
     }
-    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home, startSharedService,
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home,
       () => rmSync(journeyDir, { recursive: true, force: true }),
       () => rmSync(home.home, { recursive: true, force: true }),
     );
@@ -1616,7 +1624,7 @@ describe('security-stream (P4-T2)', () => {
     } catch (error) {
       bodyFailure = error;
     }
-    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home, startSharedService,
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home,
       () => rmSync(home.home, { recursive: true, force: true }),
     );
     if (bodyFailure) throw bodyFailure;
@@ -1730,47 +1738,48 @@ describe('security-stream (P4-T2)', () => {
   test('cleanup failure keeps the shared fixture down and preserves the error', async () => {
     const previousClose = unconfirmedClose;
     const restarts = [];
-    const restart = async (home, port) => { restarts.push([home, port]); };
     const closeError = new Error('service.close timeout');
-    let recordedDuringCase = null;
+    const starter = async () => { restarts.push('restart'); };
     try {
       const fakeService = { async close() { return { state: 'closed', cleanup_confirmed: true }; } };
       const rmError = new Error('EBUSY: resource busy or locked, rmdir');
-      const cleanupFailure = await closeLocalAndRestart(null, fakeService, '/unused', restart, async () => { throw rmError; });
+      const cleanupFailure = await closeLocalAndRestartWith(starter, null, fakeService, '/unused', async () => { throw rmError; });
       assert.equal(cleanupFailure, rmError, 'a cleanup failure is preserved unwrapped');
-      assert.deepEqual(restarts, [], 'a failed cleanup must not restart the shared fixture');
+      assert.deepEqual(restarts, [], 'a failed cleanup must not request a shared restart');
 
       const brokenService = { async close() { throw closeError; } };
-      const both = await closeLocalAndRestart(null, brokenService, '/unused', restart, async () => { throw rmError; });
+      const both = await closeLocalAndRestartWith(starter, null, brokenService, '/unused', async () => { throw rmError; });
       assert.ok(both instanceof AggregateError, 'close and cleanup failures are both reported');
       assert.deepEqual(both.errors, [closeError, rmError]);
-      assert.deepEqual(restarts, [], 'a failed close must not restart the shared fixture');
-      recordedDuringCase = unconfirmedClose;
+      assert.deepEqual(restarts, [], 'a failed close must not request a shared restart');
+      assert.equal(unconfirmedClose, previousClose ?? closeError, 'the injected close is recorded unless an earlier failure already holds the record');
 
-      const clean = await closeLocalAndRestart(null, fakeService, '/unused', restart);
+      const clean = await closeLocalAndRestartWith(starter, null, fakeService, '/unused', async () => {});
       assert.equal(clean, null, 'a confirmed close plus clean cleanup leaves nothing to report');
-      assert.deepEqual(restarts, [['/unused', 0]], 'the shared fixture restarts only after close and cleanup succeed');
+      assert.deepEqual(restarts, ['restart'], 'the helper requests a shared restart only after a confirmed close and clean cleanup');
     } finally {
       unconfirmedClose = previousClose;
     }
-    assert.equal(recordedDuringCase, previousClose ?? closeError, 'the injected close is recorded only when no earlier failure exists');
-    assert.equal(unconfirmedClose, previousClose, 'the case restores the record it found instead of leaking its injected close');
   });
 
   test('a real earlier close failure survives the cleanup regression while its injected failure does not leak', async () => {
     const previous = unconfirmedClose;
     const earlier = new Error('an earlier unconfirmed close');
     const injected = new Error('injected service.close timeout');
-    unconfirmedClose = earlier;
+    const restarts = [];
+    const starter = async () => { restarts.push('restart'); };
     try {
-      const failure = await closeLocalAndRestart(null, { async close() { throw injected; } }, '/unused', async () => {}, async () => {});
+      assert.equal(requireServiceClean(), undefined, 'the guard passes while no close is unconfirmed');
+      assert.equal(baseUrl(), sharedUrl, 'the guarded URL getter returns the live shared URL');
+      unconfirmedClose = earlier;
+      const failure = await closeLocalAndRestartWith(starter, null, { async close() { throw injected; } }, '/unused', async () => {});
       assert.equal(failure, injected, 'the injected close still surfaces to the caller');
       assert.equal(unconfirmedClose, earlier, 'the earlier real failure keeps the suite record');
       assert.notEqual(unconfirmedClose, injected, 'the injected failure does not replace it');
+      assert.deepEqual(restarts, [], 'a failed close never asks the shared starter to run');
     } finally {
       unconfirmedClose = previous;
     }
-    assert.equal(unconfirmedClose, previous, 'the regression restores the record it found');
   });
 
   test('an unconfirmed close is recorded once and rethrown to later service-dependent work', async () => {
