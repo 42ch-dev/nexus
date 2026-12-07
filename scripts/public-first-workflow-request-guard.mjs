@@ -69,8 +69,9 @@
  *     later read as clean. A marker that appeared first (another process
  *     sharing the attempt) is adopted the same way: the visible record and its
  *     chain are synced here, never overwritten, and the attempt is tainted at
- *     load, again before the slot is created, and once more after the slot
- *     write before an admission is acknowledged — so a marker that lands
+ *     load, again before the slot is created, once more after the slot write
+ *     before an admission is recorded, and a final time after that admitted
+ *     record is durable and before the transport call — so a marker that lands
  *     mid-run can cost this process the slot but can never reach the transport,
  *     and a later process with a healthy filesystem cannot read a disqualified
  *     attempt as clean. A visible marker whose chain cannot be synced here
@@ -148,7 +149,11 @@ const MODEL_PATH = '/chat/completions';
 const ADMITTED_CATEGORY = 'model_request_admitted';
 /** Category recorded by every process that loads the guard. */
 const LOADED_CATEGORY = 'guard_loaded';
-/** Attempt-directory permission bits other than the owner's must be clear. */
+/**
+ * Attempt-directory permission bits other than the owner's must be clear. POSIX
+ * only: on Windows these bits are synthetic (derived from the read-only
+ * attribute), so access there is governed by ACLs and the mask is not applied.
+ */
 const OWNER_ONLY_MASK = 0o077;
 /** Hostnames whose cleartext origin is the deterministic loopback test origin. */
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '[::1]', '::1']);
@@ -279,7 +284,9 @@ function validateAttemptDir(dir) {
     return { category: DENY.attemptDirMissing, problem: 'attempt_dir_missing' };
   }
   if (!stats.isDirectory()) return { category: DENY.attemptDirMissing, problem: 'attempt_dir_not_a_directory' };
-  if ((stats.mode & OWNER_ONLY_MASK) !== 0) {
+  // Windows mode bits do not express group/other access, so the mask would
+  // refuse every directory there; the platform's ACLs are the control instead.
+  if (process.platform !== 'win32' && (stats.mode & OWNER_ONLY_MASK) !== 0) {
     return { category: DENY.attemptDirInsecure, problem: 'attempt_dir_not_owner_only' };
   }
   if (typeof process.getuid === 'function' && stats.uid !== process.getuid()) {
@@ -464,10 +471,12 @@ function writeDurable(target, payload, dirs) {
 /**
  * Syncs a record another process created first. Its entry is already visible,
  * but its creator may have failed before syncing it, so it is only trusted once
- * the file and each of `dirs` are durable here.
+ * the file and each of `dirs` are durable here. `FlushFileBuffers` on Windows
+ * needs a handle with write access, so the existing record is opened `r+` there
+ * (non-truncating — its bytes are untouched); POSIX keeps the read-only open.
  */
 function syncExisting(target, dirs) {
-  const fd = openSync(target, 'r');
+  const fd = openSync(target, process.platform === 'win32' ? 'r+' : 'r');
   try {
     fsyncSync(fd);
   } finally {
@@ -673,6 +682,13 @@ function installGuard(state) {
       throw deny(DENY.evidenceWriteFailed);
     }
     if (!persistEvent(state, 'admitted', ADMITTED_CATEGORY)) throw deny(DENY.evidenceWriteFailed);
+    if (markerPresent(state)) {
+      // The marker can also land while the admitted record itself is being
+      // written and synced. The slot is already spent, so the attempt is
+      // disqualified here and the call never reaches the transport.
+      taint(state, null, MARKER_REASONS.eventWriteFailed);
+      throw deny(DENY.evidenceWriteFailed);
+    }
     return captured(input, forwardedInit(init));
   };
 

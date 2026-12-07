@@ -429,6 +429,42 @@ fs.openSync = (path, flag, m) => {
 syncBuiltinESMExports();
 `;
 
+/** Preload that lands the marker while the admitted record is being synced. */
+const MARKER_DURING_ADMITTED_SOURCE = `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, join } from 'node:path';
+
+const attemptDir = process.env.NEXUS_WORKFLOW_ATTEMPT_DIR;
+const openPaths = new Map();
+const openSync = fs.openSync;
+const fsyncSync = fs.fsyncSync;
+let seeded = false;
+
+fs.openSync = (path, flag, m) => {
+  const fd = m === undefined ? openSync(path, flag) : openSync(path, flag, m);
+  openPaths.set(fd, String(path));
+  return fd;
+};
+fs.fsyncSync = (fd) => {
+  const path = openPaths.get(fd) ?? '';
+  if (!seeded && basename(path).startsWith('admitted-')) {
+    seeded = true;
+    fs.writeFileSync(
+      join(attemptDir, 'evidence-failed'),
+      JSON.stringify({
+        schema: 'nexus-request-guard-evidence-failed/1',
+        reason: 'event_write_failed',
+        kind: null,
+        pid: 1,
+        at: '1970-01-01T00:00:00.000Z',
+      }),
+    );
+  }
+  return fsyncSync(fd);
+};
+syncBuiltinESMExports();
+`;
+
 /**
  * Preload that gives the spent token a non-ASCII category and short-writes its
  * bytes three at a time, so a UTF-16 length/index mismatch in the writer shows
@@ -514,6 +550,7 @@ const startupFsyncPath = (name) => join(FIXTURE_ROOT, `startup-fsync-${name}.mjs
 const MARKER_SEED_PATH = join(FIXTURE_ROOT, 'marker-seed.mjs');
 const MARKER_SEED_BROKEN_PATH = join(FIXTURE_ROOT, 'marker-seed-broken.mjs');
 const MARKER_RACE_PATH = join(FIXTURE_ROOT, 'marker-race.mjs');
+const MARKER_DURING_ADMITTED_PATH = join(FIXTURE_ROOT, 'marker-during-admitted.mjs');
 const NON_ASCII_SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'non-ascii-short-write.mjs');
 const STRIP_PATH = join(FIXTURE_ROOT, 'strip-fetch.mjs');
 const SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'short-write.mjs');
@@ -544,6 +581,7 @@ for (const [name, mode, target] of STARTUP_FSYNC_CASES) {
 writeFileSync(MARKER_SEED_PATH, markerSeedSource(false));
 writeFileSync(MARKER_SEED_BROKEN_PATH, markerSeedSource(true));
 writeFileSync(MARKER_RACE_PATH, MARKER_RACE_SOURCE);
+writeFileSync(MARKER_DURING_ADMITTED_PATH, MARKER_DURING_ADMITTED_SOURCE);
 writeFileSync(NON_ASCII_SHORT_WRITE_PATH, NON_ASCII_SHORT_WRITE_SOURCE);
 writeFileSync(STRIP_PATH, STRIP_SOURCE);
 writeFileSync(SHORT_WRITE_PATH, writeStubSource('short'));
@@ -1622,6 +1660,9 @@ test(
   },
 );
 
+// Cross-platform: adoption only flushes the existing record, never rewrites it.
+// On Windows the flush uses a write-access (non-truncating) handle because
+// `FlushFileBuffers` refuses a read-only one; the record's bytes must not change.
 test('a visible marker is adopted and never overwritten', async () => {
   await withEndpoint('ok', async (endpoint) => {
     const adoptable = makeAttemptDir();
@@ -1711,6 +1752,36 @@ test('a marker landing during the slot write keeps the slot spent and dispatches
     assert.equal(statSync(join(attemptDir, 'spent')).size > 0, true);
     assert.equal(readMarker(attemptDir)?.pid, 1, 'the landed marker was overwritten');
     assert.equal(summarize(readEvents(attemptDir)).admitted.length, 0);
+  });
+});
+
+test('a marker landing during the admitted record write denies before the transport', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, MARKER_DURING_ADMITTED_PATH, GUARD_PATH],
+    });
+    assertChildRan(child, 'admitted-race-marker');
+
+    // The marker landed while the admitted record was being synced, after the
+    // pre-admission check: the slot is already spent, so the attempt is
+    // disqualified and nothing reaches the transport.
+    assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed');
+    assert.equal(child.result.transport.dispatches, 0);
+    assert.equal(endpoint.requests.length, 0);
+    assert.equal(existsSync(join(attemptDir, 'spent')), true);
+    assert.equal(statSync(join(attemptDir, 'spent')).size > 0, true);
+    assert.equal(readMarker(attemptDir)?.pid, 1, 'the landed marker was overwritten');
+    // The admitted record is durable before the marker is seen; the attempt is
+    // disqualified by the marker and the denial, never by a missing dispatch.
+    const events = summarize(readEvents(attemptDir));
+    assert.equal(events.admitted.length, 1);
+    assert.equal(events.denied.length >= 1, true);
+    assert.equal(events.denied.at(-1).category, 'evidence_write_failed');
   });
 });
 
@@ -1815,17 +1886,21 @@ test('an unusable guard environment fails closed without creating anything', asy
     assert.equal(firstAttempt(absent).error?.code, 'attempt_dir_missing');
     assert.equal(existsSync(absentDir), false, 'the guard created the attempt directory');
 
-    const insecureDir = makeAttemptDir();
-    chmodSync(insecureDir, 0o755);
-    const insecure = await runGuardChild({
-      attemptDir: insecureDir,
-      allowedUrl: endpoint.url,
-      dshRealpath: ENTRY_PATH,
-      spec: singleSpec(endpoint.url),
-    });
-    assertChildRan(insecure, 'insecure-attempt-dir');
-    assert.equal(firstAttempt(insecure).error?.code, 'attempt_dir_insecure');
-    assert.equal(existsSync(join(insecureDir, 'spent')), false);
+    // The owner-only mask is POSIX-only: Windows mode bits are synthetic, so
+    // the guard relies on the platform's ACLs there instead of this check.
+    if (process.platform !== 'win32') {
+      const insecureDir = makeAttemptDir();
+      chmodSync(insecureDir, 0o755);
+      const insecure = await runGuardChild({
+        attemptDir: insecureDir,
+        allowedUrl: endpoint.url,
+        dshRealpath: ENTRY_PATH,
+        spec: singleSpec(endpoint.url),
+      });
+      assertChildRan(insecure, 'insecure-attempt-dir');
+      assert.equal(firstAttempt(insecure).error?.code, 'attempt_dir_insecure');
+      assert.equal(existsSync(join(insecureDir, 'spent')), false);
+    }
 
     const relative = await runGuardChild({
       attemptDir: 'nexus-relative-attempt',
