@@ -152,6 +152,7 @@ function main() {
   const character = compile('schemas/domain/character.schema.json', cache);
   const binding = compile('schemas/domain/actor-world-binding.schema.json', cache);
   const createReq = compile('schemas/daemon-api/characters/create-character-request.schema.json', cache);
+  const updateCharacterReq = compile('schemas/daemon-api/characters/update-character-request.schema.json', cache);
   const bindingDetail = compile('schemas/daemon-api/characters/character-binding-detail.schema.json', cache);
   const updateBindingReq = compile('schemas/daemon-api/characters/update-character-binding-request.schema.json', cache);
   const detail = compile('schemas/daemon-api/characters/character-detail.schema.json', cache);
@@ -229,6 +230,14 @@ function main() {
   );
   assertReject(createReq, { display_name: '', world_id: WLD }, 'create empty name');
   assertReject(createReq, { display_name: 'Ada', world_id: WLD, persona: [] }, 'create invalid persona');
+
+  assertAccept(updateCharacterReq, { expected_revision: 0, display_name: 'Ada' }, 'update character display name');
+  assertReject(updateCharacterReq, { expected_revision: 0, display_name: ' Ada' }, 'update leading whitespace');
+  assertReject(updateCharacterReq, { expected_revision: 0, display_name: 'Ada ' }, 'update trailing whitespace');
+  assertReject(updateCharacterReq, { expected_revision: 0, display_name: '   ' }, 'update whitespace-only');
+  assertAccept(updateCharacterReq, { expected_revision: 0, display_name: '\uFEFFAda' }, 'update leading U+FEFF is not White_Space');
+  assertAccept(updateCharacterReq, { expected_revision: 0, display_name: 'Ada\uFEFF' }, 'update trailing U+FEFF is not White_Space');
+  assertReject(updateCharacterReq, { expected_revision: 0, display_name: '\u0085Ada' }, 'update leading U+0085 is White_Space');
 
   const pagination = { limit: 20, has_more: false };
   assertAccept(detail, { character: validCharacter }, 'character detail');
