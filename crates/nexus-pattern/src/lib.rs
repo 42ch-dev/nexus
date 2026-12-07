@@ -5,23 +5,34 @@
 //! package never hides its peers, and nothing here writes to disk. Presence in the listing is a
 //! local readability fact, never publication, provenance or trust.
 //!
-//! Symlinked package directories are followed; entries that are not directories, broken symlinks
-//! included, are skipped. `package_dir` is a directory name's cursor identity, not its lossy
-//! rendering: valid UTF-8 is kept verbatim and `%` and every byte outside valid UTF-8 are
-//! percent-escaped, so two distinct directories never share one identity and every entry stays
-//! addressable by its own cursor. A name that is not UTF-8 is reported as unavailable instead of
-//! being loaded. Availability means the manifest was readable and valid, the fragment parsed and its
+//! Eligible package-directory symlinks are canonicalized and must resolve at or beneath the
+//! canonical registry root. An eligible entry whose resolved target is outside the root is reported
+//! unavailable with the fixed path-free reason; an in-root symlink remains usable when the target
+//! manifest's `id` matches the link entry's name, and a mismatch is reported as `IdMismatch`.
+//! Hidden and `_`-prefixed entries and entries that are not directories, including dangling symlinks,
+//! are skipped before containment is checked. Non-UTF-8 names are reported unavailable before containment
+//! is checked. `package_dir` is a directory name's cursor identity, not its lossy rendering: valid
+//! UTF-8 is kept verbatim and `%` and every byte outside valid UTF-8 are percent-escaped, so two
+//! distinct directories never share one identity and every entry stays addressable by its own
+//! cursor. Availability means the manifest was readable and valid, the fragment parsed and its
 //! content hash was computed; it does not mean the fragment is structurally valid, which is the
 //! validate and compose stage's check.
 //!
-//! Only a regular `pattern.toml` and `workflow.ir.json` no larger than [`MAX_MEMBER_BYTES`] are
-//! read, so a FIFO, a device node or an oversized member is reported as one unavailable package
-//! instead of stalling or exhausting the scan.
+//! A `pattern.toml` or `workflow.ir.json` member is read only when the descriptor opened for it is a
+//! regular file no larger than [`MAX_MEMBER_BYTES`], and the read is capped at one byte past that
+//! ceiling. How the open behaves is platform-specific: on Unix it is read-only with no-follow,
+//! non-blocking and close-on-exec before any check, so a FIFO is refused as a non-regular file
+//! without waiting for a writer, a symlinked member is refused rather than followed, and a socket
+//! open failure is reported as a non-regular file; that non-stall guarantee is FIFO-specific and
+//! Unix-only, and any other non-regular descriptor is rejected after open. Elsewhere the member is
+//! opened portably and the type and size checks are post-open, so a blocking member such as a FIFO
+//! can stall the scan and a member symlink is followed.
 //!
 //! see docs/specs/orchestration/strategy-composition.md.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::Path;
 
 use nexus_contracts::generated::daemon_api::patterns::pattern_manifest::{
@@ -192,14 +203,20 @@ impl From<&PatternPackage> for PatternSummary {
 ///
 /// # Errors
 ///
-/// Returns the underlying I/O error when the root directory cannot be enumerated. A directory entry
-/// that fails mid-iteration is skipped, and a package that cannot be read is reported as unavailable
-/// instead.
+/// Returns the underlying I/O error when the root cannot be canonicalized or enumerated; a missing
+/// root is an empty listing. A directory entry that fails mid-iteration is skipped. Package-directory
+/// canonicalization or containment failures and member read/parse failures are reported on the
+/// affected package as unavailable rather than failing the scan.
 pub fn scan_pattern_packages(
     patterns_dir: &Path,
     ir_version: u64,
 ) -> std::io::Result<Vec<PatternPackage>> {
-    let entries = match std::fs::read_dir(patterns_dir) {
+    let root = match std::fs::canonicalize(patterns_dir) {
+        Ok(root) => root,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let entries = match std::fs::read_dir(&root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
@@ -211,7 +228,7 @@ pub fn scan_pattern_packages(
         if !entry.path().is_dir() {
             continue;
         }
-        if let Some(package) = package_entry(&entry.path(), entry.file_name(), ir_version) {
+        if let Some(package) = package_entry(&root, &entry.path(), entry.file_name(), ir_version) {
             packages.push(package);
         }
     }
@@ -220,7 +237,12 @@ pub fn scan_pattern_packages(
 }
 
 /// Classify one scanned directory entry; `None` when the discovery convention skips it.
-fn package_entry(directory: &Path, file_name: OsString, ir_version: u64) -> Option<PatternPackage> {
+fn package_entry(
+    root: &Path,
+    directory: &Path,
+    file_name: OsString,
+    ir_version: u64,
+) -> Option<PatternPackage> {
     let lossy = file_name.to_string_lossy();
     if lossy.starts_with('.') || lossy.starts_with('_') {
         return None;
@@ -235,7 +257,7 @@ fn package_entry(directory: &Path, file_name: OsString, ir_version: u64) -> Opti
             reason: Some(Unavailable::NotUtf8Name(file_name).to_string()),
         });
     }
-    Some(read_package(directory, package_dir, ir_version))
+    Some(read_package(root, directory, package_dir, ir_version))
 }
 
 /// Cursor identity of one directory name: valid UTF-8 verbatim, with `%` and every byte outside
@@ -259,8 +281,35 @@ fn package_dir_name(file_name: &OsStr) -> String {
     identity
 }
 
-fn read_package(directory: &Path, package_dir: String, ir_version: u64) -> PatternPackage {
-    let manifest: PatternManifest = match read_text(directory, MANIFEST_FILE)
+fn read_package(
+    root: &Path,
+    directory: &Path,
+    package_dir: String,
+    ir_version: u64,
+) -> PatternPackage {
+    let directory = std::fs::canonicalize(directory)
+        .map_err(|_| Unavailable::PackageDirectoryUnresolvable)
+        .and_then(|directory| {
+            if directory.starts_with(root) {
+                Ok(directory)
+            } else {
+                Err(Unavailable::PackageDirectoryOutsideRoot)
+            }
+        });
+    let directory = match directory {
+        Ok(directory) => directory,
+        Err(reason) => {
+            return PatternPackage {
+                package_dir,
+                manifest: None,
+                fragment: None,
+                content_hash: None,
+                reason: Some(reason.to_string()),
+            };
+        }
+    };
+
+    let manifest: PatternManifest = match read_text(&directory, MANIFEST_FILE)
         .and_then(|text| toml::from_str(&text).map_err(Unavailable::Manifest))
     {
         Ok(manifest) => manifest,
@@ -275,7 +324,7 @@ fn read_package(directory: &Path, package_dir: String, ir_version: u64) -> Patte
         }
     };
 
-    match load(directory, &manifest, &package_dir, ir_version) {
+    match load(&directory, &manifest, &package_dir, ir_version) {
         Ok((fragment, content_hash)) => PatternPackage {
             package_dir,
             manifest: Some(manifest),
@@ -364,7 +413,36 @@ fn check_manifest(
 
 fn read_text(directory: &Path, file: &'static str) -> Result<String, Unavailable> {
     let path = directory.join(file);
-    let metadata = std::fs::metadata(&path).map_err(|source| Unavailable::Read { file, source })?;
+    #[cfg(unix)]
+    let member = {
+        use rustix::fs::{Mode, OFlags};
+
+        rustix::fs::open(
+            &path,
+            OFlags::RDONLY
+                .union(OFlags::NOFOLLOW)
+                .union(OFlags::NONBLOCK)
+                .union(OFlags::CLOEXEC),
+            Mode::empty(),
+        )
+        .map(std::fs::File::from)
+        .map_err(|source| match source {
+            rustix::io::Errno::LOOP | rustix::io::Errno::NXIO | rustix::io::Errno::OPNOTSUPP => {
+                Unavailable::NotRegularFile { file }
+            }
+            source => Unavailable::Read {
+                file,
+                source: source.into(),
+            },
+        })?
+    };
+    #[cfg(not(unix))]
+    let member = std::fs::File::open(&path).map_err(|source| Unavailable::Read { file, source })?;
+
+    // Inspect the opened descriptor rather than re-resolving the path.
+    let metadata = member
+        .metadata()
+        .map_err(|source| Unavailable::Read { file, source })?;
     if !metadata.is_file() {
         return Err(Unavailable::NotRegularFile { file });
     }
@@ -376,7 +454,28 @@ fn read_text(directory: &Path, file: &'static str) -> Result<String, Unavailable
             limit: MAX_MEMBER_BYTES,
         });
     }
-    std::fs::read_to_string(&path).map_err(|source| Unavailable::Read { file, source })
+
+    read_bounded_utf8(member, file)
+}
+
+fn read_bounded_utf8<R: Read>(reader: R, file: &'static str) -> Result<String, Unavailable> {
+    let mut bytes = Vec::new();
+    reader
+        .take(MAX_MEMBER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| Unavailable::Read { file, source })?;
+    let bytes_len = bytes.len() as u64;
+    if bytes_len > MAX_MEMBER_BYTES {
+        return Err(Unavailable::Oversized {
+            file,
+            bytes: bytes_len,
+            limit: MAX_MEMBER_BYTES,
+        });
+    }
+    String::from_utf8(bytes).map_err(|source| Unavailable::Read {
+        file,
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
+    })
 }
 
 const fn document_effect(class: PatternManifestEffectClass) -> WorkflowDocumentEffectSummary {
@@ -424,6 +523,10 @@ const fn summary_slot_kind(kind: ManifestSlotKind) -> SummarySlotKind {
 /// Why one package could not be loaded. Every variant is rendered into the listing's `reason`.
 #[derive(Debug, thiserror::Error)]
 enum Unavailable {
+    #[error("package directory cannot be resolved")]
+    PackageDirectoryUnresolvable,
+    #[error("package directory resolves outside the registry root")]
+    PackageDirectoryOutsideRoot,
     #[error("cannot read `{file}`: {source}")]
     Read {
         file: &'static str,
@@ -472,7 +575,7 @@ mod tests {
     use std::os::unix::ffi::OsStringExt;
     use std::path::Path;
 
-    use super::package_entry;
+    use super::{package_entry, PatternSummary};
 
     /// APFS rejects these names, so the classification is exercised without a filesystem.
     #[test]
@@ -480,8 +583,13 @@ mod tests {
         let entries: Vec<_> = [b"lossy-\xFF".to_vec(), b"lossy-\xFE".to_vec()]
             .into_iter()
             .map(|bytes| {
-                package_entry(Path::new("unused"), OsString::from_vec(bytes), 0)
-                    .expect("a non-UTF-8 name is reported, not skipped")
+                package_entry(
+                    Path::new("unused"),
+                    Path::new("unused"),
+                    OsString::from_vec(bytes),
+                    0,
+                )
+                .expect("a non-UTF-8 name is reported, not skipped")
             })
             .collect();
 
@@ -495,6 +603,16 @@ mod tests {
                 "{:?}",
                 entry.reason
             );
+
+            let summary = PatternSummary::from(entry);
+            assert!(!summary.available);
+            assert_eq!(summary.id, None);
+            assert_eq!(summary.version, None);
+            assert_eq!(summary.description, None);
+            assert_eq!(summary.effect_class, None);
+            assert_eq!(summary.content_hash, None);
+            assert!(summary.slots.is_empty());
+            assert_eq!(summary.requires_capabilities, Vec::<String>::new());
         }
         assert_ne!(entries[0].reason, entries[1].reason);
     }
@@ -504,8 +622,10 @@ mod tests {
         let literal = OsString::from("lossy-%FF");
         let escaped = OsString::from_vec(b"lossy-\xFF".to_vec());
 
-        let literal = package_entry(Path::new("unused"), literal, 0).expect("a name is reported");
-        let escaped = package_entry(Path::new("unused"), escaped, 0).expect("a name is reported");
+        let literal = package_entry(Path::new("unused"), Path::new("unused"), literal, 0)
+            .expect("a name is reported");
+        let escaped = package_entry(Path::new("unused"), Path::new("unused"), escaped, 0)
+            .expect("a name is reported");
 
         assert_eq!(literal.package_dir, "lossy-%25FF");
         assert_eq!(escaped.package_dir, "lossy-%FF");
@@ -515,7 +635,67 @@ mod tests {
     #[test]
     fn hidden_non_utf8_directory_names_are_skipped() {
         for name in [b".hidden-\xFF".to_vec(), b"_hidden-\xFF".to_vec()] {
-            assert!(package_entry(Path::new("unused"), OsString::from_vec(name), 0).is_none());
+            assert!(package_entry(
+                Path::new("unused"),
+                Path::new("unused"),
+                OsString::from_vec(name),
+                0,
+            )
+            .is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use std::io::{Cursor, Error, ErrorKind, Read};
+
+    use super::{read_bounded_utf8, Unavailable, FRAGMENT_FILE, MAX_MEMBER_BYTES};
+
+    #[test]
+    fn bounded_read_rejects_growth_past_the_limit_before_decoding() {
+        struct OverLimitReader {
+            remaining: usize,
+        }
+
+        impl Read for OverLimitReader {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if self.remaining == 0 {
+                    return Err(Error::new(
+                        ErrorKind::UnexpectedEof,
+                        "reader produced more than the bounded prefix",
+                    ));
+                }
+                let count = buffer.len().min(self.remaining);
+                buffer[..count].fill(0xFF);
+                self.remaining -= count;
+                Ok(count)
+            }
+        }
+
+        let error = read_bounded_utf8(
+            OverLimitReader {
+                remaining: usize::try_from(MAX_MEMBER_BYTES + 1).expect("member limit fits usize"),
+            },
+            FRAGMENT_FILE,
+        )
+        .expect_err("a reader that grows past the member limit must be refused");
+
+        match error {
+            Unavailable::Oversized { file, bytes, limit } => {
+                assert_eq!(file, FRAGMENT_FILE);
+                assert_eq!(bytes, MAX_MEMBER_BYTES + 1);
+                assert_eq!(limit, MAX_MEMBER_BYTES);
+            }
+            other => panic!("expected oversized member refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn bounded_read_accepts_the_exact_limit() {
+        let input = vec![b'a'; usize::try_from(MAX_MEMBER_BYTES).expect("member limit fits usize")];
+        let text = read_bounded_utf8(Cursor::new(input), FRAGMENT_FILE)
+            .expect("a member exactly at the limit is accepted");
+        assert_eq!(text.len() as u64, MAX_MEMBER_BYTES);
     }
 }
