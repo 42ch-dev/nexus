@@ -745,6 +745,10 @@ pub async fn promote_outlines_to_index(
 /// Thin wrapper over [`promote_outlines_to_index`]: a conflicting description
 /// or a description the table format cannot represent is returned as the same
 /// `anyhow` error message and no row is written.
+///
+/// This convenience entry point remains for the module's focused tests.
+/// Production sweeps should use [`promote_outlines_to_index`] to read and
+/// commit the index once for the whole batch.
 /// Returns the list of **newly appended** `F###` ids (explicit ids that were
 /// not previously indexed).
 ///
