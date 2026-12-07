@@ -130,6 +130,11 @@ impl ::std::convert::TryFrom<&str> for CharacterDisplayName {
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
         }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(||
+        { ::regress::Regex::with_flags("^\\S(?:[\\s\\S]*\\S)?$", "u").unwrap() });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^\\S(?:[\\s\\S]*\\S)?$\"".into());
+        }
         Ok(Self(value.to_string()))
     }
 }
