@@ -19,7 +19,7 @@ serde_json = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 
-graph-flow = { version = "~0.8.1", default-features = false }
+graph-flow = { workspace = true }
 nexus-home-layout = { path = "../nexus-home-layout" }
 nexus-local-db = { path = "../nexus-local-db" }
 nexus-preset = { path = "../nexus-preset" }

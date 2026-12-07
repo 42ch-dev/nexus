@@ -68,6 +68,9 @@ updates:
           - "*"
         exclude-patterns:
           - "spoke-*"
+          # Lockstep exact pin `=0.57.1` tracks spoke-connect's libp2p minor
+          # line; a grouped float would split them (I-000646 P3-017).
+          - "libp2p"
         update-types:
           - minor
           - patch
