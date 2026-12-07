@@ -561,9 +561,13 @@ const trace = [];
 globalThis.__nexusGuardTrace = trace;
 const current = 'S-1-5-21-111-222-333-1001';
 const owner = '${mode}' === 'foreign-owner' ? 'S-1-5-21-111-222-333-2002' : current;
-const lines = ['O\\t' + owner, 'C\\t' + current, 'W\\t' + owner, 'W\\tS-1-5-18'];
-if ('${mode}' === 'allowed' || '${mode}' === 'foreign-owner') lines.push('W\\tS-1-5-32-544');
-if ('${mode}' === 'inherited') lines.push('W\\tS-1-5-32-545');
+const ace = (sid, flags) => ['A', sid, '2032127', String(flags)].join('\\t');
+const lines = ['O\\t' + owner, 'C\\t' + current, ace(owner, 0), ace('S-1-5-18', 0)];
+if ('${mode}' === 'allowed' || '${mode}' === 'foreign-owner') lines.push(ace('S-1-5-32-544', 0));
+if ('${mode}' === 'inherited') lines.push(ace('S-1-5-32-545', 0));
+// Inherit-only ACEs grant nothing on this directory itself: CREATOR OWNER and
+// Users arrive with the InheritOnly propagation flag and must not deny.
+if ('${mode}' === 'inherit-only') lines.push(ace('S-1-3-0', 2), ace('S-1-5-32-545', 2));
 lines.push('E\\tok');
 
 const realSpawnSync = cp.spawnSync;
@@ -581,7 +585,7 @@ syncBuiltinESMExports();
 Object.defineProperty(process, 'platform', { value: 'win32' });
 `;
 
-/** Preload that removes global fetch before the guard loads (transport drift). *//** Preload that removes global fetch before the guard loads (transport drift). */
+/** Preload that removes global fetch before the guard loads (transport drift). */
 const STRIP_SOURCE = `delete globalThis.fetch;
 globalThis.__nexusFetchStripped = typeof globalThis.fetch;
 `;
@@ -635,6 +639,7 @@ const WINDOWS_ACL_CASES = [
   ['not-a-file', 'attempt_dir_insecure', false],
   ['symlink-exe', 'attempt_dir_insecure', false],
   ['foreign-owner', 'attempt_dir_insecure', true],
+  ['inherit-only', null, true],
 ];
 const windowsAclPath = (mode) => join(FIXTURE_ROOT, `windows-acl-${mode}.mjs`);
 const NON_ASCII_SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'non-ascii-short-write.mjs');

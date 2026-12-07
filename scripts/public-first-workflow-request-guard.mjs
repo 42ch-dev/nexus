@@ -52,7 +52,9 @@
  *     command run from the absolute system PowerShell under
  *     `<SystemRoot>\System32\WindowsPowerShell\v1.0` — never PATH or the
  *     working directory, and never a writable script file — with the directory
- *     passed as a literal environment value and only SIDs printed.
+ *     passed as a literal environment value and only SIDs and numeric rights /
+ *     propagation flags printed. An `InheritOnly` ACE grants nothing on the
+ *     directory itself and is skipped before the write-rights test.
  *  5. The request is forwarded opaque: `originalFetch(input, {...init,
  *     redirect: 'error'})`. `headers`, `body` and `signal` are the caller's own
  *     objects (same references, uninspected, unmodified); only `redirect` is
@@ -80,10 +82,12 @@
  *     chain are synced here, never overwritten, and the attempt is tainted at
  *     load, again before the slot is created, once more after the slot write
  *     before an admission is recorded, and a final time after that admitted
- *     record is durable and before the transport call — so a marker that lands
- *     mid-run can cost this process the slot but can never reach the transport,
- *     and a later process with a healthy filesystem cannot read a disqualified
- *     attempt as clean. A visible marker whose chain cannot be synced here
+ *     record is durable and before the transport call. Those are in-process
+ *     checks, not a lock: a marker that lands between the final check and the
+ *     transport call is an irreducible window this contract does not close, and
+ *     it is bounded by the already-spent slot (the attempt has consumed its
+ *     single request budget, so no second call can follow). A later process with
+ *     a healthy filesystem cannot read a disqualified attempt as clean. A visible marker whose chain cannot be synced here
  *     ends the run with the same exit code, rather than being trusted. Syncing
  *     the chain opens the attempt directory and its parent for reading: a
  *     readable parent is a prerequisite, so a parent this process cannot read is
@@ -176,17 +180,27 @@ const LOOPBACK_HOSTNAMES = new Set(['localhost', '[::1]', '::1']);
 const MAX_PACKAGE_WALK = 12;
 /** SIDs a Windows attempt directory may grant write access to, besides its owner. */
 const WINDOWS_ACL_ALLOWED_SIDS = new Set(['S-1-5-18', 'S-1-5-32-544']);
+/**
+ * `FileSystemRights` bits that grant write authority on this directory:
+ * WriteData, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles,
+ * WriteAttributes, Delete, ChangePermissions and TakeOwnership.
+ */
+const WINDOWS_WRITE_RIGHTS_MASK = 2 | 4 | 16 | 64 | 256 | 65536 | 262144 | 524288;
+/** `PropagationFlags` bit of an ACE that applies only to inherited children. */
+const WINDOWS_INHERIT_ONLY_FLAG = 2;
 /** Bound on the non-interactive ACL query; a hang is an unverifiable ACL. */
 const WINDOWS_ACL_TIMEOUT_MS = 10_000;
 /**
  * Fixed ACL query, shipped as an encoded command so no writable script file is
  * ever executed and no path is interpolated into command text. The attempt
- * directory arrives as a literal environment value and the output is
- * tab-delimited SIDs only, so no path reaches the output.
+ * directory arrives as a literal environment value; the output is one
+ * tab-delimited record per Allow ACE (`A`, SID, rights, propagation flags) plus
+ * the owner/current SIDs and a terminator. SIDs and numbers only — no path, no
+ * environment, no request data. Rights and propagation are classified here, in
+ * one place, so an inherit-only ACE can never be counted as a writer.
  */
 const WINDOWS_ACL_SCRIPT = `$ErrorActionPreference = 'Stop'
 $target = $env:NEXUS_GUARD_ACL_PATH
-$writeMask = 2 -bor 4 -bor 16 -bor 64 -bor 256 -bor 65536 -bor 262144 -bor 524288
 $acl = Get-Acl -LiteralPath $target
 $ownerSid = (New-Object System.Security.Principal.NTAccount($acl.Owner)).Translate([System.Security.Principal.SecurityIdentifier]).Value
 $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -194,9 +208,11 @@ $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Val
 'C' + [char]9 + $currentSid
 foreach ($rule in $acl.Access) {
   if ($rule.AccessControlType.ToString() -ne 'Allow') { continue }
-  if (([int32]$rule.FileSystemRights -band $writeMask) -eq 0) { continue }
   $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
-  'W' + [char]9 + $sid
+  $rights = [int32]$rule.FileSystemRights
+  $flags = 0
+  if ($rule.PropagationFlags -ne $null) { $flags = [int32]$rule.PropagationFlags }
+  'A' + [char]9 + $sid + [char]9 + $rights + [char]9 + $flags
 }
 'E' + [char]9 + 'ok'
 `;
@@ -395,8 +411,22 @@ function validateWindowsAttemptDirAcl(dir) {
     const value = line.slice(tab + 1);
     if (tag === 'O' && ownerSid === null && value !== '') ownerSid = value;
     else if (tag === 'C' && currentSid === null && value !== '') currentSid = value;
-    else if (tag === 'W' && value !== '') writers.push(value);
-    else if (tag === 'E' && value === 'ok') terminated = true;
+    else if (tag === 'A') {
+      const fields = value.split('\t');
+      if (fields.length !== 3) return 'attempt_dir_acl_unverifiable';
+      const [sid, rightsText, flagsText] = fields;
+      const rights = Number(rightsText);
+      const flags = Number(flagsText);
+      if (sid === '' || !Number.isInteger(rights) || !Number.isInteger(flags)) {
+        return 'attempt_dir_acl_unverifiable';
+      }
+      // `InheritOnly` means the ACE grants nothing on this directory — it only
+      // reaches children — so it is skipped before the write-rights test and a
+      // CREATOR OWNER / Users inherit-only grant never reads as a writer here.
+      if ((flags & WINDOWS_INHERIT_ONLY_FLAG) !== 0) continue;
+      if ((rights & WINDOWS_WRITE_RIGHTS_MASK) === 0) continue;
+      if (sid !== '') writers.push(sid);
+    } else if (tag === 'E' && value === 'ok') terminated = true;
     else return 'attempt_dir_acl_unverifiable';
   }
   if (!terminated || ownerSid === null || currentSid === null || writers.length === 0) {
@@ -825,8 +855,8 @@ function installGuard(state) {
     if (spendFailure !== null) throw deny(spendFailure);
     if (markerPresent(state)) {
       // The marker landed while the slot was being written: the slot stays
-      // spent (it was created and synced), but nothing is recorded as admitted
-      // and nothing reaches the transport.
+      // spent (it was created and synced), nothing is recorded as admitted and
+      // this call does not reach the transport.
       taint(state, null, MARKER_REASONS.eventWriteFailed);
       throw deny(DENY.evidenceWriteFailed);
     }
@@ -834,7 +864,9 @@ function installGuard(state) {
     if (markerPresent(state)) {
       // The marker can also land while the admitted record itself is being
       // written and synced. The slot is already spent, so the attempt is
-      // disqualified here and the call never reaches the transport.
+      // disqualified here. Only the window between this check and the call
+      // below remains; it is not closable without an external lock and is
+      // bounded by the spent slot.
       taint(state, null, MARKER_REASONS.eventWriteFailed);
       throw deny(DENY.evidenceWriteFailed);
     }
