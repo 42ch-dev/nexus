@@ -22,7 +22,8 @@
  *   the previous one published.
  * - Writes are published atomically and policy-preserving through the native
  *   publisher; a failed encrypt or a refused target leaves the previous state
- *   fully intact. The plaintext key never reaches an error or a log.
+ *   fully intact, and an internal publication fault fails with actionable
+ *   retry/reinstall guidance. The plaintext key never reaches an error or a log.
  *
  * Host-agnostic: Electron's `safeStorage` is injected as an adapter so the
  * module builds and tests headless under plain Node.
@@ -30,7 +31,7 @@
 
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { publishDocument } from '@42ch/nexus-native';
+import { parseNativeCoreError, publishDocument } from '@42ch/nexus-native';
 import type { ConnectionCredentialUpdate, PublicConnectionConfig } from './desktop-contract.js';
 import { connectionEndpointOrigin, desktopError } from './desktop-contract.js';
 
@@ -87,8 +88,10 @@ function decodeCredential(encoded: string): Uint8Array {
  * policy, stages an owner-only copy in a sealed directory beside the target and
  * renames it after reapplying owner/group/ACL/mode — so a write-denied target
  * refuses and keeps its previous bytes, and an existing `0640` store keeps its
- * policy. A refusal is `secure_store_publish_refused` naming at most an errno
- * token: neither the plaintext key nor the ciphertext ever reaches the error.
+ * policy. A permanent refusal is `secure_store_publish_refused`; an internal,
+ * transient or native-install fault is `secure_store_publish_failed` with a
+ * retry/reinstall remedy. Either names at most an errno token: neither the
+ * plaintext key nor the ciphertext ever reaches the error.
  */
 async function atomicWrite(
   publish: PublishDocument,
@@ -99,14 +102,42 @@ async function atomicWrite(
     mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
     await publish(filePath, contents);
   } catch (err) {
-    const error = err as { code?: unknown; details?: { code?: unknown } } | null;
-    const wire = error?.details?.code ?? error?.code;
-    const detail = typeof wire === 'string' ? wire : 'target refused';
+    const wire = parseNativeCoreError(err);
+    const detail = publishFailureDetail(err);
+    const suffix = detail === null ? '' : ` (${detail})`;
+    // Native `forbidden` is the permanent policy class; a raw errno refusal
+    // from the injected publisher or mkdir is permanent for the same reason.
+    const permanent =
+      wire?.code === 'forbidden' ||
+      (wire === null && detail !== null && Object.hasOwn(PERMANENT_PUBLISH_ERRNOS, detail));
+    if (permanent) {
+      throw desktopError(
+        'secure_store_publish_refused',
+        `connection store could not be published${suffix}: the target is not writable or ` +
+          'replaceable by this user; fix the store file permissions or ownership and retry',
+      );
+    }
     throw desktopError(
-      'secure_store_publish_refused',
-      `connection store could not be published (${detail})`,
+      'secure_store_publish_failed',
+      `connection store could not be published${suffix}: an internal publication fault occurred; ` +
+        'retry the save, and reinstall the app if it persists',
     );
   }
+}
+
+/** Errno tokens whose refusal is a permanent target policy, not a retryable fault. */
+const PERMANENT_PUBLISH_ERRNOS: Record<string, true> = {
+  EACCES: true,
+  EPERM: true,
+  EROFS: true,
+};
+
+/** Keep only an errno-shaped token or a numeric exit status from a raw error. */
+function publishFailureDetail(err: unknown): string | null {
+  const error = err as { code?: unknown; details?: { code?: unknown } } | null;
+  const raw = error?.details?.code ?? error?.code;
+  if (typeof raw === 'number' && Number.isInteger(raw)) return String(raw);
+  return typeof raw === 'string' && /^E[A-Z0-9]{1,20}$/.test(raw) ? raw : null;
 }
 
 function sameEndpoint(a: PublicConnectionConfig, b: PublicConnectionConfig): boolean {
@@ -395,7 +426,8 @@ export class ConnectionStore {
    * publication (or a removal failure — permissions, I/O, …) throws and the
    * in-memory state is left intact, so no false "cleared" is reported while
    * bytes remain on disk. An already-absent file counts as removed. A refused
-   * tombstone surfaces as `secure_store_publish_refused`, a refused removal as
+   * tombstone surfaces as `secure_store_publish_refused` (an internal fault as
+   * `secure_store_publish_failed`), a refused removal as
    * `secure_store_delete_failed`.
    *
    * Runs after every mutation already queued on this store, so an in-flight

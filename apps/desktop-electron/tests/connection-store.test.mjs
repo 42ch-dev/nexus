@@ -808,6 +808,82 @@ test('a write-denied store refuses, keeps ciphertext and state, and never leaks 
   );
 });
 
+test('a native internal publication fault reports secure_store_publish_failed with retry/reinstall guidance', async (t) => {
+  const deps = makeDeps(t, {
+    publish: async () => {
+      throw new Error(
+        JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+      );
+    },
+  });
+  const store = await ConnectionStore.open(deps);
+  const error = await store
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+
+  assert.ok(error, 'an internal fault must be reported');
+  assert.equal(errorCode(error), 'secure_store_publish_failed');
+  assert.match(errorMessage(error), /internal/);
+  assert.match(errorMessage(error), /retry/);
+  assert.match(errorMessage(error), /reinstall/);
+  assert.ok(!errorMessage(error).includes('sk-live-secret'), 'the key never surfaces');
+  assert.equal(existsSync(deps.filePath), false, 'a failed publication writes nothing');
+  assert.equal(await store.get(), null, 'the previous state survives');
+});
+
+test('transient and install faults are secure_store_publish_failed and retain only errno tokens', async (t) => {
+  for (const [code, retained] of [
+    ['ENOSPC', true],
+    ['ERR_DLOPEN_FAILED', false],
+  ]) {
+    const deps = makeDeps(t, {
+      publish: async () => {
+        throw Object.assign(new Error('publisher failed'), { code });
+      },
+    });
+    const store = await ConnectionStore.open(deps);
+    const error = await store
+      .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' })
+      .then(
+        () => null,
+        (rejection) => rejection,
+      );
+
+    assert.equal(errorCode(error), 'secure_store_publish_failed', `${code} is a retryable fault`);
+    assert.match(errorMessage(error), /retry/);
+    assert.match(errorMessage(error), /reinstall/);
+    assert.equal(
+      errorMessage(error).includes(`(${code})`),
+      retained,
+      `${code} retention follows the errno shape`,
+    );
+    assert.ok(!errorMessage(error).includes('sk-live-secret'), `${code} carries no key`);
+  }
+});
+
+test('a raw permission errno is a permanent secure_store_publish_refused', async (t) => {
+  const deps = makeDeps(t, {
+    publish: async () => {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    },
+  });
+  const store = await ConnectionStore.open(deps);
+  const error = await store
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+
+  assert.equal(errorCode(error), 'secure_store_publish_refused');
+  assert.match(errorMessage(error), /\(EACCES\)/);
+  assert.match(errorMessage(error), /permissions/);
+  assert.ok(!errorMessage(error).includes('sk-live-secret'), 'the key never surfaces');
+});
+
 test('an existing 0640 store keeps its mode and group on set', async (t) => {
   const group = foreignGroup();
   if (group === null) {
