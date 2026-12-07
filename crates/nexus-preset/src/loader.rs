@@ -280,140 +280,13 @@ fn validate_bundle_a3(manifest: &PresetManifest, bundle_root: &Path) -> Option<P
     None
 }
 
-/// Path segment for a value inside a parsed YAML document.
-#[derive(Clone)]
-enum PathSeg {
-    Key(String),
-    Index(usize),
-}
-
-/// Collect every number or bool scalar with its dotted document path.
-fn collect_non_string_scalars(
-    value: &serde_yaml::Value,
-    path: &mut Vec<PathSeg>,
-    out: &mut Vec<(Vec<PathSeg>, String)>,
-) {
-    match value {
-        serde_yaml::Value::Mapping(map) => {
-            for (key, child) in map {
-                if let Some(key) = key.as_str() {
-                    path.push(PathSeg::Key(key.to_string()));
-                    collect_non_string_scalars(child, path, out);
-                    path.pop();
-                }
-            }
-        }
-        serde_yaml::Value::Sequence(items) => {
-            for (index, child) in items.iter().enumerate() {
-                path.push(PathSeg::Index(index));
-                collect_non_string_scalars(child, path, out);
-                path.pop();
-            }
-        }
-        serde_yaml::Value::Number(number) => out.push((path.clone(), number.to_string())),
-        serde_yaml::Value::Bool(flag) => out.push((path.clone(), flag.to_string())),
-        _ => {}
-    }
-}
-
-/// Render a path as `preset.description` / `states[0].description`.
-fn format_value_path(path: &[PathSeg]) -> String {
-    let mut out = String::new();
-    for seg in path {
-        match seg {
-            PathSeg::Key(key) => {
-                if !out.is_empty() {
-                    out.push('.');
-                }
-                out.push_str(key);
-            }
-            PathSeg::Index(index) => {
-                out.push('[');
-                out.push_str(&index.to_string());
-                out.push(']');
-            }
-        }
-    }
-    out
-}
-
-/// Replace the scalar at `path` with `replacement`; false when the path misses.
-fn set_scalar_at_path(
-    value: &mut serde_yaml::Value,
-    path: &[PathSeg],
-    replacement: serde_yaml::Value,
-) -> bool {
-    let Some((first, rest)) = path.split_first() else {
-        *value = replacement;
-        return true;
-    };
-    match first {
-        PathSeg::Key(key) => match value {
-            serde_yaml::Value::Mapping(map) => map
-                .get_mut(&serde_yaml::Value::String(key.clone()))
-                .is_some_and(|child| set_scalar_at_path(child, rest, replacement)),
-            _ => false,
-        },
-        PathSeg::Index(index) => match value {
-            serde_yaml::Value::Sequence(items) => items
-                .get_mut(*index)
-                .is_some_and(|child| set_scalar_at_path(child, rest, replacement)),
-            _ => false,
-        },
-    }
-}
-
-/// Recover the field path a strict-pass type error came from.
-///
-/// The strict pass reads an already-parsed value, so its error has no source
-/// span. Each coercible scalar is rendered as text and the one that lets the
-/// strict pass accept the document is the field whose declared type rejects the
-/// scalar; when no scalar explains the failure, no path is reported.
-fn find_strict_error_path(error: &str, value: &serde_yaml::Value) -> Option<String> {
-    let mut candidates = Vec::new();
-    collect_non_string_scalars(value, &mut Vec::new(), &mut candidates);
-    for (path, rendered) in candidates {
-        if !error.contains(&rendered) {
-            continue;
-        }
-        let mut probe = value.clone();
-        if set_scalar_at_path(&mut probe, &path, serde_yaml::Value::String(rendered))
-            && serde_yaml::from_value::<PresetManifest>(probe).is_ok()
-        {
-            return Some(format_value_path(&path));
-        }
-    }
-    None
-}
-
-/// Turn a strict-pass schema failure into a structured, field-named problem.
-///
-/// Field paths are recoverable without a source span; the exact line/column is
-/// not, because the strict pass deserializes a `Value`. When the path cannot be
-/// recovered, the original [`PresetLoadError::YamlParse`] is returned unchanged.
-fn strict_schema_error(strict_err: serde_yaml::Error, yaml: &str) -> PresetLoadError {
-    let message = strict_err.to_string();
-    if let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(yaml) {
-        if let Some(path) = find_strict_error_path(&message, &value) {
-            return PresetLoadError::Validation {
-                len: 1,
-                problems: vec![ValidationProblem {
-                    path,
-                    error: message,
-                }],
-            };
-        }
-    }
-    PresetLoadError::from(strict_err)
-}
-
 /// Accept an in-limit bundle document after both guards.
 ///
 /// Both serde_yaml passes decide together (their intersection): the strict
 /// Value pass rejects unquoted scalars in string fields (`description: 42`),
 /// while the source-located pass rejects source-level constructs the Value pass
 /// folds away (an explicit `null` for a `Vec` field). A strict-only failure
-/// still yields A3's structured errors before the schema problem.
+/// still yields A3's structured errors before the original `YamlParse` error.
 fn accept_bundle_manifest(
     yaml_value: serde_yaml::Value,
     yaml: &str,
@@ -436,8 +309,9 @@ fn accept_bundle_manifest(
                 return Err(err);
             }
             // The strict pass alone rejects scalar coercion (e.g. an unquoted
-            // integer in a string field); name the field.
-            Err(strict_schema_error(strict_err, yaml))
+            // integer in a string field). Public error shape is preserved: the
+            // original YamlParse error carries no source span.
+            Err(PresetLoadError::from(strict_err))
         }
     }
 }
@@ -453,7 +327,10 @@ fn accept_bundle_manifest(
 /// This preserves the pre-refactor bundle contract, which also ran both a
 /// source-typed pass and the strict value pass. The raw-string entry points
 /// ([`load_preset_from_str`], [`load_preset_from_str_with_limits`]) keep their
-/// existing strict value-pass behavior. Adds filesystem-level sandbox
+/// existing strict value-pass behavior. A strict-only schema failure (e.g. an
+/// unquoted integer in a string field) returns the original `YamlParse` error,
+/// which carries no source span or field path; this is a disclosed residual.
+/// Adds filesystem-level sandbox
 /// validation that `template_file` paths resolve within the bundle root.
 ///
 /// # Errors
@@ -2791,8 +2668,8 @@ states:
     }
 
     /// The source pass coerces an unquoted integer into a string field while
-    /// the strict value pass rejects it, so the bundle reports a structured
-    /// problem naming the field instead of loading.
+    /// the strict value pass rejects it, so the bundle keeps the public
+    /// `YamlParse` shape (no source span) instead of loading.
     #[test]
     fn load_preset_bundle_rejects_scalar_in_string_field() {
         let yaml = r#"preset:
@@ -2830,16 +2707,17 @@ states:
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
         assert!(
-            matches!(&err, PresetLoadError::Validation { .. }),
-            "expected a structured problem for the strict-only rejection: {err:?}"
+            matches!(&err, PresetLoadError::YamlParse(_)),
+            "the strict-only rejection must keep the YamlParse shape: {err:?}"
         );
-        let problems = err.problems();
-        assert_eq!(problems.len(), 1, "expected one problem: {problems:?}");
-        assert_eq!(problems[0].path, "preset.description");
+        let msg = format!("{err}");
         assert!(
-            problems[0].error.contains("expected a string"),
-            "problem must keep the strict type error: {}",
-            problems[0].error
+            msg.contains("expected a string"),
+            "error must keep the strict type message: {msg}"
+        );
+        assert!(
+            !msg.contains("at line"),
+            "known limitation: the strict-only error carries no source span: {msg}"
         );
     }
 
