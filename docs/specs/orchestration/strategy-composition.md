@@ -52,9 +52,10 @@ targets, which the Unix member rules below refuse.
 On Unix every member is opened read-only with no-follow, non-blocking and close-on-exec before any type
 or size check, and the checks then read the opened descriptor rather than the path. A member that is a
 final-component symlink, a FIFO or another non-regular file is one unavailable package — the symlink is
-refused instead of followed, and the FIFO is refused without waiting for a writer. A member larger than
-`MAX_MEMBER_BYTES` (1 MiB) is unavailable, and the read is capped at one byte over that limit so a file
-that grows after the metadata check is still refused. This refuses a member symlink even when its target
+refused instead of followed, the FIFO is refused without waiting for a writer, and a socket open failure
+is reported as a non-regular file. A member larger than `MAX_MEMBER_BYTES` (1 MiB) is unavailable, and
+the read is capped at one byte over that limit so a file that grows after the metadata check is still
+refused. This refuses a member symlink even when its target
 is an in-root regular file: on Unix a member must itself be a regular file.
 
 Two layouts that used to load stop loading. A package directory symlinked to a location outside the
