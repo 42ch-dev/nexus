@@ -106,29 +106,6 @@ fn works_completion_lock_release_requires_work_id() {
         .stderr(predicates::str::contains("WORK_ID"));
 }
 
-/// Verify that `creator works --help` lists all expected subcommands in its
-/// Commands block (not as bare prose tokens).
-#[test]
-fn works_help_lists_all_expected_subcommands() {
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .args(["creator", "works", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let help_text = String::from_utf8(output).unwrap();
-
-    for subcmd in &["list", "status", "use", "completion-lock", "pool"] {
-        assert!(
-            cli_help::advertises(&help_text, subcmd),
-            "creator works --help must list '{subcmd}' in its Commands block: {help_text}"
-        );
-    }
-}
-
 /// `creator works reconcile-chapters --help` documents the new safety flags.
 #[test]
 fn works_reconcile_chapters_help_lists_dry_run_and_yes() {

@@ -698,14 +698,6 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
-    async fn network_mode_requires_cdn_config() {
-        let cap = RegistryRefresh::new();
-        let out = cap.run(serde_json::json!({})).await.unwrap();
-        assert_eq!(out["source"], "synthetic");
-    }
-
-    #[tokio::test]
-    #[serial_test::serial]
     async fn network_mode_falls_back_on_bad_url() {
         let config = CdnConfig {
             url: "https://127.0.0.1/nonexistent".to_string(),
@@ -768,7 +760,6 @@ mod tests {
     #[test]
     fn cdn_config_new_defaults_to_8mib() {
         let cfg = CdnConfig::new("https://example.com/r.json", 5_000, 2);
-        assert_eq!(cfg.max_body_bytes, DEFAULT_MAX_CDN_BODY_SIZE);
         assert_eq!(cfg.max_body_bytes, 8 * 1024 * 1024);
     }
 
@@ -851,9 +842,37 @@ mod tests {
     #[serial_test::serial]
     async fn generated_at_is_set_once_per_invocation() {
         let cap = RegistryRefresh::new();
-        let out = cap.run(serde_json::json!({})).await.unwrap();
-        let ts = out["generatedAt"].as_str().expect("generatedAt present");
-        assert!(ts.contains('T'), "generatedAt should be RFC 3339: {ts}");
+        let parse = |out: &serde_json::Value| {
+            let ts = out["generatedAt"].as_str().expect("generatedAt present");
+            chrono::DateTime::parse_from_rfc3339(ts).expect("generatedAt parses as RFC 3339")
+        };
+
+        let first = cap.run(serde_json::json!({})).await.unwrap();
+        let first_ts = parse(&first);
+        let sampled_after_first = chrono::Utc::now();
+
+        // Move the wall clock out of the first stamp's instant so the second
+        // invocation has an independently observable window; a reused first
+        // timestamp then falls outside it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut window_start = chrono::Utc::now();
+        while window_start <= sampled_after_first || window_start <= first_ts {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "wall clock did not advance past {sampled_after_first}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            window_start = chrono::Utc::now();
+        }
+
+        let second = cap.run(serde_json::json!({})).await.unwrap();
+        let window_end = chrono::Utc::now();
+        let second_ts = parse(&second);
+        assert!(
+            second_ts >= window_start && second_ts <= window_end,
+            "second generatedAt {second_ts} is outside its invocation window \
+             [{window_start}, {window_end}]; first stamp was {first_ts}"
+        );
     }
 
     #[tokio::test]

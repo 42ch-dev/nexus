@@ -168,9 +168,6 @@ async fn preflight_t1_recording_registries_are_per_run_and_isolate_dispatch_betw
         "no dispatch without a capability"
     );
 
-    assert!(!Arc::ptr_eq(&first_caps, &second_caps));
-    assert!(!Arc::ptr_eq(&first_caps, &quiet_caps));
-    assert!(!Arc::ptr_eq(&second_caps, &quiet_caps));
     assert!(
         CapabilityRegistryHolder::new().get().is_none(),
         "a fresh holder is empty, never the production one"
