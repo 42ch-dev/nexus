@@ -792,7 +792,11 @@ fn atomic_write(path: &Path, contents: &str) -> std::io::Result<()> {
             Ok(())
         }
         Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
+            // A refused exclusive open means the staging path belongs to
+            // someone else; only a temp this call created may be unlinked.
+            if e.temp_created {
+                let _ = std::fs::remove_file(&tmp);
+            }
             Err(crate::atomic_write::AtomicWriteError::into_io(e))
         }
     }

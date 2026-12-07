@@ -41,15 +41,35 @@ pub enum Stage {
 pub struct AtomicWriteError {
     pub stage: Stage,
     pub source: io::Error,
+    /// Whether this call created `tmp_path` before failing. A caller's
+    /// cleanup policy may unlink the path only when this is true: a refused
+    /// exclusive open leaves an entry (a stale file, a symlink, or another
+    /// writer's staged file) that this call does not own.
+    pub temp_created: bool,
 }
 
 impl AtomicWriteError {
-    fn at(stage: Stage) -> impl FnOnce(io::Error) -> Self {
-        move |source| Self { stage, source }
+    /// The failure happened before this call created the temp file.
+    fn before_create(stage: Stage) -> impl FnOnce(io::Error) -> Self {
+        move |source| Self {
+            stage,
+            source,
+            temp_created: false,
+        }
+    }
+
+    /// The failure happened after this call created the temp file.
+    fn after_create(stage: Stage) -> impl FnOnce(io::Error) -> Self {
+        move |source| Self {
+            stage,
+            source,
+            temp_created: true,
+        }
     }
 
     /// Discard the stage tag; used by callers that report a plain
-    /// `io::Result` or fold every stage into one error code.
+    /// `io::Result` or fold every stage into one error code. Read
+    /// [`temp_created`](Self::temp_created) before calling this.
     pub fn into_io(self) -> io::Error {
         self.source
     }
@@ -75,11 +95,11 @@ pub fn prepare_temp(tmp_path: &Path, content: &[u8]) -> Result<(), AtomicWriteEr
         .write(true)
         .create_new(true)
         .open(tmp_path)
-        .map_err(AtomicWriteError::at(Stage::Write))?;
+        .map_err(AtomicWriteError::before_create(Stage::Write))?;
     file.write_all(content)
-        .map_err(AtomicWriteError::at(Stage::Write))?;
+        .map_err(AtomicWriteError::after_create(Stage::Write))?;
     file.sync_all()
-        .map_err(AtomicWriteError::at(Stage::TempSync))?;
+        .map_err(AtomicWriteError::after_create(Stage::TempSync))?;
 
     Ok(())
 }
@@ -96,20 +116,22 @@ pub fn commit(
     tmp_path: &Path,
     fsync_final: bool,
 ) -> Result<(), AtomicWriteError> {
-    std::fs::rename(tmp_path, target_path).map_err(AtomicWriteError::at(Stage::Rename))?;
+    std::fs::rename(tmp_path, target_path)
+        .map_err(AtomicWriteError::after_create(Stage::Rename))?;
 
     if fsync_final {
-        let final_file =
-            std::fs::File::open(target_path).map_err(AtomicWriteError::at(Stage::FinalSync))?;
+        let final_file = std::fs::File::open(target_path)
+            .map_err(AtomicWriteError::after_create(Stage::FinalSync))?;
         final_file
             .sync_all()
-            .map_err(AtomicWriteError::at(Stage::FinalSync))?;
+            .map_err(AtomicWriteError::after_create(Stage::FinalSync))?;
     }
 
     if let Some(parent) = target_path.parent() {
-        let dir = std::fs::File::open(parent).map_err(AtomicWriteError::at(Stage::DirOpen))?;
+        let dir =
+            std::fs::File::open(parent).map_err(AtomicWriteError::after_create(Stage::DirOpen))?;
         dir.sync_all()
-            .map_err(AtomicWriteError::at(Stage::DirSync))?;
+            .map_err(AtomicWriteError::after_create(Stage::DirSync))?;
     }
 
     Ok(())
@@ -185,6 +207,10 @@ mod tests {
             matches!(error.stage, Stage::Write),
             "unexpected stage: {error:?}"
         );
+        assert!(
+            !error.temp_created,
+            "a refused exclusive open must not claim the existing entry"
+        );
         assert_eq!(error.source.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(
             std::fs::read(&tmp).expect("read stale temp"),
@@ -208,6 +234,10 @@ mod tests {
 
         let error = prepare_temp(&tmp, b"clobbered").expect_err("O_EXCL refuses a symlink");
 
+        assert!(
+            !error.temp_created,
+            "the refused symlink belongs to someone else"
+        );
         assert_eq!(error.source.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(
             std::fs::read(&victim).expect("read victim"),

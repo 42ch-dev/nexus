@@ -309,19 +309,38 @@ fn staged_temp_path(target: &Path) -> PathBuf {
 /// join error with the rename potentially already applied, not a rollback.
 pub async fn fsync_write_atomic(target: PathBuf, content: String) -> std::io::Result<()> {
     let temp_path = staged_temp_path(&target);
+    fsync_write_atomic_at(target, temp_path, content).await
+}
 
+/// [`fsync_write_atomic`] with an explicit temp path: the seam that lets a
+/// test occupy the selected sibling.
+async fn fsync_write_atomic_at(
+    target: PathBuf,
+    temp_path: PathBuf,
+    content: String,
+) -> std::io::Result<()> {
     let cancelled = Arc::new(AtomicBool::new(false));
+    let created = Arc::new(AtomicBool::new(false));
     let mut guard = TempFileGuard {
         path: temp_path.clone(),
         cancelled: Arc::clone(&cancelled),
+        created: Arc::clone(&created),
         armed: true,
     };
 
     let write_temp = temp_path.clone();
     let prepare_cancelled = Arc::clone(&cancelled);
+    let prepare_created = Arc::clone(&created);
     let prepare_result = match tokio::task::spawn_blocking(move || {
-        crate::atomic_write::prepare_temp(&write_temp, content.as_bytes())
-            .map_err(crate::atomic_write::AtomicWriteError::into_io)?;
+        if let Err(error) = crate::atomic_write::prepare_temp(&write_temp, content.as_bytes()) {
+            // A refused exclusive open leaves an entry this run does not own.
+            // Only a temp this run actually created may be unlinked.
+            if error.temp_created {
+                let _ = std::fs::remove_file(&write_temp);
+            }
+            return Err(error.into_io());
+        }
+        prepare_created.store(true, Ordering::SeqCst);
         if prepare_cancelled.load(Ordering::SeqCst) {
             // The write future was dropped while this prepare was queued or
             // in flight: its guard already unlinked the path, so drop the
@@ -359,19 +378,21 @@ pub async fn fsync_write_atomic(target: PathBuf, content: String) -> std::io::Re
         Err(e) => Err(e),
     };
 
-    cleanup_temp_on_failure(write_result, &temp_path).await
+    cleanup_temp_on_failure(write_result, &temp_path, created.load(Ordering::SeqCst)).await
 }
 
 /// Cancellation guard for `fsync_write_atomic`'s staged temp file.
 ///
 /// Dropping the write future runs this `Drop`: it flips the shared cancel
 /// flag so a prepare closure still in flight unlinks the temp it recreates,
-/// then best-effort removes the path itself. [`disarm`](Self::disarm) runs
-/// immediately before the commit task is spawned — from then on the temp
-/// belongs to the rename and is only removed by the failure cleanup.
+/// then best-effort removes the path — but only once this run created it.
+/// [`disarm`](Self::disarm) runs immediately before the commit task is
+/// spawned — from then on the temp belongs to the rename and is only removed
+/// by the failure cleanup.
 struct TempFileGuard {
     path: PathBuf,
     cancelled: Arc<AtomicBool>,
+    created: Arc<AtomicBool>,
     armed: bool,
 }
 
@@ -385,23 +406,31 @@ impl Drop for TempFileGuard {
     fn drop(&mut self) {
         if self.armed {
             self.cancelled.store(true, Ordering::SeqCst);
-            let _ = std::fs::remove_file(&self.path);
+            // A refused exclusive open leaves a path this run never owned.
+            if self.created.load(Ordering::SeqCst) {
+                let _ = std::fs::remove_file(&self.path);
+            }
         }
     }
 }
 
-/// `fsync_write_atomic`'s single failure-exit: remove the caller-owned temp
-/// file and return the error, or pass `Ok` through. Every failure path —
-/// kernel error or blocking-task join failure — funnels through here so the
-/// temp file never survives a failed write.
+/// `fsync_write_atomic`'s single failure-exit: remove the staged temp file
+/// this run created and return the error, or pass `Ok` through. `created`
+/// gates the unlink, so a failure before the exclusive open leaves a
+/// pre-existing entry alone. A panic between create and publication (join
+/// error) is not rolled back: ownership is then unknowable and the staged
+/// file may survive.
 async fn cleanup_temp_on_failure(
     result: std::io::Result<()>,
     temp_path: &Path,
+    created: bool,
 ) -> std::io::Result<()> {
     match result {
         Ok(()) => Ok(()),
         Err(e) => {
-            let _ = tokio::fs::remove_file(temp_path).await;
+            if created {
+                let _ = tokio::fs::remove_file(temp_path).await;
+            }
             Err(e)
         }
     }
@@ -1167,22 +1196,101 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn cleanup_temp_on_failure_removes_the_temp_file_only_on_error() {
+    async fn cleanup_temp_on_failure_removes_only_a_temp_this_write_created() {
         let dir = tempfile::tempdir().expect("temp dir");
         let temp_path = dir.path().join("chapter.md.tmp.1.1");
         std::fs::write(&temp_path, "staged bytes").expect("seed temp file");
 
-        let err = cleanup_temp_on_failure(Err(std::io::Error::other("join failure")), &temp_path)
-            .await
-            .expect_err("error propagates");
+        let err =
+            cleanup_temp_on_failure(Err(std::io::Error::other("join failure")), &temp_path, true)
+                .await
+                .expect_err("error propagates");
         assert_eq!(err.kind(), std::io::ErrorKind::Other);
-        assert!(!temp_path.exists(), "failed write leaves no temp file");
+        assert!(!temp_path.exists(), "an owned temp file is removed");
 
-        std::fs::write(&temp_path, "staged bytes").expect("reseed temp file");
-        cleanup_temp_on_failure(Ok(()), &temp_path)
+        std::fs::write(&temp_path, "someone else's bytes").expect("reseed temp file");
+        cleanup_temp_on_failure(
+            Err(std::io::Error::other("open refused")),
+            &temp_path,
+            false,
+        )
+        .await
+        .expect_err("error propagates");
+        assert_eq!(
+            std::fs::read(&temp_path).expect("read temp"),
+            b"someone else's bytes",
+            "an entry this run never created is left alone"
+        );
+
+        cleanup_temp_on_failure(Ok(()), &temp_path, true)
             .await
             .expect("ok passes through");
         assert!(temp_path.exists(), "successful write keeps the temp path");
+    }
+
+    /// AUDIT-005 review: an occupied selected temp path is refused, and the
+    /// cleanup-owning layer must neither unlink that pre-existing entry nor
+    /// touch the destination.
+    #[tokio::test]
+    async fn occupied_temp_path_leaves_the_existing_entry_and_target_intact() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join("chapter.md");
+        std::fs::write(&target, "old bytes").expect("seed target");
+        let temp_path = dir.path().join("chapter.md.tmp.occupied");
+        std::fs::write(&temp_path, "another writer's staged bytes").expect("occupy temp path");
+
+        let error =
+            fsync_write_atomic_at(target.clone(), temp_path.clone(), "new bytes".to_string())
+                .await
+                .expect_err("exclusive creation refuses the occupied path");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            std::fs::read(&temp_path).expect("read occupied entry"),
+            b"another writer's staged bytes",
+            "the refused entry is not unlinked"
+        );
+        assert_eq!(
+            std::fs::read(&target).expect("read target"),
+            b"old bytes",
+            "the destination is untouched"
+        );
+    }
+
+    /// The same refusal must leave a symlink planted at the temp path alone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn occupied_symlink_temp_path_is_left_alone() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join("chapter.md");
+        std::fs::write(&target, "old bytes").expect("seed target");
+        let victim = dir.path().join("victim.txt");
+        std::fs::write(&victim, "do not touch").expect("seed victim");
+        let temp_path = dir.path().join("chapter.md.tmp.link");
+        symlink(&victim, &temp_path).expect("plant symlink at the temp path");
+
+        let error =
+            fsync_write_atomic_at(target.clone(), temp_path.clone(), "new bytes".to_string())
+                .await
+                .expect_err("exclusive creation refuses the symlink");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(
+            temp_path.symlink_metadata().is_ok(),
+            "the refused symlink is not unlinked"
+        );
+        assert_eq!(
+            std::fs::read(&victim).expect("read victim"),
+            b"do not touch",
+            "the symlink target is untouched"
+        );
+        assert_eq!(
+            std::fs::read(&target).expect("read target"),
+            b"old bytes",
+            "the destination is untouched"
+        );
     }
 
     /// Dropping `fsync_write_atomic` while its prepare stage is still queued
