@@ -90,4 +90,64 @@ describe('useApplyStrategy', () => {
     expect(applyStrategy).toHaveBeenCalledWith('preset-a', { approval_content_hash: 'a'.repeat(64) });
     expect(applyStrategy).toHaveBeenCalledWith('preset-b', { approval_content_hash: 'b'.repeat(64) });
   });
+
+  it('restores the completed result when returning to a target whose request finished elsewhere', async () => {
+    const target = Promise.withResolvers<AppliedStrategy>();
+    applyStrategy.mockReturnValue(target.promise);
+
+    const { result, rerender } = renderHook(({ presetId }) => useApplyStrategy(presetId), {
+      initialProps: { presetId: 'preset-a' },
+      wrapper,
+    });
+
+    let call!: Promise<AppliedStrategy>;
+    act(() => {
+      call = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    rerender({ presetId: 'preset-b' });
+    expect(result.current.application).toBeNull();
+
+    await act(async () => {
+      target.resolve(appliedRow('apl_preset_a'));
+      await call;
+    });
+
+    rerender({ presetId: 'preset-a' });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_preset_a'),
+    });
+  });
+
+  it('still shows pending when returning to a target whose request is in flight', async () => {
+    const target = Promise.withResolvers<AppliedStrategy>();
+    applyStrategy.mockReturnValue(target.promise);
+
+    const { result, rerender } = renderHook(({ presetId }) => useApplyStrategy(presetId), {
+      initialProps: { presetId: 'preset-a' },
+      wrapper,
+    });
+
+    let call!: Promise<AppliedStrategy>;
+    act(() => {
+      call = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+
+    rerender({ presetId: 'preset-b' });
+    expect(result.current.application).toBeNull();
+
+    rerender({ presetId: 'preset-a' });
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    await act(async () => {
+      target.resolve(appliedRow('apl_preset_a'));
+      await call;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_preset_a'),
+    });
+  });
 });
