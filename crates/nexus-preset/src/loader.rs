@@ -2708,7 +2708,11 @@ states:
         let caps = test_capability_registry();
         let err = load_preset(&bundle_root, &caps).unwrap_err();
         match &err {
-            PresetLoadError::YamlParse(_) => {
+            PresetLoadError::YamlParse(e) => {
+                assert!(
+                    e.location().is_none(),
+                    "the strict-only rejection must not carry a source span: {e:?}"
+                );
                 let message = format!("{err}");
                 assert!(
                     message.contains("integer") && message.contains("string"),
@@ -2717,6 +2721,17 @@ states:
             }
             other => panic!("the strict-only rejection must keep the YamlParse shape: {other:?}"),
         }
+
+        // Differential: serde_yaml does expose a location for source-typed
+        // failures, so the strict arm's missing span is meaningful, not a
+        // tautology of the error type.
+        let located_source = yaml.replace("version: 1", "version: not-a-number");
+        let source_err = serde_yaml::from_str::<PresetManifest>(&located_source)
+            .expect_err("a nonnumeric version must fail the source pass");
+        assert!(
+            source_err.location().is_some(),
+            "the source pass must expose a location for a typed failure"
+        );
     }
 
     /// Observed `(Ok strict, Err source)` trigger: the Value pass accepts an
