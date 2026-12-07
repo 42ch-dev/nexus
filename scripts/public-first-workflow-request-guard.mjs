@@ -61,22 +61,26 @@
  *     and the parent entry of that directory are all synced. The chain those
  *     records hang off — the `events` entry, the attempt directory's entry and
  *     the attempt directory's parent entry — is synced at load, before anything
- *     is recorded; a load whose directory sync fails writes the marker (whose
- *     own chain is synced the same way) and taints the attempt, and terminates
- *     the child when even that marker cannot be made durable, so an attempt
- *     whose evidence chain is not durable can never later read as clean. A
- *     marker that appeared first (another process sharing the attempt) is
- *     adopted the same way: the visible record and its chain are synced here,
- *     never overwritten, and the attempt is tainted before any spend or
- *     dispatch — so a later process with a healthy filesystem cannot read a
- *     disqualified attempt as clean. A visible marker whose chain cannot be
- *     synced here ends the run with the same exit code, rather than being
- *     trusted. A run whose records are incomplete therefore cannot be read as a
- *     qualified one by counting events. If even the marker cannot be written,
- *     or if the ceiling cannot be **locked** (a pre-existing non-configurable
- *     `fetch`), the guard terminates the child with exit code 78 instead of
- *     continuing — a replaceable wrapper or an unrecorded attempt must never be
- *     able to leave a green result behind.
+ *     is recorded; a load whose directory sync fails keeps the event channel
+ *     usable (the failure is recorded there as `events_dir_unsynced`), writes
+ *     the marker (whose own chain is synced the same way) and taints the
+ *     attempt, and terminates the child when even that marker cannot be made
+ *     durable, so an attempt whose evidence chain is not durable can never
+ *     later read as clean. A marker that appeared first (another process
+ *     sharing the attempt) is adopted the same way: the visible record and its
+ *     chain are synced here, never overwritten, and the attempt is tainted at
+ *     load, again before the slot is created, and once more after the slot
+ *     write before an admission is acknowledged — so a marker that lands
+ *     mid-run can cost this process the slot but can never reach the transport,
+ *     and a later process with a healthy filesystem cannot read a disqualified
+ *     attempt as clean. A visible marker whose chain cannot be synced here
+ *     ends the run with the same exit code, rather than being trusted. A run
+ *     whose records are incomplete therefore cannot be read as a qualified one
+ *     by counting events. If even the marker cannot be written, or if the
+ *     ceiling cannot be **locked** (a pre-existing non-configurable `fetch`),
+ *     the guard terminates the child with exit code 78 instead of continuing —
+ *     a replaceable wrapper or an unrecorded attempt must never be able to leave
+ *     a green result behind.
  *
  * Evidence (credential-free, in the attempt directory the driver allocates
  * once and never resets):
@@ -365,26 +369,36 @@ function initialize() {
       const eventsDir = join(values.attemptDir, 'events');
       try {
         mkdirSync(eventsDir, { recursive: true, mode: 0o700 });
+        // The channel is usable from here on: a directory-entry sync failure
+        // below disqualifies the attempt but must not cost it the ability to
+        // record why it was disqualified.
+        state.eventsDir = eventsDir;
+      } catch {
+        state.problems.push('events_dir_unavailable');
+        // No event channel exists at all, so there is no `denied` record that
+        // could carry this failure: leave the durable disqualifier the taint
+        // path owns instead of an attempt a later, durable run could read clean.
+        taint(state, null, MARKER_REASONS.eventWriteFailed);
+      }
+      if (state.eventsDir !== null) {
         // The whole chain a later record depends on, synced before anything is
         // recorded: the `events` entry, the attempt directory's entry, and the
         // attempt directory's own parent entry (the last one `spend` also syncs
         // before it acknowledges an admission).
-        syncDirectoryEntry(values.attemptDir);
-        syncDirectoryEntry(dirname(values.attemptDir));
-        state.eventsDir = eventsDir;
-      } catch {
-        state.problems.push('events_dir_unavailable');
-        // No event channel exists yet, so there is no `denied` record that could
-        // carry this failure: leave the durable disqualifier the taint path owns
-        // instead of an attempt that a later, durable run could read as clean.
-        taint(state, null, MARKER_REASONS.eventWriteFailed);
-      }
-      if (markerPresent(state)) {
-        // A disqualifier that a previous process left behind governs every
-        // process sharing this attempt directory: adopt it before any spend or
-        // dispatch (the marker is re-synced, never overwritten), so a fresh
-        // process with a healthy filesystem cannot read the attempt as clean.
-        taint(state, null, MARKER_REASONS.eventWriteFailed);
+        try {
+          syncDirectoryEntry(values.attemptDir);
+          syncDirectoryEntry(dirname(values.attemptDir));
+        } catch {
+          state.problems.push('events_dir_unsynced');
+          taint(state, null, MARKER_REASONS.eventWriteFailed);
+        }
+        if (markerPresent(state)) {
+          // A disqualifier that a previous process left behind governs every
+          // process sharing this attempt directory: adopt it before any spend or
+          // dispatch (the marker is re-synced, never overwritten), so a fresh
+          // process with a healthy filesystem cannot read the attempt as clean.
+          taint(state, null, MARKER_REASONS.eventWriteFailed);
+        }
       }
     } else {
       state.problems.push(dir.problem);
@@ -426,16 +440,19 @@ function syncDirectoryEntry(dirPath) {
  * returning: every byte reaches the file, the file is synced, then each of
  * `dirs` (child first) is synced so the new entries survive a power loss.
  * Throws on any failure — including a write that cannot progress — so a caller
- * never reports durability it does not have.
+ * never reports durability it does not have. The payload is encoded once and
+ * accounted in bytes: `writeSync` reports bytes, so slicing the string by its
+ * UTF-16 length would desynchronise the two and corrupt any non-ASCII record.
  */
 function writeDurable(target, payload, dirs) {
   const fd = openSync(target, 'wx', 0o600);
   try {
+    const bytes = Buffer.from(payload, 'utf8');
     let written = 0;
-    while (written < payload.length) {
-      const bytes = writeSync(fd, payload.slice(written));
-      if (!(bytes > 0)) throw new Error('guard record write made no progress');
-      written += bytes;
+    while (written < bytes.length) {
+      const wrote = writeSync(fd, bytes.subarray(written));
+      if (!(wrote > 0)) throw new Error('guard record write made no progress');
+      written += wrote;
     }
     fsyncSync(fd);
   } finally {
@@ -648,6 +665,13 @@ function installGuard(state) {
     }
     const spendFailure = spend(state);
     if (spendFailure !== null) throw deny(spendFailure);
+    if (markerPresent(state)) {
+      // The marker landed while the slot was being written: the slot stays
+      // spent (it was created and synced), but nothing is recorded as admitted
+      // and nothing reaches the transport.
+      taint(state, null, MARKER_REASONS.eventWriteFailed);
+      throw deny(DENY.evidenceWriteFailed);
+    }
     if (!persistEvent(state, 'admitted', ADMITTED_CATEGORY)) throw deny(DENY.evidenceWriteFailed);
     return captured(input, forwardedInit(init));
   };
