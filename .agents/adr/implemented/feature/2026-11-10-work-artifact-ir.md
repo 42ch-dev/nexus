@@ -268,7 +268,7 @@ The inventory is six named modules plus one glob:
 | `crates/nexus-capability/src/rules_layers.rs` | Named module |
 | `crates/nexus-capability/src/builtins/*.rs` | Glob: every file in the directory is scanned by default, so a new builtin writer needs no inventory edit |
 
-Those entries live in four crates — `nexus-core`, `nexus-local-db`, `nexus-orchestration`, and `nexus-capability`. The remaining 29 workspace crates (`nexus-acp-host`, `nexus-agent-host`, `nexus-cloud-domain`, `nexus-cloud-sync`, `nexus-compute-policy`, `nexus-config-metadata`, `nexus-connect`, `nexus-contracts`, `nexus-core-node`, `nexus-creator`, `nexus-creator-memory`, `nexus-embedding`, `nexus-execution`, `nexus-home-layout`, `nexus-knowledge`, `nexus-memory-conformance`, `nexus-memory-provider`, `nexus-moment-context-assembly`, `nexus-narrative`, `nexus-pattern`, `nexus-preset`, `nexus-provider-conformance`, `nexus-provider-ports`, `nexus-session-storage`, `nexus-spoke-adapter`, `nexus-storage-guard`, `nexus-wasm-host`, `nexus-workflow-ir`, `nexus-workflow-simulate`) are unscanned. The guard is therefore not repository-wide Work-writer coverage, and no claim in this record treats a write outside the inventory as guarded.
+Those entries live in four crates — `nexus-core`, `nexus-local-db`, `nexus-orchestration`, and `nexus-capability`. The workspace has 34 members; the remaining 30 are unscanned: the crates `nexus-acp-host`, `nexus-agent-host`, `nexus-cloud-domain`, `nexus-cloud-sync`, `nexus-compute-policy`, `nexus-config-metadata`, `nexus-connect`, `nexus-contracts`, `nexus-core-node`, `nexus-creator`, `nexus-creator-memory`, `nexus-embedding`, `nexus-execution`, `nexus-home-layout`, `nexus-knowledge`, `nexus-memory-conformance`, `nexus-memory-provider`, `nexus-moment-context-assembly`, `nexus-narrative`, `nexus-pattern`, `nexus-preset`, `nexus-provider-conformance`, `nexus-provider-ports`, `nexus-session-storage`, `nexus-spoke-adapter`, `nexus-storage-guard`, `nexus-wasm-host`, `nexus-workflow-ir`, `nexus-workflow-simulate`, and the `apps/nexus42` application. The guard is therefore not repository-wide Work-writer coverage, and no claim in this record treats a write outside the inventory as guarded.
 
 The allowlist contains exactly four exemptions — three synchronous scaffold rollback restores and one test-support recorder:
 
@@ -307,7 +307,7 @@ The resulting standing behavior is:
 4. Novel sync still discovers canonical `Stories/*.md`.
 5. The Work port has no Workflow IR compile/runtime dependency.
 6. First-write parent creation matches prior tool behavior.
-7. The P5 guard rejects new direct writes outside its four exact exemptions — three scaffold rollback restores and the `work_commit.rs` test-support recorder — in the six named modules plus the `crates/nexus-capability/src/builtins/*.rs` glob; the other 29 crates are unscanned.
+7. The P5 guard rejects new direct writes outside its four exact exemptions — three scaffold rollback restores and the `work_commit.rs` test-support recorder — in the six named modules plus the `crates/nexus-capability/src/builtins/*.rs` glob; the other 30 workspace members, including `apps/nexus42`, are unscanned.
 
 The open costs and design sensitivities are explicit:
 
