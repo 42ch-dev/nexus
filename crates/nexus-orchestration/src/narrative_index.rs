@@ -361,6 +361,12 @@ fn cell(cells: &[String], idx: usize) -> String {
     cells.get(idx).cloned().unwrap_or_default()
 }
 
+/// `true` when a description round-trips the pipe-delimited table: no column
+/// separator (`|`) and no line break (a row separator).
+fn description_is_table_safe(description: &str) -> bool {
+    !description.contains('|') && !description.contains('\n') && !description.contains('\r')
+}
+
 /// Serialize rows back into the canonical `foreshadowing.md` table.
 ///
 /// Emits the canonical header + separator (byte-identical to the scaffolded
@@ -607,11 +613,12 @@ pub struct OutlinePromotion {
 ///
 /// Reads and parses the index once, merges every outline's declarations, and
 /// commits at most once (only when at least one row was appended). Per-outline
-/// isolation: a conflicting description discards only that outline's rows (its
-/// already-appended ids are rolled back) and is reported in
-/// [`OutlinePromotion::conflict`]; other outlines still land in the same
-/// commit. Batch-level failures (unreadable/invalid index, missing executor,
-/// refused commit) return `Err` and write nothing.
+/// isolation: a conflicting description or a description the table format
+/// cannot represent discards only that outline's rows (its already-appended ids
+/// are rolled back) and is reported in [`OutlinePromotion::conflict`]; other
+/// outlines still land in the same commit. Batch-level failures
+/// (unreadable/invalid index, missing executor, refused commit) return `Err`
+/// and write nothing.
 ///
 /// Merge rules per declaration carrying an explicit `F###` token:
 ///
@@ -622,6 +629,9 @@ pub struct OutlinePromotion {
 /// - `F###` already present with a **conflicting** description → fail the
 ///   current outline (overlay §3.1: "Duplicate id with conflicting
 ///   description → fail …").
+/// - description contains `|` or a line break → fail the current outline (the
+///   pipe-delimited table cannot represent it, so serializing would corrupt
+///   the row).
 ///
 /// **W-2 policy**: only bullets containing an explicit `F###` token are
 /// eligible for promotion (see [`extract_inline_f_declarations`]). Notes,
@@ -671,6 +681,16 @@ pub async fn promote_outlines_to_index(
             let Some(id) = decl.id else {
                 continue;
             };
+            if !description_is_table_safe(&decl.description) {
+                // A `|` or line break would split the serialized row; reject
+                // the outline rather than corrupt the table.
+                conflict = Some(format!(
+                    "foreshadowing id {id} description contains '|' or a line \
+                     break, which the pipe-delimited index table cannot \
+                     represent; rewrite the declaration so it round-trips"
+                ));
+                break;
+            }
             if let Some(row) = rows.iter().find(|r| r.id == id) {
                 if row.description == decl.description {
                     // Idempotent: same id + same description already indexed.
@@ -723,7 +743,8 @@ pub async fn promote_outlines_to_index(
 /// into the Work's `foreshadowing.md` index.
 ///
 /// Thin wrapper over [`promote_outlines_to_index`]: a conflicting description
-/// is returned as the same `anyhow` error message and no row is written.
+/// or a description the table format cannot represent is returned as the same
+/// `anyhow` error message and no row is written.
 /// Returns the list of **newly appended** `F###` ids (explicit ids that were
 /// not previously indexed).
 ///
@@ -734,8 +755,9 @@ pub async fn promote_outlines_to_index(
 ///
 /// Returns an error if the index file exists but cannot be read, the executor
 /// is not wired, the port refuses the commit, a data row has an invalid
-/// status cell (see [`IndexParseError`]), or a conflicting-description
-/// duplicate is detected.
+/// status cell (see [`IndexParseError`]), a conflicting-description duplicate
+/// is detected, or a description contains `|` / a line break (it cannot
+/// round-trip the table).
 pub async fn promote_outline_to_index(
     workspace_dir: &Path,
     work_ref: &str,
@@ -1284,6 +1306,64 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec!["F001", "F003"], "conflicting outline rolled back");
         assert_eq!(rows[0].description, "the locket");
+    }
+
+    #[tokio::test]
+    async fn promote_outlines_to_index_rejects_pipe_description_without_losing_valid_outline() {
+        let (tmp, work) = work_dir();
+        let recording =
+            nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new();
+        let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
+        let outlines = [
+            OutlineSection {
+                name: "bad-outline.md",
+                section: "- F001: the locket | and the key",
+            },
+            OutlineSection {
+                name: "valid-outline.md",
+                section: "- F002: the prophecy",
+            },
+        ];
+        let outcomes =
+            promote_outlines_to_index(tmp.path(), TEST_WORK_REF, &outlines, Some(&exec))
+                .await
+                .unwrap();
+
+        assert!(outcomes[0].allocated.is_empty(), "rejected id not counted");
+        assert!(
+            outcomes[0]
+                .conflict
+                .as_deref()
+                .unwrap_or_default()
+                .contains("cannot represent"),
+            "pipe description reported for the offending outline: {:?}",
+            outcomes[0].conflict
+        );
+        assert_eq!(outcomes[1].allocated, vec!["F002".to_string()]);
+        assert!(outcomes[1].conflict.is_none());
+        assert_eq!(recording.commits().len(), 1, "valid row commits exactly once");
+
+        let written = fs::read_to_string(work.join("Outlines/foreshadowing.md")).unwrap();
+        let rows = parse_foreshadowing_index(&written).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "F002");
+        assert_eq!(rows[0].description, "the prophecy");
+
+        // Single-outline wrapper reports the same rejection as an error and
+        // does not rewrite the index.
+        let err = promote_outline_to_index(
+            tmp.path(),
+            TEST_WORK_REF,
+            "- F003: the sword | the shield",
+            Some(&exec),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("cannot represent"),
+            "expected representability error, got: {err}"
+        );
+        assert_eq!(recording.commits().len(), 1);
     }
 
     #[tokio::test]

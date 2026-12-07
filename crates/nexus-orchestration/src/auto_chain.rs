@@ -1081,11 +1081,12 @@ async fn compute_open_findings_block_for_produce(
 /// # Errors
 ///
 /// Returns `AutoChainError::Database` if the schedule/Work lookup fails.
-/// A per-outline conflicting-description duplicate is logged at `warn!` and
-/// counted as zero for that outline (its rows roll back) while the other
-/// outlines still commit; it never aborts the sweep. A batch-level failure
-/// (unreadable or invalid index, refused commit) is logged as a separate
-/// `warn!` and also counted as zero, leaving the index untouched.
+/// A per-outline conflict (conflicting-description duplicate or a description
+/// containing `|` / a line break) is logged at `warn!` and counted as zero for
+/// that outline (its rows roll back) while the other outlines still commit; it
+/// never aborts the sweep. A batch-level failure (unreadable or invalid index,
+/// refused commit) is logged as a separate `warn!` and also counted as zero,
+/// leaving the index untouched.
 ///
 /// The index bytes commit through the injected workspace executor's Work
 /// artifact handle (ADR #485 §6.1 P2 row 5), never a local writer.
