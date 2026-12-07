@@ -1290,7 +1290,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(outcomes[0].allocated.is_empty());
+        assert_eq!(outcomes[0].allocated, Vec::<String>::new());
         assert!(
             outcomes[0]
                 .conflict
