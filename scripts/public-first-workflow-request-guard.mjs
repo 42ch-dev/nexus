@@ -56,18 +56,21 @@
  *     written is never dispatched. Every event and marker record is created
  *     `wx`/`0600` and made durable the way the slot is (all bytes, the file's
  *     `fsync`, then its directory entry on POSIX), so a record that is merely
- *     buffered in the page cache never counts as recorded. The chain those
+ *     buffered in the page cache never counts as recorded. The marker goes
+ *     further, exactly like the slot: its own entry, the attempt directory entry
+ *     and the parent entry of that directory are all synced. The chain those
  *     records hang off — the `events` entry, the attempt directory's entry and
  *     the attempt directory's parent entry — is synced at load, before anything
- *     is recorded; a load whose directory sync fails writes the marker and
- *     taints the attempt (and terminates the child when even that marker cannot
- *     be made durable), so an attempt whose evidence chain is not durable can
- *     never later read as clean. A run whose records are incomplete therefore
- *     cannot be read as a qualified one by counting events. If even the marker
- *     cannot be written, or if the ceiling cannot be **locked** (a pre-existing
- *     non-configurable `fetch`), the guard terminates the child with exit code
- *     78 instead of continuing — a replaceable wrapper or an unrecorded attempt
- *     must never be able to leave a green result behind.
+ *     is recorded; a load whose directory sync fails writes the marker (whose
+ *     own chain is synced the same way) and taints the attempt, and terminates
+ *     the child when even that marker cannot be made durable, so an attempt
+ *     whose evidence chain is not durable can never later read as clean. A run
+ *     whose records are incomplete therefore cannot be read as a qualified one
+ *     by counting events. If even the marker cannot be written, or if the
+ *     ceiling cannot be **locked** (a pre-existing non-configurable `fetch`),
+ *     the guard terminates the child with exit code 78 instead of continuing — a
+ *     replaceable wrapper or an unrecorded attempt must never be able to leave a
+ *     green result behind.
  *
  * Evidence (credential-free, in the attempt directory the driver allocates
  * once and never resets):
@@ -459,7 +462,15 @@ function writeMarker(state, kind, reason) {
     at: new Date().toISOString(),
   };
   try {
-    writeDurable(join(state.attemptDir, MARKER_NAME), JSON.stringify(record), [state.attemptDir]);
+    // The marker is the disqualifier of an attempt whose directory chain just
+    // proved un-syncable, so its own chain must be synced to the end: the
+    // marker entry, the attempt directory entry and that directory's parent
+    // entry — the same chain `spend` syncs. A marker that only reached the page
+    // cache would let the attempt qualify again after a power loss.
+    writeDurable(join(state.attemptDir, MARKER_NAME), JSON.stringify(record), [
+      state.attemptDir,
+      dirname(state.attemptDir),
+    ]);
     state.markerWritten = true;
     return true;
   } catch (error) {
