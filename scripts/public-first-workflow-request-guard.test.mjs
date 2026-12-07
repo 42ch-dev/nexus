@@ -506,6 +506,45 @@ fs.fsyncSync = (fd) => {
 syncBuiltinESMExports();
 `;
 
+/**
+ * Preloads that present the guard with a Windows runtime without a live Windows
+ * host: they pin `process.platform` to `win32` and answer the fixed PowerShell
+ * ACL query. `allowed` grants write only to the owner plus SYSTEM and
+ * Administrators, `inherited` also grants it to BUILTIN\\Users, and
+ * `unverifiable` makes the query fail. The real import is never touched, so no
+ * live host, shell or path ever takes part.
+ */
+const windowsAclSource = (mode) => `import cp from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
+
+// A Windows host always has a temp directory configured; pin one from the real
+// platform before the simulated one, so the guard's script file has a home.
+const realTmp = tmpdir();
+process.env.TMPDIR = realTmp;
+process.env.TEMP = realTmp;
+process.env.TMP = realTmp;
+Object.defineProperty(process, 'platform', { value: 'win32' });
+
+const owner = 'S-1-5-21-111-222-333-1001';
+const lines = ['O\\t' + owner, 'C\\t' + owner, 'W\\t' + owner, 'W\\tS-1-5-18'];
+if ('${mode}' === 'allowed') lines.push('W\\tS-1-5-32-544');
+if ('${mode}' === 'inherited') lines.push('W\\tS-1-5-32-545');
+lines.push('E\\tok');
+
+const realSpawnSync = cp.spawnSync;
+cp.spawnSync = (command, args, options) => {
+  if (!String(command).toLowerCase().endsWith('powershell.exe')) {
+    return realSpawnSync(command, args, options);
+  }
+  if ('${mode}' === 'unverifiable') {
+    return { status: 1, stdout: '', stderr: '', error: undefined };
+  }
+  return { status: 0, stdout: lines.join('\\r\\n') + '\\r\\n', stderr: '', error: undefined };
+};
+syncBuiltinESMExports();
+`;
+
 /** Preload that removes global fetch before the guard loads (transport drift). */
 const STRIP_SOURCE = `delete globalThis.fetch;
 globalThis.__nexusFetchStripped = typeof globalThis.fetch;
@@ -551,6 +590,9 @@ const MARKER_SEED_PATH = join(FIXTURE_ROOT, 'marker-seed.mjs');
 const MARKER_SEED_BROKEN_PATH = join(FIXTURE_ROOT, 'marker-seed-broken.mjs');
 const MARKER_RACE_PATH = join(FIXTURE_ROOT, 'marker-race.mjs');
 const MARKER_DURING_ADMITTED_PATH = join(FIXTURE_ROOT, 'marker-during-admitted.mjs');
+const WINDOWS_ACL_ALLOWED_PATH = join(FIXTURE_ROOT, 'windows-acl-allowed.mjs');
+const WINDOWS_ACL_INHERITED_PATH = join(FIXTURE_ROOT, 'windows-acl-inherited.mjs');
+const WINDOWS_ACL_UNVERIFIABLE_PATH = join(FIXTURE_ROOT, 'windows-acl-unverifiable.mjs');
 const NON_ASCII_SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'non-ascii-short-write.mjs');
 const STRIP_PATH = join(FIXTURE_ROOT, 'strip-fetch.mjs');
 const SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'short-write.mjs');
@@ -582,6 +624,9 @@ writeFileSync(MARKER_SEED_PATH, markerSeedSource(false));
 writeFileSync(MARKER_SEED_BROKEN_PATH, markerSeedSource(true));
 writeFileSync(MARKER_RACE_PATH, MARKER_RACE_SOURCE);
 writeFileSync(MARKER_DURING_ADMITTED_PATH, MARKER_DURING_ADMITTED_SOURCE);
+writeFileSync(WINDOWS_ACL_ALLOWED_PATH, windowsAclSource('allowed'));
+writeFileSync(WINDOWS_ACL_INHERITED_PATH, windowsAclSource('inherited'));
+writeFileSync(WINDOWS_ACL_UNVERIFIABLE_PATH, windowsAclSource('unverifiable'));
 writeFileSync(NON_ASCII_SHORT_WRITE_PATH, NON_ASCII_SHORT_WRITE_SOURCE);
 writeFileSync(STRIP_PATH, STRIP_SOURCE);
 writeFileSync(SHORT_WRITE_PATH, writeStubSource('short'));
@@ -1782,6 +1827,42 @@ test('a marker landing during the admitted record write denies before the transp
     assert.equal(events.admitted.length, 1);
     assert.equal(events.denied.length >= 1, true);
     assert.equal(events.denied.at(-1).category, 'evidence_write_failed');
+  });
+});
+
+test('a simulated Windows ACL decides attempt-directory trust', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    // The Windows path is exercised through the injected platform and ACL
+    // query, not a live Windows host: owner + SYSTEM + Administrators is
+    // trusted, an inherited BUILTIN\\Users write grant and an unverifiable
+    // query both deny with attempt_dir_insecure.
+    for (const [label, preload, denial] of [
+      ['allowed', WINDOWS_ACL_ALLOWED_PATH, null],
+      ['inherited', WINDOWS_ACL_INHERITED_PATH, 'attempt_dir_insecure'],
+      ['unverifiable', WINDOWS_ACL_UNVERIFIABLE_PATH, 'attempt_dir_insecure'],
+    ]) {
+      const attemptDir = makeAttemptDir();
+      const requestsBefore = endpoint.requests.length;
+      const child = await runGuardChild({
+        attemptDir,
+        allowedUrl: endpoint.url,
+        dshRealpath: ENTRY_PATH,
+        spec: singleSpec(endpoint.url),
+        preloads: [SPY_PATH, preload, GUARD_PATH],
+      });
+      assertChildRan(child, `windows-acl-${label}`);
+
+      if (denial === null) {
+        assert.equal(firstAttempt(child).status, 200, label);
+        assert.equal(endpoint.requests.length, requestsBefore + 1, label);
+        assert.equal(existsSync(join(attemptDir, 'spent')), true, label);
+        continue;
+      }
+      assert.equal(firstAttempt(child).error?.code, denial, label);
+      assert.equal(child.result.transport.dispatches, 0, label);
+      assert.equal(endpoint.requests.length, requestsBefore, label);
+      assert.equal(existsSync(join(attemptDir, 'spent')), false, label);
+    }
   });
 });
 
