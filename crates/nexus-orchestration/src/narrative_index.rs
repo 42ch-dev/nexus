@@ -638,10 +638,6 @@ pub struct OutlinePromotion {
 /// TODOs, and prose without the `F###` marker are ignored — they are NOT
 /// allocated a new id.
 ///
-/// This is a compatibility wrapper for existing downstream callers and focused
-/// tests. Production sweeps should use [`promote_outlines_to_index`], which
-/// reads and commits the index once for the whole batch.
-///
 /// The file is rewritten atomically through the injected Work artifact port
 /// (Work lock + durable atomic write, ADR #485 §6.1 P2 row 5) so a crash never
 /// leaves a torn index. A no-op sweep neither writes nor touches the mtime.
@@ -749,6 +745,10 @@ pub async fn promote_outlines_to_index(
 /// Thin wrapper over [`promote_outlines_to_index`]: a conflicting description
 /// or a description the table format cannot represent is returned as the same
 /// `anyhow` error message and no row is written.
+///
+/// This compatibility entry point remains for existing downstream callers and
+/// focused tests. Production sweeps should use [`promote_outlines_to_index`]
+/// to read and commit the index once for the whole batch.
 /// Returns the list of **newly appended** `F###` ids (explicit ids that were
 /// not previously indexed).
 ///
