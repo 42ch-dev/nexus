@@ -1951,6 +1951,14 @@ fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
         std::io::Error::new(std::io::ErrorKind::InvalidData, e)
     }
 
+    // Validate the body in fixed-size chunks without keeping or decoding it.
+    // A sequence split across chunks is copied to the front of the scratch
+    // buffer and completed by the next read, so a long single-line body costs
+    // one constant-size buffer, never a line-sized allocation. An invalid byte
+    // sequence anywhere in the chapter still skips it, as the legacy whole-file
+    // read did.
+    const CHUNK: usize = 8 * 1024;
+
     let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
     let mut region = String::new();
     let mut delimiters = 0u8;
@@ -1969,13 +1977,6 @@ fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
             }
         }
     }
-    // Validate the body in fixed-size chunks without keeping or decoding it.
-    // A sequence split across chunks is copied to the front of the scratch
-    // buffer and completed by the next read, so a long single-line body costs
-    // one constant-size buffer, never a line-sized allocation. An invalid byte
-    // sequence anywhere in the chapter still skips it, as the legacy whole-file
-    // read did.
-    const CHUNK: usize = 8 * 1024;
     let mut scratch = [0u8; CHUNK];
     let mut carry = 0usize;
     loop {
