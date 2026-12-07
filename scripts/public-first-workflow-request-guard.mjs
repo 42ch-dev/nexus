@@ -56,13 +56,18 @@
  *     written is never dispatched. Every event and marker record is created
  *     `wx`/`0600` and made durable the way the slot is (all bytes, the file's
  *     `fsync`, then its directory entry on POSIX), so a record that is merely
- *     buffered in the page cache never counts as recorded. A run whose records
- *     are incomplete therefore cannot be read as a qualified one by counting
- *     events. If even the marker cannot be written, or if the ceiling cannot be
- *     **locked** (a pre-existing non-configurable `fetch`), the guard terminates
- *     the child with exit code 78 instead of continuing — a replaceable wrapper
- *     or an unrecorded attempt must never be able to leave a green result
- *     behind.
+ *     buffered in the page cache never counts as recorded. The chain those
+ *     records hang off — the `events` entry, the attempt directory's entry and
+ *     the attempt directory's parent entry — is synced at load, before anything
+ *     is recorded; a load whose directory sync fails writes the marker and
+ *     taints the attempt (and terminates the child when even that marker cannot
+ *     be made durable), so an attempt whose evidence chain is not durable can
+ *     never later read as clean. A run whose records are incomplete therefore
+ *     cannot be read as a qualified one by counting events. If even the marker
+ *     cannot be written, or if the ceiling cannot be **locked** (a pre-existing
+ *     non-configurable `fetch`), the guard terminates the child with exit code
+ *     78 instead of continuing — a replaceable wrapper or an unrecorded attempt
+ *     must never be able to leave a green result behind.
  *
  * Evidence (credential-free, in the attempt directory the driver allocates
  * once and never resets):
@@ -351,10 +356,19 @@ function initialize() {
       const eventsDir = join(values.attemptDir, 'events');
       try {
         mkdirSync(eventsDir, { recursive: true, mode: 0o700 });
+        // The whole chain a later record depends on, synced before anything is
+        // recorded: the `events` entry, the attempt directory's entry, and the
+        // attempt directory's own parent entry (the last one `spend` also syncs
+        // before it acknowledges an admission).
         syncDirectoryEntry(values.attemptDir);
+        syncDirectoryEntry(dirname(values.attemptDir));
         state.eventsDir = eventsDir;
       } catch {
         state.problems.push('events_dir_unavailable');
+        // No event channel exists yet, so there is no `denied` record that could
+        // carry this failure: leave the durable disqualifier the taint path owns
+        // instead of an attempt that a later, durable run could read as clean.
+        taint(state, null, MARKER_REASONS.eventWriteFailed);
       }
     } else {
       state.problems.push(dir.problem);
