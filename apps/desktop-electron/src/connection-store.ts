@@ -39,7 +39,7 @@ import {
   realpathSync,
   rmSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseNativeCoreError, publishDocument } from '@42ch/nexus-native';
 import type { ConnectionCredentialUpdate, PublicConnectionConfig } from './desktop-contract.js';
 import { connectionEndpointOrigin, desktopError } from './desktop-contract.js';
@@ -113,10 +113,11 @@ async function atomicWrite(
   } catch (err) {
     const wire = parseNativeCoreError(err);
     const detail = publishFailureDetail(err);
-    // A native `internal` is opaque, so a read-only filesystem can hide behind
-    // it. Probe the actual symlink-resolved target and its directory without
-    // writing: only an affirmative restriction reclassifies the fault.
-    const probe = wire?.code === 'forbidden' ? null : permanentlyRestrictedToken(filePath);
+    // Only an opaque native `internal` needs diagnosing: a read-only target is
+    // hidden behind it. Known errno, install and load classes keep their own
+    // classification, so an unrelated directory denial cannot reclassify them.
+    const opaqueNativeInternal = wire?.code === 'internal' && detail === null;
+    const probe = opaqueNativeInternal ? permanentlyRestrictedToken(filePath) : null;
     const retained = detail ?? probe;
     const suffix = retained === null ? '' : ` (${retained})`;
     // Native `forbidden` is the permanent policy class; a raw errno refusal
@@ -142,34 +143,60 @@ async function atomicWrite(
   }
 }
 
-/** The symlink-resolved target and its directory, then the requested directory. */
-function publishProbePaths(filePath: string): string[] {
-  let target = filePath;
-  try {
-    target = realpathSync(filePath);
-  } catch {
+/** Link hops resolved before the chain is treated as unresolvable. */
+const MAX_LINK_HOPS = 40;
+
+/**
+ * Canonicalize a path whose final component may be absent: realpath the deepest
+ * existing ancestor and append the unresolved tail. A dangling target therefore
+ * keeps the canonical parent it would be created in.
+ */
+function canonicalizeAllowingMissing(path: string): string {
+  const missing: string[] = [];
+  let current = path;
+  while (true) {
     try {
-      if (lstatSync(filePath).isSymbolicLink()) {
-        const link = readlinkSync(filePath);
-        target = isAbsolute(link) ? link : resolve(dirname(filePath), link);
-      }
+      return join(realpathSync(current), ...missing.slice().reverse());
     } catch {
-      // The requested path is absent or unreadable; probing its directory still
-      // detects a read-only or unwritable mount.
+      const parent = dirname(current);
+      if (parent === current) return path;
+      missing.push(basename(current));
+      current = parent;
     }
   }
-  return [target, dirname(target), dirname(filePath)];
 }
 
 /**
- * Non-writing probe for a permanent filesystem restriction.
+ * Fully resolve a symlink chain without requiring the final target to exist.
  *
- * Returns only an errno token — never a message, path or contents — and only
- * when access to the resolved target or its directory is denied. A missing
- * target is not a restriction: its directory decides.
+ * Each hop canonicalizes the link value against its (possibly link-bearing)
+ * directory, so a multi-hop dangling chain lands on the real directory its last
+ * link points into.
+ */
+function resolvePublishTarget(filePath: string): string {
+  let current = canonicalizeAllowingMissing(filePath);
+  for (let hop = 0; hop < MAX_LINK_HOPS; hop += 1) {
+    try {
+      if (!lstatSync(current).isSymbolicLink()) return current;
+      const link = readlinkSync(current);
+      current = canonicalizeAllowingMissing(
+        isAbsolute(link) ? link : resolve(dirname(current), link),
+      );
+    } catch {
+      return current; // final target absent or unreadable: its parent decides
+    }
+  }
+  return current;
+}
+
+/**
+ * Non-writing probe for a permanent filesystem restriction on the ACTUAL
+ * resolved target or its parent — never the link source or requested
+ * directory. Returns only an errno token, never a message, path or contents.
  */
 function permanentlyRestrictedToken(filePath: string): string | null {
-  for (const candidate of publishProbePaths(filePath)) {
+  const target = resolvePublishTarget(filePath);
+  for (const candidate of [target, dirname(target)]) {
     try {
       accessSync(candidate, constants.W_OK);
     } catch (err) {
