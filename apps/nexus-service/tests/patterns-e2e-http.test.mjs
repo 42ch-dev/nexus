@@ -43,7 +43,7 @@ describe('patterns end-to-end (v1.239 P3-T6)', () => {
   before(async () => {
     assert.ok(existsSync(FIXTURE_PATTERNS), `fixture packages missing at ${FIXTURE_PATTERNS}`);
     home = mkdtempSync(join(tmpdir(), 'nexus-service-patterns-e2e-'));
-    const seed = spawnChecked(
+    spawnChecked(
       'cargo',
       ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
       { stdio: 'inherit' },

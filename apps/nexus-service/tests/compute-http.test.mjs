@@ -30,7 +30,7 @@ const FOREIGN_WORLD = 'wld_foreign';
  */
 function seededHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-compute-http-'));
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { cwd: root, stdio: 'inherit' },

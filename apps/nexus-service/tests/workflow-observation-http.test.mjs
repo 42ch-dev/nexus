@@ -58,7 +58,7 @@ OVERSIZED_UPDATE = "1"
 
 function seededHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-p1t3-'));
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { cwd: root, stdio: 'inherit' },
@@ -92,7 +92,7 @@ conn.execute("INSERT INTO orchestration_sessions (session_id, creator_id, preset
   )}, ${JSON.stringify(FOREIGN_CREATOR)}, b"{}"))
 conn.commit()
 `;
-  const seeded = spawnChecked('python3', ['-c', script, home], { encoding: 'utf8' });
+  spawnChecked('python3', ['-c', script, home], { encoding: 'utf8' });
 }
 
 function observedParkPresetYaml(id) {

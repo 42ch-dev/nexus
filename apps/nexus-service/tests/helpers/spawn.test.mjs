@@ -36,6 +36,20 @@ test('a nonzero exit reports the command, the code and the captured output', () 
   assert.match(message, /seed exploded/);
 });
 
+test('a timeout reports ETIMEDOUT and the signal that killed the child', () => {
+  const message = failureMessage(() =>
+    spawnChecked(process.execPath, ['-e', 'setTimeout(() => {}, 10_000)'], {
+      encoding: 'utf8',
+      timeout: 200,
+      killSignal: 'SIGKILL',
+    }),
+  );
+
+  assert.match(message, /ETIMEDOUT/);
+  // The kill signal is the actionable cause; it must not be dropped for the code.
+  assert.match(message, /signal SIGKILL/);
+});
+
 test('a zero exit returns the result unchanged', () => {
   const result = spawnChecked(process.execPath, ['-e', 'process.stdout.write("ok")'], {
     encoding: 'utf8',

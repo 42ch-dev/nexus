@@ -17,7 +17,7 @@ const acpFixture = join(repoRoot, 'crates/nexus-agent-host/tests/fixtures/mock_a
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-service-actor-'));
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },
@@ -430,7 +430,7 @@ function realpathOf(path) {
  * the journey's live-session count is not the thing under test. */
 function seedJourneyHome(label) {
   const home = mkdtempSync(join(tmpdir(), `nexus-actor-http-${label}-`));
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { cwd: repoRoot, stdio: 'inherit' },

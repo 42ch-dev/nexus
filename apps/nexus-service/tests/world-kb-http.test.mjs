@@ -20,7 +20,7 @@ const FOREIGN_WORLD = 'wld_foreign';
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-service-http-'));
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },
@@ -81,7 +81,7 @@ function seedTlsMaterial() {
   const dir = mkdtempSync(join(tmpdir(), 'nexus-service-tls-'));
   const keyPath = join(dir, 'key.pem');
   const certPath = join(dir, 'cert.pem');
-  const gen = spawnChecked(
+  spawnChecked(
     'openssl',
     [
       'req',

@@ -140,7 +140,7 @@ describe('compose route (v1.239 P3-T7)', () => {
 
   before(async () => {
     home = mkdtempSync(join(tmpdir(), 'nexus-service-compose-'));
-    const seed = spawnChecked(
+    spawnChecked(
       'cargo',
       ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
       { stdio: 'inherit' },
@@ -405,7 +405,7 @@ describe('simulate over a composed candidate (v1.239 P3-T8)', () => {
 
   before(async () => {
     home = mkdtempSync(join(tmpdir(), 'nexus-service-compose-simulate-'));
-    const seed = spawnChecked(
+    spawnChecked(
       'cargo',
       ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
       { stdio: 'inherit' },

@@ -118,7 +118,7 @@ function resolvePython() {
 
 function seedHome(extraEnv = {}, extraProviders = '', maxSessions = 0) {
   const home = mkdtempSync(join(tmpdir(), 'nexus-security-stream-'));
-  const seed = spawnChecked('cargo', ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home], { stdio: 'inherit' });
+  spawnChecked('cargo', ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home], { stdio: 'inherit' });
   const creativeRoot = join(home, 'creative', SEEDED_CREATOR, 'default');
   mkdirSync(creativeRoot, { recursive: true });
   const operational = join(home, '.nexus42', 'creators', SEEDED_CREATOR, 'workspaces', 'default');

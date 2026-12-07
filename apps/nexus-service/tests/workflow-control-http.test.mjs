@@ -99,7 +99,7 @@ ${envTable}`;
  */
 function seededHome(providerConfig) {
   const home = mkdtempSync(join(tmpdir(), 'nexus-t5-'));
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { cwd: root, stdio: 'inherit' },
@@ -861,7 +861,7 @@ conn.execute("INSERT INTO creator_schedules (schedule_id, creator_id, preset_id,
   )}, ${JSON.stringify(FOREIGN_CREATOR)}, ${JSON.stringify(FOREIGN_SESSION_ID)}, now, now))
 conn.commit()
 `;
-  const seeded = spawnChecked('python3', ['-c', script, home], { encoding: 'utf8' });
+  spawnChecked('python3', ['-c', script, home], { encoding: 'utf8' });
 }
 
 /**

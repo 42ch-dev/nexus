@@ -381,7 +381,7 @@ const NATIVE_CREATOR = 'ctr_testcreator';
 function seedWorkspaceHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-workspace-native-'));
   tempDirs.push(home);
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },

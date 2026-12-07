@@ -34,7 +34,7 @@ function track(dir) {
 
 function seedHome() {
   const home = track(mkdtempSync(join(tmpdir(), 'nexus-discovery-')));
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { cwd: root, stdio: 'pipe', encoding: 'utf8' },

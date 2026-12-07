@@ -30,7 +30,7 @@ states:
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-service-preset-reload-'));
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },

@@ -28,7 +28,7 @@ const PROVIDER_IDS = ['mock-acp-1', 'mock-acp-2', 'mock-acp-3', 'mock-acp-4'];
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-service-execution-'));
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },
@@ -121,7 +121,7 @@ describe('execution-http (P5-T3)', () => {
     );
 
     const orphanId = crypto.randomUUID();
-    const seed = spawnChecked(
+    spawnChecked(
       'python3',
       [
         '-c',
