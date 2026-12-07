@@ -64,13 +64,19 @@
  *     is recorded; a load whose directory sync fails writes the marker (whose
  *     own chain is synced the same way) and taints the attempt, and terminates
  *     the child when even that marker cannot be made durable, so an attempt
- *     whose evidence chain is not durable can never later read as clean. A run
- *     whose records are incomplete therefore cannot be read as a qualified one
- *     by counting events. If even the marker cannot be written, or if the
- *     ceiling cannot be **locked** (a pre-existing non-configurable `fetch`),
- *     the guard terminates the child with exit code 78 instead of continuing — a
- *     replaceable wrapper or an unrecorded attempt must never be able to leave a
- *     green result behind.
+ *     whose evidence chain is not durable can never later read as clean. A
+ *     marker that appeared first (another process sharing the attempt) is
+ *     adopted the same way: the visible record and its chain are synced here,
+ *     never overwritten, and the attempt is tainted before any spend or
+ *     dispatch — so a later process with a healthy filesystem cannot read a
+ *     disqualified attempt as clean. A visible marker whose chain cannot be
+ *     synced here ends the run with the same exit code, rather than being
+ *     trusted. A run whose records are incomplete therefore cannot be read as a
+ *     qualified one by counting events. If even the marker cannot be written,
+ *     or if the ceiling cannot be **locked** (a pre-existing non-configurable
+ *     `fetch`), the guard terminates the child with exit code 78 instead of
+ *     continuing — a replaceable wrapper or an unrecorded attempt must never be
+ *     able to leave a green result behind.
  *
  * Evidence (credential-free, in the attempt directory the driver allocates
  * once and never resets):
@@ -373,6 +379,13 @@ function initialize() {
         // instead of an attempt that a later, durable run could read as clean.
         taint(state, null, MARKER_REASONS.eventWriteFailed);
       }
+      if (markerPresent(state)) {
+        // A disqualifier that a previous process left behind governs every
+        // process sharing this attempt directory: adopt it before any spend or
+        // dispatch (the marker is re-synced, never overwritten), so a fresh
+        // process with a healthy filesystem cannot read the attempt as clean.
+        taint(state, null, MARKER_REASONS.eventWriteFailed);
+      }
     } else {
       state.problems.push(dir.problem);
       dirCategory = dir.category;
@@ -431,6 +444,26 @@ function writeDurable(target, payload, dirs) {
   for (const dir of dirs) syncDirectoryEntry(dir);
 }
 
+/**
+ * Syncs a record another process created first. Its entry is already visible,
+ * but its creator may have failed before syncing it, so it is only trusted once
+ * the file and each of `dirs` are durable here.
+ */
+function syncExisting(target, dirs) {
+  const fd = openSync(target, 'r');
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  for (const dir of dirs) syncDirectoryEntry(dir);
+}
+
+/** Has any process sharing this attempt left the terminal evidence marker? */
+function markerPresent(state) {
+  return state.attemptDir !== null && existsSync(join(state.attemptDir, MARKER_NAME));
+}
+
 function writeEvent(state, kind, category, problems = null) {
   if (state.eventsDir === null) return false;
   const name = `${kind}-${process.pid}-${state.eventCounter}-${randomUUID().slice(0, 8)}.json`;
@@ -454,6 +487,7 @@ function writeEvent(state, kind, category, problems = null) {
 function writeMarker(state, kind, reason) {
   if (state.markerWritten) return true;
   if (state.attemptDir === null) return false;
+  const markerPath = join(state.attemptDir, MARKER_NAME);
   const record = {
     schema: MARKER_SCHEMA,
     reason,
@@ -467,14 +501,20 @@ function writeMarker(state, kind, reason) {
     // marker entry, the attempt directory entry and that directory's parent
     // entry — the same chain `spend` syncs. A marker that only reached the page
     // cache would let the attempt qualify again after a power loss.
-    writeDurable(join(state.attemptDir, MARKER_NAME), JSON.stringify(record), [
-      state.attemptDir,
-      dirname(state.attemptDir),
-    ]);
+    writeDurable(markerPath, JSON.stringify(record), [state.attemptDir, dirname(state.attemptDir)]);
     state.markerWritten = true;
     return true;
   } catch (error) {
     if (error !== null && typeof error === 'object' && error.code === 'EEXIST') {
+      // Another process created the marker first. A visible entry is not proof
+      // of durability — its creator may have died before syncing it — so the
+      // existing record and its chain are synced here, and it is never
+      // overwritten. Failing that, the caller's unrecordable path ends the run.
+      try {
+        syncExisting(markerPath, [state.attemptDir, dirname(state.attemptDir)]);
+      } catch {
+        return false;
+      }
       state.markerWritten = true;
       return true;
     }
@@ -600,6 +640,12 @@ function installGuard(state) {
     if (state.configError !== null) throw deny(state.configError);
     const requestDenial = classifyRequest(state, input, init);
     if (requestDenial !== null) throw deny(requestDenial);
+    if (markerPresent(state)) {
+      // Another process disqualified this attempt after this process loaded:
+      // adopt the marker before the slot exists, so no admission survives it.
+      taint(state, null, MARKER_REASONS.eventWriteFailed);
+      throw deny(DENY.evidenceWriteFailed);
+    }
     const spendFailure = spend(state);
     if (spendFailure !== null) throw deny(spendFailure);
     if (!persistEvent(state, 'admitted', ADMITTED_CATEGORY)) throw deny(DENY.evidenceWriteFailed);
