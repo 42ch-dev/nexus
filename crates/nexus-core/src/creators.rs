@@ -15,7 +15,9 @@
 //! (list backfill, create insert, patch upsert).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::fs::{File, TryLockError};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use nexus_contracts::generated::daemon_api::creators::{
     active_creator_response::ActiveCreatorResponse,
@@ -278,13 +280,7 @@ impl CoreHomeService {
         }
 
         let cache_path = self.nexus_home.join("creator_identity_cache.json");
-        let mut cache = if cache_path.exists() {
-            load_identity_cache_strict(&cache_path)?
-        } else {
-            serde_json::json!({ "creators": {} })
-        };
-        set_cached_display_name(&mut cache, creator_id, display_name);
-        save_identity_cache(&cache_path, &cache)
+        update_identity_cache_display_name(&cache_path, creator_id, Some(display_name))
     }
 
     /// Project the status/detail of one creator: identity-cache metadata,
@@ -346,8 +342,10 @@ impl CoreHomeService {
             }
         }
 
+        // Preflight the on-disk cache before the SQL write; the shared helper
+        // reloads and saves the cache after the SQL upsert.
         let cache_path = self.nexus_home.join("creator_identity_cache.json");
-        let mut cache = if cache_path.exists() {
+        let cache = if cache_path.exists() {
             load_identity_cache_strict(&cache_path)?
         } else {
             serde_json::json!({"creators": {}})
@@ -379,10 +377,9 @@ impl CoreHomeService {
                 return Err(err);
             }
             pool.close().await;
-            set_cached_display_name(&mut cache, creator_id, display_name);
         }
 
-        save_identity_cache(&cache_path, &cache)?;
+        update_identity_cache_display_name(&cache_path, creator_id, display_name.as_deref())?;
 
         let cache = load_identity_cache(&self.nexus_home);
         let entry = get_identity_entry(&cache, creator_id);
@@ -776,8 +773,144 @@ fn atomic_write(path: &Path, contents: &str) -> std::io::Result<()> {
     }
 }
 
-/// Write the identity cache to disk with an atomic temp-file + rename.
+/// How long a cache write waits for the OS file lock before failing.
+const IDENTITY_CACHE_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Poll interval between non-blocking lock attempts.
+const IDENTITY_CACHE_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Exclusive OS file lock on the identity cache's persistent sibling
+/// `<cache>.json.lock`.
+///
+/// The lock file is never deleted, so in-process and cross-process writers
+/// always contend on the same inode. Released on drop (and by the OS if the
+/// process dies).
+struct IdentityCacheLock {
+    lock_file: File,
+}
+
+impl IdentityCacheLock {
+    /// Lock the cache for writing, polling for up to five seconds.
+    fn acquire(cache_path: &Path) -> CoreResult<Self> {
+        Self::acquire_with_timeout(cache_path, IDENTITY_CACHE_LOCK_TIMEOUT)
+    }
+
+    fn acquire_with_timeout(cache_path: &Path, timeout: Duration) -> CoreResult<Self> {
+        let lock_path = identity_cache_lock_path(cache_path);
+        if let Some(parent) = lock_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| lock_error(&lock_path, e))?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| lock_error(&lock_path, e))?;
+
+        // The first attempt is unconditional: an uncontended writer must not pay
+        // a clock read. Every retry below must still land inside the budget.
+        match file.try_lock() {
+            Ok(()) => return Ok(Self { lock_file: file }),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(error)) => return Err(lock_error(&lock_path, error)),
+        }
+
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(lock_timeout_error(&lock_path, timeout));
+            }
+            std::thread::sleep(IDENTITY_CACHE_LOCK_POLL_INTERVAL.min(remaining));
+            if judge_lock_retry(
+                file.try_lock(),
+                Instant::now(),
+                deadline,
+                &lock_path,
+                timeout,
+            )? {
+                return Ok(Self { lock_file: file });
+            }
+        }
+    }
+}
+
+impl Drop for IdentityCacheLock {
+    fn drop(&mut self) {
+        let _ = self.lock_file.unlock();
+    }
+}
+
+/// `creator_identity_cache.json` -> `creator_identity_cache.json.lock`.
+fn identity_cache_lock_path(cache_path: &Path) -> PathBuf {
+    cache_path.with_extension("json.lock")
+}
+
+fn lock_error(lock_path: &Path, message: impl std::fmt::Display) -> CoreError {
+    internal(
+        "CACHE_WRITE_ERROR",
+        format!("identity cache lock at {}: {message}", lock_path.display()),
+    )
+}
+
+fn lock_timeout_error(lock_path: &Path, timeout: Duration) -> CoreError {
+    lock_error(
+        lock_path,
+        format!("timed out after {timeout:?} waiting for the cache lock"),
+    )
+}
+
+/// Judge one contended retry: `true` means the guard was acquired inside the
+/// budget; `false` means still contended. A retry that only succeeds at or
+/// after `deadline` becomes the timeout error, never a late write.
+fn judge_lock_retry(
+    retry: Result<(), TryLockError>,
+    now: Instant,
+    deadline: Instant,
+    lock_path: &Path,
+    timeout: Duration,
+) -> CoreResult<bool> {
+    match retry {
+        Ok(()) if now < deadline => Ok(true),
+        Ok(()) => Err(lock_timeout_error(lock_path, timeout)),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(error)) => Err(lock_error(lock_path, error)),
+    }
+}
+
+/// Update the identity cache: load (or start empty), optionally set one
+/// creator's display name, and save. Shared by every core cache mutation path,
+/// holding one lock across the whole sequence so no writer can interleave.
+///
+/// `None` still reloads and saves the cache under the guard, so a call that
+/// omits the display name keeps the write-failure contract.
+fn update_identity_cache_display_name(
+    cache_path: &Path,
+    creator_id: &str,
+    display_name: Option<&str>,
+) -> CoreResult<()> {
+    let _lock = IdentityCacheLock::acquire(cache_path)?;
+    let mut cache = if cache_path.exists() {
+        load_identity_cache_strict(cache_path)?
+    } else {
+        serde_json::json!({ "creators": {} })
+    };
+    if let Some(display_name) = display_name {
+        set_cached_display_name(&mut cache, creator_id, display_name);
+    }
+    save_identity_cache_unlocked(cache_path, &cache)
+}
+
+/// Write the identity cache to disk with an atomic temp-file + rename, under
+/// one exclusive lock.
+#[allow(dead_code)] // whole-cache write seam; the mutation path uses the locked RMW helper
 pub fn save_identity_cache(cache_path: &Path, cache: &serde_json::Value) -> CoreResult<()> {
+    let _lock = IdentityCacheLock::acquire(cache_path)?;
+    save_identity_cache_unlocked(cache_path, cache)
+}
+
+/// The cache write itself. The caller must hold the cache lock.
+fn save_identity_cache_unlocked(cache_path: &Path, cache: &serde_json::Value) -> CoreResult<()> {
     if let Some(parent) = cache_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| internal("CACHE_DIR_ERROR", e))?;
     }
@@ -937,6 +1070,37 @@ mod tests {
             .expect("valid toml")
     }
 
+    /// QC2-F1: an omitted `display_name` still writes the cache, so a readable
+    /// cache with an unusable write destination surfaces `CACHE_WRITE_ERROR`
+    /// instead of reporting success.
+    #[tokio::test]
+    async fn patch_creator_without_display_name_propagates_cache_write_failure() {
+        const CREATOR: &str = "ctr_qc2f1cachewrite0";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let home = tmp.path().to_path_buf();
+        let nexus_home = home.join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).expect("nexus home");
+        seed_creator(&nexus_home, CREATOR);
+        // A directory at the atomic temp path blocks every cache save.
+        std::fs::create_dir(nexus_home.join("creator_identity_cache.tmp"))
+            .expect("block the temp path");
+
+        let svc = CoreHomeService::open(home).expect("open home");
+        let error = svc
+            .patch_creator(CREATOR, None)
+            .await
+            .expect_err("a failed cache save must not report success");
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_WRITE_ERROR:"),
+            "unexpected category: {category}"
+        );
+    }
+
     /// MF-1 (I-000090): the active-creator commit and the slug reset are ONE
     /// locked write. A writer interleaved between the old two epochs — it
     /// clears the target's slug entry and re-selects another creator — leaves
@@ -1081,6 +1245,257 @@ mod tests {
                 .and_then(toml::Value::as_str),
             Some("corrupt"),
             "a rejected document is left untouched"
+        );
+    }
+
+    /// I-000714: the shared cache helper's load-modify-save sequence is shared
+    /// by every core mutation path, so writers racing on distinct creator ids
+    /// must not lose each other's entries. Eight barrier-started writers each
+    /// update one creator id; the base entry plus all eight must survive.
+    ///
+    /// The helper holds one OS lock across load, mutate and save, so every
+    /// writer's entry must survive every round.
+    #[test]
+    fn concurrent_identity_cache_updates_preserve_all_entries() {
+        const WRITERS: usize = 8;
+        const ROUNDS: usize = 32;
+        const BASE: &str = "ctr_concurrentbase0";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let cache_path = tmp.path().join("creator_identity_cache.json");
+        let mut seed = serde_json::json!({ "creators": {} });
+        set_cached_display_name(&mut seed, BASE, "Base");
+        save_identity_cache(&cache_path, &seed).expect("seed identity cache");
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(WRITERS));
+        for round in 0..ROUNDS {
+            save_identity_cache(&cache_path, &seed).expect("reset identity cache");
+
+            let mut writers = Vec::with_capacity(WRITERS);
+            for writer in 0..WRITERS {
+                let cache_path = cache_path.clone();
+                let barrier = std::sync::Arc::clone(&barrier);
+                writers.push(std::thread::spawn(move || {
+                    barrier.wait();
+                    let creator_id = format!("ctr_concurrentwriter{writer}0");
+                    let display_name = format!("Writer {writer}");
+                    update_identity_cache_display_name(
+                        &cache_path,
+                        &creator_id,
+                        Some(&display_name),
+                    )
+                }));
+            }
+
+            // Collect every writer result: an errored update is a lost entry.
+            let results: Vec<_> = writers
+                .into_iter()
+                .map(|writer| writer.join().expect("writer thread"))
+                .collect();
+            let errors: Vec<_> = results
+                .iter()
+                .filter_map(|result| result.as_ref().err())
+                .collect();
+
+            let cache = load_identity_cache_strict(&cache_path).expect("identity cache");
+            let expected: Vec<String> = std::iter::once(BASE.to_string())
+                .chain((0..WRITERS).map(|writer| format!("ctr_concurrentwriter{writer}0")))
+                .collect();
+            let missing: Vec<_> = expected
+                .iter()
+                .filter(|creator_id| get_identity_entry(&cache, creator_id.as_str()).is_none())
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "round {round}: concurrent cache updates lost entries {missing:?}; writer errors: {errors:?}"
+            );
+        }
+    }
+
+    /// I-000714: the guard is an OS lock, so a separate handle cannot enter the
+    /// critical section until the guard is dropped.
+    #[test]
+    fn identity_cache_lock_owns_os_lock_until_drop() {
+        let tmp = tempfile::tempdir().expect("temp home");
+        let cache_path = tmp.path().join("creator_identity_cache.json");
+        let lock_path = identity_cache_lock_path(&cache_path);
+        let lock = IdentityCacheLock::acquire(&cache_path).expect("acquire cache lock");
+        let contender = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .expect("open separate lock handle");
+
+        assert!(
+            contender.try_lock().is_err(),
+            "a separate handle must not acquire a held cache lock"
+        );
+        drop(lock);
+        contender
+            .try_lock()
+            .expect("the lock must be available after the guard is dropped");
+    }
+
+    /// I-000714: an unusable lock path fails the write through the visible
+    /// `CACHE_WRITE_ERROR` branch and names the lock path.
+    #[test]
+    fn identity_cache_lock_failure_is_visible_with_lock_path() {
+        let tmp = tempfile::tempdir().expect("temp home");
+        let cache_path = tmp.path().join("creator_identity_cache.json");
+        let lock_path = identity_cache_lock_path(&cache_path);
+        std::fs::create_dir(&lock_path).expect("create conflicting lock path");
+
+        let error = save_identity_cache(&cache_path, &serde_json::json!({ "creators": {} }))
+            .expect_err("save must report the unusable lock path");
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_WRITE_ERROR:"),
+            "unexpected category: {category}"
+        );
+        assert!(
+            category.contains(&lock_path.display().to_string()),
+            "failure must name the lock path: {category}"
+        );
+        assert!(
+            lock_path.is_dir(),
+            "conflicting lock path must remain intact"
+        );
+    }
+
+    /// I-000714: a held lock makes a second writer wait only for its budget,
+    /// then fail with a timeout naming the lock path.
+    #[test]
+    #[cfg(unix)]
+    fn identity_cache_lock_times_out_with_lock_path() {
+        use std::sync::mpsc;
+        use std::thread;
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let cache_path = tmp.path().join("creator_identity_cache.json");
+        let lock_path = identity_cache_lock_path(&cache_path);
+        let _holder = IdentityCacheLock::acquire(&cache_path).expect("acquire cache lock");
+        let (sender, receiver) = mpsc::channel();
+
+        thread::spawn(move || {
+            let started = Instant::now();
+            let result =
+                IdentityCacheLock::acquire_with_timeout(&cache_path, Duration::from_millis(25))
+                    .map(|_| ());
+            let _ = sender.send((result, started.elapsed()));
+        });
+
+        let (result, elapsed) = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .expect("contended cache lock did not return within 1 second");
+        assert!(
+            elapsed >= Duration::from_millis(20),
+            "timeout returned before its 25ms budget: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "timeout exceeded the independent 1s deadline: {elapsed:?}"
+        );
+
+        let error = result.expect_err("contended cache lock must time out");
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_WRITE_ERROR:"),
+            "unexpected category: {category}"
+        );
+        assert!(
+            category.contains("timed out"),
+            "unexpected failure: {category}"
+        );
+        assert!(
+            category.contains(&lock_path.display().to_string()),
+            "timeout must name the lock path: {category}"
+        );
+    }
+
+    /// I-000714 F1: after initial contention, a successful retry at or after
+    /// the deadline must surface as the timeout `CACHE_WRITE_ERROR` naming the
+    /// lock path instead of an acquired guard.
+    #[test]
+    fn identity_cache_lock_late_retry_after_deadline_is_the_timeout_error() {
+        const TIMEOUT: Duration = Duration::from_millis(25);
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let cache_path = tmp.path().join("creator_identity_cache.json");
+        let lock_path = identity_cache_lock_path(&cache_path);
+        let holder = IdentityCacheLock::acquire(&cache_path).expect("acquire cache lock");
+        let contender = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .expect("open contender handle");
+
+        // Initial contention: the held lock refuses the retry, which the real
+        // loop would keep polling.
+        let still_polling = judge_lock_retry(
+            contender.try_lock(),
+            Instant::now(),
+            Instant::now() + TIMEOUT,
+            &lock_path,
+            TIMEOUT,
+        )
+        .expect("contention is not an error");
+        assert!(!still_polling, "the held lock must contend");
+
+        // The holder releases, so the next retry succeeds — but the deadline
+        // handed to the waiter has already passed.
+        drop(holder);
+        let deadline = Instant::now();
+        let retry = contender.try_lock();
+        let error = judge_lock_retry(retry, Instant::now(), deadline, &lock_path, TIMEOUT)
+            .expect_err("a retry after the deadline must time out");
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_WRITE_ERROR:"),
+            "unexpected category: {category}"
+        );
+        assert!(
+            category.contains("timed out"),
+            "unexpected failure: {category}"
+        );
+        assert!(
+            category.contains(&lock_path.display().to_string()),
+            "timeout must name the lock path: {category}"
+        );
+
+        // One clock sample drives the three boundary cases explicitly.
+        let now = Instant::now();
+        assert!(
+            judge_lock_retry(
+                Ok(()),
+                now,
+                now + Duration::from_secs(1),
+                &lock_path,
+                TIMEOUT
+            )
+            .expect("a retry before the deadline is accepted"),
+            "a success before the deadline must be accepted"
+        );
+        assert!(
+            judge_lock_retry(Ok(()), now, now, &lock_path, TIMEOUT).is_err(),
+            "a success exactly at the deadline must time out"
+        );
+        let past_deadline = now
+            .checked_sub(Duration::from_secs(1))
+            .expect("a one-second-old deadline exists");
+        assert!(
+            judge_lock_retry(Ok(()), now, past_deadline, &lock_path, TIMEOUT).is_err(),
+            "a success after the deadline must time out"
         );
     }
 }
