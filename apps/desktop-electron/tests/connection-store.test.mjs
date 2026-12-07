@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { publishDocument, parseNativeCoreError } from '@42ch/nexus-native';
-import { ConnectionStore } from '../dist/connection-store.js';
+import { ConnectionStore, linkTargetParts } from '../dist/connection-store.js';
 import { errorCode, errorMessage } from '../dist/desktop-contract.js';
 
 const ENDPOINT = 'https://daemon.example.com:8443';
@@ -902,35 +902,70 @@ test('a raw permission errno is a permanent secure_store_publish_refused', async
   assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
 });
 
-test('a failed clear on an internal marker fault preserves the credential and never says retry save', async (t) => {
+test('a failed clear preserves the credential and shares save guidance', async (t) => {
   const deps = makeDeps(t);
   const store = await ConnectionStore.open(deps);
   await store.set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' });
+  const before = readFileSync(deps.filePath);
 
   const failing = await ConnectionStore.open({
     ...deps,
-    publish: async (path, contents) => {
-      if (path.endsWith('connection-config.cleared')) {
-        throw Object.assign(new Error('ENOSPC: sk-plaintext-sentinel ciphertext-sentinel'), {
-          code: 'ENOSPC',
-        });
-      }
-      return publishDocument(path, contents);
+    publish: async () => {
+      throw Object.assign(new Error('ENOSPC: sk-plaintext-sentinel ciphertext-sentinel'), {
+        code: 'ENOSPC',
+      });
     },
   });
-  const error = await failing.delete().then(
+  const saveError = await failing
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+  const clearError = await failing.delete().then(
     () => null,
     (rejection) => rejection,
   );
 
-  assert.ok(error, 'an internal marker fault must be reported');
-  assert.equal(errorCode(error), 'secure_store_publish_failed');
-  assert.match(errorMessage(error), /retry the operation/);
-  assert.ok(!/retry the save/i.test(errorMessage(error)), 'a clear never claims a save retry');
-  assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
-  assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
-  assert.equal(existsSync(deps.filePath), true, 'the encrypted store is still in place');
+  assert.equal(errorCode(saveError), 'secure_store_publish_failed');
+  assert.equal(errorCode(clearError), 'secure_store_publish_failed');
+  assert.equal(
+    errorMessage(clearError),
+    errorMessage(saveError),
+    'a failed clear and a failed save share operation-neutral guidance',
+  );
+  assert.match(errorMessage(clearError), /retry the operation/);
+  for (const message of [errorMessage(saveError), errorMessage(clearError)]) {
+    assert.ok(!message.includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
+    assert.ok(!message.includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
+    assert.ok(!message.includes('sk-next-secret'), 'the refused key never surfaces');
+  }
+  assert.deepEqual(readFileSync(deps.filePath), before, 'the previous ciphertext survives');
   assert.equal(failing.getAuth()?.apiKey, 'sk-live-secret', 'the credential is preserved');
+});
+
+test('a Windows root-relative link target anchors on the store drive', () => {
+  const linkPath = 'E:\\home\\nexus\\connection-config.enc';
+  assert.deepEqual(linkTargetParts('\\read-only-tree\\new.enc', linkPath, 'win32'), {
+    root: 'E:\\',
+    parts: ['read-only-tree', 'new.enc'],
+  });
+  assert.deepEqual(linkTargetParts('/read-only-tree/new.enc', linkPath, 'win32'), {
+    root: 'E:\\',
+    parts: ['read-only-tree', 'new.enc'],
+  });
+  assert.deepEqual(linkTargetParts('D:\\read-only-tree\\new.enc', linkPath, 'win32'), {
+    root: 'D:\\',
+    parts: ['read-only-tree', 'new.enc'],
+  });
+  assert.deepEqual(
+    linkTargetParts('lit\\alias/../new.enc', '/home/u/connection-config.enc', 'linux'),
+    { root: '', parts: ['lit\\alias', '..', 'new.enc'] },
+  );
+  assert.deepEqual(linkTargetParts('/read-only-tree/new.enc', '/home/u/connection-config.enc', 'linux'), {
+    root: '/',
+    parts: ['read-only-tree', 'new.enc'],
+  });
 });
 
 test('a native internal fault on a symlink to a non-writable target is still refused', async (t) => {
