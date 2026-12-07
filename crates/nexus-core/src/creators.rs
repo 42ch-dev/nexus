@@ -1215,46 +1215,25 @@ mod tests {
         );
     }
 
-    /// QC2-F1: a cache WRITE failure (not a lock failure) still surfaces as
-    /// `CACHE_WRITE_ERROR`. Pre-creating the lock file and profile tree lets
-    /// the read and lock stages succeed; the read-only cache directory then
-    /// makes the exclusive staging open fail inside the write mapping.
-    #[cfg(unix)]
+    /// QC2-F1: the cache WRITE mapping — not lock acquisition — reports a
+    /// failed final rename. A directory at the cache destination makes
+    /// `rename` fail for root and non-root alike, while the cache lock (a
+    /// separate sibling path) is acquired normally.
+    ///
+    /// `patch_creator` preflights by reading that same destination, so a
+    /// directory there fails earlier as `CACHE_READ_ERROR`; this regression
+    /// drives the locked save seam the patch path uses, where the write
+    /// mapping is reachable.
     #[tokio::test]
-    async fn patch_creator_without_display_name_propagates_cache_write_failure() {
-        use std::os::unix::fs::PermissionsExt;
-
-        const CREATOR: &str = "ctr_qc2f1cachewrite1";
-
+    async fn save_identity_cache_reports_a_write_stage_failure() {
         let tmp = tempfile::tempdir().expect("temp home");
-        let home = tmp.path().to_path_buf();
-        let nexus_home = home.join(".nexus42");
-        std::fs::create_dir_all(&nexus_home).expect("nexus home");
-        seed_creator(&nexus_home, CREATOR);
-        // `patch_creator` creates the profile tree before the cache save.
-        std::fs::create_dir_all(
-            nexus_home
-                .join("creators")
-                .join(CREATOR)
-                .join("workspaces")
-                .join("default"),
-        )
-        .expect("profile tree");
-        // An existing lock file opens without needing a writable directory.
-        std::fs::write(nexus_home.join("creator_identity_cache.json.lock"), "")
-            .expect("pre-create the lock file");
+        let cache_path = tmp.path().join("creator_identity_cache.json");
+        // The destination is a directory: the temp stages fine, but the final
+        // rename cannot replace a directory.
+        std::fs::create_dir(&cache_path).expect("occupy the cache destination");
 
-        let svc = CoreHomeService::open(home).expect("open home");
-        std::fs::set_permissions(&nexus_home, std::fs::Permissions::from_mode(0o500))
-            .expect("make the cache directory unwritable");
-
-        let error = svc
-            .patch_creator(CREATOR, None)
-            .await
+        let error = save_identity_cache(&cache_path, &serde_json::json!({ "creators": {} }))
             .expect_err("a failed cache write must not report success");
-
-        std::fs::set_permissions(&nexus_home, std::fs::Permissions::from_mode(0o755))
-            .expect("restore directory permissions");
 
         let category = match error {
             CoreError::Internal { category } => category,
@@ -1267,6 +1246,10 @@ mod tests {
         assert!(
             !category.contains("identity cache lock"),
             "the failure must come from the write mapping, not lock acquisition: {category}"
+        );
+        assert!(
+            cache_path.is_dir(),
+            "the failed rename leaves the destination untouched"
         );
     }
 
