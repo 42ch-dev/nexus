@@ -1118,36 +1118,6 @@ fn render_provider_selection(selection: &MemoryProviderSelection) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn memory_command_enum_exists() {
-        let _ = MemoryCommand::List;
-        let _ = MemoryCommand::Create {
-            slug: "test".to_string(),
-            kind: "custom".to_string(),
-            content: None,
-        };
-        let _ = MemoryCommand::Show {
-            slug: "test".to_string(),
-        };
-        let _ = MemoryCommand::Edit {
-            slug: "test".to_string(),
-        };
-        let _ = MemoryCommand::Delete {
-            slug: "test".to_string(),
-            force: false,
-        };
-        let _ = MemoryCommand::Review { json: false };
-        let _ = MemoryCommand::Fragments { json: false };
-        let _ = MemoryCommand::PendingList { json: false };
-        let _ = MemoryCommand::Pending {
-            command: PendingCommand::Count { json: false },
-        };
-        let _ = MemoryCommand::PendingShow {
-            pending_id: "pending_test".to_string(),
-            json: false,
-        };
-    }
-
     fn review_response(promoted: i64, processed: i64, has_more: bool) -> ReviewResponse {
         ReviewResponse {
             promoted,

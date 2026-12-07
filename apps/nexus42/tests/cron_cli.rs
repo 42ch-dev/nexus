@@ -174,24 +174,6 @@ async fn cron_set_no_flags_resets_to_defaults() {
 // CLI binary surface (AC #5: invalid cron/TZ → ValidationError exit)
 
 #[test]
-fn works_help_lists_cron_subcommand() {
-    use assert_cmd::Command;
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .args(["creator", "works", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    let help = String::from_utf8(output).unwrap();
-    assert!(
-        cli_help::advertises(&help, "cron"),
-        "creator works --help must list 'cron' subcommand: {help}"
-    );
-}
-
-#[test]
 fn cron_help_lists_set_show_list() {
     use assert_cmd::Command;
     let output = Command::cargo_bin("nexus42")

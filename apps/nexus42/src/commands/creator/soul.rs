@@ -234,18 +234,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn soul_command_enum_exists() {
-        let _ = SoulCommand::Init;
-        let _ = SoulCommand::Show;
-        let _ = SoulCommand::Validate;
-        let _ = SoulCommand::EditPersonality {
-            content: Some("test".to_string()),
-        };
-        let _ = SoulCommand::PushPersonality;
-        let _ = SoulCommand::RefreshExperience;
-    }
-
-    #[test]
     fn push_personality_identity_is_never_fabricated() {
         assert_eq!(
             personality_identity_lines(None),

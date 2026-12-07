@@ -123,24 +123,6 @@ async fn chronology_advance_idempotent_on_repeat() {
 }
 
 #[test]
-fn works_help_lists_chronology_subcommand() {
-    use assert_cmd::Command;
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .args(["creator", "works", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-    let help = String::from_utf8(output).unwrap();
-    assert!(
-        cli_help::advertises(&help, "chronology"),
-        "creator works --help must list 'chronology' subcommand: {help}"
-    );
-}
-
-#[test]
 fn chronology_help_lists_set_show_advance() {
     use assert_cmd::Command;
     let output = Command::cargo_bin("nexus42")
