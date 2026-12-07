@@ -93,14 +93,23 @@ async function settleTeardown(pending, ...steps) {
   return new AggregateError([pending, ...failures], 'test and teardown both failed');
 }
 
-/** Close the test's own service, run its cleanup, and restart the shared fixture only after a confirmed close. */
+/** Close the test's own service, run its cleanup, and restart the shared fixture only after a confirmed close and clean cleanup. */
 async function closeLocalAndRestart(pending, local, home, ...cleanup) {
   let closed = false;
-  let failure = await settleTeardown(pending, async () => {
+  let cleanupFailed = false;
+  const steps = cleanup.map((step) => async () => {
+    try {
+      await step();
+    } catch (error) {
+      cleanupFailed = true;
+      throw error;
+    }
+  });
+  const failure = await settleTeardown(pending, async () => {
     await closeServiceBounded(local);
     closed = true;
-  }, ...cleanup);
-  if (closed) failure = await settleTeardown(failure, () => startSharedService(home, 0));
+  }, ...steps);
+  if (closed && !cleanupFailed) return settleTeardown(failure, () => startSharedService(home, 0));
   return failure;
 }
 
@@ -1684,5 +1693,31 @@ describe('security-stream (P4-T2)', () => {
     );
     assert.deepEqual(order, ['close', 'rm'], 'every teardown step still runs in order after a failure');
     assert.equal(ordered, closeError);
+  });
+
+  test('cleanup failure keeps the shared fixture down and preserves the error', async () => {
+    const originalStart = startSharedService;
+    const restarts = [];
+    startSharedService = async () => { restarts.push('restart'); };
+    try {
+      const fakeService = { async close() { return { state: 'closed', cleanup_confirmed: true }; } };
+      const rmError = new Error('EBUSY: resource busy or locked, rmdir');
+      const cleanupFailure = await closeLocalAndRestart(null, fakeService, '/unused', async () => { throw rmError; });
+      assert.equal(cleanupFailure, rmError, 'a cleanup failure is preserved unwrapped');
+      assert.deepEqual(restarts, [], 'a failed cleanup must not restart the shared fixture');
+
+      const closeError = new Error('service.close timeout');
+      const brokenService = { async close() { throw closeError; } };
+      const both = await closeLocalAndRestart(null, brokenService, '/unused', async () => { throw rmError; });
+      assert.ok(both instanceof AggregateError, 'close and cleanup failures are both reported');
+      assert.deepEqual(both.errors, [closeError, rmError]);
+      assert.deepEqual(restarts, [], 'a failed close must not restart the shared fixture');
+
+      const clean = await closeLocalAndRestart(null, fakeService, '/unused', async () => {});
+      assert.equal(clean, null, 'a confirmed close plus clean cleanup leaves nothing to report');
+      assert.deepEqual(restarts, ['restart'], 'the shared fixture restarts only after close and cleanup succeed');
+    } finally {
+      startSharedService = originalStart;
+    }
   });
 });
