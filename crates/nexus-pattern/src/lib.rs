@@ -7,9 +7,10 @@
 //!
 //! Eligible package-directory symlinks are canonicalized and must resolve at or beneath the
 //! canonical registry root. An eligible entry whose resolved target is outside the root is reported
-//! unavailable with the fixed path-free reason; an in-root symlink remains compatible. Hidden and
-//! `_`-prefixed entries and entries that are not directories, including dangling symlinks, are
-//! skipped before containment is checked. Non-UTF-8 names are reported unavailable before containment
+//! unavailable with the fixed path-free reason; an in-root symlink remains usable when the target
+//! manifest's `id` matches the link entry's name, and a mismatch is reported as `IdMismatch`.
+//! Hidden and `_`-prefixed entries and entries that are not directories, including dangling symlinks,
+//! are skipped before containment is checked. Non-UTF-8 names are reported unavailable before containment
 //! is checked. `package_dir` is a directory name's cursor identity, not its lossy rendering: valid
 //! UTF-8 is kept verbatim and `%` and every byte outside valid UTF-8 are percent-escaped, so two
 //! distinct directories never share one identity and every entry stays addressable by its own

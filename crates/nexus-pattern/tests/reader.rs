@@ -493,6 +493,40 @@ fn in_root_package_symlink_remains_available() {
 
 #[cfg(unix)]
 #[test]
+fn in_root_package_symlink_with_mismatched_manifest_id_is_unavailable() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().expect("temp root");
+    let registry = root.path().join("registry");
+    fs::create_dir_all(registry.join(".targets")).expect("target directories");
+    write_package(
+        &registry,
+        ".targets/source",
+        &manifest("source", "pure"),
+        Some(&fragment("pure", "pure")),
+    );
+    symlink(registry.join(".targets/source"), registry.join("linked"))
+        .expect("in-root package symlink");
+
+    let packages = scan_pattern_packages(&registry, IR_VERSION).expect("scan");
+    assert_eq!(packages.len(), 1);
+    let package = &packages[0];
+    assert_eq!(package.package_dir(), "linked");
+    assert!(!package.available(), "{:?}", package.reason());
+    assert_eq!(
+        package.manifest().expect("manifest parsed").id.as_str(),
+        "source"
+    );
+    assert!(package.fragment().is_none());
+    assert_eq!(package.content_hash(), None);
+    assert_eq!(
+        reason(&packages, "linked"),
+        "manifest id `source` does not match package directory `linked`"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn escaping_member_symlink_is_unavailable_without_path_leakage() {
     use std::os::unix::fs::symlink;
 
