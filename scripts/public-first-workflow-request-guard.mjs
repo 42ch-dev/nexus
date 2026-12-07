@@ -45,8 +45,9 @@
  *     resolve, cannot record or cannot verify fails closed: the cases above,
  *     plus filesystem errors, are all denials. On Windows, where POSIX mode bits
  *     carry no group/other meaning, the attempt directory's DACL is verified
- *     instead: an Allow write grant to any identity other than the owner,
- *     SYSTEM or Administrators, and any ACL that cannot be proven, is an
+ *     instead: the owner must be the running user (mirroring the POSIX owner
+ *     gate), an Allow write grant may name only that owner, SYSTEM or
+ *     Administrators, and any ACL that cannot be proven is an
  *     `attempt_dir_insecure` denial. The DACL is queried by a fixed encoded
  *     command run from the absolute system PowerShell under
  *     `<SystemRoot>\System32\WindowsPowerShell\v1.0` — never PATH or the
@@ -83,7 +84,11 @@
  *     mid-run can cost this process the slot but can never reach the transport,
  *     and a later process with a healthy filesystem cannot read a disqualified
  *     attempt as clean. A visible marker whose chain cannot be synced here
- *     ends the run with the same exit code, rather than being trusted. A run
+ *     ends the run with the same exit code, rather than being trusted. Syncing
+ *     the chain opens the attempt directory and its parent for reading: a
+ *     readable parent is a prerequisite, so a parent this process cannot read is
+ *     a denial path (ending in exit 78 when the marker cannot be synced), never
+ *     an exemption. A run
  *     whose records are incomplete therefore cannot be read as a qualified one
  *     by counting events. If even the marker cannot be written, or if the
  *     ceiling cannot be **locked** (a pre-existing non-configurable `fetch`),
@@ -397,7 +402,11 @@ function validateWindowsAttemptDirAcl(dir) {
   if (!terminated || ownerSid === null || currentSid === null || writers.length === 0) {
     return 'attempt_dir_acl_unverifiable';
   }
-  const allowed = new Set([ownerSid, currentSid, ...WINDOWS_ACL_ALLOWED_SIDS]);
+  // Mirrors the POSIX ownership gate: the directory must belong to the process
+  // that runs the attempt. Only then do SYSTEM and Administrators stay allowed
+  // as additional writers; a directory owned by someone else is never trusted.
+  if (currentSid !== ownerSid) return 'attempt_dir_other_owner';
+  const allowed = new Set([ownerSid, ...WINDOWS_ACL_ALLOWED_SIDS]);
   for (const writer of writers) {
     if (!allowed.has(writer)) return 'attempt_dir_acl_insecure';
   }
@@ -529,6 +538,13 @@ function initialize() {
           syncDirectoryEntry(values.attemptDir);
           syncDirectoryEntry(dirname(values.attemptDir));
         } catch {
+          // Both syncs open a directory for reading, so a readable attempt
+          // directory and a readable parent are prerequisites of the durable
+          // chain. A parent this process cannot read leaves the chain
+          // unprovable: the attempt is tainted, and when the marker's own chain
+          // cannot be synced either the child exits 78 by design. Continuing
+          // would let an attempt whose disqualifier is not durable read as clean
+          // after a power loss, which is the failure this path exists to stop.
           state.problems.push('events_dir_unsynced');
           taint(state, null, MARKER_REASONS.eventWriteFailed);
         }
