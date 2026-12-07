@@ -208,11 +208,14 @@ describe('useApplyStrategy', () => {
     });
     let secondCall!: Promise<AppliedStrategy>;
     act(() => {
-      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+      secondCall = result.current.apply({ content_hash: 'a'.repeat(64) });
     });
 
     // The duplicate never reaches the daemon: it reuses the in-flight operation.
     expect(applyStrategy).toHaveBeenCalledTimes(1);
+    expect(applyStrategy).toHaveBeenCalledWith('preset-a', {
+      approval_content_hash: 'a'.repeat(64),
+    });
     expect(secondCall).toBe(firstCall);
 
     await act(async () => {
@@ -269,7 +272,7 @@ describe('useApplyStrategy', () => {
 
     let secondCall!: Promise<AppliedStrategy>;
     act(() => {
-      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+      secondCall = result.current.apply({ content_hash: 'a'.repeat(64) });
     });
     act(() => {
       result.current.dismissApplication();
@@ -288,5 +291,67 @@ describe('useApplyStrategy', () => {
       kind: 'applied',
       applied: appliedRow('apl_shared'),
     });
+  });
+
+  it('sends different approvals as separate requests and keeps the newer result', async () => {
+    const older = withResolvers<AppliedStrategy>();
+    const newer = withResolvers<AppliedStrategy>();
+    applyStrategy
+      .mockImplementationOnce(() => older.promise)
+      .mockImplementationOnce(() => newer.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let olderCall!: Promise<AppliedStrategy>;
+    act(() => {
+      olderCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    let newerCall!: Promise<AppliedStrategy>;
+    act(() => {
+      newerCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+    });
+
+    // A different approval is not a duplicate: both reach the daemon.
+    expect(applyStrategy).toHaveBeenCalledTimes(2);
+    expect(newerCall).not.toBe(olderCall);
+
+    await act(async () => {
+      newer.resolve(appliedRow('apl_newer'));
+      await newerCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_newer'),
+    });
+
+    // The older approval settles late; the newest request keeps the row.
+    await act(async () => {
+      older.resolve(appliedRow('apl_older'));
+      await olderCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_newer'),
+    });
+  });
+
+  it('supports a preset whose id collides with Object.prototype', async () => {
+    applyStrategy.mockResolvedValue(appliedRow('apl_constructor'));
+
+    const { result } = renderHook(() => useApplyStrategy('constructor'), { wrapper });
+    expect(result.current.application).toBeNull();
+
+    await act(async () => {
+      await result.current.apply({ content_hash: 'c'.repeat(64) });
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_constructor'),
+    });
+
+    act(() => {
+      result.current.dismissApplication();
+    });
+    expect(result.current.application).toBeNull();
   });
 });

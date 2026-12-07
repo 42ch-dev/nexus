@@ -38,26 +38,28 @@ export function applyRefusalMessage(error: NexusClientError): string {
  * target sees its real outcome. Ownership lives in `latestRequest`, not in the
  * visible rows: dismissing feedback clears the display only, never the identity
  * of the newest request, so an older response can never be mistaken for it.
- * A second apply for a target that already has a request in flight reuses it:
- * the duplicate never reaches the daemon, so its `already_applied` refusal can
- * never replace the real success both callers are waiting on.
+ * A second apply for the same target and approval that already has a request in
+ * flight reuses it: the duplicate never reaches the daemon, so its
+ * `already_applied` refusal can never replace the real success both callers are
+ * waiting on. A different approval is a genuinely new request, keeps its own
+ * identity and is subject to the newest-wins guard.
  */
 export function useApplyStrategy(presetId: string) {
   const client = useNexusClient();
   const queryClient = useQueryClient();
-  const [states, setStates] = useState<Record<string, ApplyRenderState>>({});
-  const latestRequest = useRef<Record<string, number>>({});
-  const inFlight = useRef<Record<string, Promise<AppliedStrategy>>>({});
+  const [states, setStates] = useState<Map<string, ApplyRenderState>>(() => new Map());
+  const latestRequest = useRef(new Map<string, number>());
+  const inFlight = useRef(new Map<string, Map<string, Promise<AppliedStrategy>>>());
   const requestCounter = useRef(0);
 
   // Derived per target, not cleared in an effect: another preset's row can never render here.
-  const application = states[presetId] ?? null;
+  const application = states.get(presetId) ?? null;
 
   const writeIfLatest = useCallback(
     (target: string, requestId: number, state: ApplyRenderState) => {
       // Only the target's newest request may settle its row, present or dismissed.
-      if (latestRequest.current[target] !== requestId) return;
-      setStates((prev) => ({ ...prev, [target]: state }));
+      if (latestRequest.current.get(target) !== requestId) return;
+      setStates((prev) => new Map(prev).set(target, state));
     },
     [],
   );
@@ -65,17 +67,18 @@ export function useApplyStrategy(presetId: string) {
   const apply = useCallback(
     (approval: { content_hash: string }): Promise<AppliedStrategy> => {
       const target = presetId;
-      const pending = inFlight.current[target];
+      const { content_hash: contentHash } = approval;
+      const pending = inFlight.current.get(target)?.get(contentHash);
       if (pending !== undefined) return pending;
 
       const requestId = ++requestCounter.current;
-      latestRequest.current[target] = requestId;
-      setStates((prev) => ({ ...prev, [target]: { kind: 'pending' } }));
+      latestRequest.current.set(target, requestId);
+      setStates((prev) => new Map(prev).set(target, { kind: 'pending' }));
 
       const request = (async () => {
         try {
           const applied = await client.applyStrategy(target, {
-            approval_content_hash: approval.content_hash,
+            approval_content_hash: contentHash,
           });
           // The applied query belongs to the target, so it refreshes even after a switch.
           void queryClient.invalidateQueries({ queryKey: queryKeys.strategies.applied(target) });
@@ -95,10 +98,14 @@ export function useApplyStrategy(presetId: string) {
         }
       })();
 
-      inFlight.current[target] = request;
+      const byHash = inFlight.current.get(target) ?? new Map();
+      byHash.set(contentHash, request);
+      inFlight.current.set(target, byHash);
       void request
         .finally(() => {
-          if (inFlight.current[target] === request) delete inFlight.current[target];
+          if (inFlight.current.get(target)?.get(contentHash) === request) {
+            inFlight.current.get(target)?.delete(contentHash);
+          }
         })
         .catch(() => {});
       return request;
@@ -108,9 +115,9 @@ export function useApplyStrategy(presetId: string) {
 
   const dismissApplication = useCallback(() => {
     setStates((prev) => {
-      if (!(presetId in prev)) return prev;
-      const next = { ...prev };
-      delete next[presetId];
+      if (!prev.has(presetId)) return prev;
+      const next = new Map(prev);
+      next.delete(presetId);
       return next;
     });
   }, [presetId]);
