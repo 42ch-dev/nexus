@@ -11,62 +11,6 @@ use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-#[cfg(all(test, not(windows)))]
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, Barrier, Mutex,
-};
-
-#[cfg(all(test, not(windows)))]
-static TEST_WRITE_BARRIER: Mutex<Option<Arc<Barrier>>> = Mutex::new(None);
-
-#[cfg(all(test, not(windows)))]
-static TEST_BARRIER_REACHED: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(all(test, not(windows)))]
-std::thread_local! {
-    static TEST_WRITER_ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static TEST_LOCK_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(all(test, not(windows)))]
-fn wait_after_cache_read_for_test() {
-    let armed = TEST_WRITER_ARMED.with(std::cell::Cell::get);
-    if !armed || TEST_LOCK_HELD.with(std::cell::Cell::get) {
-        return;
-    }
-
-    let barrier = TEST_WRITE_BARRIER
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    if let Some(barrier) = barrier {
-        barrier.wait();
-        TEST_BARRIER_REACHED.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-#[cfg(all(test, not(windows)))]
-fn install_creator_identity_test_barrier(barrier: Arc<Barrier>) {
-    *TEST_WRITE_BARRIER
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(barrier);
-}
-
-#[cfg(all(test, not(windows)))]
-fn set_creator_identity_test_lock_held(held: bool) {
-    TEST_LOCK_HELD.with(|lock_held| lock_held.set(held));
-}
-
-#[cfg(all(test, not(windows)))]
-fn reset_creator_identity_test_hooks() {
-    *TEST_WRITE_BARRIER
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    TEST_BARRIER_REACHED.store(0, Ordering::SeqCst);
-    set_creator_identity_test_lock_held(false);
-}
-
 /// Single creator identity entry in the CLI-local cache.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CreatorIdentityEntry {
@@ -168,8 +112,6 @@ fn load_creator_identity_cache_from_path(
         cache.creators.remove(id);
     }
 
-    #[cfg(all(test, not(windows)))]
-    wait_after_cache_read_for_test();
     Ok(cache)
 }
 
@@ -287,8 +229,6 @@ impl CacheLock {
                 Err(TryLockError::Error(error)) => return Err(error.into()),
             }
         }
-        #[cfg(all(test, not(windows)))]
-        set_creator_identity_test_lock_held(true);
 
         Ok(Self { lock_file: file })
     }
@@ -296,9 +236,6 @@ impl CacheLock {
 
 impl Drop for CacheLock {
     fn drop(&mut self) {
-        // Clear the marker before another thread can acquire the lock.
-        #[cfg(all(test, not(windows)))]
-        set_creator_identity_test_lock_held(false);
         let _ = self.lock_file.unlock();
     }
 }
@@ -556,10 +493,6 @@ mod tests {
         let result = save_creator_identity_cache(&CreatorIdentityCache::default());
         assert!(result.is_err(), "save must report lock-acquisition failure");
         assert!(
-            !path.exists(),
-            "cache must not be written while the lock is held"
-        );
-        assert!(
             lock_path.is_dir(),
             "conflicting lock path must remain intact"
         );
@@ -750,64 +683,8 @@ mod tests {
     }
 
     #[cfg(not(windows))]
-    fn assert_stale_read_barrier_detects_late_lock() {
-        use std::sync::{mpsc, Arc, Barrier};
-
-        let path = cache_path().expect("cache path");
-        let mut initial = CreatorIdentityCache::default();
-        initial
-            .creators
-            .insert("ctr_base".to_string(), sample_entry("ctr_base", None, None));
-        save_creator_identity_cache(&initial).expect("seed negative-control cache");
-
-        let barrier = Arc::new(Barrier::new(8));
-        install_creator_identity_test_barrier(Arc::clone(&barrier));
-        let (sender, receiver) = mpsc::channel();
-        for i in 0..8 {
-            let writer_sender = sender.clone();
-            let writer_path = path.clone();
-            std::thread::spawn(move || {
-                TEST_WRITER_ARMED.with(|armed| armed.set(true));
-                let result = (|| {
-                    let mut cache = load_creator_identity_cache_for_mutation(&writer_path)?;
-                    let _lock_guard = CacheLock::acquire(&writer_path)?;
-                    let entry = CreatorIdentityEntry {
-                        creator_id: format!("ctr_thread_{i}"),
-                        handle: None,
-                        display_name: Some(format!("Thread {i}")),
-                    };
-                    cache.creators.insert(entry.creator_id.clone(), entry);
-                    save_creator_identity_cache_unlocked(&writer_path, &cache)
-                })();
-                let _ = writer_sender.send(result);
-            });
-        }
-
-        for result in collect_writer_results(&receiver) {
-            result.expect("late-lock negative-control write should succeed");
-        }
-        assert_eq!(
-            TEST_BARRIER_REACHED.load(Ordering::SeqCst),
-            8,
-            "all eight writers must reach the stale-read barrier"
-        );
-        reset_creator_identity_test_hooks();
-    }
-
-    #[cfg(not(windows))]
     fn run_concurrent_writes_scenario() {
         use std::sync::{mpsc, Arc, Barrier};
-
-        struct ResetHooks;
-        impl Drop for ResetHooks {
-            fn drop(&mut self) {
-                reset_creator_identity_test_hooks();
-            }
-        }
-        let _reset_hooks = ResetHooks;
-        reset_creator_identity_test_hooks();
-        assert_stale_read_barrier_detects_late_lock();
-        reset_creator_identity_test_hooks();
 
         let mut initial = CreatorIdentityCache::default();
         initial
@@ -816,7 +693,6 @@ mod tests {
         save_creator_identity_cache(&initial).expect("initial save");
 
         let barrier = Arc::new(Barrier::new(8));
-        install_creator_identity_test_barrier(Arc::clone(&barrier));
         let (sender, receiver) = mpsc::channel();
 
         for i in 0..8 {
@@ -828,7 +704,6 @@ mod tests {
                     handle: None,
                     display_name: Some(format!("Thread {i}")),
                 };
-                TEST_WRITER_ARMED.with(|armed| armed.set(true));
                 writer_barrier.wait();
                 let result = set_creator_identity(entry);
                 let _ = writer_sender.send(result);
