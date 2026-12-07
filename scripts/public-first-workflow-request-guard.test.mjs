@@ -559,9 +559,10 @@ if ('${mode}' === 'missing-root') {
 
 const trace = [];
 globalThis.__nexusGuardTrace = trace;
-const owner = 'S-1-5-21-111-222-333-1001';
-const lines = ['O\\t' + owner, 'C\\t' + owner, 'W\\t' + owner, 'W\\tS-1-5-18'];
-if ('${mode}' === 'allowed') lines.push('W\\tS-1-5-32-544');
+const current = 'S-1-5-21-111-222-333-1001';
+const owner = '${mode}' === 'foreign-owner' ? 'S-1-5-21-111-222-333-2002' : current;
+const lines = ['O\\t' + owner, 'C\\t' + current, 'W\\t' + owner, 'W\\tS-1-5-18'];
+if ('${mode}' === 'allowed' || '${mode}' === 'foreign-owner') lines.push('W\\tS-1-5-32-544');
 if ('${mode}' === 'inherited') lines.push('W\\tS-1-5-32-545');
 lines.push('E\\tok');
 
@@ -633,6 +634,7 @@ const WINDOWS_ACL_CASES = [
   ['missing-root', 'attempt_dir_insecure', false],
   ['not-a-file', 'attempt_dir_insecure', false],
   ['symlink-exe', 'attempt_dir_insecure', false],
+  ['foreign-owner', 'attempt_dir_insecure', true],
 ];
 const windowsAclPath = (mode) => join(FIXTURE_ROOT, `windows-acl-${mode}.mjs`);
 const NON_ASCII_SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'non-ascii-short-write.mjs');
