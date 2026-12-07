@@ -706,7 +706,7 @@ cargo test -p nexus-core --features provider-host,compute \
 
 ### Documentation-only changes
 
-CI has no `paths`/`paths-ignore` workflow keys: the `changes` job runs `dorny/paths-filter` with `predicate-quantifier: some-with-excludes`, and every other job is gated on its `needs.changes.outputs.*` flag. The `typescript`, `rust`, `codegen` and `module-dx` filters each end with `!**/*.md`, so a markdown-only change (for example `docs/**` or a `README.md`/`AGENTS.md`) matches no filter and runs only the `changes` job; `workflow_dispatch` runs every job. Note in the PR description if reviewers should run the checks locally.
+CI has no `paths`/`paths-ignore` workflow keys: the `changes` job runs `dorny/paths-filter` with `predicate-quantifier: some-with-excludes`, and every other job is gated on its `needs.changes.outputs.*` flag. The `typescript`, `rust`, `codegen` and `module-dx` filters each end with `!**/*.md`, so most markdown-only changes (for example `docs/**` outside `docs/specs/`, or a `README.md`/`AGENTS.md`) match no filter and run only the `changes` job. Two markdown paths do gate jobs: `docs/specs/**` matches `docs-specs`, and `DESIGN.md`/`DESIGN.dark.md` match `design-tokens`. `workflow_dispatch` runs every job. Note in the PR description if reviewers should run the checks locally.
 
 ## Security and dependencies
 
