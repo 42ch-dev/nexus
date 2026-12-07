@@ -1729,7 +1729,10 @@ describe('security-stream (P4-T2)', () => {
 
   test('cleanup failure keeps the shared fixture down and preserves the error', async () => {
     const originalStart = startSharedService;
+    const previousClose = unconfirmedClose;
     const restarts = [];
+    const closeError = new Error('service.close timeout');
+    let recordedDuringCase = null;
     startSharedService = async () => { restarts.push('restart'); };
     try {
       const fakeService = { async close() { return { state: 'closed', cleanup_confirmed: true }; } };
@@ -1738,19 +1741,38 @@ describe('security-stream (P4-T2)', () => {
       assert.equal(cleanupFailure, rmError, 'a cleanup failure is preserved unwrapped');
       assert.deepEqual(restarts, [], 'a failed cleanup must not restart the shared fixture');
 
-      const closeError = new Error('service.close timeout');
       const brokenService = { async close() { throw closeError; } };
       const both = await closeLocalAndRestart(null, brokenService, '/unused', async () => { throw rmError; });
       assert.ok(both instanceof AggregateError, 'close and cleanup failures are both reported');
       assert.deepEqual(both.errors, [closeError, rmError]);
       assert.deepEqual(restarts, [], 'a failed close must not restart the shared fixture');
+      recordedDuringCase = unconfirmedClose;
 
       const clean = await closeLocalAndRestart(null, fakeService, '/unused', async () => {});
       assert.equal(clean, null, 'a confirmed close plus clean cleanup leaves nothing to report');
       assert.deepEqual(restarts, ['restart'], 'the shared fixture restarts only after close and cleanup succeed');
     } finally {
+      unconfirmedClose = previousClose;
       startSharedService = originalStart;
     }
+    assert.equal(recordedDuringCase, previousClose ?? closeError, 'the injected close is recorded only when no earlier failure exists');
+    assert.equal(unconfirmedClose, previousClose, 'the case restores the record it found instead of leaking its injected close');
+  });
+
+  test('a real earlier close failure survives the cleanup regression while its injected failure does not leak', async () => {
+    const previous = unconfirmedClose;
+    const earlier = new Error('an earlier unconfirmed close');
+    const injected = new Error('injected service.close timeout');
+    unconfirmedClose = earlier;
+    try {
+      const failure = await closeLocalAndRestart(null, { async close() { throw injected; } }, '/unused', async () => {});
+      assert.equal(failure, injected, 'the injected close still surfaces to the caller');
+      assert.equal(unconfirmedClose, earlier, 'the earlier real failure keeps the suite record');
+      assert.notEqual(unconfirmedClose, injected, 'the injected failure does not replace it');
+    } finally {
+      unconfirmedClose = previous;
+    }
+    assert.equal(unconfirmedClose, previous, 'the regression restores the record it found');
   });
 
   test('an unconfirmed close is recorded once and rethrown to later service-dependent work', async () => {
