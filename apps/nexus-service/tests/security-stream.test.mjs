@@ -74,6 +74,45 @@ async function stopSharedService() {
   }
 }
 
+/**
+ * A JavaScript `finally` lets a teardown throw replace the body's own failure. Teardown steps run
+ * here in order, and their failures are returned combined with the body failure (AggregateError)
+ * instead of being thrown mid-sequence.
+ */
+async function settleTeardown(pending, ...steps) {
+  const failures = [];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length === 0) return pending;
+  if (!pending) return failures.length === 1 ? failures[0] : new AggregateError(failures, 'teardown failed');
+  return new AggregateError([pending, ...failures], 'test and teardown both failed');
+}
+
+/** Close the test's own service, run its cleanup, and restart the shared fixture only after a confirmed close and clean cleanup. */
+async function closeLocalAndRestart(pending, local, home, restart = startSharedService, ...cleanup) {
+  let closed = false;
+  let cleanupFailed = false;
+  const steps = cleanup.map((step) => async () => {
+    try {
+      await step();
+    } catch (error) {
+      cleanupFailed = true;
+      throw error;
+    }
+  });
+  const failure = await settleTeardown(pending, async () => {
+    await closeServiceBounded(local);
+    closed = true;
+  }, ...steps);
+  if (closed && !cleanupFailed) return settleTeardown(failure, () => restart(home, 0));
+  return failure;
+}
+
 async function startSharedService(home, port = 0, apiKey, tlsOpts) {
   if (unconfirmedSharedClose) {
     throw new Error('previous shared service close was never confirmed; refusing to start another');
@@ -308,8 +347,8 @@ describe('security-stream (P4-T2)', () => {
   });
 
   after(async () => {
-    destroyTrackedSockets();
-    await stopSharedService();
+    const failure = await settleTeardown(null, () => destroyTrackedSockets(), () => stopSharedService());
+    if (failure) throw failure;
   });
 
   test('configured key, wrong key, origin, SSE, and TLS are denied before fixture mutation', async () => {
@@ -322,6 +361,7 @@ describe('security-stream (P4-T2)', () => {
     let tlsStarted = false;
     let tlsClosed = false;
     const logAfterReady = readFixtureLog(deniedHome.log).length;
+    let bodyFailure;
     try {
       const missing = await jsonFetch(`${local.url}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
       assert.equal(missing.status, 401);
@@ -345,23 +385,32 @@ describe('security-stream (P4-T2)', () => {
       execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1']);
       const tlsService = await startProviderService(tlsHome.home, 0, 'stream-secret', { cert, key });
       tlsStarted = true;
+      let tlsBodyFailure;
       try {
         const tlsDenied = await jsonFetch(`${tlsService.url}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' }, ca: readFileSync(cert, 'utf8') });
         assert.equal(tlsDenied.status, 401);
-      } finally {
+      } catch (error) {
+        tlsBodyFailure = error;
+      }
+      const tlsFailure = await settleTeardown(tlsBodyFailure, async () => {
         await closeServiceBounded(tlsService);
         tlsClosed = true;
-      }
+      });
+      if (tlsFailure) throw tlsFailure;
       assert.ok(readFixtureLog(deniedHome.log).some((e) => e.event === 'session_new'));
-    } finally {
-      if (previous === undefined) delete process.env.NEXUS42_DAEMON_API_KEY; else process.env.NEXUS42_DAEMON_API_KEY = previous;
-      if (local) {
+    } catch (error) {
+      bodyFailure = error;
+    }
+    if (previous === undefined) delete process.env.NEXUS42_DAEMON_API_KEY; else process.env.NEXUS42_DAEMON_API_KEY = previous;
+    if (local) {
+      bodyFailure = await settleTeardown(bodyFailure, async () => {
         await closeServiceBounded(local);
         localClosed = true;
-      }
-      // A shared fixture may only restart when every service this test owned is confirmed closed.
-      if (localClosed && (!tlsStarted || tlsClosed)) await startSharedService(homeCtx.home, 0);
+      });
     }
+    // A shared fixture may only restart when every service this test owned is confirmed closed.
+    if (localClosed && (!tlsStarted || tlsClosed)) bodyFailure = await settleTeardown(bodyFailure, () => startSharedService(homeCtx.home, 0));
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('prompt streams to terminal over TCP SSE without duplicate terminal', async () => {
@@ -384,6 +433,7 @@ describe('security-stream (P4-T2)', () => {
     const local = await startProviderService(envHome.home, 0);
     const { sseTestHooks } = await import(join(serviceRoot, 'dist/sse.js'));
     sseTestHooks.providerPullCount = 0; sseTestHooks.writeBlockedCount = 0;
+    let bodyFailure;
     try {
       const { sessionId, operationId } = await providerFlow(local.url);
       const pullsBefore = sseTestHooks.providerPullCount;
@@ -402,12 +452,13 @@ describe('security-stream (P4-T2)', () => {
       assert.match(reconnect.raw.replace(/\r?\n/g, ''), /event: gap|OpFinished|OpFailed/);
       const inspect = await jsonFetch(`${local.url}/v1/daemon/agent-host/operations/${operationId}`);
       assert.ok(['started', 'running', 'finished', 'failed', 'completed'].includes(inspect.payload.status), inspect.payload.status);
-    } finally {
-      if (prevHwm === undefined) delete process.env.NEXUS_SSE_SOCKET_HWM; else process.env.NEXUS_SSE_SOCKET_HWM = prevHwm;
-      if (prevPullDelay === undefined) delete process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS; else process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = prevPullDelay;
-      await closeServiceBounded(local);
-      await startSharedService(homeCtx.home, 0);
+    } catch (error) {
+      bodyFailure = error;
     }
+    if (prevHwm === undefined) delete process.env.NEXUS_SSE_SOCKET_HWM; else process.env.NEXUS_SSE_SOCKET_HWM = prevHwm;
+    if (prevPullDelay === undefined) delete process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS; else process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = prevPullDelay;
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('invalid, future, and equal SSE cursors behave exactly', async () => {
@@ -460,6 +511,7 @@ describe('security-stream (P4-T2)', () => {
     const prevPullDelay = process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
     process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = '8000';
     const local = await startProviderService(envHome.home, 0);
+    let bodyFailure;
     try {
       const { sessionId, operationId } = await providerFlow(local.url);
       const path = `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`;
@@ -475,15 +527,16 @@ describe('security-stream (P4-T2)', () => {
       }
       await new Promise((r) => setTimeout(r, 500));
       assert.equal((await fetch(`${local.url}${path}`)).status, 409);
-    } finally {
-      if (prevPullDelay === undefined) delete process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
-      else process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = prevPullDelay;
-      for (const socket of sockets) {
-        try { socket.destroy(); } catch {}
-      }
-      await closeServiceBounded(local);
-      await startSharedService(homeCtx.home, 0);
+    } catch (error) {
+      bodyFailure = error;
     }
+    if (prevPullDelay === undefined) delete process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
+    else process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = prevPullDelay;
+    for (const socket of sockets) {
+      try { socket.destroy(); } catch {}
+    }
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('sequential completed SSE requests over keep-alive never exhaust the subscriber cap', async () => {
@@ -507,6 +560,7 @@ describe('security-stream (P4-T2)', () => {
     const prevPullDelay = process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
     process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = '8000';
     const local = await startProviderService(envHome.home, 0);
+    let bodyFailure;
     try {
       const { sessionId, operationId } = await providerFlow(local.url);
       const completedPath = `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`;
@@ -538,15 +592,16 @@ describe('security-stream (P4-T2)', () => {
       try { assert.equal(probe.status, 200); } finally {
         try { probe.socket.destroy(); } catch {}
       }
-    } finally {
-      if (prevPullDelay === undefined) delete process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
-      else process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = prevPullDelay;
-      for (const socket of held) {
-        try { socket.destroy(); } catch {}
-      }
-      await closeServiceBounded(local);
-      await startSharedService(homeCtx.home, 0);
+    } catch (error) {
+      bodyFailure = error;
     }
+    if (prevPullDelay === undefined) delete process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
+    else process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = prevPullDelay;
+    for (const socket of held) {
+      try { socket.destroy(); } catch {}
+    }
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('disconnect yields inspectable terminal without duplicated transcript', async () => {
@@ -575,6 +630,7 @@ describe('security-stream (P4-T2)', () => {
     const py = resolvePython();
     const dshHome = seedHome({}, `\n[[providers]]\nid = "dsh-native"\nprotocol = "acp"\ncommand = ${JSON.stringify(py)}\nargs = [${JSON.stringify(fixture)}]\nenabled = true\n`);
     const local = await startProviderService(dshHome.home, 0);
+    let bodyFailure;
     try {
       const created = await jsonFetch(`${local.url}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'dsh-native' } });
       assert.equal(created.status, 200);
@@ -583,13 +639,18 @@ describe('security-stream (P4-T2)', () => {
       const cancel = await jsonFetch(`${local.url}/v1/daemon/agent-host/operations/${executed.payload.operation_id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: {} });
       assert.equal(cancel.status, 501);
       assert.equal(cancel.payload.error.code, 'route_not_migrated');
-    } finally { await closeServiceBounded(local); await startSharedService(homeCtx.home, 0); }
+    } catch (error) {
+      bodyFailure = error;
+    }
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('accepted cancel settles session and operation to cancelled truth', async () => {
     await stopSharedService();
     const blockHome = seedHome({ BLOCK_PROMPT: '1' });
     const local = await startProviderService(blockHome.home, 0);
+    let bodyFailure;
     try {
       const created = await jsonFetch(`${local.url}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
       const executed = await jsonFetch(`${local.url}/v1/daemon/agent-host/sessions/${created.payload.session_id}/operations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { kind: 'prompt', content: 'cancel-me' } });
@@ -600,7 +661,11 @@ describe('security-stream (P4-T2)', () => {
       const sessionAfter = (await jsonFetch(`${local.url}/v1/daemon/agent-host/sessions/${created.payload.session_id}`)).payload;
       assert.notEqual(sessionAfter.state, 'Busy');
       assert.ok(sessionAfter.active_op_id === undefined || sessionAfter.active_op_id === null);
-    } finally { await closeServiceBounded(local); await startSharedService(homeCtx.home, 0); }
+    } catch (error) {
+      bodyFailure = error;
+    }
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('list/get/shutdown responses match generated schema keys', async () => {
@@ -929,6 +994,7 @@ describe('security-stream (P4-T2)', () => {
     const blockHome = seedHome({ BLOCK_PROMPT: '1' });
     const local = await startProviderService(blockHome.home, 0);
     const { MAX_ACTIVE_PROVIDER_OPERATIONS } = await import(join(serviceRoot, 'dist/config.js'));
+    let bodyFailure;
     try {
       for (let i = 0; i < MAX_ACTIVE_PROVIDER_OPERATIONS; i += 1) {
         const created = await jsonFetch(`${local.url}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
@@ -940,13 +1006,18 @@ describe('security-stream (P4-T2)', () => {
       const overflow = await jsonFetch(`${local.url}/v1/daemon/agent-host/sessions/${created.payload.session_id}/operations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { kind: 'prompt', content: 'over-limit' } });
       assert.equal(overflow.status, 503);
       assert.equal(overflow.payload.error.code, 'busy');
-    } finally { await closeServiceBounded(local); await startSharedService(homeCtx.home, 0); }
+    } catch (error) {
+      bodyFailure = error;
+    }
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('cold registry hydrates a live operation from native truth before SSE', async () => {
     await stopSharedService();
     const blockHome = seedHome({ BLOCK_PROMPT: '1' });
     const local = await startProviderService(blockHome.home, 0);
+    let bodyFailure;
     try {
       const created = await jsonFetch(`${local.url}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
       const sessionId = created.payload.session_id;
@@ -978,7 +1049,11 @@ describe('security-stream (P4-T2)', () => {
       const cross = await fetch(`${local.url}/v1/daemon/agent-host/sessions/${other.payload.session_id}/events?operation_id=${operationId}`, { headers: { Accept: 'text/event-stream' } });
       assert.equal(cross.status, 403);
       await cross.body?.cancel();
-    } finally { await closeServiceBounded(local); await startSharedService(homeCtx.home, 0); }
+    } catch (error) {
+      bodyFailure = error;
+    }
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('cancel rejects a terminal-status operation hydrated without a local event', async () => {
@@ -1163,6 +1238,7 @@ describe('security-stream (P4-T2)', () => {
     await stopSharedService();
     const home = seedHome();
     const local = await startProviderService(home.home, 0);
+    let bodyFailure;
     try {
       const post = (body) => jsonFetch(`${local.url}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
       const cases = [
@@ -1212,7 +1288,11 @@ describe('security-stream (P4-T2)', () => {
       // well-formed branch left to pin; the malformed bodies above stay the
       // only requests that must not reach the adapter.
       assert.equal(readFixtureLog(home.log).length, logAfterValidCreate, 'malformed bodies must not mutate the fixture');
-    } finally { await closeServiceBounded(local); await startSharedService(homeCtx.home, 0); }
+    } catch (error) {
+      bodyFailure = error;
+    }
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('legacy prompt cannot claim Character memory capture', async () => {
@@ -1292,6 +1372,7 @@ describe('security-stream (P4-T2)', () => {
     const local = await startProviderService(home.home, 0);
     const fetchJson = (path, options) => jsonFetch(`${local.url}${path}`, options);
     const jsonHeaders = { 'Content-Type': 'application/json' };
+    let bodyFailure;
     try {
       const runtime = await fetchJson('/v1/daemon/runtime/status');
       assert.equal(runtime.payload.runtime_mode, 'provider_enabled');
@@ -1416,15 +1497,14 @@ describe('security-stream (P4-T2)', () => {
       assert.equal(afterTorn.length, intact.length + 1, 'a torn line must cost its own line only');
       assert.deepEqual(afterTorn.slice(0, intact.length), intact, 'every readable line before the torn write is retained');
       assert.equal(afterTorn.at(-1).event, 'after_torn', 'the line after the torn write is still readable');
-    } finally {
-      try {
-        await closeServiceBounded(local);
-      } finally {
-        rmSync(journeyDir, { recursive: true, force: true });
-        rmSync(home.home, { recursive: true, force: true });
-      }
-      await startSharedService(homeCtx.home, 0);
+    } catch (error) {
+      bodyFailure = error;
     }
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home, startSharedService,
+      () => rmSync(journeyDir, { recursive: true, force: true }),
+      () => rmSync(home.home, { recursive: true, force: true }),
+    );
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('Character admission and remember refusal have zero effects', async () => {
@@ -1434,6 +1514,7 @@ describe('security-stream (P4-T2)', () => {
     const registry = local.service.providerRegistry;
     const fetchJson = (path, options) => jsonFetch(`${local.url}${path}`, options);
     const jsonHeaders = { 'Content-Type': 'application/json' };
+    let bodyFailure;
     try {
       const created = await fetchJson('/v1/daemon/characters', {
         method: 'POST',
@@ -1500,14 +1581,13 @@ describe('security-stream (P4-T2)', () => {
       assert.equal(outcome.run_status, 'succeeded');
       assert.equal(outcome.capture.status, 'disabled');
       assert.ok(readFixtureLog(home.log).length > launchesBefore, 'the admitted session must really reach a peer');
-    } finally {
-      try {
-        await closeServiceBounded(local);
-      } finally {
-        rmSync(home.home, { recursive: true, force: true });
-      }
-      await startSharedService(homeCtx.home, 0);
+    } catch (error) {
+      bodyFailure = error;
     }
+    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home, startSharedService,
+      () => rmSync(home.home, { recursive: true, force: true }),
+    );
+    if (bodyFailure) throw bodyFailure;
   });
 
   test('terminal reasons never create successful mirror transcripts', async () => {
@@ -1596,5 +1676,43 @@ describe('security-stream (P4-T2)', () => {
       'an incomplete run must not be cancellable',
     );
     assert.equal(registry.operationRecord(operationOf(hydrated)).status, 'incomplete', 'the refused cancel leaves the incomplete row settled');
+  });
+
+  test('teardown failures aggregate with the body failure instead of replacing it', async () => {
+    const bodyError = new Error('assertion failed');
+    const closeError = new Error('service.close cleanup not confirmed: unknown');
+    const dual = await settleTeardown(bodyError, async () => { throw closeError; }, async () => {});
+    assert.ok(dual instanceof AggregateError, 'a body failure plus a teardown failure must report both');
+    assert.deepEqual(dual.errors, [bodyError, closeError]);
+    assert.equal(await settleTeardown(bodyError, async () => {}), bodyError, 'teardown success preserves the body failure');
+    assert.equal(await settleTeardown(null, async () => { throw closeError; }), closeError, 'a lone teardown failure is not wrapped');
+    const order = [];
+    const ordered = await settleTeardown(null,
+      async () => { order.push('close'); throw closeError; },
+      async () => { order.push('rm'); },
+    );
+    assert.deepEqual(order, ['close', 'rm'], 'every teardown step still runs in order after a failure');
+    assert.equal(ordered, closeError);
+  });
+
+  test('cleanup failure keeps the shared fixture down and preserves the error', async () => {
+    const restarts = [];
+    const restart = async (home, port) => { restarts.push([home, port]); };
+    const fakeService = { async close() { return { state: 'closed', cleanup_confirmed: true }; } };
+    const rmError = new Error('EBUSY: resource busy or locked, rmdir');
+    const cleanupFailure = await closeLocalAndRestart(null, fakeService, '/unused', restart, async () => { throw rmError; });
+    assert.equal(cleanupFailure, rmError, 'a cleanup failure is preserved unwrapped');
+    assert.deepEqual(restarts, [], 'a failed cleanup must not restart the shared fixture');
+
+    const closeError = new Error('service.close timeout');
+    const brokenService = { async close() { throw closeError; } };
+    const both = await closeLocalAndRestart(null, brokenService, '/unused', restart, async () => { throw rmError; });
+    assert.ok(both instanceof AggregateError, 'close and cleanup failures are both reported');
+    assert.deepEqual(both.errors, [closeError, rmError]);
+    assert.deepEqual(restarts, [], 'a failed close must not restart the shared fixture');
+
+    const clean = await closeLocalAndRestart(null, fakeService, '/unused', restart);
+    assert.equal(clean, null, 'a confirmed close plus clean cleanup leaves nothing to report');
+    assert.deepEqual(restarts, [['/unused', 0]], 'the shared fixture restarts only after close and cleanup succeed');
   });
 });
