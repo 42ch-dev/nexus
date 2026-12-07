@@ -102,7 +102,7 @@ states:
  * The developer's own `~/.nexus42` is never read or written.
  */
 function seedHome(home) {
-  const seed = spawnChecked(
+  spawnChecked(
     'cargo',
     [
       'run',
@@ -119,11 +119,6 @@ function seedHome(home) {
     { cwd: repoRoot, encoding: 'utf8', timeout: 180_000, killSignal: 'SIGKILL' },
     'native seed',
   );
-  if (seed.error || seed.signal) {
-    throw new Error(
-      `native seed aborted: error=${seed.error ? (seed.error.code ?? seed.error.message) : 'none'} signal=${seed.signal ?? 'none'}\n${seed.stdout}\n${seed.stderr}`,
-    );
-  }
 
   const nexusHome = join(home, '.nexus42');
   writePreset(nexusHome, STRATEGY);
