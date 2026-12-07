@@ -252,9 +252,14 @@ impl CoreHomeService {
         std::fs::create_dir_all(&self.nexus_home)
             .map_err(|e| internal("HOME_DIR_CREATE_ERROR", e))?;
 
-        // A malformed cache must refuse before the identity insert: otherwise
-        // the create occupies the unique display name and only fails in the
-        // locked cache write, leaving an identity the user cannot see or reuse.
+        // Preflight the cache before the identity insert: a malformed or
+        // unreadable cache is refused here, so this failure class cannot
+        // occupy the unique display name and leave an identity the user cannot
+        // see or reuse.
+        //
+        // Cache publication after the insert can still fail (write error or
+        // lock timeout); that pre-existing partial-commit window is tracked in
+        // I-000720 and is not closed by this preflight.
         let cache_path = self.nexus_home.join("creator_identity_cache.json");
         let cache = if cache_path.exists() {
             load_identity_cache_strict(&cache_path)?
