@@ -307,7 +307,7 @@ jobs:
 
       # Second Node cohort: swap the runtime only. Dependencies are already
       # installed and the Rust toolchain is not re-fetched.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: ${{ env.NODE_COHORT }}
 
@@ -466,7 +466,7 @@ jobs:
       - name: Install proof under Node ${{ env.NODE_FLOOR }}
         run: node packages/nexus-native/scripts/proof-install.mjs --target ${TARGET} --node-version ${NODE_FLOOR} --pack-dir ${EVIDENCE}/native-packages/linux-x64-gnu --out ${EVIDENCE}/install-${SHORT}22
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: ${{ env.NODE_COHORT }}
 
