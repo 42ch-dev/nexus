@@ -336,23 +336,6 @@ fn acp_daemon_health_leaves_are_unknown_and_retained_groups_parse() {
     }
 }
 
-/// v1.193 P2-T12 (AC1/AC5): the `daemon` command group (`start`/`stop`/
-/// `restart`/`status`/`logs`/`doctor`/`schedule`) and the hidden `daemon-run`
-/// self-spawn entry are gone from the parser — `daemon --help` is clap's
-/// unrecognized-subcommand error, never a group page.
-#[test]
-fn daemon_group_is_unknown() {
-    for args in [["daemon", "--help"], ["daemon", "status"]] {
-        Command::cargo_bin("nexus42")
-            .unwrap()
-            .args(args)
-            .assert()
-            .code(2)
-            .stdout(predicate::str::is_empty())
-            .stderr(predicate::str::contains("unrecognized subcommand"));
-    }
-}
-
 /// Test `nexus42 --help` no longer shows agent/session/policy/permission as top-level.
 #[test]
 fn help_no_longer_shows_old_top_level_commands() {

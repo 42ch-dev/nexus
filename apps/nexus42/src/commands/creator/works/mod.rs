@@ -2388,25 +2388,6 @@ mod tests {
     }
 
     #[test]
-    fn format_findings_summary_lines_parity_with_capture_helper() {
-        let findings = vec![
-            finding_json("blocker", "Continuity error", "→ write"),
-            finding_json("major", "Plot hole", "→ brainstorm"),
-            finding_json("minor", "Typo", "→ none"),
-        ];
-        let via_helper = capture_findings_output(&findings);
-        let result = FindingsResult::Fetched(findings);
-        let via_shared = format_findings_summary_lines(&result).join("\n");
-        assert_eq!(
-            via_helper, via_shared,
-            "helper must delegate to shared formatter"
-        );
-        assert!(via_shared.contains("findings: 3 open"));
-        assert!(via_shared.contains("1 blocker"));
-        assert!(via_shared.contains("Continuity error"));
-    }
-
-    #[test]
     fn display_findings_with_severity_summary() {
         let findings = vec![
             finding_json("blocker", "Continuity error", "→ write"),

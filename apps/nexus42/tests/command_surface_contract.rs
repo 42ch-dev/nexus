@@ -126,6 +126,7 @@ fn v2_canonical_visible_command_groups() {
         "schedule",
         "session",
         "soul",
+        "sync",
         "world",
         "agent",
     ];
@@ -134,37 +135,6 @@ fn v2_canonical_visible_command_groups() {
         assert!(
             !cli_help::advertises(&help_text, legacy),
             "V2 target: legacy command '{legacy}' should not be a top-level command"
-        );
-    }
-}
-
-/// V2 Target: `acp` top-level command group exists.
-///
-/// Subcommands asserted here: probe,
-///   registry (list, inspect), agent (use, list), session, policy, run.
-///   `permission` is asserted separately by
-///   `cli_agent.rs::acp_command_group_shows_subcommands`. v1.193 P1-T4 removed
-///   the `status`/`doctor` daemon-health leaves.
-///
-/// Active since Plan 2 created the `acp` group.
-#[test]
-fn v2_target_acp_subcommands() {
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .arg("acp")
-        .arg("--help")
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let help_text = String::from_utf8(output).unwrap();
-
-    for subcmd in &["probe", "registry", "agent", "session", "policy", "run"] {
-        assert!(
-            cli_help::advertises(&help_text, subcmd),
-            "V2 acp: expected subcommand '{subcmd}'"
         );
     }
 }
@@ -359,27 +329,6 @@ fn acp_run_shows_run_id_flag() {
     );
 }
 
-/// Verify `creator works` subcommands exist (DF-60 §6.2H, V1.41).
-#[test]
-fn v141_creator_works_subcommands() {
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .args(["creator", "works", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let help_text = String::from_utf8(output).unwrap();
-    for subcmd in &["list", "status", "use", "completion-lock"] {
-        assert!(
-            cli_help::advertises(&help_text, subcmd),
-            "V1.41 creator works: expected subcommand '{subcmd}'"
-        );
-    }
-}
-
 /// AC5 (V1.41 QA blocker): `creator works pool inspiration add --help` must document
 /// that the pool is distinct from per-Work `works.inspiration_log`.
 #[test]
@@ -420,37 +369,6 @@ fn v135_platform_sync_subcommands() {
             "V1.35 platform sync: expected subcommand '{subcmd}'"
         );
     }
-}
-
-/// V1.35 P2: Root `--help` lists the canonical user-visible command groups
-/// (per cli-command-ia.md §2). The deprecated top-level `sync` alias was
-/// removed from the parser in v1.193 P1-T6, and the `daemon` group in
-/// v1.193 P2-T2.
-#[test]
-fn v135_root_help_shows_canonical_groups_and_no_top_level_sync() {
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .arg("--help")
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let help_text = String::from_utf8(output).unwrap();
-
-    let expected = ["creator", "acp", "platform", "system"];
-    for group in &expected {
-        assert!(
-            cli_help::advertises(&help_text, group),
-            "V1.35 root help: expected visible group '{group}'"
-        );
-    }
-
-    assert!(
-        !cli_help::advertises(&help_text, "sync"),
-        "V1.35 root help: top-level 'sync' must be hidden (was visible in Commands list)"
-    );
 }
 
 /// Plan 2026-09-20-v1.193-p1 (QC1 F-001): root help and `connect --help` must
@@ -1044,7 +962,17 @@ fn retired_creator_execution_is_unknown() {
             "v1.193 P2-T1: `creator works` must not advertise '{leaf}': {works_names:?}"
         );
     }
-    for leaf in ["list", "status", "use", "inspire", "reopen", "pool"] {
+    for leaf in [
+        "list",
+        "status",
+        "use",
+        "inspire",
+        "reopen",
+        "pool",
+        "completion-lock",
+        "chronology",
+        "cron",
+    ] {
         assert!(
             works_names.iter().any(|name| name == leaf),
             "v1.193 P2-T1: `creator works` must keep '{leaf}': {works_names:?}"

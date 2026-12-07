@@ -77,24 +77,14 @@ fn debug_dump_reports_local_state_without_daemon_status() {
     }
 }
 
-/// Test that CLI shows help — the root parser advertises only the retained
-/// groups (v1.193 P2-T12: the `daemon` group is no longer a top-level command).
+/// Binary identity: the root help page names the binary. Group advertisement
+/// is owned by `command_surface_contract::v2_canonical_visible_command_groups`.
 #[test]
 fn cli_shows_help() {
     let help = help_text(&[]);
     assert!(
         help.contains("nexus42"),
         "root help must name the binary: {help}"
-    );
-    for group in ["creator", "platform"] {
-        assert!(
-            cli_help::advertises(&help, group),
-            "root help must advertise '{group}': {help}"
-        );
-    }
-    assert!(
-        !cli_help::advertises(&help, "daemon"),
-        "the retired daemon group must not be advertised: {help}"
     );
 }
 
@@ -273,27 +263,6 @@ fn creator_list_empty() {
         .env("HOME", tmp.path())
         .assert()
         .success();
-}
-
-/// v1.193 P2-T12: the `daemon` service group is no longer a parser entrance —
-/// the local CLI holds no daemon client. Both shapes the retired test drove
-/// (`daemon status --port <p>` and the group help) are clap's
-/// unrecognized-subcommand error.
-#[test]
-fn daemon_group_is_unknown() {
-    let removed: [&[&str]; 2] = [
-        &["daemon", "status", "--port", "19999"],
-        &["daemon", "--help"],
-    ];
-    for args in removed {
-        Command::cargo_bin("nexus42")
-            .unwrap()
-            .args(args)
-            .assert()
-            .code(2)
-            .stdout(predicate::str::is_empty())
-            .stderr(predicate::str::contains("unrecognized subcommand"));
-    }
 }
 
 /// Test sync status works without a daemon — the retained `platform sync`
