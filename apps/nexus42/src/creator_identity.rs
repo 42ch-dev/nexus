@@ -137,7 +137,6 @@ fn quarantine_corrupt_cache(path: &Path, bytes: &[u8]) -> Result<()> {
                     return Err(error.into());
                 }
                 drop(file);
-                std::fs::remove_file(path)?;
                 tracing::warn!(
                     "Quarantined corrupt creator identity cache at {}",
                     quarantine_path.display()
@@ -566,6 +565,20 @@ mod tests {
     }
 
     #[cfg(not(windows))]
+    fn quarantined_paths(parent: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(parent)
+            .expect("read cache directory")
+            .map(|entry| entry.expect("cache directory entry").path())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("creator-identities.json.corrupt."))
+            })
+            .collect()
+    }
+
+    #[cfg(not(windows))]
     fn assert_quarantined_cache_heals(corrupt: &[u8]) {
         let _home = crate::testutil::isolated_home();
         let path = cache_path().expect("cache path");
@@ -579,17 +592,7 @@ mod tests {
                 .expect("parse repaired cache");
         assert!(live.creators.contains_key("ctr_new"));
 
-        let parent = path.parent().expect("cache parent");
-        let quarantined: Vec<PathBuf> = std::fs::read_dir(parent)
-            .expect("read cache directory")
-            .map(|entry| entry.expect("cache directory entry").path())
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with("creator-identities.json.corrupt."))
-            })
-            .collect();
+        let quarantined = quarantined_paths(path.parent().expect("cache parent"));
         assert_eq!(
             quarantined.len(),
             1,
@@ -612,6 +615,29 @@ mod tests {
     #[cfg(not(windows))]
     fn set_quarantines_non_utf8_cache_and_heals() {
         assert_quarantined_cache_heals(&[0xFF, 0xFE, b'{']);
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn quarantine_keeps_live_cache_until_atomic_replace() {
+        let _home = crate::testutil::isolated_home();
+        let path = cache_path().expect("cache path");
+        std::fs::create_dir_all(path.parent().expect("cache parent")).expect("create cache dir");
+        let corrupt = b"not valid json{{{";
+        std::fs::write(&path, corrupt).expect("write corrupt cache");
+
+        quarantine_corrupt_cache(&path, corrupt).expect("quarantine corrupt cache");
+        assert_eq!(
+            std::fs::read(&path).expect("read live cache after quarantine"),
+            corrupt,
+            "the live file must remain until the atomic save replaces it"
+        );
+        let quarantined = quarantined_paths(path.parent().expect("cache parent"));
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(
+            std::fs::read(&quarantined[0]).expect("read quarantined cache"),
+            corrupt
+        );
     }
 
     #[test]
