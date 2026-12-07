@@ -51,11 +51,13 @@ export function useApplyStrategy(presetId: string) {
 
   const writeIfCurrent = useCallback(
     (target: string, requestId: number, state: ApplyRenderState) => {
-      setStates((prev) =>
-        prev[target]?.requestId === requestId
-          ? { ...prev, [target]: { requestId, state } }
-          : prev,
-      );
+      setStates((prev) => {
+        const current = prev[target];
+        // A newer request's row wins. An absent row means the user dismissed the
+        // pending feedback, not that the settled outcome is unwanted.
+        if (current !== undefined && current.requestId !== requestId) return prev;
+        return { ...prev, [target]: { requestId, state } };
+      });
     },
     [],
   );

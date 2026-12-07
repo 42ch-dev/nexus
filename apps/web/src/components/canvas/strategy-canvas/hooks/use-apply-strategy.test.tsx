@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
+import { NexusClientError } from '@/lib/nexus';
 import { useApplyStrategy, type AppliedStrategy } from './use-apply-strategy';
 
 const { applyStrategy } = vi.hoisted(() => ({ applyStrategy: vi.fn() }));
@@ -10,6 +11,20 @@ const { applyStrategy } = vi.hoisted(() => ({ applyStrategy: vi.fn() }));
 vi.mock('@/lib/client-context', () => ({
   useNexusClient: () => ({ applyStrategy }),
 }));
+
+function withResolvers<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason: unknown) => void;
+} {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 function appliedRow(applyId: string): AppliedStrategy {
   return {
@@ -48,8 +63,8 @@ describe('useApplyStrategy', () => {
   });
 
   it('never lets a late response from the old target populate the new one', async () => {
-    const oldTarget = Promise.withResolvers<AppliedStrategy>();
-    const newTarget = Promise.withResolvers<AppliedStrategy>();
+    const oldTarget = withResolvers<AppliedStrategy>();
+    const newTarget = withResolvers<AppliedStrategy>();
     applyStrategy.mockImplementation((strategyId: string) =>
       strategyId === 'preset-a' ? oldTarget.promise : newTarget.promise,
     );
@@ -92,7 +107,7 @@ describe('useApplyStrategy', () => {
   });
 
   it('restores the completed result when returning to a target whose request finished elsewhere', async () => {
-    const target = Promise.withResolvers<AppliedStrategy>();
+    const target = withResolvers<AppliedStrategy>();
     applyStrategy.mockReturnValue(target.promise);
 
     const { result, rerender } = renderHook(({ presetId }) => useApplyStrategy(presetId), {
@@ -122,7 +137,7 @@ describe('useApplyStrategy', () => {
   });
 
   it('still shows pending when returning to a target whose request is in flight', async () => {
-    const target = Promise.withResolvers<AppliedStrategy>();
+    const target = withResolvers<AppliedStrategy>();
     applyStrategy.mockReturnValue(target.promise);
 
     const { result, rerender } = renderHook(({ presetId }) => useApplyStrategy(presetId), {
@@ -148,6 +163,70 @@ describe('useApplyStrategy', () => {
     expect(result.current.application).toEqual({
       kind: 'applied',
       applied: appliedRow('apl_preset_a'),
+    });
+  });
+
+  it('shows the settled refusal after a dismissal that happened mid-flight', async () => {
+    const target = withResolvers<AppliedStrategy>();
+    applyStrategy.mockReturnValue(target.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let call!: Promise<unknown>;
+    act(() => {
+      call = result.current.apply({ content_hash: 'a'.repeat(64) }).catch((error) => error);
+    });
+    act(() => {
+      result.current.dismissApplication();
+    });
+    expect(result.current.application).toBeNull();
+
+    const refusal = new NexusClientError(422, 'invalid_input', 'input validation failed', {
+      code: 'apply_refused',
+      reason: 'already_applied',
+    });
+    await act(async () => {
+      target.reject(refusal);
+      await call;
+    });
+
+    expect(result.current.application).toEqual({
+      kind: 'refused',
+      message: 'already_applied',
+    });
+  });
+
+  it('does not let a superseded request overwrite the newer row', async () => {
+    const first = withResolvers<AppliedStrategy>();
+    const second = withResolvers<AppliedStrategy>();
+    applyStrategy
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let firstCall!: Promise<AppliedStrategy>;
+    act(() => {
+      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    let secondCall!: Promise<AppliedStrategy>;
+    act(() => {
+      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+    });
+
+    await act(async () => {
+      first.resolve(appliedRow('apl_superseded'));
+      await firstCall;
+    });
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    await act(async () => {
+      second.resolve(appliedRow('apl_newest'));
+      await secondCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_newest'),
     });
   });
 });
