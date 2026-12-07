@@ -113,14 +113,15 @@ async function atomicWrite(
     if (permanent) {
       throw desktopError(
         'secure_store_publish_refused',
-        `connection store could not be published${suffix}: the target is not writable or ` +
-          'replaceable by this user; fix the store file permissions or ownership and retry',
+        `connection store could not be published${suffix}: the target or its parent directory ` +
+          'refuses replacement by this user; remove the restriction (permissions, ownership, ' +
+          'hard link or non-regular target, read-only filesystem or target policy) and retry',
       );
     }
     throw desktopError(
       'secure_store_publish_failed',
       `connection store could not be published${suffix}: an internal publication fault occurred; ` +
-        'retry the save, and reinstall the app if it persists',
+        'retry the operation, and reinstall the app if it persists',
     );
   }
 }

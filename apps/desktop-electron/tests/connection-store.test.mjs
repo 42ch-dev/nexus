@@ -812,7 +812,10 @@ test('a native internal publication fault reports secure_store_publish_failed wi
   const deps = makeDeps(t, {
     publish: async () => {
       throw new Error(
-        JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+        JSON.stringify({
+          code: 'internal',
+          message: 'config publication failed: sk-plaintext-sentinel ciphertext-sentinel',
+        }),
       );
     },
   });
@@ -830,6 +833,8 @@ test('a native internal publication fault reports secure_store_publish_failed wi
   assert.match(errorMessage(error), /retry/);
   assert.match(errorMessage(error), /reinstall/);
   assert.ok(!errorMessage(error).includes('sk-live-secret'), 'the key never surfaces');
+  assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
+  assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
   assert.equal(existsSync(deps.filePath), false, 'a failed publication writes nothing');
   assert.equal(await store.get(), null, 'the previous state survives');
 });
@@ -841,7 +846,10 @@ test('transient and install faults are secure_store_publish_failed and retain on
   ]) {
     const deps = makeDeps(t, {
       publish: async () => {
-        throw Object.assign(new Error('publisher failed'), { code });
+        throw Object.assign(
+          new Error('publisher failed: sk-plaintext-sentinel ciphertext-sentinel'),
+          { code },
+        );
       },
     });
     const store = await ConnectionStore.open(deps);
@@ -861,13 +869,18 @@ test('transient and install faults are secure_store_publish_failed and retain on
       `${code} retention follows the errno shape`,
     );
     assert.ok(!errorMessage(error).includes('sk-live-secret'), `${code} carries no key`);
+    assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), `${code} carries no diagnostic plaintext`);
+    assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), `${code} carries no diagnostic ciphertext`);
   }
 });
 
 test('a raw permission errno is a permanent secure_store_publish_refused', async (t) => {
   const deps = makeDeps(t, {
     publish: async () => {
-      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      throw Object.assign(
+        new Error('EACCES: permission denied: sk-plaintext-sentinel ciphertext-sentinel'),
+        { code: 'EACCES' },
+      );
     },
   });
   const store = await ConnectionStore.open(deps);
@@ -880,8 +893,43 @@ test('a raw permission errno is a permanent secure_store_publish_refused', async
 
   assert.equal(errorCode(error), 'secure_store_publish_refused');
   assert.match(errorMessage(error), /\(EACCES\)/);
-  assert.match(errorMessage(error), /permissions/);
+  assert.match(errorMessage(error), /parent directory/);
+  assert.match(errorMessage(error), /hard link/);
+  assert.match(errorMessage(error), /read-only filesystem/);
   assert.ok(!errorMessage(error).includes('sk-live-secret'), 'the key never surfaces');
+  assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
+  assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
+});
+
+test('a failed clear on an internal marker fault preserves the credential and never says retry save', async (t) => {
+  const deps = makeDeps(t);
+  const store = await ConnectionStore.open(deps);
+  await store.set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' });
+
+  const failing = await ConnectionStore.open({
+    ...deps,
+    publish: async (path, contents) => {
+      if (path.endsWith('connection-config.cleared')) {
+        throw Object.assign(new Error('ENOSPC: sk-plaintext-sentinel ciphertext-sentinel'), {
+          code: 'ENOSPC',
+        });
+      }
+      return publishDocument(path, contents);
+    },
+  });
+  const error = await failing.delete().then(
+    () => null,
+    (rejection) => rejection,
+  );
+
+  assert.ok(error, 'an internal marker fault must be reported');
+  assert.equal(errorCode(error), 'secure_store_publish_failed');
+  assert.match(errorMessage(error), /retry the operation/);
+  assert.ok(!/retry the save/i.test(errorMessage(error)), 'a clear never claims a save retry');
+  assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
+  assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
+  assert.equal(existsSync(deps.filePath), true, 'the encrypted store is still in place');
+  assert.equal(failing.getAuth()?.apiKey, 'sk-live-secret', 'the credential is preserved');
 });
 
 test('an existing 0640 store keeps its mode and group on set', async (t) => {
