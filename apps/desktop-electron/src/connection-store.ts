@@ -38,7 +38,7 @@ import {
   readlinkSync,
   rmSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, parse, sep } from 'node:path';
+import { dirname, join, parse, posix, sep, win32 } from 'node:path';
 import { parseNativeCoreError, publishDocument } from '@42ch/nexus-native';
 import type { ConnectionCredentialUpdate, PublicConnectionConfig } from './desktop-contract.js';
 import { connectionEndpointOrigin, desktopError } from './desktop-contract.js';
@@ -156,6 +156,34 @@ const MAX_LINK_HOPS = 40;
 const COMPONENT_SEPARATORS = sep === '\\' ? /[\\/]+/ : /\//;
 
 /**
+ * Split an absolute symlink target into its effective root and components.
+ *
+ * A Windows root-relative target (`\dir\file`, no drive) is anchored on the
+ * volume that holds the link, never the process cwd's drive. Relative targets
+ * keep their raw components so `..` applies after OS symlink resolution, and a
+ * POSIX backslash stays a literal filename byte.
+ */
+export function linkTargetParts(
+  link: string,
+  linkPath: string,
+  platform: NodeJS.Platform = process.platform,
+): { root: string; parts: string[] } {
+  const api = platform === 'win32' ? win32 : posix;
+  const separators = platform === 'win32' ? /[\\/]+/ : /\//;
+  const parts = link.split(separators).filter((part) => part.length > 0);
+  if (!api.isAbsolute(link)) return { root: '', parts };
+  const linkRoot = api.parse(link).root;
+  const rootRelative = platform === 'win32' && linkRoot.length === 1;
+  return {
+    root: rootRelative ? api.parse(linkPath).root : linkRoot,
+    parts: link
+      .slice(rootRelative ? 1 : linkRoot.length)
+      .split(separators)
+      .filter((part) => part.length > 0),
+  };
+}
+
+/**
  * Fully resolve a symlink chain the way the OS does, without requiring the
  * final target to exist.
  *
@@ -199,22 +227,9 @@ function resolvePublishTarget(
     hops += 1;
     if (hops > MAX_LINK_HOPS) return candidate;
     const link = readLink(candidate);
-    const linkRoot = isAbsolute(link) ? parse(link).root : '';
-    if (linkRoot.length > 0) {
-      resolvedDir = linkRoot;
-      pending = [
-        ...link
-          .slice(linkRoot.length)
-          .split(COMPONENT_SEPARATORS)
-          .filter((component) => component.length > 0),
-        ...pending,
-      ];
-    } else {
-      pending = [
-        ...link.split(COMPONENT_SEPARATORS).filter((component) => component.length > 0),
-        ...pending,
-      ];
-    }
+    const target = linkTargetParts(link, candidate);
+    if (target.root.length > 0) resolvedDir = target.root;
+    pending = [...target.parts, ...pending];
   }
   return resolvedDir;
 }
