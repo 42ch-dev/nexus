@@ -22,15 +22,24 @@
  *   the previous one published.
  * - Writes are published atomically and policy-preserving through the native
  *   publisher; a failed encrypt or a refused target leaves the previous state
- *   fully intact. The plaintext key never reaches an error or a log.
+ *   fully intact, and an internal publication fault fails with actionable
+ *   retry/reinstall guidance. The plaintext key never reaches an error or a log.
  *
  * Host-agnostic: Electron's `safeStorage` is injected as an adapter so the
  * module builds and tests headless under plain Node.
  */
 
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { publishDocument } from '@42ch/nexus-native';
+import {
+  accessSync,
+  constants,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+} from 'node:fs';
+import { dirname, join, parse, posix, sep, win32 } from 'node:path';
+import { parseNativeCoreError, publishDocument } from '@42ch/nexus-native';
 import type { ConnectionCredentialUpdate, PublicConnectionConfig } from './desktop-contract.js';
 import { connectionEndpointOrigin, desktopError } from './desktop-contract.js';
 
@@ -61,6 +70,11 @@ export interface ConnectionStoreDeps {
   cleanupLegacy?: () => Promise<void>;
   removeFile?: (filePath: string) => void;
   publish?: PublishDocument;
+  /**
+   * Diagnostic-only symlink read (headless tests inject faults); it never
+   * affects publication and a failure only withholds the diagnostic conclusion.
+   */
+  readLink?: (filePath: string) => string;
 }
 
 /** Publishes complete `contents` at the absolute `filePath`. */
@@ -87,26 +101,180 @@ function decodeCredential(encoded: string): Uint8Array {
  * policy, stages an owner-only copy in a sealed directory beside the target and
  * renames it after reapplying owner/group/ACL/mode — so a write-denied target
  * refuses and keeps its previous bytes, and an existing `0640` store keeps its
- * policy. A refusal is `secure_store_publish_refused` naming at most an errno
- * token: neither the plaintext key nor the ciphertext ever reaches the error.
+ * policy. A permanent refusal is `secure_store_publish_refused`; an internal,
+ * transient or native-install fault is `secure_store_publish_failed` with a
+ * retry/reinstall remedy. Either names at most an errno token: neither the
+ * plaintext key nor the ciphertext ever reaches the error.
  */
 async function atomicWrite(
   publish: PublishDocument,
   filePath: string,
   contents: string,
+  readLink: (filePath: string) => string,
 ): Promise<void> {
   try {
     mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
     await publish(filePath, contents);
   } catch (err) {
-    const error = err as { code?: unknown; details?: { code?: unknown } } | null;
-    const wire = error?.details?.code ?? error?.code;
-    const detail = typeof wire === 'string' ? wire : 'target refused';
+    const wire = parseNativeCoreError(err);
+    const detail = publishFailureDetail(err);
+    // Only an opaque native `internal` needs diagnosing: a read-only target is
+    // hidden behind it. Known errno, install and load classes keep their own
+    // classification, so an unrelated directory denial cannot reclassify them.
+    // Any diagnostic failure yields no conclusion and cannot replace this error.
+    const opaqueNativeInternal = wire?.code === 'internal' && detail === null;
+    const probe = opaqueNativeInternal ? permanentlyRestrictedToken(filePath, readLink) : null;
+    const retained = detail ?? probe;
+    const suffix = retained === null ? '' : ` (${retained})`;
+    // Native `forbidden` is the permanent policy class; a raw errno refusal
+    // from the injected publisher or mkdir is permanent for the same reason,
+    // and so is a target the probe finds permanently restricted.
+    const permanent =
+      wire?.code === 'forbidden' ||
+      probe !== null ||
+      (wire === null && detail !== null && Object.hasOwn(PERMANENT_PUBLISH_ERRNOS, detail));
+    if (permanent) {
+      throw desktopError(
+        'secure_store_publish_refused',
+        `connection store could not be published${suffix}: the target or its parent directory ` +
+          'refuses replacement by this user; remove the restriction (permissions, ownership, ' +
+          'hard link or non-regular target, read-only filesystem or target policy) and retry',
+      );
+    }
     throw desktopError(
-      'secure_store_publish_refused',
-      `connection store could not be published (${detail})`,
+      'secure_store_publish_failed',
+      `connection store could not be published${suffix}: an internal publication fault occurred; ` +
+        'retry the operation, and reinstall the app if it persists',
     );
   }
+}
+
+/** Link hops resolved before the chain is treated as unresolvable. */
+const MAX_LINK_HOPS = 40;
+
+/** Host component separators: a POSIX backslash is a literal filename byte. */
+const COMPONENT_SEPARATORS = sep === '\\' ? /[\\/]+/ : /\//;
+
+/**
+ * Split an absolute symlink target into its effective root and components.
+ *
+ * A Windows root-relative target (`\dir\file`, no drive) is anchored on the
+ * volume that holds the link, never the process cwd's drive. Relative targets
+ * keep their raw components so `..` applies after OS symlink resolution, and a
+ * POSIX backslash stays a literal filename byte.
+ */
+export function linkTargetParts(
+  link: string,
+  linkPath: string,
+  platform: NodeJS.Platform = process.platform,
+): { root: string; parts: string[] } {
+  const api = platform === 'win32' ? win32 : posix;
+  const separators = platform === 'win32' ? /[\\/]+/ : /\//;
+  const parts = link.split(separators).filter((part) => part.length > 0);
+  if (!api.isAbsolute(link)) return { root: '', parts };
+  const linkRoot = api.parse(link).root;
+  const rootRelative = platform === 'win32' && linkRoot.length === 1;
+  return {
+    root: rootRelative ? api.parse(linkPath).root : linkRoot,
+    parts: link
+      .slice(rootRelative ? 1 : linkRoot.length)
+      .split(separators)
+      .filter((part) => part.length > 0),
+  };
+}
+
+/**
+ * Fully resolve a symlink chain the way the OS does, without requiring the
+ * final target to exist.
+ *
+ * Components are walked one at a time against the already-resolved directory,
+ * so a relative link value keeps its raw `..` until the OS-resolved prefix has
+ * been applied: `alias/../new.enc` where `alias` links into a read-only tree
+ * lands beside that tree, not beside the link source. An absent component ends
+ * resolution with the raw remaining tail intact.
+ */
+function resolvePublishTarget(
+  filePath: string,
+  readLink: (filePath: string) => string,
+): string {
+  const root = parse(filePath).root;
+  let resolvedDir = root;
+  let pending = filePath
+    .slice(root.length)
+    .split(COMPONENT_SEPARATORS)
+    .filter((component) => component.length > 0);
+  let hops = 0;
+  while (pending.length > 0) {
+    const component = pending.shift() as string;
+    if (component === '.') continue;
+    if (component === '..') {
+      resolvedDir = dirname(resolvedDir);
+      continue;
+    }
+    const candidate = join(resolvedDir, component);
+    let entry;
+    try {
+      entry = lstatSync(candidate);
+    } catch {
+      // The OS cannot resolve past an absent component; keep the raw tail so the
+      // actual parent can still decide.
+      return join(resolvedDir, component, ...pending);
+    }
+    if (!entry.isSymbolicLink()) {
+      resolvedDir = candidate;
+      continue;
+    }
+    hops += 1;
+    if (hops > MAX_LINK_HOPS) return candidate;
+    const link = readLink(candidate);
+    const target = linkTargetParts(link, candidate);
+    if (target.root.length > 0) resolvedDir = target.root;
+    pending = [...target.parts, ...pending];
+  }
+  return resolvedDir;
+}
+
+/**
+ * Non-writing probe for a permanent filesystem restriction on the ACTUAL
+ * resolved target or its parent — never the link source or requested
+ * directory. Returns only an errno token, never a message, path or contents.
+ */
+function permanentlyRestrictedToken(
+  filePath: string,
+  readLink: (filePath: string) => string,
+): string | null {
+  try {
+    const target = resolvePublishTarget(filePath, readLink);
+    for (const candidate of [target, dirname(target)]) {
+      try {
+        accessSync(candidate, constants.W_OK);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        if (code === 'EROFS' || code === 'EACCES' || code === 'EPERM') return code;
+      }
+    }
+    return null;
+  } catch {
+    // A diagnostic failure (an I/O error on readLink, an unexpected fs fault)
+    // proves nothing: keep the native sanitized classification and never fall
+    // back to probing the link source.
+    return null;
+  }
+}
+
+/** Errno tokens whose refusal is a permanent target policy, not a retryable fault. */
+const PERMANENT_PUBLISH_ERRNOS: Record<string, true> = {
+  EACCES: true,
+  EPERM: true,
+  EROFS: true,
+};
+
+/** Keep only an errno-shaped token or a numeric exit status from a raw error. */
+function publishFailureDetail(err: unknown): string | null {
+  const error = err as { code?: unknown; details?: { code?: unknown } } | null;
+  const raw = error?.details?.code ?? error?.code;
+  if (typeof raw === 'number' && Number.isInteger(raw)) return String(raw);
+  return typeof raw === 'string' && /^E[A-Z0-9]{1,20}$/.test(raw) ? raw : null;
 }
 
 function sameEndpoint(a: PublicConnectionConfig, b: PublicConnectionConfig): boolean {
@@ -283,7 +451,12 @@ export class ConnectionStore {
     if (state.credential !== undefined) {
       deps.storage.decryptString(decodeCredential(state.credential));
     }
-    await atomicWrite(deps.publish ?? publishDocument, deps.filePath, serialized);
+    await atomicWrite(
+      deps.publish ?? publishDocument,
+      deps.filePath,
+      serialized,
+      deps.readLink ?? readlinkSync,
+    );
   }
 
   /**
@@ -395,7 +568,8 @@ export class ConnectionStore {
    * publication (or a removal failure — permissions, I/O, …) throws and the
    * in-memory state is left intact, so no false "cleared" is reported while
    * bytes remain on disk. An already-absent file counts as removed. A refused
-   * tombstone surfaces as `secure_store_publish_refused`, a refused removal as
+   * tombstone surfaces as `secure_store_publish_refused` (an internal fault as
+   * `secure_store_publish_failed`), a refused removal as
    * `secure_store_delete_failed`.
    *
    * Runs after every mutation already queued on this store, so an in-flight
@@ -407,6 +581,7 @@ export class ConnectionStore {
         this.deps.publish ?? publishDocument,
         join(dirname(this.deps.filePath), CLEARED_MARKER_NAME),
         '{"cleared":true}\n',
+        this.deps.readLink ?? readlinkSync,
       );
       const remove = this.deps.removeFile ?? rmSync;
       try {

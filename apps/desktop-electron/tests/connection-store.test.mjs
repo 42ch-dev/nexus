@@ -21,13 +21,14 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { publishDocument, parseNativeCoreError } from '@42ch/nexus-native';
-import { ConnectionStore } from '../dist/connection-store.js';
+import { ConnectionStore, linkTargetParts } from '../dist/connection-store.js';
 import { errorCode, errorMessage } from '../dist/desktop-contract.js';
 
 const ENDPOINT = 'https://daemon.example.com:8443';
@@ -806,6 +807,451 @@ test('a write-denied store refuses, keeps ciphertext and state, and never leaks 
     !JSON.stringify(wire).includes('sk-envelope-secret'),
     'the envelope never echoes the contents',
   );
+});
+
+test('a native internal publication fault reports secure_store_publish_failed with retry/reinstall guidance', async (t) => {
+  const deps = makeDeps(t, {
+    publish: async () => {
+      throw new Error(
+        JSON.stringify({
+          code: 'internal',
+          message: 'config publication failed: sk-plaintext-sentinel ciphertext-sentinel',
+        }),
+      );
+    },
+  });
+  const store = await ConnectionStore.open(deps);
+  const error = await store
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+
+  assert.ok(error, 'an internal fault must be reported');
+  assert.equal(errorCode(error), 'secure_store_publish_failed');
+  assert.match(errorMessage(error), /internal/);
+  assert.match(errorMessage(error), /retry the operation/);
+  assert.match(errorMessage(error), /reinstall/);
+  assert.ok(!errorMessage(error).includes('sk-live-secret'), 'the key never surfaces');
+  assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
+  assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
+  assert.equal(existsSync(deps.filePath), false, 'a failed publication writes nothing');
+  assert.equal(await store.get(), null, 'the previous state survives');
+});
+
+test('transient and install faults are secure_store_publish_failed and retain only errno tokens', async (t) => {
+  for (const [code, retained] of [
+    ['ENOSPC', true],
+    ['ERR_DLOPEN_FAILED', false],
+  ]) {
+    const deps = makeDeps(t, {
+      publish: async () => {
+        throw Object.assign(
+          new Error('publisher failed: sk-plaintext-sentinel ciphertext-sentinel'),
+          { code },
+        );
+      },
+    });
+    const store = await ConnectionStore.open(deps);
+    const error = await store
+      .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' })
+      .then(
+        () => null,
+        (rejection) => rejection,
+      );
+
+    assert.equal(errorCode(error), 'secure_store_publish_failed', `${code} is a retryable fault`);
+    assert.match(errorMessage(error), /retry/);
+    assert.match(errorMessage(error), /reinstall/);
+    assert.equal(
+      errorMessage(error).includes(`(${code})`),
+      retained,
+      `${code} retention follows the errno shape`,
+    );
+    assert.ok(!errorMessage(error).includes('sk-live-secret'), `${code} carries no key`);
+    assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), `${code} carries no diagnostic plaintext`);
+    assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), `${code} carries no diagnostic ciphertext`);
+  }
+});
+
+test('a raw permission errno is a permanent secure_store_publish_refused', async (t) => {
+  const deps = makeDeps(t, {
+    publish: async () => {
+      throw Object.assign(
+        new Error('EACCES: permission denied: sk-plaintext-sentinel ciphertext-sentinel'),
+        { code: 'EACCES' },
+      );
+    },
+  });
+  const store = await ConnectionStore.open(deps);
+  const error = await store
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+
+  assert.equal(errorCode(error), 'secure_store_publish_refused');
+  assert.match(errorMessage(error), /\(EACCES\)/);
+  assert.match(errorMessage(error), /parent directory/);
+  assert.match(errorMessage(error), /hard link/);
+  assert.match(errorMessage(error), /read-only filesystem/);
+  assert.ok(!errorMessage(error).includes('sk-live-secret'), 'the key never surfaces');
+  assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
+  assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
+});
+
+test('a failed clear preserves the credential and shares save guidance', async (t) => {
+  const deps = makeDeps(t);
+  const store = await ConnectionStore.open(deps);
+  await store.set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' });
+  const before = readFileSync(deps.filePath);
+
+  const failing = await ConnectionStore.open({
+    ...deps,
+    publish: async () => {
+      throw Object.assign(new Error('ENOSPC: sk-plaintext-sentinel ciphertext-sentinel'), {
+        code: 'ENOSPC',
+      });
+    },
+  });
+  const saveError = await failing
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+  const clearError = await failing.delete().then(
+    () => null,
+    (rejection) => rejection,
+  );
+
+  assert.equal(errorCode(saveError), 'secure_store_publish_failed');
+  assert.equal(errorCode(clearError), 'secure_store_publish_failed');
+  assert.equal(
+    errorMessage(clearError),
+    errorMessage(saveError),
+    'a failed clear and a failed save share operation-neutral guidance',
+  );
+  assert.match(errorMessage(clearError), /retry the operation/);
+  for (const message of [errorMessage(saveError), errorMessage(clearError)]) {
+    assert.ok(!message.includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
+    assert.ok(!message.includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
+    assert.ok(!message.includes('sk-next-secret'), 'the refused key never surfaces');
+  }
+  assert.deepEqual(readFileSync(deps.filePath), before, 'the previous ciphertext survives');
+  assert.equal(failing.getAuth()?.apiKey, 'sk-live-secret', 'the credential is preserved');
+});
+
+test('a Windows root-relative link target anchors on the store drive', () => {
+  const linkPath = 'E:\\home\\nexus\\connection-config.enc';
+  assert.deepEqual(linkTargetParts('\\read-only-tree\\new.enc', linkPath, 'win32'), {
+    root: 'E:\\',
+    parts: ['read-only-tree', 'new.enc'],
+  });
+  assert.deepEqual(linkTargetParts('/read-only-tree/new.enc', linkPath, 'win32'), {
+    root: 'E:\\',
+    parts: ['read-only-tree', 'new.enc'],
+  });
+  assert.deepEqual(linkTargetParts('D:\\read-only-tree\\new.enc', linkPath, 'win32'), {
+    root: 'D:\\',
+    parts: ['read-only-tree', 'new.enc'],
+  });
+  assert.deepEqual(
+    linkTargetParts('lit\\alias/../new.enc', '/home/u/connection-config.enc', 'linux'),
+    { root: '', parts: ['lit\\alias', '..', 'new.enc'] },
+  );
+  assert.deepEqual(linkTargetParts('/read-only-tree/new.enc', '/home/u/connection-config.enc', 'linux'), {
+    root: '/',
+    parts: ['read-only-tree', 'new.enc'],
+  });
+});
+
+test('a native internal fault on a symlink to a non-writable target is still refused', async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('write access cannot be denied to the superuser');
+    return;
+  }
+  const deps = makeDeps(t);
+  const store = await ConnectionStore.open(deps);
+  await store.set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' });
+  const linkPath = join(dirname(deps.filePath), 'connection-config-link.enc');
+  symlinkSync(deps.filePath, linkPath);
+  chmodSync(deps.filePath, 0o444);
+  const before = readFileSync(deps.filePath);
+
+  const failing = await ConnectionStore.open({
+    ...deps,
+    filePath: linkPath,
+    publish: async () => {
+      // Rust maps a read-only target to `internal` without an errno; the
+      // desktop probe must still find the resolved target non-writable.
+      throw new Error(
+        JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+      );
+    },
+  });
+  const error = await failing
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+
+  assert.equal(errorCode(error), 'secure_store_publish_refused');
+  assert.match(errorMessage(error), /\(EACCES\)/);
+  assert.deepEqual(readFileSync(deps.filePath), before, 'the previous ciphertext survives');
+  assert.equal(failing.getAuth()?.apiKey, 'sk-live-secret', 'the in-memory state survives');
+  assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
+});
+
+test('the native publisher keeps a refused classification for a symlink to a non-writable target', async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('write access cannot be denied to the superuser');
+    return;
+  }
+  const deps = makeDeps(t);
+  const store = await ConnectionStore.open(deps);
+  await store.set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' });
+  const linkPath = join(dirname(deps.filePath), 'connection-config-link.enc');
+  symlinkSync(deps.filePath, linkPath);
+  chmodSync(deps.filePath, 0o444);
+
+  const failing = await ConnectionStore.open({ ...deps, filePath: linkPath });
+  const error = await failing
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+
+  assert.equal(errorCode(error), 'secure_store_publish_refused');
+  assert.equal(failing.getAuth()?.apiKey, 'sk-live-secret', 'the credential is preserved');
+  assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
+});
+
+test('a multi-hop dangling link into a read-only parent is refused', async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('write access cannot be denied to the superuser');
+    return;
+  }
+  const deps = makeDeps(t);
+  const dir = dirname(deps.filePath);
+  const roDir = join(dir, 'read-only-target');
+  mkdirSync(roDir, { mode: 0o700 });
+  const hopB = join(dir, 'hop-b');
+  symlinkSync(join(roDir, 'connection-config.enc'), hopB);
+  const hopA = join(dir, 'hop-a');
+  symlinkSync(hopB, hopA);
+  chmodSync(roDir, 0o500);
+  try {
+    const failing = await ConnectionStore.open({
+      ...deps,
+      filePath: hopA,
+      publish: async () => {
+        throw new Error(
+          JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+        );
+      },
+    });
+    const error = await failing
+      .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+      .then(
+        () => null,
+        (rejection) => rejection,
+      );
+
+    assert.equal(errorCode(error), 'secure_store_publish_refused');
+    assert.match(errorMessage(error), /\(EACCES\)/);
+    assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
+  } finally {
+    chmodSync(roDir, 0o700);
+  }
+});
+
+test('a relative link whose .. follows a symlink resolves against the OS target', async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('write access cannot be denied to the superuser');
+    return;
+  }
+  const deps = makeDeps(t);
+  const dir = dirname(deps.filePath);
+  const roDir = join(dir, 'read-only-tree');
+  mkdirSync(join(roDir, 'subdir'), { recursive: true, mode: 0o700 });
+  symlinkSync(join(roDir, 'subdir'), join(dir, 'alias'));
+  // OS semantics: alias -> <roDir>/subdir, .. -> <roDir>, so the actual target
+  // is <roDir>/new.enc — a lexical `alias/..` collapse would wrongly land in dir.
+  symlinkSync('alias/../new.enc', deps.filePath);
+  chmodSync(roDir, 0o500);
+  try {
+    const failing = await ConnectionStore.open({
+      ...deps,
+      publish: async () => {
+        throw new Error(
+          JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+        );
+      },
+    });
+    const error = await failing
+      .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+      .then(
+        () => null,
+        (rejection) => rejection,
+      );
+
+    assert.equal(errorCode(error), 'secure_store_publish_refused');
+    assert.match(errorMessage(error), /\(EACCES\)/);
+    assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
+  } finally {
+    chmodSync(roDir, 0o700);
+  }
+});
+
+test('a diagnostic readlink EIO preserves the sanitized failed classification', async (t) => {
+  const deps = makeDeps(t);
+  const store = await ConnectionStore.open(deps);
+  await store.set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' });
+  const linkPath = join(dirname(deps.filePath), 'eio-link.enc');
+  symlinkSync(deps.filePath, linkPath);
+
+  const failing = await ConnectionStore.open({
+    ...deps,
+    filePath: linkPath,
+    readLink: () => {
+      throw Object.assign(
+        new Error('EIO: /secret/path sk-plaintext-sentinel ciphertext-sentinel'),
+        { code: 'EIO' },
+      );
+    },
+    publish: async () => {
+      throw new Error(
+        JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+      );
+    },
+  });
+  const error = await failing
+    .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+    .then(
+      () => null,
+      (rejection) => rejection,
+    );
+
+  assert.equal(errorCode(error), 'secure_store_publish_failed');
+  assert.match(errorMessage(error), /internal publication fault/);
+  assert.match(errorMessage(error), /retry the operation/);
+  assert.ok(!errorMessage(error).includes('/secret/path'), 'the diagnostic path never surfaces');
+  assert.ok(!errorMessage(error).includes('EIO'), 'the diagnostic errno never surfaces');
+  assert.ok(!errorMessage(error).includes('sk-plaintext-sentinel'), 'the diagnostic plaintext never surfaces');
+  assert.ok(!errorMessage(error).includes('ciphertext-sentinel'), 'the diagnostic ciphertext never surfaces');
+  assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
+  assert.equal(existsSync(deps.filePath), true, 'the encrypted store is still in place');
+  assert.equal(failing.getAuth()?.apiKey, 'sk-live-secret', 'the credential is preserved');
+});
+
+test('a POSIX literal backslash in a link target is not a separator', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX literal backslash semantics only');
+    return;
+  }
+  if (process.getuid?.() === 0) {
+    t.skip('write access cannot be denied to the superuser');
+    return;
+  }
+  const deps = makeDeps(t);
+  const dir = dirname(deps.filePath);
+  const roDir = join(dir, 'read-only-tree');
+  mkdirSync(join(roDir, 'subdir'), { recursive: true, mode: 0o700 });
+  // `lit\alias` is ONE POSIX filename component; splitting on '\' would lose it.
+  symlinkSync(join(roDir, 'subdir'), join(dir, 'lit\\alias'));
+  symlinkSync('lit\\alias/../new.enc', deps.filePath);
+  chmodSync(roDir, 0o500);
+  try {
+    const failing = await ConnectionStore.open({
+      ...deps,
+      publish: async () => {
+        throw new Error(
+          JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+        );
+      },
+    });
+    const error = await failing
+      .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+      .then(
+        () => null,
+        (rejection) => rejection,
+      );
+
+    assert.equal(errorCode(error), 'secure_store_publish_refused');
+    assert.match(errorMessage(error), /\(EACCES\)/);
+    assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
+  } finally {
+    chmodSync(roDir, 0o700);
+  }
+});
+
+test('an unwritable link directory never reclassifies a writable actual target', async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('write access cannot be denied to the superuser');
+    return;
+  }
+  const deps = makeDeps(t);
+  const store = await ConnectionStore.open(deps);
+  await store.set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-live-secret' });
+  const linkDir = join(dirname(deps.filePath), 'link-dir');
+  mkdirSync(linkDir, { mode: 0o700 });
+  const linkPath = join(linkDir, 'connection-config.enc');
+  symlinkSync(deps.filePath, linkPath);
+  chmodSync(linkDir, 0o500);
+
+  try {
+    const faults = [
+      {
+        name: 'ENOSPC',
+        retained: '(ENOSPC)',
+        make: () =>
+          Object.assign(new Error('ENOSPC: sk-plaintext-sentinel ciphertext-sentinel'), {
+            code: 'ENOSPC',
+          }),
+      },
+      {
+        name: 'opaque internal',
+        retained: null,
+        make: () =>
+          new Error(
+            JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+          ),
+      },
+    ];
+    for (const fault of faults) {
+      const failing = await ConnectionStore.open({
+        ...deps,
+        filePath: linkPath,
+        publish: async () => {
+          throw fault.make();
+        },
+      });
+      const error = await failing
+        .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+        .then(
+          () => null,
+          (rejection) => rejection,
+        );
+
+      assert.equal(errorCode(error), 'secure_store_publish_failed', fault.name);
+      assert.match(errorMessage(error), /retry the operation/, fault.name);
+      if (fault.retained !== null) {
+        assert.match(errorMessage(error), new RegExp(`\\(${fault.retained}\\)`), fault.name);
+      }
+      assert.ok(!errorMessage(error).includes('sk-next-secret'), `${fault.name} carries no key`);
+      assert.ok(
+        !errorMessage(error).includes('sk-plaintext-sentinel'),
+        `${fault.name} carries no diagnostic plaintext`,
+      );
+    }
+  } finally {
+    chmodSync(linkDir, 0o700);
+  }
 });
 
 test('an existing 0640 store keeps its mode and group on set', async (t) => {
