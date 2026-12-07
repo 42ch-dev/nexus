@@ -279,6 +279,8 @@ The allowlist contains exactly four exemptions — three synchronous scaffold ro
 | `crates/nexus-capability/src/builtins/script_scaffold.rs` | `ScaffoldTransaction::drop` | Restore only pre-existing bytes during rollback; never create content |
 | `crates/nexus-capability/src/builtins/work_commit.rs` | `RecordingExecutor::commit_work_artifact` | Test-support fixture recorder; its module is gated `cfg(any(test, feature = "test-hooks"))`, so the guard still scans it, and its writes land only in consumer-owned fixture directories |
 
+Those four rows are the allowlist's entire exemption set, but they are not the guard's only acceptance path. The script also accepts exactly one direct write through `EXACT_FALLBACK`: `crates/nexus-core/src/owner/capabilities.rs` `execute_write_file` at count 1, validated by the same exact path+symbol+count discipline. That call is the guarded-write else-branch reached only after `WorkPath::Artifact` has been routed to `WorkArtifactPort::commit`; it covers the non-Work fallback that §3 keeps outside this IR. A second `fs::write` in the same function, or the same symbol count drifting, fails the guard, and the row must still match or the run fails — so it is not a waiver for other functions in that file.
+
 Each exemption is keyed by the same exact path and symbol in `tooling/work-artifact-write-allowlist.tsv`, with an exact observed hit count; a stale row, duplicate row, or count mismatch fails the guard. The three rollback rows leave when scaffold rollback gains an async/port-based restore path; the recorder row leaves when that module stops compiling outside `cfg(test)`. The removed `rules_history.rs` writer and the migrated `work_chapters.rs` write have no exemptions. P5 does not claim that P3 production Simulate stub selection has shipped.
 
 ## Alternatives considered
@@ -307,7 +309,7 @@ The resulting standing behavior is:
 4. Novel sync still discovers canonical `Stories/*.md`.
 5. The Work port has no Workflow IR compile/runtime dependency.
 6. First-write parent creation matches prior tool behavior.
-7. The P5 guard rejects new direct writes outside its four exact exemptions — three scaffold rollback restores and the `work_commit.rs` test-support recorder — in the six named modules plus the `crates/nexus-capability/src/builtins/*.rs` glob; the other 30 workspace members, including `apps/nexus42`, are unscanned.
+7. The P5 guard rejects new direct writes outside its four exact exemptions — three scaffold rollback restores and the `work_commit.rs` test-support recorder — and its one separately validated non-Work fallback (`execute_write_file`, reached only after Work paths route to the port); the inventory is the six named modules plus the `crates/nexus-capability/src/builtins/*.rs` glob, and the other 30 workspace members, including `apps/nexus42`, are unscanned.
 
 The open costs and design sensitivities are explicit:
 
