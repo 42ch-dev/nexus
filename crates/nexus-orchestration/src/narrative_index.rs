@@ -1060,6 +1060,17 @@ mod tests {
         nexus_capability::builtins::work_commit::test_support::RecordingExecutor::new()
     }
 
+    /// `rel_child` the port receives for `Outlines/foreshadowing.md`.
+    ///
+    /// `Path::new("Outlines").join("foreshadowing.md")` renders the platform
+    /// separator (`\` on Windows), so fixtures and assertions must match it
+    /// rather than a literal `/`.
+    const FORESHADOWING_REL_CHILD: &str = if cfg!(windows) {
+        "Outlines\\foreshadowing.md"
+    } else {
+        "Outlines/foreshadowing.md"
+    };
+
     #[tokio::test]
     async fn promote_outline_to_index_appends_new_f_ids() {
         let (tmp, work) = work_dir();
@@ -1177,7 +1188,7 @@ mod tests {
         assert_eq!(commits.len(), 1, "one artifact commit per promotion");
         let commit = &commits[0];
         assert_eq!(commit.work_ref, TEST_WORK_REF);
-        assert_eq!(commit.rel_child, "Outlines/foreshadowing.md");
+        assert_eq!(commit.rel_child, FORESHADOWING_REL_CHILD);
         assert_eq!(
             commit.workspace_root,
             tmp.path().to_str().unwrap(),
@@ -1410,7 +1421,7 @@ mod tests {
 
         let recording =
             nexus_capability::builtins::work_commit::test_support::RecordingExecutor::refusing(
-                "Outlines/foreshadowing.md",
+                FORESHADOWING_REL_CHILD,
             );
         let exec: Arc<dyn WorkspaceExecutor> = recording.clone();
         let outlines = [OutlineSection {

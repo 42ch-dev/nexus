@@ -1984,6 +1984,17 @@ mod tests {
         }
     }
 
+    /// `rel_child` the port receives for `Outlines/foreshadowing.md`.
+    ///
+    /// `Path::new("Outlines").join("foreshadowing.md")` renders the platform
+    /// separator (`\` on Windows), so fixtures and assertions must match it
+    /// rather than a literal `/`.
+    const FORESHADOWING_REL_CHILD: &str = if cfg!(windows) {
+        "Outlines\\foreshadowing.md"
+    } else {
+        "Outlines/foreshadowing.md"
+    };
+
     #[tokio::test]
     async fn promote_outlines_in_batches_multiple_outlines_into_one_commit() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -2029,7 +2040,7 @@ mod tests {
         assert_eq!(count, 2, "conflicting outline contributes zero ids");
         let commits = recording.commits();
         assert_eq!(commits.len(), 1, "one commit for the whole sweep");
-        assert_eq!(commits[0].rel_child, "Outlines/foreshadowing.md");
+        assert_eq!(commits[0].rel_child, FORESHADOWING_REL_CHILD);
         assert!(commits[0].content.contains("| F001 | the locket |"));
         assert!(commits[0].content.contains("| F002 | the prophecy |"));
         assert!(!commits[0].content.contains("a different thing"));
@@ -2065,7 +2076,7 @@ mod tests {
 
         let recording =
             nexus_capability::builtins::work_commit::test_support::RecordingExecutor::refusing(
-                "Outlines/foreshadowing.md",
+                FORESHADOWING_REL_CHILD,
             );
         let exec: std::sync::Arc<dyn nexus_capability::WorkspaceExecutor> = recording.clone();
         let count =
