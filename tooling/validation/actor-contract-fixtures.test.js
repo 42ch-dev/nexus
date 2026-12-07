@@ -204,6 +204,10 @@ function main() {
   assertAccept(character, { ...validCharacter, display_name: 'Ada\uFEFF' }, 'trailing U+FEFF is not White_Space');
   assertReject(character, { ...validCharacter, display_name: '\u0085Ada' }, 'leading U+0085 is White_Space');
   assertReject(character, { ...validCharacter, display_name: 'Ada\u0085' }, 'trailing U+0085 is White_Space');
+  assertReject(character, { ...validCharacter, display_name: 'Ada\n' }, 'trailing LF violates absolute end');
+  assertReject(character, { ...validCharacter, display_name: 'Ada\r' }, 'trailing CR violates absolute end');
+  assertReject(character, { ...validCharacter, display_name: 'Ada\u2028' }, 'trailing U+2028 violates absolute end');
+  assertReject(character, { ...validCharacter, display_name: 'Ada\u2029' }, 'trailing U+2029 violates absolute end');
   assertReject(character, { ...validCharacter, persona: 'not-an-object' }, 'invalid persona metadata');
   assertReject(character, { ...validCharacter, character_id: 'chr_ABCDEF' }, 'uppercase hex id');
 
@@ -230,6 +234,7 @@ function main() {
   );
   assertReject(createReq, { display_name: '', world_id: WLD }, 'create empty name');
   assertReject(createReq, { display_name: 'Ada', world_id: WLD, persona: [] }, 'create invalid persona');
+  assertReject(createReq, { display_name: 'Ada\n', world_id: WLD }, 'create trailing LF violates absolute end');
 
   assertAccept(updateCharacterReq, { expected_revision: 0, display_name: 'Ada' }, 'update character display name');
   assertReject(updateCharacterReq, { expected_revision: 0, display_name: ' Ada' }, 'update leading whitespace');
@@ -238,6 +243,7 @@ function main() {
   assertAccept(updateCharacterReq, { expected_revision: 0, display_name: '\uFEFFAda' }, 'update leading U+FEFF is not White_Space');
   assertAccept(updateCharacterReq, { expected_revision: 0, display_name: 'Ada\uFEFF' }, 'update trailing U+FEFF is not White_Space');
   assertReject(updateCharacterReq, { expected_revision: 0, display_name: '\u0085Ada' }, 'update leading U+0085 is White_Space');
+  assertReject(updateCharacterReq, { expected_revision: 0, display_name: 'Ada\n' }, 'update trailing LF violates absolute end');
 
   const pagination = { limit: 20, has_more: false };
   assertAccept(detail, { character: validCharacter }, 'character detail');

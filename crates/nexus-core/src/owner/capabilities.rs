@@ -384,13 +384,15 @@ impl ToolContext {
     }
 }
 
-/// Dispatch one tool request through the spine and write the audit row.
+/// Dispatch one tool request through the spine and attempt one audit row.
 ///
 /// The single caller entry point both transports use: the admission pipeline
 /// runs first (five gates), then the registry resolves and invokes, then the
-/// outcome is audited. A refusal at ANY stage still writes its audit row —
-/// an unattempted-looking denial is exactly the accountability hole the audit
-/// gate exists to close.
+/// outcome is audited. Auditing is best-effort at this boundary: every
+/// outcome path makes exactly ONE insert attempt, a failed insert is logged
+/// with the request and outcome fields (no retry), and the caller always
+/// receives the real result or refusal — an audit write never replaces a
+/// decided outcome.
 ///
 /// # Errors
 /// The admission refusal at gate, the handler's own refusal, or `Coded`
