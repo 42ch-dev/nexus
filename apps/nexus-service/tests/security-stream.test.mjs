@@ -22,7 +22,19 @@ const openSockets = new Set();
 
 let homeCtx;
 let service;
-let baseUrl;
+let sharedUrl;
+/** The first unconfirmed close of the process; later service-dependent work rethrows it. */
+let unconfirmedClose = null;
+
+function recordUnconfirmedClose(error) {
+  unconfirmedClose ??= error;
+  return error;
+}
+
+function baseUrl() {
+  if (unconfirmedClose) throw unconfirmedClose;
+  return sharedUrl;
+}
 
 function trackSocket(socket) {
   openSockets.add(socket);
@@ -51,38 +63,31 @@ async function closeServiceBounded(svc) {
         timer = setTimeout(() => reject(new Error('service.close timeout')), SERVICE_CLOSE_TIMEOUT_MS);
       }),
     ]);
+  } catch (error) {
+    throw recordUnconfirmedClose(error);
   } finally {
     clearTimeout(timer);
   }
   if (report?.state !== 'closed' || report?.cleanup_confirmed !== true) {
-    throw new Error(`service.close cleanup not confirmed: ${report?.state ?? 'unknown'}`);
+    throw recordUnconfirmedClose(new Error(`service.close cleanup not confirmed: ${report?.state ?? 'unknown'}`));
   }
 }
-
-let unconfirmedSharedClose = null;
 
 async function stopSharedService() {
   if (!service) return;
   const closing = service;
   service = undefined;
-  baseUrl = undefined;
-  try {
-    await closeServiceBounded(closing);
-  } catch (error) {
-    unconfirmedSharedClose = closing;
-    throw error;
-  }
+  sharedUrl = undefined;
+  await closeServiceBounded(closing);
 }
 
 async function startSharedService(home, port = 0, apiKey, tlsOpts) {
-  if (unconfirmedSharedClose) {
-    throw new Error('previous shared service close was never confirmed; refusing to start another');
-  }
+  if (unconfirmedClose) throw unconfirmedClose;
   let lastError;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     try {
       service = await startProviderService(home, port, apiKey, tlsOpts);
-      baseUrl = service.url;
+      sharedUrl = service.url;
       return service;
     } catch (error) {
       lastError = error;
@@ -303,7 +308,7 @@ describe('security-stream (P4-T2)', () => {
   before(async () => {
     homeCtx = seedHome();
     await startSharedService(homeCtx.home, 0);
-    const status = await jsonFetch(`${baseUrl}/v1/daemon/runtime/status`);
+    const status = await jsonFetch(`${baseUrl()}/v1/daemon/runtime/status`);
     assert.equal(status.payload.runtime_mode, 'provider_enabled');
   });
 
@@ -365,11 +370,11 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('prompt streams to terminal over TCP SSE without duplicate terminal', async () => {
-    const { sessionId, operationId } = await providerFlow(baseUrl);
-    const { raw } = await rawSseGet(baseUrl, `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`);
+    const { sessionId, operationId } = await providerFlow(baseUrl());
+    const { raw } = await rawSseGet(baseUrl(), `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`);
     const events = parseSseChunks(raw.split(/\r?\n\r?\n/).slice(1).join('\r\n\r\n'));
     assert.equal(events.filter((e) => e.event === 'provider_event' && e.data?.OpFinished).length, 1);
-    const inspect = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/operations/${operationId}`);
+    const inspect = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/operations/${operationId}`);
     assert.equal(inspect.payload.status, 'finished');
     assert.deepEqual(operationResponseKeys(inspect.payload), ['operation_id', 'session_id', 'status']);
   });
@@ -411,19 +416,19 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('invalid, future, and equal SSE cursors behave exactly', async () => {
-    const { sessionId, operationId } = await providerFlow(baseUrl);
-    assert.equal((await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}&cursor=not-a-cursor`)).status, 400);
-    const { raw } = await rawSseGet(baseUrl, `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`);
+    const { sessionId, operationId } = await providerFlow(baseUrl());
+    assert.equal((await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}&cursor=not-a-cursor`)).status, 400);
+    const { raw } = await rawSseGet(baseUrl(), `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`);
     const events = parseSseChunks(raw.split(/\r?\n\r?\n/).slice(1).join('\r\n\r\n'));
     const [epoch] = events[0].id.split(':');
-    const future = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}&cursor=${encodeURIComponent(`${epoch}:999999`)}`);
+    const future = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}&cursor=${encodeURIComponent(`${epoch}:999999`)}`);
     assert.equal(future.status, 400);
     assert.equal(future.payload.error.details?.variant, 'future_cursor');
-    const wrongEpoch = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}&cursor=00000000-0000-4000-8000-000000000000:1`);
+    const wrongEpoch = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}&cursor=00000000-0000-4000-8000-000000000000:1`);
     assert.equal(wrongEpoch.status, 400);
     assert.equal(wrongEpoch.payload.error.details?.variant, 'history_unavailable');
     const lastId = events.at(-1)?.id;
-    const equal = await fetch(`${baseUrl}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}&cursor=${encodeURIComponent(lastId)}`, { headers: { Accept: 'text/event-stream' }, signal: AbortSignal.timeout(5_000) });
+    const equal = await fetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}&cursor=${encodeURIComponent(lastId)}`, { headers: { Accept: 'text/event-stream' }, signal: AbortSignal.timeout(5_000) });
     assert.equal(equal.status, 200);
     assert.match(equal.headers.get('content-type') ?? '', /text\/event-stream/);
     const equalBody = await equal.text();
@@ -431,25 +436,25 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('Last-Event-ID resumes after that id and outranks the query cursor', async () => {
-    const { sessionId, operationId } = await providerFlow(baseUrl);
+    const { sessionId, operationId } = await providerFlow(baseUrl());
     const eventsPath = `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`;
     const idsOf = (body) => parseSseChunks(body.split(/\r?\n\r?\n/).slice(1).join('\r\n\r\n')).map((frame) => frame.id);
-    const full = await rawSseGet(baseUrl, eventsPath);
+    const full = await rawSseGet(baseUrl(), eventsPath);
     const frames = parseSseChunks(full.raw.split(/\r?\n\r?\n/).slice(1).join('\r\n\r\n'));
     assert.ok(frames.length >= 3, `the run must retain at least three frames, got ${frames.length}`);
     const resumeFrom = frames[0].id;
     const after = frames.slice(1);
 
-    const headerOnly = await rawSseGet(baseUrl, eventsPath, { headers: { 'Last-Event-ID': resumeFrom } });
+    const headerOnly = await rawSseGet(baseUrl(), eventsPath, { headers: { 'Last-Event-ID': resumeFrom } });
     assert.deepEqual(idsOf(headerOnly.raw), after.map((frame) => frame.id), 'Last-Event-ID must resume after the id it carries');
 
-    const both = await rawSseGet(baseUrl, `${eventsPath}&cursor=${encodeURIComponent(frames[1].id)}`, { headers: { 'Last-Event-ID': resumeFrom } });
+    const both = await rawSseGet(baseUrl(), `${eventsPath}&cursor=${encodeURIComponent(frames[1].id)}`, { headers: { 'Last-Event-ID': resumeFrom } });
     assert.deepEqual(idsOf(both.raw), after.map((frame) => frame.id), 'the retained header must outrank the query cursor');
 
-    const emptyHeader = await rawSseGet(baseUrl, `${eventsPath}&cursor=${encodeURIComponent(resumeFrom)}`, { headers: { 'Last-Event-ID': '' } });
+    const emptyHeader = await rawSseGet(baseUrl(), `${eventsPath}&cursor=${encodeURIComponent(resumeFrom)}`, { headers: { 'Last-Event-ID': '' } });
     assert.deepEqual(idsOf(emptyHeader.raw), after.map((frame) => frame.id), 'an empty Last-Event-ID must yield to the query cursor');
 
-    const queryOnly = await rawSseGet(baseUrl, `${eventsPath}&cursor=${encodeURIComponent(resumeFrom)}`);
+    const queryOnly = await rawSseGet(baseUrl(), `${eventsPath}&cursor=${encodeURIComponent(resumeFrom)}`);
     assert.deepEqual(idsOf(queryOnly.raw), after.map((frame) => frame.id), 'the query cursor path must keep resuming');
   });
 
@@ -487,8 +492,8 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('sequential completed SSE requests over keep-alive never exhaust the subscriber cap', async () => {
-    const { sessionId, operationId } = await providerFlow(baseUrl);
-    const eventsUrl = `${baseUrl}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`;
+    const { sessionId, operationId } = await providerFlow(baseUrl());
+    const eventsUrl = `${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`;
     const first = await fetch(eventsUrl, { headers: { Accept: 'text/event-stream' }, signal: AbortSignal.timeout(10_000) });
     assert.equal(first.status, 200);
     await first.text();
@@ -550,24 +555,24 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('disconnect yields inspectable terminal without duplicated transcript', async () => {
-    const { sessionId, operationId } = await providerFlow(baseUrl);
-    const eventsUrl = new URL(`/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`, baseUrl);
+    const { sessionId, operationId } = await providerFlow(baseUrl());
+    const eventsUrl = new URL(`/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`, baseUrl());
     const socket = trackSocket(net.connect(Number(eventsUrl.port), eventsUrl.hostname));
     socket.write(`GET ${eventsUrl.pathname}${eventsUrl.search} HTTP/1.1\r\nHost: ${eventsUrl.host}\r\nAccept: text/event-stream\r\n\r\n`);
     await new Promise((r) => setTimeout(r, 100));
     socket.destroy();
-    const reconnect = await rawSseGet(baseUrl, `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`);
+    const reconnect = await rawSseGet(baseUrl(), `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`);
     const events = parseSseChunks(reconnect.raw.split(/\r?\n\r?\n/).slice(1).join('\r\n\r\n'));
-    const final = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/operations/${operationId}`);
+    const final = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/operations/${operationId}`);
     assert.equal(final.payload.status, 'finished');
     assert.deepEqual(operationResponseKeys(final.payload), ['operation_id', 'session_id', 'status']);
     assert.equal(events.filter((e) => e.event === 'provider_event' && e.data?.OpFinished).length, 1);
   });
 
   test('cross-session operation SSE is forbidden before headers', async () => {
-    const a = await providerFlow(baseUrl);
-    const b = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
-    assert.equal((await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions/${b.payload.session_id}/events?operation_id=${a.operationId}`)).status, 403);
+    const a = await providerFlow(baseUrl());
+    const b = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
+    assert.equal((await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${b.payload.session_id}/events?operation_id=${a.operationId}`)).status, 403);
   });
 
   test('DSH cancellation is explicitly denied', async () => {
@@ -604,22 +609,22 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('list/get/shutdown responses match generated schema keys', async () => {
-    const created = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
+    const created = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
     const sessionId = created.payload.session_id;
     assert.deepEqual(Object.keys(created.payload).sort(), ['provider_id', 'session_id', 'state']);
-    const listed = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions`);
+    const listed = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`);
     assert.deepEqual(Object.keys(listed.payload).sort(), ['items', 'pagination']);
     assert.ok(Array.isArray(listed.payload.items));
     assert.deepEqual(Object.keys(listed.payload.pagination).sort().filter((k) => k !== 'next_cursor'), ['has_more', 'limit']);
     for (const item of listed.payload.items) {
       assert.deepEqual(Object.keys(item).sort(), ['provider_id', 'session_id', 'state']);
     }
-    const got = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions/${sessionId}`);
+    const got = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}`);
     const gotKeys = Object.keys(got.payload).sort();
     const allowed = ['active_op_id', 'model', 'provider_id', 'session_id', 'state'];
     assert.ok(gotKeys.every((k) => allowed.includes(k)), `unexpected session keys: ${gotKeys}`);
     for (const key of ['session_id', 'provider_id', 'state']) assert.ok(key in got.payload);
-    const shutdown = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions/${sessionId}`, { method: 'DELETE' });
+    const shutdown = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}`, { method: 'DELETE' });
     assert.deepEqual(Object.keys(shutdown.payload).sort(), ['session_id', 'status']);
   });
 
@@ -982,13 +987,13 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('cancel rejects a terminal-status operation hydrated without a local event', async () => {
-    const created = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
+    const created = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
     const sessionId = created.payload.session_id;
     const operationId = '00000000-0000-4000-8000-00000000c001';
     // hydrated record presents. Cancel must reject, never dispatch.
     service.service.providerRegistry.registerSession({ sessionId, providerId: 'mock-acp', state: 'Ready', activeOpId: null });
     service.service.providerRegistry.registerOperation({ operationId, sessionId, providerId: 'mock-acp', status: 'completed', terminalEvent: null, terminalTranscript: null });
-    const cancel = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/operations/${operationId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: {} });
+    const cancel = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/operations/${operationId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: {} });
     assert.equal(cancel.status, 409);
     assert.equal(cancel.payload.error.code, 'busy');
   });
@@ -1127,25 +1132,25 @@ describe('security-stream (P4-T2)', () => {
     // never a route denial and never a fabricated provider session. The `cwd`
     // is the registered creative root, which is the wire field's own documented
     // meaning for an Actor session.
-    const character = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp', cwd: homeCtx.creativeRoot, actor_ref: { actor_kind: 'character', character_id: `chr_${'a'.repeat(32)}` }, viewpoint: { world_id: 'wld_owned', binding_id: `awb_${'b'.repeat(32)}` } } });
+    const character = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp', cwd: homeCtx.creativeRoot, actor_ref: { actor_kind: 'character', character_id: `chr_${'a'.repeat(32)}` }, viewpoint: { world_id: 'wld_owned', binding_id: `awb_${'b'.repeat(32)}` } } });
     assert.equal(character.status, 404, character.text);
     assert.equal(character.payload.error.code, 'not_found');
-    const creator = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp', cwd: homeCtx.creativeRoot, actor_ref: { actor_kind: 'creator', creator_id: 'ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, viewpoint: { world_id: 'wld_owned' } } });
+    const creator = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp', cwd: homeCtx.creativeRoot, actor_ref: { actor_kind: 'creator', creator_id: 'ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, viewpoint: { world_id: 'wld_owned' } } });
     assert.equal(creator.status, 404, creator.text);
     assert.equal(creator.payload.error.code, 'not_found');
   });
 
   test('generated root branch viewpoints reach the core authority', async () => {
-    const worlds = await jsonFetch(`${baseUrl}/v1/daemon/narrative/worlds`);
+    const worlds = await jsonFetch(`${baseUrl()}/v1/daemon/narrative/worlds`);
     assert.equal(worlds.status, 200, worlds.text);
     const world = worlds.payload.worlds.find(({ title }) => title === 'Root Timeline World');
     assert.ok(world, worlds.text);
-    const events = await jsonFetch(`${baseUrl}/v1/daemon/worlds/${world.world_id}/timeline/events?event_type=compute_result&status=canon`);
+    const events = await jsonFetch(`${baseUrl()}/v1/daemon/worlds/${world.world_id}/timeline/events?event_type=compute_result&status=canon`);
     assert.equal(events.status, 200, events.text);
     const root = events.payload.items.find(({ title }) => title === 'Root Timeline Event');
     assert.ok(root, events.text);
 
-    const res = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions`, {
+    const res = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: {
@@ -1216,14 +1221,14 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('legacy prompt cannot claim Character memory capture', async () => {
-    const { sessionId } = await providerFlow(baseUrl);
-    const res = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions/${sessionId}/operations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { kind: 'prompt', content: 'hi', remember: true } });
+    const { sessionId } = await providerFlow(baseUrl());
+    const res = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions/${sessionId}/operations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { kind: 'prompt', content: 'hi', remember: true } });
     assert.equal(res.status, 422);
     assert.equal(res.payload.error.code, 'invalid_input');
   });
 
   test('native interrupted operation is terminal for hydrate, cancel, and active count', async () => {
-    const created = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
+    const created = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
     const sessionId = created.payload.session_id;
     const operationId = '00000000-0000-4000-8000-00000000d001';
     // hydrated record presents after a SessionStopped.
@@ -1231,10 +1236,10 @@ describe('security-stream (P4-T2)', () => {
     const before = service.service.providerRegistry.activeOperationCount();
     service.service.providerRegistry.registerOperation({ operationId, sessionId, providerId: 'mock-acp', status: 'interrupted', terminalEvent: null, terminalTranscript: null });
     assert.equal(service.service.providerRegistry.activeOperationCount(), before, 'interrupted must not be charged as active');
-    const inspect = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/operations/${operationId}`);
+    const inspect = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/operations/${operationId}`);
     assert.equal(inspect.status, 200);
     assert.equal(inspect.payload.status, 'interrupted');
-    const cancel = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/operations/${operationId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: {} });
+    const cancel = await jsonFetch(`${baseUrl()}/v1/daemon/agent-host/operations/${operationId}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: {} });
     assert.equal(cancel.status, 409);
     assert.equal(cancel.payload.error.code, 'busy');
   });
@@ -1596,5 +1601,31 @@ describe('security-stream (P4-T2)', () => {
       'an incomplete run must not be cancellable',
     );
     assert.equal(registry.operationRecord(operationOf(hydrated)).status, 'incomplete', 'the refused cancel leaves the incomplete row settled');
+  });
+
+  test('an unconfirmed close is recorded once and rethrown to later service-dependent work', async () => {
+    const previous = unconfirmedClose;
+    unconfirmedClose = null;
+    try {
+      const injected = new Error('injected service.close failure');
+      await assert.rejects(
+        () => closeServiceBounded({ close: async () => { throw injected; } }),
+        (error) => error === injected,
+        'the failing close throws its own error',
+      );
+      assert.equal(unconfirmedClose, injected, 'the first unconfirmed close is recorded for the suite');
+      assert.throws(() => baseUrl(), (error) => error === injected, 'a later baseUrl read fails with the original close error');
+      await assert.rejects(
+        () => startSharedService(homeCtx.home, 0),
+        (error) => error === injected,
+        'a later shared start refuses with the original close error',
+      );
+
+      const unconfirmedService = { close: async () => ({ state: 'stopped', cleanup_confirmed: false }) };
+      await assert.rejects(() => closeServiceBounded(unconfirmedService), (error) => error.message.includes('cleanup not confirmed'));
+      assert.equal(unconfirmedClose, injected, 'only the first unconfirmed close is recorded');
+    } finally {
+      unconfirmedClose = previous;
+    }
   });
 });
