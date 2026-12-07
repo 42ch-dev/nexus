@@ -411,8 +411,12 @@ pub async fn execute_tool(
     let (creator_id, _workspace_slug) = match admission_pipeline(request, context).await {
         Ok(pair) => pair,
         Err(err) => {
+            let code = err_code(&err);
             log_audit_failure(
-                audit_tool_execution(request, "denied", Some(err_code(&err)), context).await,
+                request,
+                "denied",
+                Some(code),
+                audit_tool_execution(request, "denied", Some(code), context).await,
             );
             return Err(err);
         }
@@ -422,10 +426,21 @@ pub async fn execute_tool(
     let result = reg.dispatch(request, context, &creator_id).await;
 
     match &result {
-        Ok(_) => log_audit_failure(audit_tool_execution(request, "success", None, context).await),
-        Err(err) => log_audit_failure(
-            audit_tool_execution(request, "denied", Some(err_code(err)), context).await,
+        Ok(_) => log_audit_failure(
+            request,
+            "success",
+            None,
+            audit_tool_execution(request, "success", None, context).await,
         ),
+        Err(err) => {
+            let code = err_code(err);
+            log_audit_failure(
+                request,
+                "denied",
+                Some(code),
+                audit_tool_execution(request, "denied", Some(code), context).await,
+            );
+        }
     }
 
     result
@@ -435,13 +450,37 @@ pub async fn execute_tool(
 ///
 /// Accountability is best-effort at this boundary: the tool already ran (or
 /// already refused), and there is no retry — one loud log line is the only
-/// honest signal left.
-fn log_audit_failure(result: Result<(), NexusApiError>) {
+/// honest signal left. The fields identify WHICH dispatch went unaudited
+/// (overlapping calls are otherwise indistinguishable); parameter values stay
+/// out of the log exactly as they stay out of the audit row.
+fn log_audit_failure(
+    request: &ToolsApi,
+    decision: &str,
+    error_code: Option<&str>,
+    result: Result<(), NexusApiError>,
+) {
     if let Err(err) = result {
         tracing::error!(
+            tool_name = %request.tool_name,
+            session_id = %request.session_id.as_deref().unwrap_or_default(),
+            request_id = %request.request_id.as_deref().unwrap_or_default(),
+            outcome = %audit_outcome(decision, error_code),
             error = %err,
             "tool audit row could not be written; preserving the dispatched outcome"
         );
+    }
+}
+
+/// The `outcome` label the audit row persists (and the failure log repeats).
+///
+/// Kept in one place so the log line can never disagree with the row the
+/// write attempted: success is `success`, every refusal is
+/// `denied:<err_code>`.
+fn audit_outcome(decision: &str, error_code: Option<&str>) -> String {
+    if decision == "success" {
+        "success".to_string()
+    } else {
+        format!("denied:{}", error_code.unwrap_or("UNKNOWN"))
     }
 }
 
@@ -1372,11 +1411,7 @@ pub(crate) async fn audit_tool_execution(
         .as_object()
         .map_or_default(|obj| obj.keys().cloned().collect::<Vec<_>>());
 
-    let outcome = if decision == "success" {
-        "success".to_string()
-    } else {
-        format!("denied:{}", error_code.unwrap_or("UNKNOWN"))
-    };
+    let outcome = audit_outcome(decision, error_code);
 
     // SAFETY: audit log INSERT — column names are static.
     sqlx::query(
