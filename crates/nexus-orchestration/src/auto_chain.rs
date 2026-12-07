@@ -1059,7 +1059,8 @@ async fn compute_open_findings_block_for_produce(
 /// outlines under `Works/<work_ref>/Outlines/chapters/`, this hook extracts
 /// every `## Foreshadowing Touched (F###)` section and promotes the inline
 /// `F###` declarations into `Works/<work_ref>/Outlines/foreshadowing.md` via
-/// [`crate::narrative_index::promote_outline_to_index`].
+/// [`crate::narrative_index::promote_outlines_to_index`] — one index read and
+/// at most one commit for the whole sweep.
 ///
 /// # Behavior
 ///
@@ -1067,8 +1068,10 @@ async fn compute_open_findings_block_for_produce(
 /// 2. Returns `Ok(0)` early when the preset is not `novel-writing`.
 /// 3. Loads the Work record for `work_ref`.
 /// 4. When `workspace_dir` is `Some`, scans every `Outlines/chapters/*.md`
-///    outline, extracts its foreshadowing section, and promotes it. Promotion
-///    is idempotent, so re-scanning all outlines on every produce run is safe.
+///    outline, extracts its foreshadowing section, and promotes them as one
+///    batch. Promotion is idempotent, so re-scanning all outlines on every
+///    produce run is safe. When no outline declares a section, the batch API
+///    is not invoked at all.
 /// 5. When `workspace_dir` is `None` (hermetic DB-only tests) or no outlines
 ///    declare foreshadowing, this is a no-op (`Ok(0)`).
 ///
@@ -1078,9 +1081,11 @@ async fn compute_open_findings_block_for_produce(
 /// # Errors
 ///
 /// Returns `AutoChainError::Database` if the schedule/Work lookup fails.
-/// Promotion-internal errors (e.g. conflicting-description duplicate) are
-/// logged at `warn!` and counted as zero for that outline so one bad outline
-/// does not abort the rest.
+/// A per-outline conflicting-description duplicate is logged at `warn!` and
+/// counted as zero for that outline (its rows roll back) while the other
+/// outlines still commit; it never aborts the sweep. A batch-level failure
+/// (unreadable or invalid index, refused commit) is logged as a separate
+/// `warn!` and also counted as zero, leaving the index untouched.
 ///
 /// The index bytes commit through the injected workspace executor's Work
 /// artifact handle (ADR #485 §6.1 P2 row 5), never a local writer.
@@ -1208,6 +1213,16 @@ async fn promote_outlines_in(
             continue;
         };
         sections.push((name, section));
+    }
+    if sections.is_empty() {
+        // No outline declares foreshadowing: skip the batch API so an
+        // unreadable/invalid index cannot emit a spurious batch warning.
+        tracing::debug!(
+            schedule_id,
+            work_ref,
+            "foreshadowing-promote: no outline declares foreshadowing; skipping"
+        );
+        return Ok(0);
     }
     let outlines: Vec<crate::narrative_index::OutlineSection<'_>> = sections
         .iter()
