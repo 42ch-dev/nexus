@@ -253,9 +253,11 @@ fn load_preset_from_manifest(
 
 /// Load a preset from a bundle directory on disk.
 ///
-/// Reads `preset.yaml` from the bundle root and delegates to
-/// [`load_preset_from_str`]. Adds filesystem-level sandbox validation
-/// that `template_file` paths resolve within the bundle root.
+/// Reads `preset.yaml` from the bundle root, runs the default size and depth
+/// guards before typed deserialization, then deserializes `PresetManifest`
+/// from the source text so field-type errors keep their YAML location. Adds
+/// filesystem-level sandbox validation that `template_file` paths resolve
+/// within the bundle root.
 ///
 /// # Errors
 /// Returns [`PresetLoadError`] if file reading, parsing, or validation fails.
@@ -273,11 +275,11 @@ pub fn load_preset(
             }],
         })?;
 
-    let manifest: PresetManifest = {
-        let yaml_value = parse_yaml_guarded(&yaml, DEFAULT_MAX_YAML_SIZE, DEFAULT_MAX_YAML_DEPTH)?;
-        warn_unknown_top_level_keys(&yaml_value);
-        serde_yaml::from_value(yaml_value).map_err(PresetLoadError::from)?
-    };
+    // Guards run on a throwaway Value; the typed pass uses the source text so
+    // schema errors still carry the field path and line/column.
+    let guarded_value = parse_yaml_guarded(&yaml, DEFAULT_MAX_YAML_SIZE, DEFAULT_MAX_YAML_DEPTH)?;
+    warn_unknown_top_level_keys(&guarded_value);
+    let manifest: PresetManifest = serde_yaml::from_str(&yaml)?;
 
     // validate_path_safety() checks structural safety (no '..' traversal, no absolute paths).
     // validate_assets_in_bundle() checks file existence + symlink escape + id vs directory.
@@ -2563,8 +2565,9 @@ states:
     }
 
     /// Bundle entry point must reject over-deep documents before typed
-    /// `PresetManifest` deserialization. The extra `root` branch is ignored by
-    /// serde, so only the depth guard can catch it.
+    /// `PresetManifest` deserialization. The fixture has a matching bundle ID
+    /// and a known wrong-typed field (`preset.version`), so typed-first
+    /// ordering yields `YamlParse` while the guard yields `YamlDepthExceeded`.
     #[test]
     fn load_preset_bundle_rejects_overdeep_before_typed_parse() {
         use std::fmt::Write as _;
@@ -2574,7 +2577,24 @@ states:
             let indent = "  ".repeat(i);
             writeln!(yaml, "{indent}level{i}:").expect("writing to String should not fail");
         }
-        yaml.push_str(minimal_valid_yaml());
+        yaml.push_str(
+            r#"preset:
+  id: deep-bundle
+  version: not-a-number
+  kind: creator
+  description: deep
+  requires_capabilities: []
+  initial: a
+  terminal: b
+states:
+  - id: a
+    enter: []
+    exit_when: { kind: manual }
+    next: b
+  - id: b
+    terminal: true
+"#,
+        );
 
         let tmp = tempfile::tempdir().unwrap();
         let bundle_root = tmp.path().join("deep-bundle");
@@ -2593,17 +2613,47 @@ states:
         );
     }
 
-    /// A valid bundle still loads through the guarded path.
+    /// In-limit bundles must keep the source-backed typed error: the field path
+    /// and line/column of a schema mismatch stay in the public message.
     #[test]
-    fn load_preset_bundle_valid_input_loads() {
+    fn load_preset_bundle_type_error_keeps_source_location() {
+        let yaml = r#"preset:
+  id: bad-version
+  version: not-a-number
+  kind: creator
+  description: bad version
+  requires_capabilities: []
+  initial: a
+  terminal: b
+states:
+  - id: a
+    enter: []
+    exit_when: { kind: manual }
+    next: b
+  - id: b
+    terminal: true
+"#;
+
         let tmp = tempfile::tempdir().unwrap();
-        let bundle_root = tmp.path().join("tiny");
+        let bundle_root = tmp.path().join("bad-version");
         std::fs::create_dir_all(&bundle_root).unwrap();
-        std::fs::write(bundle_root.join("preset.yaml"), minimal_valid_yaml()).unwrap();
+        std::fs::write(bundle_root.join("preset.yaml"), yaml).unwrap();
 
         let caps = test_capability_registry();
-        let loaded = load_preset(&bundle_root, &caps);
-        assert!(loaded.is_ok(), "valid bundle should load: {loaded:?}");
+        let err = load_preset(&bundle_root, &caps).unwrap_err();
+        assert!(
+            matches!(&err, PresetLoadError::YamlParse(_)),
+            "expected YamlParse for an in-limit schema error: {err:?}"
+        );
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("preset.version"),
+            "typed error must name the field path: {msg}"
+        );
+        assert!(
+            msg.contains("at line") && msg.contains("column"),
+            "typed error must carry the source location: {msg}"
+        );
     }
 
     #[test]
