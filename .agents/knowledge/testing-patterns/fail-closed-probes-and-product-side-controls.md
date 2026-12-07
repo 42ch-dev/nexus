@@ -2,7 +2,7 @@
 title: Fail closed when a probe cannot answer, and prove repairs from the product side
 category: testing-patterns
 track: knowledge
-last_updated: 2026-12-06
+last_updated: 2026-12-07
 created: 2026-11-22
 date: 2026-11-22
 status: active
@@ -71,11 +71,11 @@ A test that must win a race or plant a lock cannot treat a missed setup as cover
 
 ## Single-owner contracts
 
-When several suites assert the same inventory, keep one owner and delete the copies. The negative control must perturb a tuple the deleted copies actually asserted; changing an unrelated route leaves the old and new suites indistinguishable. The route-inventory owner in `apps/nexus-service/tests/route-inventory.test.mjs` compares method, path, tier, and family in both directions and rejects duplicate identities. The four suites changed in this batch therefore retain only behavior probes unique to them; route-specific probes in other suites remain outside this batch.
+When several suites assert the same inventory, keep one owner and delete the copies. The negative control must perturb a tuple the deleted copies actually asserted; changing an unrelated route leaves the old and new suites indistinguishable. The route-inventory owner in `apps/nexus-service/tests/route-inventory.test.mjs` compares method, path, tier, and family in both directions and rejects duplicate identities. A suite that is not the owner therefore keeps only behavior probes unique to it, never a second copy of the inventory.
 
 ## Fulfillment is not confirmation
 
-When an async close or shutdown API can resolve with an interrupted or unconfirmed report, promise fulfillment is not success. Check the contract's explicit confirmation fields at the shared helper boundary and fail with the observed state. A negative control should resolve the unconfirmed report, not only never settle: the former proves the helper inspects the result, while the latter proves only the deadline. The teardown helper in `apps/nexus-service/tests/security-stream.test.mjs` uses this distinction.
+When an async close or shutdown API can resolve with an interrupted or unconfirmed report, promise fulfillment is not success. Check the contract's explicit confirmation fields at the shared helper boundary and fail with the observed state. A negative control should resolve the unconfirmed report, not only never settle: the former proves the helper inspects the result, while the latter proves only the deadline. The teardown helper in `apps/nexus-service/tests/security-stream.test.mjs` checks the explicit confirmation fields (`state` and `cleanup_confirmed`) at that shared boundary and throws with the observed state.
 
 ## Why This Matters
 
