@@ -241,6 +241,15 @@ describe('route-inventory (P5-T5)', () => {
       mounted.map((r) => `${r.method} ${r.path} ${r.tier} ${r.family}`),
     );
 
+    assert.equal(mountedKeys.size, mounted.length, 'duplicate mounted route identity');
+    const missingFromMounted = [...liveKeys].filter((k) => !mountedKeys.has(k));
+    const extraMounted = [...mountedKeys].filter((k) => !liveKeys.has(k));
+    assert.deepEqual(
+      { missingFromMounted, extraMounted },
+      { missingFromMounted: [], extraMounted: [] },
+      `inventory drift\nmissing:\n${missingFromMounted.join('\n')}\nextra:\n${extraMounted.join('\n')}`,
+    );
+
     const probeMissing = await jsonFetch(`${baseUrl}/v1/daemon/works/work_missing`);
     assert.equal(probeMissing.status, 404, probeMissing.text);
     assert.notEqual(probeMissing.payload.error.code, 'route_not_migrated');
@@ -273,15 +282,6 @@ describe('route-inventory (P5-T5)', () => {
     assert.equal(applyRefusal.payload.success, false, applyRefusal.text);
     assert.equal(applyRefusal.payload.error.code, 'invalid_input', applyRefusal.text);
     assert.equal(applyRefusal.payload.error.details.reason, 'approval_not_found');
-
-    assert.equal(mountedKeys.size, mounted.length, 'duplicate mounted route identity');
-    const missingFromMounted = [...liveKeys].filter((k) => !mountedKeys.has(k));
-    const extraMounted = [...mountedKeys].filter((k) => !liveKeys.has(k));
-    assert.deepEqual(
-      { missingFromMounted, extraMounted },
-      { missingFromMounted: [], extraMounted: [] },
-      `inventory drift\nmissing:\n${missingFromMounted.join('\n')}\nextra:\n${extraMounted.join('\n')}`,
-    );
 
     // Unguarded: reachable with no API key at all.
     const health = await jsonFetch(`${baseUrl}/v1/daemon/runtime/health`);
