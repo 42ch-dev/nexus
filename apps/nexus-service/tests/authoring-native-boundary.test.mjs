@@ -16,8 +16,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
+
+import { spawnChecked } from './helpers/spawn.mjs';
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(serviceRoot, '..', '..');
@@ -101,7 +102,7 @@ states:
  * The developer's own `~/.nexus42` is never read or written.
  */
 function seedHome(home) {
-  const seed = spawnSync(
+  const seed = spawnChecked(
     'cargo',
     [
       'run',
@@ -116,13 +117,13 @@ function seedHome(home) {
       home,
     ],
     { cwd: repoRoot, encoding: 'utf8', timeout: 180_000, killSignal: 'SIGKILL' },
+    'native seed',
   );
   if (seed.error || seed.signal) {
     throw new Error(
       `native seed aborted: error=${seed.error ? (seed.error.code ?? seed.error.message) : 'none'} signal=${seed.signal ?? 'none'}\n${seed.stdout}\n${seed.stderr}`,
     );
   }
-  assert.equal(seed.status, 0, `native seed failed: ${seed.stdout}\n${seed.stderr}`);
 
   const nexusHome = join(home, '.nexus42');
   writePreset(nexusHome, STRATEGY);

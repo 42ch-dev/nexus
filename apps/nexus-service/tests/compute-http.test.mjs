@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
+
+import { spawnChecked } from './helpers/spawn.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
@@ -29,12 +30,11 @@ const FOREIGN_WORLD = 'wld_foreign';
  */
 function seededHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-compute-http-'));
-  const seed = spawnSync(
+  const seed = spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { cwd: root, stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
   const creativeRoot = join(home, 'creative-root');
   mkdirSync(creativeRoot, { recursive: true });
   writeFileSync(

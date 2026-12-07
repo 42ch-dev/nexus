@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
 
+import { spawnChecked } from './helpers/spawn.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
@@ -56,12 +58,11 @@ OVERSIZED_UPDATE = "1"
 
 function seededHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-p1t3-'));
-  const seed = spawnSync(
+  const seed = spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { cwd: root, stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
   const agentHostDir = join(home, '.nexus42', 'agent-host');
   mkdirSync(agentHostDir, { recursive: true });
   writeFileSync(join(agentHostDir, 'config.toml'), acpProviderConfig());
@@ -91,8 +92,7 @@ conn.execute("INSERT INTO orchestration_sessions (session_id, creator_id, preset
   )}, ${JSON.stringify(FOREIGN_CREATOR)}, b"{}"))
 conn.commit()
 `;
-  const seeded = spawnSync('python3', ['-c', script, home], { encoding: 'utf8' });
-  assert.equal(seeded.status, 0, seeded.stderr.trim() ? seeded.stderr : seeded.stdout);
+  const seeded = spawnChecked('python3', ['-c', script, home], { encoding: 'utf8' });
 }
 
 function observedParkPresetYaml(id) {

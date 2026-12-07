@@ -4,11 +4,12 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import https from 'node:https';
 import net from 'node:net';
 import { describe, test, before, after } from 'node:test';
+
+import { spawnChecked } from './helpers/spawn.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
@@ -19,12 +20,11 @@ const FOREIGN_WORLD = 'wld_foreign';
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-service-http-'));
-  const seed = spawnSync(
+  const seed = spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
   return home;
 }
 
@@ -81,7 +81,7 @@ function seedTlsMaterial() {
   const dir = mkdtempSync(join(tmpdir(), 'nexus-service-tls-'));
   const keyPath = join(dir, 'key.pem');
   const certPath = join(dir, 'cert.pem');
-  const gen = spawnSync(
+  const gen = spawnChecked(
     'openssl',
     [
       'req',
@@ -101,8 +101,8 @@ function seedTlsMaterial() {
       'subjectAltName=IP:127.0.0.1',
     ],
     { stdio: 'ignore' },
+    'openssl must generate the local test certificate',
   );
-  assert.equal(gen.status, 0, 'openssl must generate the local test certificate');
   return { keyPath, certPath, pem: readFileSync(certPath, 'utf8') };
 }
 

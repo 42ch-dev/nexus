@@ -5,8 +5,10 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
+
+import { spawnChecked } from './helpers/spawn.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const serviceRoot = join(__dirname, '..');
@@ -15,12 +17,11 @@ const acpFixture = join(repoRoot, 'crates/nexus-agent-host/tests/fixtures/mock_a
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-service-actor-'));
-  const seed = spawnSync(
+  const seed = spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
   return home;
 }
 
@@ -429,12 +430,11 @@ function realpathOf(path) {
  * the journey's live-session count is not the thing under test. */
 function seedJourneyHome(label) {
   const home = mkdtempSync(join(tmpdir(), `nexus-actor-http-${label}-`));
-  const seed = spawnSync(
+  const seed = spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { cwd: repoRoot, stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
   const creativeRoot = join(home, 'creative', JOURNEY_CREATOR, 'default');
   mkdirSync(creativeRoot, { recursive: true });
   const operational = join(home, '.nexus42', 'creators', JOURNEY_CREATOR, 'workspaces', 'default');
