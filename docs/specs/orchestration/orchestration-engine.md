@@ -769,7 +769,7 @@ Full gate set for `novel-writing` is documented in [novel-writing/workflow-profi
 
 #### 8.1 Loader contract
 
-The loader consumes YAML bundles and produces `LoadedPreset` structs ready for graph-flow execution. The loader runs the shared semantic validation facade (§7.6.1–§7.6.2) as a mandatory pre-step before graph construction. The CLI/API `validate` endpoint calls the same facade independently, ensuring loader and diagnostic parity.
+The loader consumes YAML bundles and produces `LoadedPreset` structs ready for graph-flow execution. Bundle intake applies the existing 1 MiB byte bound before any YAML parse, parses a `serde_yaml::Value`, and rejects nesting deeper than 10 before typed `PresetManifest` deserialization. Typed acceptance requires both the strict `Value` conversion and the source-text conversion to succeed; strict scalar typing is preserved, source-level constructs such as an explicit `null` sequence remain rejected, and A3 path/asset/directory-ID diagnostics retain precedence over strict-only schema errors. A strict-only schema failure returns the original span-less `YamlParse`; source-text failures retain their source location. The raw-string loader keeps its existing strict `Value` conversion behavior. The loader runs the shared semantic validation facade (§7.6.1–§7.6.2) as a mandatory pre-step before graph construction. The CLI/API `validate` endpoint calls the same facade independently, ensuring loader and diagnostic parity.
 
 ```rust
 // crates/nexus-orchestration/src/loader.rs

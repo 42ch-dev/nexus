@@ -253,6 +253,8 @@ nexus42 creator works reconcile-chapters [<work_id>] [--dry-run] [--yes|-y] [--j
 
 The daemon handler is `POST /v1/daemon/works/{work_id}/reconcile-chapters?dry_run=true|false` (query param optional, defaults to the mutating path).
 
+Reconcile diff computation loads all chapter metadata for a Work in one query, keyed by `(volume, chapter)`. It reads and retains only each chapter's closed frontmatter block for parsing, then streams the remaining bytes through a fixed-size 8 KiB UTF-8 validation buffer with at most three carried bytes. Body text is never retained or decoded; invalid UTF-8 anywhere still skips the chapter, preserving dry-run/apply parity and legacy skip behavior. Unclosed or opening-less blocks are read to EOF so their existing skip and word-count decisions remain unchanged.
+
 **Remediation copy** in `creator works status` must cite `reconcile-chapters --dry-run` when filesystem/DB drift detected.
 
 ## Invariants

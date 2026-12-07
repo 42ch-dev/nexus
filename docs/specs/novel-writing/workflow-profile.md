@@ -444,6 +444,8 @@ After `outline_chapter` writes `Outlines/chapters/ch<nn>-outline.md`:
 2. Upsert rows into `foreshadowing.md` (atomic temp + rename).
 3. Inject `foreshadowing_summary` block into subsequent draft prompt via `preset.yaml` → `foreshadowing_summary` template variable.
 
+On the schedule terminal hook for `novel-writing`, promotion collects outline sections in sorted filename order, reads and parses `Outlines/foreshadowing.md` once, and commits at most once through the existing Work artifact port. Each outline is isolated: a conflicting description or a description containing `|` or a line break rolls back only that outline's provisional rows, while valid sibling rows remain in the single commit. A no-op sweep does not write or change the index mtime. The singular `promote_outline_to_index` entry point remains as a convenience for focused tests and returns an error on conflict; production sweeps use `promote_outlines_to_index` and its structured per-outline outcomes.
+
 ##### 4.6.6 Read-for-prompt path
 
 The orchestration engine reads `Outlines/foreshadowing.md` before each draft prompt and injects a compact `foreshadowing_summary` block listing active (non-`paid_off`) F### rows with their status and chapter context.
