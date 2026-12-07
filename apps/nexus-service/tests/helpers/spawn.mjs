@@ -20,12 +20,13 @@ export function spawnChecked(command, args = [], options = {}, label = '') {
  * Assert a `spawnSync` result succeeded, naming the command and the real cause
  * when it did not.
  *
- * `status` alone is not the verdict. Node sets `error` for a spawn failure or a
- * timeout — including `ETIMEDOUT` with `status: 0` when descendants keep the
- * stdio pipes open — and sets `signal` with `status: null` when the child was
- * terminated by a signal. Both report `error.code` and the terminating signal,
- * followed by the captured stdout/stderr. A plain nonzero exit keeps the
- * command, its code and the captured output.
+ * `status` alone is not the verdict. A spawn failure or a timeout sets `error`,
+ * which can arrive with `status: null`, with `status: 0` when descendants keep
+ * the stdio pipes open, and with the exit code the child actually reached.
+ * Signal termination sets `signal` and leaves `status` null. Every cause that
+ * is present is reported independently — `error.code`, `signal SIG…`, and a
+ * nonzero exit — followed by the captured stdout/stderr. A plain nonzero exit
+ * keeps the command, its code and the captured output.
  *
  * @param {import('node:child_process').SpawnSyncReturns<*>} result
  * @param {string} command
@@ -37,7 +38,11 @@ export function assertSpawnSucceeded(result, command, args = [], label = '') {
   const prefix = label ? `${label} (${commandLine})` : commandLine;
   if (result.error || result.status === null) {
     const signal = result.error?.signal ?? result.signal;
-    const parts = [result.error?.code, signal ? `signal ${signal}` : ''].filter(Boolean);
+    const parts = [
+      result.error?.code,
+      signal ? `signal ${signal}` : '',
+      result.status !== null && result.status !== 0 ? `exit ${result.status}` : '',
+    ].filter(Boolean);
     const cause = parts.length > 0 ? parts.join(', ') : (result.error?.message ?? 'no exit status');
     assert.fail(`${prefix} failed: ${cause}${capturedOutput(result)}`);
   }
