@@ -134,12 +134,12 @@ function closeLocalAndRestart(pending, local, home, ...cleanup) {
   return closeLocalAndRestartWith(startSharedService, pending, local, home, ...cleanup);
 }
 
-async function startSharedService(home, port = 0, apiKey, tlsOpts) {
+async function startSharedService(home, port = 0, apiKey, tlsOpts, startProvider = startProviderService) {
   if (unconfirmedClose) throw unconfirmedClose;
   let lastError;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     try {
-      service = await startProviderService(home, port, apiKey, tlsOpts);
+      service = await startProvider(home, port, apiKey, tlsOpts);
       sharedUrl = service.url;
       return service;
     } catch (error) {
@@ -1764,22 +1764,26 @@ describe('security-stream (P4-T2)', () => {
   });
 
   test('a real earlier close failure survives the cleanup regression while its injected failure does not leak', async () => {
-    const previous = unconfirmedClose;
+    const previousClose = unconfirmedClose;
+    const previousUrl = sharedUrl;
+    const controlledUrl = 'http://127.0.0.1:1/guarded-shared';
     const earlier = new Error('an earlier unconfirmed close');
     const injected = new Error('injected service.close timeout');
     const restarts = [];
     const starter = async () => { restarts.push('restart'); };
+    unconfirmedClose = null;
+    sharedUrl = controlledUrl;
     try {
-      assert.equal(requireServiceClean(), undefined, 'the guard passes while no close is unconfirmed');
-      assert.equal(baseUrl(), sharedUrl, 'the guarded URL getter returns the live shared URL');
+      assert.doesNotThrow(() => requireServiceClean(), 'the guard passes while no close is unconfirmed');
+      assert.equal(baseUrl(), controlledUrl, 'the guarded URL getter returns the controlled nonempty shared URL');
       unconfirmedClose = earlier;
       const failure = await closeLocalAndRestartWith(starter, null, { async close() { throw injected; } }, '/unused', async () => {});
       assert.equal(failure, injected, 'the injected close still surfaces to the caller');
       assert.equal(unconfirmedClose, earlier, 'the earlier real failure keeps the suite record');
-      assert.notEqual(unconfirmedClose, injected, 'the injected failure does not replace it');
       assert.deepEqual(restarts, [], 'a failed close never asks the shared starter to run');
     } finally {
-      unconfirmedClose = previous;
+      unconfirmedClose = previousClose;
+      sharedUrl = previousUrl;
     }
   });
 
@@ -1796,11 +1800,13 @@ describe('security-stream (P4-T2)', () => {
       assert.equal(unconfirmedClose, injected, 'the first unconfirmed close is recorded for the suite');
       assert.throws(() => requireServiceClean(), (error) => error === injected, 'a later test-start guard throws the original close error');
       assert.throws(() => baseUrl(), (error) => error === injected, 'a later baseUrl read fails with the original close error');
+      const starts = [];
       await assert.rejects(
-        () => startSharedService(homeCtx.home, 0),
+        () => startSharedService(homeCtx.home, 0, undefined, undefined, async () => { starts.push('start'); }),
         (error) => error === injected,
         'a later shared start refuses with the original close error',
       );
+      assert.deepEqual(starts, [], 'the guard refuses before any provider start is attempted');
 
       const unconfirmedService = { close: async () => ({ state: 'stopped', cleanup_confirmed: false }) };
       await assert.rejects(() => closeServiceBounded(unconfirmedService), (error) => error.message.includes('cleanup not confirmed'));
