@@ -13,6 +13,8 @@ import { createRequire } from 'node:module';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, test } from 'node:test';
 
+import { spawnChecked } from './helpers/spawn.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
@@ -97,12 +99,11 @@ ${envTable}`;
  */
 function seededHome(providerConfig) {
   const home = mkdtempSync(join(tmpdir(), 'nexus-t5-'));
-  const seed = spawnSync(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { cwd: root, stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
   const agentHostDir = join(home, '.nexus42', 'agent-host');
   mkdirSync(agentHostDir, { recursive: true });
   writeFileSync(
@@ -181,12 +182,11 @@ const service = await startService({
 process.stdout.write('__DISCOVERY__' + JSON.stringify(service.discovery));
 await service.close();
 `;
-  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+  const child = spawnChecked(process.execPath, ['--input-type=module', '-e', script], {
     cwd: root,
     env: { ...process.env, NEXUS_T5_HOME: home },
     encoding: 'utf8',
   });
-  assert.equal(child.status, 0, child.stderr);
   const record = /__DISCOVERY__(\{.*\})/s.exec(child.stdout ?? '');
   assert.ok(record, `the service child published no discovery record: ${child.stdout}`);
   return JSON.parse(record[1]);
@@ -861,8 +861,7 @@ conn.execute("INSERT INTO creator_schedules (schedule_id, creator_id, preset_id,
   )}, ${JSON.stringify(FOREIGN_CREATOR)}, ${JSON.stringify(FOREIGN_SESSION_ID)}, now, now))
 conn.commit()
 `;
-  const seeded = spawnSync('python3', ['-c', script, home], { encoding: 'utf8' });
-  assert.equal(seeded.status, 0, seeded.stderr.trim() ? seeded.stderr : seeded.stdout);
+  spawnChecked('python3', ['-c', script, home], { encoding: 'utf8' });
 }
 
 /**

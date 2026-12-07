@@ -12,8 +12,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
+
+import { spawnChecked } from './helpers/spawn.mjs';
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -139,12 +140,11 @@ describe('compose route (v1.239 P3-T7)', () => {
 
   before(async () => {
     home = mkdtempSync(join(tmpdir(), 'nexus-service-compose-'));
-    const seed = spawnSync(
+    spawnChecked(
       'cargo',
       ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
       { stdio: 'inherit' },
     );
-    assert.equal(seed.status, 0, seed.stderr?.toString());
     writeRegistry(home);
 
     const { startService } = await import(join(serviceRoot, 'dist', 'index.js'));
@@ -405,12 +405,11 @@ describe('simulate over a composed candidate (v1.239 P3-T8)', () => {
 
   before(async () => {
     home = mkdtempSync(join(tmpdir(), 'nexus-service-compose-simulate-'));
-    const seed = spawnSync(
+    spawnChecked(
       'cargo',
       ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
       { stdio: 'inherit' },
     );
-    assert.equal(seed.status, 0, seed.stderr?.toString());
     writeRegistry(home);
 
     const { startService } = await import(join(serviceRoot, 'dist', 'index.js'));

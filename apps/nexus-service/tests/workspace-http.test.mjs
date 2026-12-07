@@ -14,8 +14,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import test, { after, before, describe } from 'node:test';
+
+import { spawnChecked } from './helpers/spawn.mjs';
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const tempDirs = [];
@@ -380,12 +381,11 @@ const NATIVE_CREATOR = 'ctr_testcreator';
 function seedWorkspaceHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-workspace-native-'));
   tempDirs.push(home);
-  const seed = spawnSync(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
 
   const workspacesRoot = join(home, '.nexus42', 'creators', NATIVE_CREATOR, 'workspaces');
   const creativeRoots = {};

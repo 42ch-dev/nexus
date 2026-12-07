@@ -7,6 +7,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 
+import { spawnChecked } from './helpers/spawn.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
@@ -26,12 +28,11 @@ const PROVIDER_IDS = ['mock-acp-1', 'mock-acp-2', 'mock-acp-3', 'mock-acp-4'];
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-service-execution-'));
-  const seed = spawnSync(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
   const agentHostDir = join(home, '.nexus42', 'agent-host');
   mkdirSync(agentHostDir, { recursive: true });
   const python = resolvePython();
@@ -120,15 +121,15 @@ describe('execution-http (P5-T3)', () => {
     );
 
     const orphanId = crypto.randomUUID();
-    const seed = spawnSync(
+    spawnChecked(
       'python3',
       [
         '-c',
         `import sqlite3, glob; root = ${JSON.stringify(home)}; path = glob.glob(root + '/.nexus42/creators/*/workspaces/*/state.db')[0]; conn = sqlite3.connect(path); g = conn.execute("SELECT migration_epoch, engine_epoch FROM core_workspace_gate WHERE pk=1").fetchone(); wid = conn.execute("SELECT writer_id FROM core_writer_registration WHERE mode='engine' AND engine_epoch=?", (g[1],)).fetchone()[0]; conn.create_function("nexus_writer_protocol", 0, lambda: 1); conn.create_function("nexus_writer_mode", 0, lambda: "engine"); conn.create_function("nexus_writer_id", 0, lambda: wid); conn.create_function("nexus_migration_epoch", 0, lambda: g[0]); conn.create_function("nexus_engine_epoch", 0, lambda: g[1]); conn.execute("INSERT OR IGNORE INTO js_provider_operation_journal (operation_id, session_id, provider_id, status, sequence) VALUES (?, 'sess_orphan', 'mock-acp-1', 'running', 1)", (${JSON.stringify(orphanId)},)); conn.commit(); print(path)`,
       ],
       { stdio: 'inherit' },
+      'orphan journal seed',
     );
-    assert.equal(seed.status, 0, 'orphan journal seed failed');
 
     await service.close();
     service = await startExecutionService(home, 0);

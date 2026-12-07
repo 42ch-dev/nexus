@@ -3,8 +3,9 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
+
+import { spawnChecked } from './helpers/spawn.mjs';
 
 /**
  * The curated discriminator rides `error.details.field`: the wire vocabulary
@@ -24,12 +25,11 @@ const serviceRoot = join(__dirname, '..');
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-service-world-id-'));
-  const seed = spawnSync(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
   return home;
 }
 
