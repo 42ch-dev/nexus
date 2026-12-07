@@ -36,10 +36,9 @@ import {
   mkdirSync,
   readFileSync,
   readlinkSync,
-  realpathSync,
   rmSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, parse } from 'node:path';
 import { parseNativeCoreError, publishDocument } from '@42ch/nexus-native';
 import type { ConnectionCredentialUpdate, PublicConnectionConfig } from './desktop-contract.js';
 import { connectionEndpointOrigin, desktopError } from './desktop-contract.js';
@@ -147,46 +146,64 @@ async function atomicWrite(
 const MAX_LINK_HOPS = 40;
 
 /**
- * Canonicalize a path whose final component may be absent: realpath the deepest
- * existing ancestor and append the unresolved tail. A dangling target therefore
- * keeps the canonical parent it would be created in.
- */
-function canonicalizeAllowingMissing(path: string): string {
-  const missing: string[] = [];
-  let current = path;
-  while (true) {
-    try {
-      return join(realpathSync(current), ...missing.slice().reverse());
-    } catch {
-      const parent = dirname(current);
-      if (parent === current) return path;
-      missing.push(basename(current));
-      current = parent;
-    }
-  }
-}
-
-/**
- * Fully resolve a symlink chain without requiring the final target to exist.
+ * Fully resolve a symlink chain the way the OS does, without requiring the
+ * final target to exist.
  *
- * Each hop canonicalizes the link value against its (possibly link-bearing)
- * directory, so a multi-hop dangling chain lands on the real directory its last
- * link points into.
+ * Components are walked one at a time against the already-resolved directory,
+ * so a relative link value keeps its raw `..` until the OS-resolved prefix has
+ * been applied: `alias/../new.enc` where `alias` links into a read-only tree
+ * lands beside that tree, not beside the link source. An absent component ends
+ * resolution with the raw remaining tail intact.
  */
 function resolvePublishTarget(filePath: string): string {
-  let current = canonicalizeAllowingMissing(filePath);
-  for (let hop = 0; hop < MAX_LINK_HOPS; hop += 1) {
+  const root = parse(filePath).root;
+  let resolvedDir = root;
+  let pending = filePath
+    .slice(root.length)
+    .split(/[\\/]+/)
+    .filter((component) => component.length > 0);
+  let hops = 0;
+  while (pending.length > 0) {
+    const component = pending.shift() as string;
+    if (component === '.') continue;
+    if (component === '..') {
+      resolvedDir = dirname(resolvedDir);
+      continue;
+    }
+    const candidate = join(resolvedDir, component);
+    let entry;
     try {
-      if (!lstatSync(current).isSymbolicLink()) return current;
-      const link = readlinkSync(current);
-      current = canonicalizeAllowingMissing(
-        isAbsolute(link) ? link : resolve(dirname(current), link),
-      );
+      entry = lstatSync(candidate);
     } catch {
-      return current; // final target absent or unreadable: its parent decides
+      // The OS cannot resolve past an absent component; keep the raw tail so the
+      // actual parent can still decide.
+      return join(resolvedDir, component, ...pending);
+    }
+    if (!entry.isSymbolicLink()) {
+      resolvedDir = candidate;
+      continue;
+    }
+    hops += 1;
+    if (hops > MAX_LINK_HOPS) return candidate;
+    const link = readlinkSync(candidate);
+    const linkRoot = isAbsolute(link) ? parse(link).root : '';
+    if (linkRoot.length > 0) {
+      resolvedDir = linkRoot;
+      pending = [
+        ...link
+          .slice(linkRoot.length)
+          .split(/[\\/]+/)
+          .filter((component) => component.length > 0),
+        ...pending,
+      ];
+    } else {
+      pending = [
+        ...link.split(/[\\/]+/).filter((component) => component.length > 0),
+        ...pending,
+      ];
     }
   }
-  return current;
+  return resolvedDir;
 }
 
 /**

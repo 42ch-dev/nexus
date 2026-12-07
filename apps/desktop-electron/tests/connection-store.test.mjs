@@ -1035,6 +1035,44 @@ test('a multi-hop dangling link into a read-only parent is refused', async (t) =
   }
 });
 
+test('a relative link whose .. follows a symlink resolves against the OS target', async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip('write access cannot be denied to the superuser');
+    return;
+  }
+  const deps = makeDeps(t);
+  const dir = dirname(deps.filePath);
+  const roDir = join(dir, 'read-only-tree');
+  mkdirSync(join(roDir, 'subdir'), { recursive: true, mode: 0o700 });
+  symlinkSync(join(roDir, 'subdir'), join(dir, 'alias'));
+  // OS semantics: alias -> <roDir>/subdir, .. -> <roDir>, so the actual target
+  // is <roDir>/new.enc — a lexical `alias/..` collapse would wrongly land in dir.
+  symlinkSync('alias/../new.enc', deps.filePath);
+  chmodSync(roDir, 0o500);
+  try {
+    const failing = await ConnectionStore.open({
+      ...deps,
+      publish: async () => {
+        throw new Error(
+          JSON.stringify({ code: 'internal', message: 'config publication failed: filesystem error' }),
+        );
+      },
+    });
+    const error = await failing
+      .set({ ...BASE_CONFIG }, { action: 'replace', value: 'sk-next-secret' })
+      .then(
+        () => null,
+        (rejection) => rejection,
+      );
+
+    assert.equal(errorCode(error), 'secure_store_publish_refused');
+    assert.match(errorMessage(error), /\(EACCES\)/);
+    assert.ok(!errorMessage(error).includes('sk-next-secret'), 'the refused key never surfaces');
+  } finally {
+    chmodSync(roDir, 0o700);
+  }
+});
+
 test('an unwritable link directory never reclassifies a writable actual target', async (t) => {
   if (process.getuid?.() === 0) {
     t.skip('write access cannot be denied to the superuser');
