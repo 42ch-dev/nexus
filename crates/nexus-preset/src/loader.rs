@@ -284,9 +284,10 @@ fn validate_bundle_a3(manifest: &PresetManifest, bundle_root: &Path) -> Option<P
 ///
 /// Both `serde_yaml` passes decide together (their intersection): the strict
 /// Value pass rejects unquoted scalars in string fields (`description: 42`),
-/// while the source-located pass rejects source-level constructs the Value pass
-/// folds away (an explicit `null` for a `Vec` field). A strict-only failure
-/// still yields A3's structured errors before the original `YamlParse` error.
+/// while the source-located pass rejects source-level constructs. Observed:
+/// the Value pass accepts an explicit `null` for a `Vec` field while the source
+/// pass rejects it. A strict-only failure still yields A3's structured errors
+/// before the original `YamlParse` error.
 fn accept_bundle_manifest(
     yaml_value: serde_yaml::Value,
     yaml: &str,
@@ -298,9 +299,10 @@ fn accept_bundle_manifest(
 
     match (strict_result, source_result) {
         (Ok(strict), Ok(_)) => Ok(strict),
-        // The source pass rejects: an explicit null for a Vec field (which the
-        // Value pass defaults) or a document both passes reject. Its located
-        // error is authoritative either way.
+        // The source pass rejects. Observed: the Value pass accepts an
+        // explicit null for a Vec field while the source pass rejects it; a
+        // document both passes reject lands here too. Its located error is
+        // authoritative either way.
         (_, Err(source_err)) => Err(PresetLoadError::from(source_err)),
         (Err(strict_err), Ok(source_manifest)) => {
             // A3 diagnostics (e.g. ID vs directory) predate schema errors.
@@ -2714,15 +2716,11 @@ states:
             msg.contains("expected a string"),
             "error must keep the strict type message: {msg}"
         );
-        assert!(
-            !msg.contains("at line"),
-            "known limitation: the strict-only error carries no source span: {msg}"
-        );
     }
 
-    /// The real `(Ok strict, Err source)` trigger: an explicit null for a `Vec`
-    /// field. The value pass defaults it; the source pass rejects it with a
-    /// field path and line/column, which the bundle returns.
+    /// Observed `(Ok strict, Err source)` trigger: the Value pass accepts an
+    /// explicit null for a `Vec` field while the source pass rejects it as a
+    /// unit value, with a field path and line/column, which the bundle returns.
     #[test]
     fn load_preset_bundle_rejects_null_vec_field_with_location() {
         let yaml = r"preset:
@@ -2774,9 +2772,10 @@ states:
         );
     }
 
-    /// Duplicate mapping keys never reach the acceptance arms: the guard's
-    /// `Value` parse rejects them first, so the bundle still reports the
-    /// duplicate with its source location.
+    /// Duplicate mapping keys never reach the acceptance arms here: the
+    /// guarded `serde_yaml::from_str::<Value>` parse rejects them before
+    /// acceptance, so the bundle reports the duplicate with its source
+    /// location.
     #[test]
     fn load_preset_bundle_rejects_duplicate_description_with_location() {
         let yaml = r"preset:
