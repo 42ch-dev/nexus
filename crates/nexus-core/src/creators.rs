@@ -261,12 +261,10 @@ impl CoreHomeService {
         // lock timeout); that pre-existing partial-commit window is tracked in
         // I-000720 and is not closed by this preflight.
         let cache_path = self.nexus_home.join("creator_identity_cache.json");
-        let cache = if cache_path.exists() {
-            load_identity_cache_strict(&cache_path)?
-        } else {
-            serde_json::json!({ "creators": {} })
-        };
-        validate_identity_cache_shape(&cache)?;
+        let preflight_path = cache_path.clone();
+        tokio::task::spawn_blocking(move || preflight_identity_cache(&preflight_path))
+            .await
+            .map_err(|join| cache_task_error(&join))??;
 
         let global_db = self.nexus_home.join("state.db");
         let pool = nexus_local_db::init_pool(&global_db)
@@ -371,13 +369,10 @@ impl CoreHomeService {
         // Preflight the on-disk cache before the SQL write; the shared helper
         // reloads and saves the cache after the SQL upsert.
         let cache_path = self.nexus_home.join("creator_identity_cache.json");
-        let cache = if cache_path.exists() {
-            load_identity_cache_strict(&cache_path)?
-        } else {
-            serde_json::json!({"creators": {}})
-        };
-
-        validate_identity_cache_shape(&cache)?;
+        let preflight_path = cache_path.clone();
+        tokio::task::spawn_blocking(move || preflight_identity_cache(&preflight_path))
+            .await
+            .map_err(|join| cache_task_error(&join))??;
 
         if let Some(ref display_name) = display_name {
             let db_path = self
@@ -912,7 +907,8 @@ fn judge_lock_retry(
 }
 
 /// The identity cache shape shared by the preflight read and the locked
-/// reload: an object root with an object `creators` field.
+/// reload: an object root, an object `creators` field, and an object for every
+/// creator entry.
 fn validate_identity_cache_shape(cache: &serde_json::Value) -> CoreResult<()> {
     if !cache.is_object() {
         return Err(internal(
@@ -920,13 +916,30 @@ fn validate_identity_cache_shape(cache: &serde_json::Value) -> CoreResult<()> {
             "Identity cache root is not an object",
         ));
     }
-    if cache.get("creators").is_none_or(|v| !v.is_object()) {
+    let Some(creators) = cache.get("creators").and_then(|v| v.as_object()) else {
         return Err(internal(
             "CACHE_FORMAT_ERROR",
             "Identity cache creators field is not an object",
         ));
+    };
+    if creators.values().any(|entry| !entry.is_object()) {
+        return Err(internal(
+            "CACHE_FORMAT_ERROR",
+            "Identity cache creator entry is not an object",
+        ));
     }
     Ok(())
+}
+
+/// Load and validate the cache before an async creator write. The strict read
+/// is filesystem work, so callers run this on the blocking pool.
+fn preflight_identity_cache(cache_path: &Path) -> CoreResult<()> {
+    let cache = if cache_path.exists() {
+        load_identity_cache_strict(cache_path)?
+    } else {
+        serde_json::json!({ "creators": {} })
+    };
+    validate_identity_cache_shape(&cache)
 }
 
 /// Update the identity cache: load (or start empty), optionally set one
@@ -1194,34 +1207,38 @@ mod tests {
     #[tokio::test]
     async fn create_creator_rejects_invalid_cache_shape_before_occupying_the_name() {
         const DISPLAY_NAME: &str = "Repair Shape";
+        // Container-level and entry-level shape violations.
+        let invalid_documents = [r#"{"creators":42}"#, r#"{"creators":{"ctr_x":42}}"#];
 
-        let tmp = tempfile::tempdir().expect("temp home");
-        let home = tmp.path().to_path_buf();
-        let nexus_home = home.join(".nexus42");
-        std::fs::create_dir_all(&nexus_home).expect("nexus home");
-        let cache_path = nexus_home.join("creator_identity_cache.json");
-        std::fs::write(&cache_path, r#"{"creators":42}"#).expect("seed invalid cache");
+        for original in invalid_documents {
+            let tmp = tempfile::tempdir().expect("temp home");
+            let home = tmp.path().to_path_buf();
+            let nexus_home = home.join(".nexus42");
+            std::fs::create_dir_all(&nexus_home).expect("nexus home");
+            let cache_path = nexus_home.join("creator_identity_cache.json");
+            std::fs::write(&cache_path, original).expect("seed invalid cache");
 
-        let svc = CoreHomeService::open(home).expect("open home");
-        let error = svc
-            .create_creator(DISPLAY_NAME.to_string())
-            .await
-            .expect_err("a malformed cache must refuse the first create");
-        let category = match error {
-            CoreError::Internal { category } => category,
-            other => panic!("expected the CACHE_FORMAT_ERROR carrier, got {other:?}"),
-        };
-        assert!(
-            category.starts_with("CACHE_FORMAT_ERROR:"),
-            "unexpected category: {category}"
-        );
+            let svc = CoreHomeService::open(home).expect("open home");
+            let error = svc
+                .create_creator(DISPLAY_NAME.to_string())
+                .await
+                .expect_err("a malformed cache must refuse the first create");
+            let category = match error {
+                CoreError::Internal { category } => category,
+                other => panic!("expected the CACHE_FORMAT_ERROR carrier, got {other:?}"),
+            };
+            assert!(
+                category.starts_with("CACHE_FORMAT_ERROR:"),
+                "unexpected category: {category}"
+            );
 
-        std::fs::write(&cache_path, r#"{"creators":{}}"#).expect("repair cache");
-        let created = svc
-            .create_creator(DISPLAY_NAME.to_string())
-            .await
-            .expect("the same name must be creatable once the cache is repaired");
-        assert_eq!(created.display_name.as_deref(), Some(DISPLAY_NAME));
+            std::fs::write(&cache_path, r#"{"creators":{}}"#).expect("repair cache");
+            let created = svc
+                .create_creator(DISPLAY_NAME.to_string())
+                .await
+                .expect("the same name must be creatable once the cache is repaired");
+            assert_eq!(created.display_name.as_deref(), Some(DISPLAY_NAME));
+        }
     }
 
     /// DEBT-01: the locked reload revalidates the cache shape, so a stale
@@ -1231,7 +1248,11 @@ mod tests {
         const CREATOR: &str = "ctr_debt01shape0";
         // Noncanonical bytes the production pretty-printer would rewrite, so an
         // exact comparison catches any save after the rejection.
-        let invalid_documents = ["[1,2,3]", r#"{"creators":42}"#];
+        let invalid_documents = [
+            "[1,2,3]",
+            r#"{"creators":42}"#,
+            r#"{"creators":{"ctr_x":42}}"#,
+        ];
 
         for original in invalid_documents {
             let tmp = tempfile::tempdir().expect("temp home");
