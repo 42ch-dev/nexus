@@ -3,15 +3,17 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
 
+import { spawnChecked } from './helpers/spawn.mjs';
+
 /**
- * This is a self-contained file per the `apps/nexus-service/tests/` convention
- * (no shared fixture module exists; every sibling file seeds + starts its own
- * bounded service). It mirrors the `domain-http.test.mjs` server fixture but
- * keeps its own home so the refusal assertions do not couple to that suite's
- * shared, order-dependent Work state.
+ * This is a self-contained file per the `apps/nexus-service/tests/` convention:
+ * each file owns its service fixture (it seeds and starts its own bounded
+ * service); `helpers/spawn.mjs` is shared child-process exit checking, not a
+ * fixture. It mirrors the `domain-http.test.mjs` server fixture but keeps its
+ * own home so the refusal assertions do not couple to that suite's
+ * order-dependent Work state.
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -19,12 +21,11 @@ const serviceRoot = join(__dirname, '..');
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-service-ref-less-'));
-  const seed = spawnSync(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
   return home;
 }
 

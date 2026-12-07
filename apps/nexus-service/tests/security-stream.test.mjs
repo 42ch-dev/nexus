@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -8,6 +8,8 @@ import net from 'node:net';
 import tls from 'node:tls';
 import https from 'node:https';
 import { describe, test, before, after } from 'node:test';
+
+import { spawnChecked } from './helpers/spawn.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
@@ -172,8 +174,7 @@ function resolvePython() {
 
 function seedHome(extraEnv = {}, extraProviders = '', maxSessions = 0) {
   const home = mkdtempSync(join(tmpdir(), 'nexus-security-stream-'));
-  const seed = spawnSync('cargo', ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home], { stdio: 'inherit' });
-  assert.equal(seed.status, 0, seed.stderr?.toString());
+  spawnChecked('cargo', ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home], { stdio: 'inherit' });
   const creativeRoot = join(home, 'creative', SEEDED_CREATOR, 'default');
   mkdirSync(creativeRoot, { recursive: true });
   const operational = join(home, '.nexus42', 'creators', SEEDED_CREATOR, 'workspaces', 'default');

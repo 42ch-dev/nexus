@@ -26,8 +26,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { before, after, describe, test } from 'node:test';
+
+import { spawnChecked } from './helpers/spawn.mjs';
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(serviceRoot, '..', '..');
@@ -98,12 +100,11 @@ states:
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-service-generate-'));
-  const seed = spawnSync(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { stdio: 'inherit' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
 
   const nexusHome = join(home, '.nexus42');
   for (const id of [CLI_STRATEGY, ROUTE_STRATEGY, TOOL_STRATEGY, EXHAUST_STRATEGY]) {
@@ -192,7 +193,7 @@ describe('generate one-kernel drift guard (P6-T10)', { timeout: 600_000 }, () =>
       RUSTUP_HOME: process.env.RUSTUP_HOME ?? join(homedir(), '.rustup'),
       CARGO_HOME: process.env.CARGO_HOME ?? join(homedir(), '.cargo'),
     };
-    const cli = spawnSync(
+    const cli = spawnChecked(
       'cargo',
       [
         'run',
@@ -210,8 +211,8 @@ describe('generate one-kernel drift guard (P6-T10)', { timeout: 600_000 }, () =>
         '--json',
       ],
       { env: cliEnv, encoding: 'utf8' },
+      'preset generate must commit',
     );
-    assert.equal(cli.status, 0, `preset generate must commit: ${cli.stderr}`);
     assertCandidate(JSON.parse(cli.stdout), CLI_STRATEGY, 'nexus42 preset generate');
 
     service = await startService(true);

@@ -18,6 +18,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
 
+import { spawnChecked } from './helpers/spawn.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
@@ -32,12 +34,11 @@ function track(dir) {
 
 function seedHome() {
   const home = track(mkdtempSync(join(tmpdir(), 'nexus-discovery-')));
-  const seed = spawnSync(
+  spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
     { cwd: root, stdio: 'pipe', encoding: 'utf8' },
   );
-  assert.equal(seed.status, 0, seed.stderr?.toString());
   return home;
 }
 
