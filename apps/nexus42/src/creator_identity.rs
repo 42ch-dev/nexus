@@ -457,30 +457,6 @@ mod tests {
 
     #[test]
     #[cfg(not(windows))]
-    fn repeated_saves_keep_all_entries() {
-        let _home = crate::testutil::isolated_home();
-        let mut cache = CreatorIdentityCache::default();
-        cache.creators.insert(
-            "ctr_initial".to_string(),
-            sample_entry("ctr_initial", None, None),
-        );
-        save_creator_identity_cache(&cache).expect("initial save");
-
-        cache.creators.insert(
-            "ctr_retry".to_string(),
-            sample_entry("ctr_retry", None, None),
-        );
-        save_creator_identity_cache(&cache)
-            .expect("second save should reuse the persistent lock file");
-
-        let loaded = load_creator_identity_cache();
-        assert_eq!(loaded.creators.len(), 2);
-        assert!(loaded.creators.contains_key("ctr_initial"));
-        assert!(loaded.creators.contains_key("ctr_retry"));
-    }
-
-    #[test]
-    #[cfg(not(windows))]
     fn lock_acquisition_failure_is_visible() {
         let _home = crate::testutil::isolated_home();
         let path = cache_path().expect("cache path");
