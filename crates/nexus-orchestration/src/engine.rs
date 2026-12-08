@@ -2138,15 +2138,32 @@ impl EngineSharedState {
         // Trace identity is trusted engine state. The replayability guards and
         // the in-flight fence above have already run, so the workflow store now
         // legally accepts the sanitizer write (a waiting row was resumed by its
-        // signal before this step). A sanitizer failure is a failed step with
-        // the same witness/non-replayable handling as any other boundary error.
+        // signal before this step). Failures use the same witnessed boundary
+        // handling as every other step-boundary error.
         match self.sanitize_trace_identity_at_boundary(session_id).await {
             Ok(true) => {
-                pre_step_root = self
-                    .storage
-                    .get(&session_id.0)
-                    .await
-                    .map_err(EngineError::GraphFlow)?;
+                // The sanitizer's own save advanced the graph version: re-read
+                // the root and move the witness to the version this step now
+                // owns, so a later runner/commit failure cannot be mistaken for
+                // lost ownership. The owned revision is unchanged (the save
+                // does not touch it, and concurrent updates are never
+                // re-claimed).
+                pre_step_root = match self.storage.get(&session_id.0).await {
+                    Ok(root) => root,
+                    Err(error) => {
+                        return Err(wrap_step_boundary_error(
+                            &session_id.0,
+                            EngineError::GraphFlow(error),
+                            step_witness.as_ref(),
+                            pre_step_root.as_ref(),
+                            transition_revision,
+                            pre_step_status.clone(),
+                        ));
+                    }
+                };
+                if let Some(witness) = step_witness.as_mut() {
+                    witness.owned_graph_version = pre_step_root.as_ref().map(|root| root.version);
+                }
             }
             Ok(false) => {}
             Err(error) => {
@@ -6835,16 +6852,64 @@ mod tests {
         );
     }
 
-    /// I-000628 PR #893: a persisted `waiting_for_input` run resumes after a
-    /// restart, its trace identity is corrected, and the step advances.
+    /// I-000628 PR #893: while a run is still `waiting_for_input`, the fence
+    /// refuses the step BEFORE the trace-identity sanitizer can attempt an
+    /// illegal save (the old order attempted that save first); after the
+    /// existing Continue authorization the resumed step succeeds and corrects
+    /// the identity.
     #[tokio::test]
-    async fn restart_resumes_waiting_run_and_corrects_trace_identity() {
+    async fn waiting_row_refused_at_fence_before_sanitizer_then_resumes() {
+        struct CountingSaveStorage {
+            inner: Arc<dyn SessionStorage>,
+            target: Arc<std::sync::Mutex<Option<String>>>,
+            saves: Arc<std::sync::atomic::AtomicUsize>,
+        }
+
+        #[async_trait]
+        impl SessionStorage for CountingSaveStorage {
+            async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+                let targeted = self
+                    .target
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_deref()
+                    == Some(session.id.as_str());
+                if targeted {
+                    self.saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                self.inner.save(session).await
+            }
+
+            async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+                self.inner.get(id).await
+            }
+
+            async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+                self.inner.delete(id).await
+            }
+        }
+
         let db = tempfile::NamedTempFile::new().unwrap();
-        let home = tempfile::TempDir::new().unwrap();
-        let (mut engine, _pool) = durable_engine(&db).await;
-        engine.set_nexus_home(home.path().to_path_buf());
+        let guarded = nexus_local_db::init_engine_pool(db.path())
+            .await
+            .expect("open pool");
+        let pool = Arc::new(guarded.clone_pool());
+        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
+        let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let target: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(None));
+        let saves = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let storage: Arc<dyn SessionStorage> = Arc::new(CountingSaveStorage {
+            inner: sqlite.clone(),
+            target: target.clone(),
+            saves: saves.clone(),
+        });
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = GraphFlowEngine::new_with_storage_and_workflow_store(storage, store, caps);
+
         let graph = Arc::new(
-            graph_flow::GraphBuilder::new("waiting-resume")
+            graph_flow::GraphBuilder::new("waiting-fence")
                 .add_task(Arc::new(crate::tasks::ManualWaitTask))
                 .build()
                 .expect("graph"),
@@ -6853,7 +6918,7 @@ mod tests {
             .start_session("novel-writing", graph)
             .await
             .expect("start session");
-        engine.run_step(&session).await.expect("first step");
+        engine.run_step(&session).await.expect("first step parks");
         let wait_id = engine
             .state
             .workflow_store
@@ -6866,9 +6931,15 @@ mod tests {
             .and_then(|state| state.wait)
             .map(|wait| wait.wait_id)
             .expect("wait record");
+        let old_run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("context")
+            .get("_run_id")
+            .expect("run id");
 
-        // Simulate a restart: the in-memory registry/edges are gone while the
-        // waiting row stays persisted.
+        // Restart: in-memory identity registry is gone, so the sanitizer would
+        // want to rewrite the run id on the next step.
         engine
             .state
             .run_ids
@@ -6881,14 +6952,40 @@ mod tests {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
+        *target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.0.clone());
 
+        // Still waiting: the fence refuses first, and the sanitizer never
+        // attempts the illegal save (the old order would have attempted it).
+        engine
+            .run_step(&session)
+            .await
+            .expect_err("a still-waiting row is refused by the fence");
+        assert_eq!(
+            saves.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "the sanitizer must not save before the in-flight fence"
+        );
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM orchestration_sessions WHERE session_id = ?")
+                .bind(&session.0)
+                .fetch_one(&*pool)
+                .await
+                .expect("read status");
+        assert_eq!(status, "waiting_for_input");
+
+        // Authorized resume: the step runs and the sanitizer write happens
+        // after the fence (row is running).
         engine
             .signal(&session, crate::engine::EngineSignal::Continue { wait_id })
             .await
             .expect("resume signal");
-        let result = engine.run_step(&session).await;
-        assert!(result.is_ok(), "resumed step must run: {result:?}");
-
+        engine.run_step(&session).await.expect("resumed step runs");
+        assert!(
+            saves.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+            "the identity correction is persisted after the fence"
+        );
         let run_id: String = engine
             .get_context(&session)
             .await
@@ -6896,6 +6993,10 @@ mod tests {
             .get("_run_id")
             .expect("run id");
         assert!(run_id.starts_with("run_"), "run id form: {run_id}");
+        assert_ne!(
+            run_id, old_run_id,
+            "the restart corrected the correlation id"
+        );
     }
 
     /// I-000628 PR #893: a forced sanitizer write failure is witnessed as a
