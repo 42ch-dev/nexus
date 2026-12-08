@@ -197,10 +197,13 @@ fn successors<'a>(
     // A bare `linear` edge from a judge is semantically undeclared: the walk may neither follow it
     // (that would invent a fallback) nor collapse it (that would invent an outcome). Refusing keeps
     // the reported closure honest instead of silently truncating it, and names the edge to repair.
-    if let Some(edge) = outgoing
-        .iter()
-        .find(|edge| edge.kind == WorkflowEdgeKind::Linear && edge.label.is_none())
-    {
+    // Only an edge to a declared node can be walked at all, so a dangling target of any kind is
+    // discarded: never followed, collapsed or refused, whichever its kind.
+    if let Some(edge) = outgoing.iter().find(|edge| {
+        edge.kind == WorkflowEdgeKind::Linear
+            && edge.label.is_none()
+            && by_id.contains_key(edge.to.as_str())
+    }) {
         return Err(SimulationError::UnlabeledJudgeLinear {
             node: node.id.clone(),
             target: edge.to.clone(),
@@ -251,7 +254,8 @@ fn is_manual_wait(node: &WorkflowNode) -> bool {
 /// A `linear` edge counts only when it carries a routing `label`: that is the projected N-way
 /// outcome. A bare `linear` edge from an `llm_judge` is not a declared outcome — an unlabeled
 /// judge advance is projected as `default` by the importer — so direct candidate IR carrying one
-/// is refused by `successors` rather than followed, collapsed or allowed to contribute waits.
+/// to a declared node is refused by `successors` rather than followed, collapsed or allowed to
+/// contribute waits.
 const fn is_judge_outcome(edge: &WorkflowEdge) -> bool {
     match edge.kind {
         WorkflowEdgeKind::Go | WorkflowEdgeKind::Nogo | WorkflowEdgeKind::Conditional => true,
