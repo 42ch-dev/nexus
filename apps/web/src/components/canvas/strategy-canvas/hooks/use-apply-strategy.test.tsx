@@ -27,6 +27,9 @@ vi.mock('@/lib/client-context', () => ({
 
 const { applyStrategy } = clientBox;
 
+const ALREADY_APPLIED_COPY =
+  'This approval is already the running identity. For an actual rollback, use the rollback path with a superseded approval; applying a newer approval moves production forward.';
+
 afterEach(() => {
   clientBox.current = clientBox.client;
 });
@@ -296,7 +299,7 @@ describe('useApplyStrategy', () => {
 
     expect(result.application).toEqual({
       kind: 'refused',
-      message: 'already_applied',
+      message: ALREADY_APPLIED_COPY,
     });
   });
 
@@ -326,7 +329,7 @@ describe('useApplyStrategy', () => {
 
     expect(result.current.application).toEqual({
       kind: 'refused',
-      message: 'already_applied',
+      message: ALREADY_APPLIED_COPY,
     });
   });
 
