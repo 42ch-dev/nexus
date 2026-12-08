@@ -124,6 +124,7 @@
     "deleteError": "Could not delete the entry.",
     "editTitle": "Edit entry",
     "editLoading": "Loading entry…",
+    "editLoadError": "Could not load the entry.",
     "nameLabel": "Canonical name",
     "namePlaceholder": "Entry name",
     "summaryLabel": "Summary",
