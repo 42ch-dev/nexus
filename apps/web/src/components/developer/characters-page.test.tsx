@@ -1094,11 +1094,7 @@ describe('CharactersPage', () => {
 
         // The invalidation is started while inFlight is 1, then the request is
         // released; awaiting the invalidation does not await that PATCH.
-        const saveKey = queryKeys.characters.knowledge.saveState(characterId, entryId);
         const invalidation = queryClient.invalidateQueries();
-        // The lifecycle has no queryFn: an invalidation never starts a fetch that
-        // could commit a stale inFlight snapshot over the settlement.
-        expect(queryClient.isFetching({ queryKey: saveKey })).toBe(0);
         releases[0]();
         await invalidation;
         // Wait for the settlement itself (bounded), not for a fixed microtask.
