@@ -238,6 +238,13 @@ pub struct WorkArtifactBatchEntry {
     pub replace: bool,
 }
 
+/// How long a cancellation may wait for in-flight publication workers before it
+/// settles with what has landed so far.
+///
+/// The wait is bounded so `Drop` never blocks indefinitely; a worker that
+/// outlives it has its temp cleanup left best-effort.
+pub const PUBLICATION_SETTLEMENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// State shared by a batch's publications and its caller.
 struct BatchProgressState {
     /// Artifacts whose bytes are in place. Held across a publication's rename
@@ -412,8 +419,8 @@ impl WorkArtifactBatchProgress {
             drop(cancelled);
         }
         // Every registered worker settles (and removes its own prepared temp)
-        // before the canceller observes the count.
-        self.wait_publications_idle();
+        // before the canceller observes the count, bounded so Drop cannot hang.
+        let _ = self.wait_publications_idle(PUBLICATION_SETTLEMENT_TIMEOUT);
         let landed = self.lock_landed();
         let observed = *landed;
         drop(landed);
@@ -445,26 +452,37 @@ impl WorkArtifactBatchProgress {
         self.is_cancelled()
     }
 
-    /// Wait until no registered publication worker is in flight.
+    /// Wait up to `timeout` for every registered publication worker to settle.
     ///
     /// A worker removes its own prepared temp on every failure exit, so this is
     /// the settlement point a cancellation (or a test) uses before inspecting
-    /// the tree. Blocks the calling thread; there is no timeout by design,
-    /// because settling early could miss a worker's cleanup.
+    /// the tree. Returns whether every worker settled inside the bound. A
+    /// timeout is deliberate: `Drop` must never block indefinitely on a worker
+    /// that cannot finish, and a timed-out worker's temp cleanup is then
+    /// best-effort. An active publication records its landed count before it
+    /// releases the gate, so the count read afterwards is still consistent; a
+    /// queued worker sees cancellation and refuses.
     #[allow(clippy::significant_drop_tightening)]
-    pub fn wait_publications_idle(&self) {
+    pub fn wait_publications_idle(&self, timeout: std::time::Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
         let mut in_flight = self
             .state
             .in_flight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         while *in_flight > 0 {
-            in_flight = self
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let (guard, _) = self
                 .state
                 .idle
-                .wait(in_flight)
+                .wait_timeout(in_flight, remaining)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            in_flight = guard;
         }
+        true
     }
 
     /// Register a publication worker before it is handed to a blocking pool.
@@ -508,6 +526,18 @@ pub struct WorkArtifactBatchInput {
     pub artifacts: Vec<WorkArtifactBatchEntry>,
     /// Shared landed progress, updated as each artifact is known to be in place.
     pub progress: WorkArtifactBatchProgress,
+}
+
+/// A refused single artifact write and whether it had already landed.
+///
+/// A durability failure after the publication (rename or hard-link) leaves the
+/// bytes in place, and a batch that counts landed writes must see that.
+#[derive(Debug)]
+pub struct WorkArtifactWriteError {
+    /// The bytes are already in place despite the refusal.
+    pub landed: bool,
+    /// The refusal to report.
+    pub error: CapabilityError,
 }
 
 /// A failed batch commit and how many of its artifacts had already landed.
@@ -590,6 +620,26 @@ pub trait WorkspaceExecutor: Send + Sync {
         ))
     }
 
+    /// Commit one artifact and report whether the refusal already published it.
+    ///
+    /// The default wraps [`Self::commit_work_artifact`], which cannot tell, so it
+    /// never reports landed bytes; the production executor overrides this with
+    /// the port's reported write stage.
+    async fn commit_work_artifact_reported(
+        &self,
+        input: nexus_contracts::local::orchestration::WorkArtifactCommitInput,
+    ) -> Result<
+        nexus_contracts::local::orchestration::WorkArtifactCommitOutput,
+        WorkArtifactWriteError,
+    > {
+        self.commit_work_artifact(input)
+            .await
+            .map_err(|error| WorkArtifactWriteError {
+                landed: false,
+                error,
+            })
+    }
+
     /// Validate that `target` (a path below `work_root` = `Works/<work_ref>/`)
     /// resolves inside this executor's own `Works/` boundary, before a scaffold
     /// creates anything there.
@@ -645,18 +695,50 @@ pub trait WorkspaceExecutor: Send + Sync {
         } = batch;
         let mut landed = 0;
         for artifact in artifacts {
-            self.commit_work_artifact(
-                nexus_contracts::local::orchestration::WorkArtifactCommitInput {
-                    workspace_root: workspace_root.clone(),
-                    work_ref: work_ref.clone(),
-                    rel_child: artifact.rel_child,
-                    content: artifact.content,
-                },
-            )
-            .await
-            .map_err(|error| WorkArtifactBatchError { landed, error })?;
-            landed += 1;
-            progress.record(landed);
+            if !artifact.replace {
+                // The default has no atomic no-replace publication: this exact
+                // target check is a best-effort boundary for a custom executor,
+                // not the production hard-link guarantee.
+                let target = std::path::Path::new(&workspace_root)
+                    .join("Works")
+                    .join(&work_ref)
+                    .join(&artifact.rel_child);
+                if std::fs::symlink_metadata(&target).is_ok() {
+                    return Err(WorkArtifactBatchError {
+                        landed,
+                        error: CapabilityError::Forbidden(format!(
+                            "file: '{}' already exists",
+                            target.display()
+                        )),
+                    });
+                }
+            }
+            match self
+                .commit_work_artifact_reported(
+                    nexus_contracts::local::orchestration::WorkArtifactCommitInput {
+                        workspace_root: workspace_root.clone(),
+                        work_ref: work_ref.clone(),
+                        rel_child: artifact.rel_child,
+                        content: artifact.content,
+                    },
+                )
+                .await
+            {
+                Ok(_) => {
+                    landed += 1;
+                    progress.record(landed);
+                }
+                Err(failure) => {
+                    if failure.landed {
+                        landed += 1;
+                        progress.record(landed);
+                    }
+                    return Err(WorkArtifactBatchError {
+                        landed,
+                        error: failure.error,
+                    });
+                }
+            }
         }
         Ok(landed)
     }

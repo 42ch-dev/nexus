@@ -820,16 +820,23 @@ impl ScaffoldTransaction {
         let outcome =
             commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress, false)
                 .await;
-        self.progress = None;
         match outcome {
             Ok(_) => {
+                self.progress = None;
                 let mut planned = std::mem::take(&mut self.planned);
                 self.files_created.append(&mut planned);
                 Ok(())
             }
             Err(failure) => {
+                // Settle any worker the refusal left in flight before arming:
+                // it may have published after the batch reported its prefix.
+                let settled = self.progress.as_ref().map_or(
+                    failure.landed,
+                    WorkArtifactBatchProgress::cancel_and_observed,
+                );
+                self.progress = None;
                 let mut planned = std::mem::take(&mut self.planned);
-                planned.truncate(failure.landed);
+                planned.truncate(settled.max(failure.landed));
                 self.files_created.append(&mut planned);
                 Err(failure.error)
             }
@@ -1235,6 +1242,106 @@ mod tests {
         assert!(
             !root.join("novel-nowire").exists(),
             "no directory may be created before the port is available"
+        );
+    }
+
+    /// The default batch has no atomic no-replace publication: it must still
+    /// refuse an exact target that appeared before the flush, keep its bytes,
+    /// and not count it as landed.
+    #[tokio::test]
+    async fn default_batch_refuses_a_no_replace_target_that_appeared() {
+        use nexus_contracts::local::orchestration::{
+            WorkArtifactCommitInput, WorkArtifactCommitOutput,
+        };
+
+        /// A custom executor that leaves the default batch in place; its first
+        /// single write also plants the target the batch checks next.
+        struct PlantingDefaultBatch {
+            root: PathBuf,
+            planted: PathBuf,
+        }
+
+        #[async_trait::async_trait]
+        impl WorkspaceExecutor for PlantingDefaultBatch {
+            fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+                Ok(self.root.clone())
+            }
+
+            async fn open(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit_work_artifact(
+                &self,
+                input: WorkArtifactCommitInput,
+            ) -> Result<WorkArtifactCommitOutput, CapabilityError> {
+                let target = Path::new(&input.workspace_root)
+                    .join("Works")
+                    .join(&input.work_ref)
+                    .join(&input.rel_child);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).expect("target parent");
+                }
+                std::fs::write(&target, &input.content).expect("write artifact");
+                if input.rel_child == "README.md" {
+                    // The target the batch checks next appears after staging.
+                    std::fs::write(&self.planted, "USER OUTLINE\n").expect("plant target");
+                }
+                Ok(WorkArtifactCommitOutput { committed: true })
+            }
+        }
+
+        let tmp = TempDir::new().expect("tmpdir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace dir");
+        let work_ref = "novel-fallback";
+        let work_dir = root.join("Works").join(work_ref);
+        let planted = work_dir.join("Outlines/volume-outline.md");
+        let executor: Arc<dyn WorkspaceExecutor> = Arc::new(PlantingDefaultBatch {
+            root: root.clone(),
+            planted: planted.clone(),
+        });
+        let cap = NovelProjectScaffold {
+            pool: None,
+            works_root: root.join("Works"),
+            executor: Some(executor),
+        };
+
+        let err = cap
+            .run(serde_json::json!({
+                "creator_id": "creator_test",
+                "work_id": "wrk_novel_fallback",
+                "work_ref": work_ref,
+                "title": "Fallback Novel",
+                "world_id": "wld_fallback",
+                "total_planned_chapters": 1,
+            }))
+            .await
+            .expect_err("the appeared no-replace target is refused");
+        assert!(
+            matches!(err, CapabilityError::Forbidden(_)),
+            "expected the no-replace refusal, got: {err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&planted).expect("read planted"),
+            "USER OUTLINE\n",
+            "the appeared target keeps its bytes"
+        );
+        assert!(
+            !work_dir.join("README.md").exists(),
+            "the one landed artifact is rolled back, so the refused target was not counted"
         );
     }
 

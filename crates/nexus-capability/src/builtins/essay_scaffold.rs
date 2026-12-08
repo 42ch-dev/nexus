@@ -220,16 +220,23 @@ impl ScaffoldTransaction {
         let outcome =
             commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress, true)
                 .await;
-        self.progress = None;
         match outcome {
             Ok(_) => {
+                self.progress = None;
                 let planned = std::mem::take(&mut self.planned);
                 self.arm(planned);
                 Ok(())
             }
             Err(failure) => {
+                // Settle any worker the refusal left in flight before arming:
+                // it may have published after the batch reported its prefix.
+                let settled = self.progress.as_ref().map_or(
+                    failure.landed,
+                    WorkArtifactBatchProgress::cancel_and_observed,
+                );
+                self.progress = None;
                 let mut planned = std::mem::take(&mut self.planned);
-                planned.truncate(failure.landed);
+                planned.truncate(settled.max(failure.landed));
                 self.arm(planned);
                 Err(failure.error)
             }
@@ -781,6 +788,147 @@ mod tests {
             "temp file must be cleaned up on rollback"
         );
         assert!(!final_path.exists(), "final path must not exist");
+    }
+
+    /// A refusal returned while a publication is already in flight settles before
+    /// rollback, so every observed landed artifact is undone and the late writer
+    /// cannot publish again.
+    #[allow(clippy::too_many_lines)] // one inline double plus its scenario
+    #[tokio::test]
+    async fn refusal_settles_an_in_flight_publication_before_rollback() {
+        use crate::WorkArtifactBatchError;
+        use nexus_contracts::local::orchestration::{
+            WorkArtifactCommitInput, WorkArtifactCommitOutput,
+        };
+        use tempfile::TempDir;
+
+        /// A custom executor that publishes the first artifact directly on the
+        /// receipt, then returns a refusal that reports a zero prefix.
+        struct LatePublicationRefusal {
+            root: PathBuf,
+            receipt: Arc<std::sync::Mutex<Option<WorkArtifactBatchProgress>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl WorkspaceExecutor for LatePublicationRefusal {
+            fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+                Ok(self.root.clone())
+            }
+
+            async fn open(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit_work_artifact(
+                &self,
+                _input: WorkArtifactCommitInput,
+            ) -> Result<WorkArtifactCommitOutput, CapabilityError> {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit_work_artifact_batch(
+                &self,
+                batch: crate::WorkArtifactBatchInput,
+            ) -> Result<usize, WorkArtifactBatchError> {
+                let progress = batch.progress.clone();
+                let target = Path::new(&batch.workspace_root)
+                    .join("Works")
+                    .join(&batch.work_ref)
+                    .join("README.md");
+                progress
+                    .publish(
+                        || {
+                            if let Some(parent) = target.parent() {
+                                std::fs::create_dir_all(parent).expect("target parent");
+                            }
+                            std::fs::write(&target, "late publication\n").expect("late write");
+                            ((), true)
+                        },
+                        || {},
+                    )
+                    .expect("the batch is not cancelled yet");
+                *self.receipt.lock().expect("receipt") = Some(progress);
+                Err(WorkArtifactBatchError {
+                    landed: 0,
+                    error: CapabilityError::Forbidden("injected refusal".into()),
+                })
+            }
+        }
+
+        let tmp = TempDir::new().expect("tmpdir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace dir");
+        let work_ref = "essay-settle";
+        let work_dir = root.join("Works").join(work_ref);
+        let receipt = Arc::new(std::sync::Mutex::new(None));
+        let executor: Arc<dyn WorkspaceExecutor> = Arc::new(LatePublicationRefusal {
+            root: root.clone(),
+            receipt: Arc::clone(&receipt),
+        });
+        let cap = EssayProjectScaffold {
+            pool: None,
+            works_root: root.join("Works"),
+            executor: Some(executor),
+        };
+
+        let err = cap
+            .run(serde_json::json!({
+                "creator_id": "creator_test",
+                "work_id": "wrk_essay_settle",
+                "work_ref": work_ref,
+                "title": "Settle Essay",
+            }))
+            .await
+            .expect_err("the injected refusal fails the scaffold");
+        assert!(
+            matches!(err, CapabilityError::Forbidden(_)),
+            "expected the refusal to propagate, got: {err}"
+        );
+
+        assert!(
+            !work_dir.join("README.md").exists(),
+            "the observed publication is rolled back even though the refusal reported zero"
+        );
+        assert!(
+            !work_dir.join("Drafts").exists(),
+            "directories this run created are removed"
+        );
+
+        let progress = receipt
+            .lock()
+            .expect("receipt")
+            .clone()
+            .expect("the batch handed its receipt over");
+        assert!(
+            progress.is_cancelled(),
+            "the flush cancelled the receipt before arming rollback"
+        );
+        let published = std::cell::Cell::new(false);
+        assert!(
+            progress
+                .publish(
+                    || {
+                        published.set(true);
+                        ((), true)
+                    },
+                    || {},
+                )
+                .is_err(),
+            "a later publication is refused"
+        );
+        assert!(!published.get(), "the later publication never runs");
     }
 
     #[tokio::test]
