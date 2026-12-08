@@ -954,9 +954,16 @@ describe('CharactersPage', () => {
           http.patch(detailUrl, async ({ request }) => {
             const body = (await request.json()) as Record<string, unknown>;
             saves.push(body);
+            const attempt = saves.length;
             await new Promise<void>((resolve) => {
               releases.push(resolve);
             });
+            if (attempt === 2) {
+              return HttpResponse.json(
+                { success: false, error: { code: 'internal', message: 'write failed' } },
+                { status: 500 },
+              );
+            }
             stored = {
               ...stored,
               revision: (stored.revision as number) + 1,
@@ -1024,9 +1031,14 @@ describe('CharactersPage', () => {
 
         releases[1]();
 
+        // The unmounted instance's failure settlement must reach this panel:
+        // the in-flight count clears and Save comes back (no stale row, no refusal).
         await waitFor(() => expect(saves).toHaveLength(2));
-        await within(remounted).findByText(/changed elsewhere while you were editing/);
-        expect(within(remounted).getByRole('button', { name: /Sav/ })).toBeDisabled();
+        await waitFor(() =>
+          expect(within(remounted).getByRole('button', { name: 'Save' })).toBeEnabled(),
+        );
+        expect(within(remounted).getByLabelText('Canonical name')).toHaveValue('Mira Vell');
+        expect(screen.queryByText(/changed elsewhere while you were editing/)).toBeNull();
         expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
       });
 
