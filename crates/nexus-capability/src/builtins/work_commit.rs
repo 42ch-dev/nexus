@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use nexus_contracts::local::orchestration::WorkArtifactCommitInput;
 use sqlx::SqlitePool;
 
-use crate::{CapabilityError, WorkspaceExecutor};
+use crate::{
+    CapabilityError, WorkArtifactBatchEntry, WorkArtifactBatchError, WorkArtifactBatchInput,
+    WorkArtifactBatchProgress, WorkspaceExecutor,
+};
 
 /// The injected executor, or the house "provider not wired" refusal.
 ///
@@ -344,6 +347,43 @@ pub async fn commit_work_bytes(
         })
         .await
         .map(|_| ())
+}
+
+/// Commit a scaffold's staged artifact writes for ONE Work as one batch.
+///
+/// The executor resolves the Work and takes its runtime lock once for the whole
+/// batch instead of once per file; an executor without a batch implementation
+/// falls back to one commit per artifact.
+///
+/// Returns how many artifacts landed. A refusal carries the landed prefix so a
+/// caller can undo exactly the writes that changed the tree, and `progress`
+/// reports the same prefix while the batch is still running, so a cancelled
+/// caller reads it without a return value.
+///
+/// # Errors
+/// Propagates the executor's refusal for the first artifact it refuses;
+/// nothing after it is committed.
+pub async fn commit_work_bytes_batch(
+    executor: &dyn WorkspaceExecutor,
+    workspace_root: &Path,
+    work_ref: &str,
+    artifacts: Vec<(PathBuf, String)>,
+    progress: WorkArtifactBatchProgress,
+) -> Result<usize, WorkArtifactBatchError> {
+    executor
+        .commit_work_artifact_batch(WorkArtifactBatchInput {
+            workspace_root: workspace_root.to_string_lossy().into_owned(),
+            work_ref: work_ref.to_string(),
+            artifacts: artifacts
+                .into_iter()
+                .map(|(rel_child, content)| WorkArtifactBatchEntry {
+                    rel_child: rel_child.to_string_lossy().into_owned(),
+                    content,
+                })
+                .collect(),
+            progress,
+        })
+        .await
 }
 
 /// Recording test executor for the builtin modules' own tests.
@@ -913,6 +953,66 @@ mod tests {
 
         refuses_works_root(&workspace, tmp.path().join("other").join("Works")).await;
         refuses_works_root(&workspace, workspace.join("nested").join("Works")).await;
+    }
+
+    #[tokio::test]
+    async fn commit_work_bytes_batch_falls_back_to_one_commit_per_artifact() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let workspace = tmp.path().join("ws");
+        std::fs::create_dir_all(&workspace).expect("workspace dir");
+        let executor = RecordingExecutor::at(workspace.clone());
+
+        commit_work_bytes_batch(
+            executor.as_ref(),
+            &workspace,
+            "demo",
+            vec![
+                (PathBuf::from("Stories/ch1.md"), "# One\n".to_string()),
+                (PathBuf::from("README.md"), "# Demo\n".to_string()),
+            ],
+            WorkArtifactBatchProgress::new(),
+        )
+        .await
+        .expect("the default batch falls back to per-file commits");
+
+        let commits = executor.commits();
+        let rel_children: Vec<&str> = commits
+            .iter()
+            .map(|commit| commit.rel_child.as_str())
+            .collect();
+        assert_eq!(
+            rel_children,
+            ["Stories/ch1.md", "README.md"],
+            "one commit per artifact, in batch order"
+        );
+        let expected_root = workspace.to_string_lossy().into_owned();
+        assert!(
+            commits
+                .iter()
+                .all(|commit| commit.workspace_root == expected_root && commit.work_ref == "demo"),
+            "every fallback commit addresses the batch's root and Work"
+        );
+        assert_eq!(
+            std::fs::read_to_string(workspace.join("Works/demo/Stories/ch1.md")).expect("read"),
+            "# One\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_work_bytes_batch_with_no_artifacts_commits_nothing() {
+        let executor = RecordingExecutor::new();
+
+        commit_work_bytes_batch(
+            executor.as_ref(),
+            Path::new("/unused"),
+            "demo",
+            Vec::new(),
+            WorkArtifactBatchProgress::new(),
+        )
+        .await
+        .expect("an empty batch is a no-op");
+
+        assert!(executor.commits().is_empty(), "no commit is attempted");
     }
 
     #[tokio::test]

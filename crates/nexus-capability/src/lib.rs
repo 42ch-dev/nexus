@@ -224,6 +224,78 @@ pub trait DaemonToolDispatch: Send + Sync {
     ) -> Result<serde_json::Value, CapabilityError>;
 }
 
+/// One staged artifact byte write in a [`WorkspaceExecutor::commit_work_artifact_batch`].
+#[derive(Debug, Clone)]
+pub struct WorkArtifactBatchEntry {
+    /// Artifact path below `Works/<work_ref>/`.
+    pub rel_child: String,
+    /// Bytes to commit.
+    pub content: String,
+}
+
+/// Live count of the artifacts a running batch has already landed.
+///
+/// The batch records each artifact as soon as it is known to be in place, so a
+/// caller whose future is cancelled before the batch returns can still undo
+/// exactly the prefix that changed the tree. The returned count stays the
+/// authoritative result of a completed batch; this receipt covers the case
+/// where there is no result.
+#[derive(Debug, Clone, Default)]
+pub struct WorkArtifactBatchProgress(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl WorkArtifactBatchProgress {
+    /// A receipt reporting no landed artifact yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record that `landed` artifacts are now in place.
+    ///
+    /// Monotonic: a late or repeated report never lowers the count, so a reader
+    /// running concurrently with the batch only ever moves forward.
+    pub fn record(&self, landed: usize) {
+        self.0
+            .fetch_max(landed, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The number of artifacts observed as landed so far.
+    #[must_use]
+    pub fn observed(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// A batch of Work artifact writes for ONE Work and ONE workspace root.
+///
+/// Naming both once makes a mixed batch unrepresentable, so the production
+/// executor can resolve the Work and acquire its runtime lock exactly once.
+#[derive(Debug, Clone)]
+pub struct WorkArtifactBatchInput {
+    /// The workspace whose `Works/` tree owns every artifact.
+    pub workspace_root: String,
+    /// The Work directory name (or Work id) every artifact belongs to.
+    pub work_ref: String,
+    /// The staged writes, in commit order.
+    pub artifacts: Vec<WorkArtifactBatchEntry>,
+    /// Shared landed progress, updated as each artifact is known to be in place.
+    pub progress: WorkArtifactBatchProgress,
+}
+
+/// A failed batch commit and how many of its artifacts had already landed.
+///
+/// A batch writes its artifacts in order and stops at the first refusal, so the
+/// landed prefix is the only part of it that changed the tree. A caller undoing
+/// a failed batch must not touch the rest: they were never written.
+#[derive(Debug)]
+pub struct WorkArtifactBatchError {
+    /// How many artifacts, from the front of the batch, were committed before
+    /// the refusal.
+    pub landed: usize,
+    /// The refusal that stopped the batch.
+    pub error: CapabilityError,
+}
+
 /// Provider trait for production workspace open/commit (v1.188 P3).
 #[async_trait]
 pub trait WorkspaceExecutor: Send + Sync {
@@ -288,6 +360,52 @@ pub trait WorkspaceExecutor: Send + Sync {
         Err(CapabilityError::InputInvalid(
             "work artifact commit not wired".into(),
         ))
+    }
+
+    /// Commit several artifacts of ONE Work under a single lock cycle.
+    ///
+    /// The production executor resolves the Work and acquires its runtime lock
+    /// once for the whole batch instead of once per artifact; an existing
+    /// `daemon:schedule:<id>` holder is written under, never re-acquired.
+    ///
+    /// Returns how many artifacts landed: the whole batch on success, and on a
+    /// refusal the prefix already written before it. The input's
+    /// [`WorkArtifactBatchProgress`] is updated as each artifact lands, so a
+    /// cancelled caller can read the same prefix without a return value.
+    ///
+    /// Default falls back to one [`Self::commit_work_artifact`] per artifact,
+    /// so an executor that does not batch keeps its per-file behavior. An
+    /// empty batch commits nothing and touches no lock.
+    ///
+    /// # Errors
+    /// The same refusals as [`Self::commit_work_artifact`], for the first
+    /// artifact that refuses; nothing after it is committed.
+    async fn commit_work_artifact_batch(
+        &self,
+        batch: WorkArtifactBatchInput,
+    ) -> Result<usize, WorkArtifactBatchError> {
+        let WorkArtifactBatchInput {
+            workspace_root,
+            work_ref,
+            artifacts,
+            progress,
+        } = batch;
+        let mut landed = 0;
+        for artifact in artifacts {
+            self.commit_work_artifact(
+                nexus_contracts::local::orchestration::WorkArtifactCommitInput {
+                    workspace_root: workspace_root.clone(),
+                    work_ref: work_ref.clone(),
+                    rel_child: artifact.rel_child,
+                    content: artifact.content,
+                },
+            )
+            .await
+            .map_err(|error| WorkArtifactBatchError { landed, error })?;
+            landed += 1;
+            progress.record(landed);
+        }
+        Ok(landed)
     }
 }
 

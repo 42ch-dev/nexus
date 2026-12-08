@@ -28,10 +28,12 @@
 
 use super::novel_scaffold_sanitize::validate_work_ref;
 use super::work_commit::{
-    claim_work_ref_with_recording, commit_work_bytes, publish_work_identity_with_recording,
+    claim_work_ref_with_recording, commit_work_bytes_batch, publish_work_identity_with_recording,
     require_executor, resolve_works_dirs,
 };
-use crate::{path_is_occupied, Capability, CapabilityError, WorkspaceExecutor};
+use crate::{
+    path_is_occupied, Capability, CapabilityError, WorkArtifactBatchProgress, WorkspaceExecutor,
+};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -95,7 +97,30 @@ fn render_template(tmpl: &ScriptTemplate) -> String {
 // Writes commit through the Work artifact port; rollback (Drop) restores or
 // removes what this run wrote.
 
+/// What one staged write needs undone once the batch reports it landed.
+enum PlannedUndo {
+    /// The write creates the file; rollback removes it.
+    Create(PathBuf),
+    /// The write replaces the file; rollback restores these bytes.
+    Overwrite(PathBuf, Vec<u8>),
+}
+
 struct ScaffoldTransaction {
+    /// Staged artifact writes, in commit order. Nothing lands until [`flush`],
+    /// which commits the whole scaffold as one Work batch.
+    ///
+    /// [`flush`]: ScaffoldTransaction::flush
+    pending: Vec<(PathBuf, String)>,
+    /// What each staged write needs undone, in `pending` order — a snapshot,
+    /// not armed rollback state. Only [`Self::flush`] arms it, and only for the
+    /// writes the batch reports as landed: a run that fails before (or during)
+    /// the flush must undo no file at all.
+    planned: Vec<PlannedUndo>,
+    /// Landed progress of the batch this transaction is currently awaiting.
+    ///
+    /// Present only while `flush` is in flight: a cancelled future returns no
+    /// count, so `Drop` arms rollback from what this receipt observed.
+    progress: Option<WorkArtifactBatchProgress>,
     /// Files that did NOT exist before — deleted on rollback.
     created_files: Vec<PathBuf>,
     /// Files that existed before — original content restored on rollback.
@@ -113,6 +138,9 @@ struct ScaffoldTransaction {
 impl ScaffoldTransaction {
     const fn new(recording: bool) -> Self {
         Self {
+            pending: Vec::new(),
+            planned: Vec::new(),
+            progress: None,
             created_files: Vec::new(),
             overwritten_files: Vec::new(),
             created_dirs: Vec::new(),
@@ -151,14 +179,14 @@ impl ScaffoldTransaction {
         Ok(true)
     }
 
-    /// Commit a file through the Work artifact port.
+    /// Stage a file for the run's single Work batch.
     ///
-    /// If the file already exists, its original content is saved so rollback
-    /// can restore it. The bytes land through the injected executor (Work
-    /// lock + durable atomic write); rollback bookkeeping stays here.
-    async fn write_file(
+    /// If the file already exists, its original content is saved, but only as a
+    /// snapshot: [`Self::flush`] arms it for rollback once the batch reports the
+    /// write landed. Nothing lands here, and a run that fails before its flush
+    /// rolls back no file at all.
+    fn write_file(
         &mut self,
-        executor: &dyn WorkspaceExecutor,
         workspace_root: &Path,
         work_ref: &str,
         rel_child: &Path,
@@ -175,24 +203,79 @@ impl ScaffoldTransaction {
             None
         };
 
-        commit_work_bytes(executor, workspace_root, work_ref, rel_child, content).await?;
+        self.pending
+            .push((rel_child.to_path_buf(), content.to_string()));
 
         let is_create = original.is_none();
         // A recording run lands nothing, so it owns nothing: reporting these
-        // paths as created would name files that do not exist.
+        // paths as created would name files that do not exist. A real run only
+        // arms them once the batch reports them landed.
         if !self.recording {
-            match original {
-                Some(data) => self.overwritten_files.push((path.clone(), data)),
-                None => self.created_files.push(path.clone()),
-            }
+            self.planned.push(original.map_or_else(
+                || PlannedUndo::Create(path.clone()),
+                |data| PlannedUndo::Overwrite(path.clone(), data),
+            ));
         }
 
         info!(
             path = %path.display(),
             is_create,
-            "script_scaffold.write_file: ok"
+            "script_scaffold.write_file: staged"
         );
         Ok(())
+    }
+
+    /// Commit every staged write as ONE Work batch, so the port resolves the
+    /// Work and takes its runtime lock once instead of once per file.
+    ///
+    /// Only writes the batch reports as landed are armed for rollback, so a
+    /// refused batch keeps exactly its landed prefix and a run that fails before
+    /// the flush restores nothing: an unattempted path must not be removed, and
+    /// an occupied path the port refused must not be restored through — that
+    /// write would land outside the Work.
+    async fn flush(
+        &mut self,
+        executor: &dyn WorkspaceExecutor,
+        workspace_root: &Path,
+        work_ref: &str,
+    ) -> Result<(), CapabilityError> {
+        let staged = std::mem::take(&mut self.pending);
+        let progress = WorkArtifactBatchProgress::new();
+        // Visible to `Drop` while the batch runs: a cancelled future never sees
+        // the returned count, only this receipt.
+        self.progress = Some(progress.clone());
+        let outcome =
+            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress).await;
+        self.progress = None;
+        match outcome {
+            Ok(_) => {
+                let planned = std::mem::take(&mut self.planned);
+                self.arm(planned);
+                Ok(())
+            }
+            Err(failure) => {
+                let mut planned = std::mem::take(&mut self.planned);
+                planned.truncate(failure.landed);
+                self.arm(planned);
+                Err(failure.error)
+            }
+        }
+    }
+
+    /// Arm rollback for the staged writes the batch reported as landed.
+    ///
+    /// Only those changed the tree, so only those may be undone. Everything else
+    /// — never attempted, or refused at the port boundary — is dropped with its
+    /// snapshot, so `Drop` can never write through a refused path.
+    fn arm(&mut self, planned: Vec<PlannedUndo>) {
+        for undo in planned {
+            match undo {
+                PlannedUndo::Create(path) => self.created_files.push(path),
+                PlannedUndo::Overwrite(path, original) => {
+                    self.overwritten_files.push((path, original));
+                }
+            }
+        }
     }
 }
 
@@ -200,6 +283,13 @@ impl Drop for ScaffoldTransaction {
     fn drop(&mut self) {
         if self.committed || self.recording {
             return;
+        }
+        // A run cancelled mid-flush never saw the batch result: arm exactly the
+        // writes the shared receipt observed as landed.
+        if let Some(progress) = self.progress.take() {
+            let mut planned = std::mem::take(&mut self.planned);
+            planned.truncate(progress.observed());
+            self.arm(planned);
         }
         for tmp in &self.temp_files {
             if let Err(e) = std::fs::remove_file(tmp) {
@@ -369,43 +459,39 @@ impl Capability for ScriptProjectScaffold {
                 work_id = inp.work_id,
             );
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("README.md"),
                 &readme_content,
-            )
-            .await?;
+            )?;
 
             let script_content = render_template(&SCRIPT_TEMPLATES[0]);
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Scripts/script.md"),
                 &script_content,
-            )
-            .await?;
+            )?;
 
             let beat_content = render_template(&SCRIPT_TEMPLATES[1]);
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Beats/beat-sheet.md"),
                 &beat_content,
-            )
-            .await?;
+            )?;
 
             let characters_content = render_template(&SCRIPT_TEMPLATES[2]);
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Characters/characters.md"),
                 &characters_content,
-            )
-            .await?;
+            )?;
+
+            // One flush for the whole scaffold: the port resolves the Work and
+            // takes its runtime lock once, before the identity is published.
+            tx.flush(executor, &workspace_root, &work_ref).await?;
 
             publish_work_identity_with_recording(
                 self.pool.as_ref(),
@@ -681,14 +767,20 @@ mod tests {
 
         let scaffold_content = "# Overwritten\n\nScaffold template content.\n";
         tx.write_file(
-            executor.as_ref(),
             tmp.path(),
             "user-data-survival",
             Path::new("README.md"),
             scaffold_content,
         )
-        .await
-        .expect("write scaffold README");
+        .expect("stage scaffold README");
+        tx.flush(executor.as_ref(), tmp.path(), "user-data-survival")
+            .await
+            .expect("flush the staged README over the user file");
+        assert_eq!(
+            std::fs::read_to_string(&readme_path).expect("read flushed README"),
+            scaffold_content,
+            "the flush lands the staged bytes before rollback"
+        );
 
         drop(tx);
 

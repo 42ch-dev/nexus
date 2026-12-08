@@ -73,6 +73,19 @@ impl AtomicWriteError {
     pub fn into_io(self) -> io::Error {
         self.source
     }
+
+    /// Whether the target already holds this call's bytes.
+    ///
+    /// The rename is the commit point: a `FinalSync`, `DirOpen` or `DirSync`
+    /// failure happens after it, so the new content is published even though
+    /// the call reports an error. A caller that tracks which writes changed
+    /// the tree must count such a write as landed.
+    pub const fn renamed(&self) -> bool {
+        matches!(
+            self.stage,
+            Stage::FinalSync | Stage::DirOpen | Stage::DirSync
+        )
+    }
 }
 
 impl std::fmt::Display for AtomicWriteError {
@@ -244,5 +257,33 @@ mod tests {
             b"do not touch",
             "the symlink target is untouched"
         );
+    }
+
+    /// The rename is the commit point: only stages after it leave the new bytes
+    /// published. A batch that counts landed writes reads this classification
+    /// instead of guessing from the target's bytes.
+    #[test]
+    fn only_post_rename_stages_report_the_bytes_as_landed() {
+        let cases = [
+            (Stage::Write, false),
+            (Stage::TempSync, false),
+            (Stage::Rename, false),
+            (Stage::FinalSync, true),
+            (Stage::DirOpen, true),
+            (Stage::DirSync, true),
+        ];
+        for (stage, landed) in cases {
+            let error = AtomicWriteError {
+                stage,
+                source: io::Error::other("injected stage failure"),
+                temp_created: true,
+            };
+            assert_eq!(
+                error.renamed(),
+                landed,
+                "{:?} must report landed = {landed}",
+                error.stage
+            );
+        }
     }
 }

@@ -10,7 +10,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nexus_capability::{CapabilityError, WorkspaceExecutor};
+use nexus_capability::{
+    CapabilityError, WorkArtifactBatchError, WorkArtifactBatchInput, WorkArtifactBatchProgress,
+    WorkspaceExecutor,
+};
 use nexus_contracts::local::orchestration::{
     WorkArtifactCommitInput, WorkArtifactCommitOutput, WorkspaceCommitInput, WorkspaceCommitOutput,
     WorkspaceOpenInput, WorkspaceOpenOutput, WorkspaceOpenSnapshot,
@@ -18,8 +21,8 @@ use nexus_contracts::local::orchestration::{
 use nexus_home_layout;
 
 use super::work_artifact::{
-    FsWorkArtifactPort, RecordedMutation, RecordingWorkArtifactPort, WorkArtifactPort,
-    WorkArtifactWrite,
+    BatchCommitError, FsWorkArtifactPort, RecordedMutation, RecordingWorkArtifactPort,
+    WorkArtifactPort, WorkArtifactWrite,
 };
 use crate::error::CoreError as NexusApiError;
 use crate::error::CoreResult;
@@ -124,6 +127,46 @@ impl WorkspaceCommitExecutor {
             WorkArtifactBinding::Unbound => Err(CapabilityError::InputInvalid(
                 "work artifact commit not wired".into(),
             )),
+        }
+    }
+
+    /// Commit a batch of Work artifact writes through the selected port.
+    ///
+    /// The production port resolves the Work and acquires its runtime lock
+    /// once for the whole batch; the recording port keeps recording each write
+    /// and lands nothing. Both report the landed prefix on a refusal.
+    async fn commit_batch_into_selected_port(
+        &self,
+        workspace_root: &Path,
+        work_ref: &str,
+        artifacts: Vec<(PathBuf, String)>,
+        progress: &WorkArtifactBatchProgress,
+    ) -> Result<usize, WorkArtifactBatchError> {
+        match &self.work_artifact {
+            WorkArtifactBinding::Filesystem(nexus_home) => {
+                let pool = self.session_manager.pool();
+                FsWorkArtifactPort::new((*pool).clone(), nexus_home.clone())
+                    .commit_batch(workspace_root, work_ref, artifacts, progress)
+                    .await
+                    .map_err(WorkArtifactBatchError::from)
+            }
+            WorkArtifactBinding::Recording(port) => port
+                .commit_batch(workspace_root, work_ref, artifacts, progress)
+                .await
+                .map_err(WorkArtifactBatchError::from),
+            WorkArtifactBinding::Unbound => Err(WorkArtifactBatchError {
+                landed: 0,
+                error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
+            }),
+        }
+    }
+}
+
+impl From<BatchCommitError> for WorkArtifactBatchError {
+    fn from(failure: BatchCommitError) -> Self {
+        Self {
+            landed: failure.landed,
+            error: map_port_error(failure.error),
         }
     }
 }
@@ -287,40 +330,9 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
                 "work artifact commit not wired".into(),
             ));
         }
-        let Ok(canonical_root) = Path::new(&self.canonical_workspace_root).canonicalize() else {
-            return Err(CapabilityError::Internal(
-                "workspace root does not resolve".into(),
-            ));
-        };
-        let input_root = Path::new(&input.workspace_root);
-        let requested_root = if input_root.is_absolute() {
-            input_root.to_path_buf()
-        } else {
-            canonical_root.join(input_root)
-        };
-        let Ok(requested_root) = requested_root.canonicalize() else {
-            return Err(CapabilityError::Forbidden(format!(
-                "workspace root '{}' is not this executor's workspace root",
-                input.workspace_root
-            )));
-        };
-        if requested_root != canonical_root {
-            return Err(CapabilityError::Forbidden(format!(
-                "workspace root '{}' is not this executor's workspace root",
-                input.workspace_root
-            )));
-        }
-        let rel_child = Path::new(&input.rel_child);
-        if rel_child.is_absolute()
-            || rel_child
-                .components()
-                .any(|component| matches!(component, Component::ParentDir))
-        {
-            return Err(CapabilityError::InputInvalid(format!(
-                "rel_child '{}' must be a relative path below Works/<work_ref>/",
-                input.rel_child
-            )));
-        }
+        let requested_root =
+            requested_workspace_root(&self.canonical_workspace_root, &input.workspace_root)?;
+        let rel_child = validate_rel_child(&input.rel_child)?;
         self.commit_into_selected_port(WorkArtifactWrite {
             workspace_root: &requested_root,
             work_ref: &input.work_ref,
@@ -330,11 +342,90 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
         .await?;
         Ok(WorkArtifactCommitOutput { committed: true })
     }
+
+    async fn commit_work_artifact_batch(
+        &self,
+        batch: WorkArtifactBatchInput,
+    ) -> Result<usize, WorkArtifactBatchError> {
+        if matches!(self.work_artifact, WorkArtifactBinding::Unbound) {
+            return Err(WorkArtifactBatchError {
+                landed: 0,
+                error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
+            });
+        }
+        let WorkArtifactBatchInput {
+            workspace_root,
+            work_ref,
+            artifacts,
+            progress,
+        } = batch;
+        let requested_root =
+            requested_workspace_root(&self.canonical_workspace_root, &workspace_root)
+                .map_err(|error| WorkArtifactBatchError { landed: 0, error })?;
+        let mut staged = Vec::with_capacity(artifacts.len());
+        for artifact in artifacts {
+            validate_rel_child(&artifact.rel_child)
+                .map_err(|error| WorkArtifactBatchError { landed: 0, error })?;
+            staged.push((PathBuf::from(artifact.rel_child), artifact.content));
+        }
+        self.commit_batch_into_selected_port(&requested_root, &work_ref, staged, &progress)
+            .await
+    }
+}
+
+/// The one workspace root a Work artifact commit addresses.
+///
+/// A relative root resolves against the executor's own root; the result must
+/// canonicalize to that root, so a foreign or escaping root is refused before
+/// any child or byte is considered.
+fn requested_workspace_root(
+    canonical_workspace_root: &str,
+    workspace_root: &str,
+) -> Result<PathBuf, CapabilityError> {
+    let Ok(canonical_root) = Path::new(canonical_workspace_root).canonicalize() else {
+        return Err(CapabilityError::Internal(
+            "workspace root does not resolve".into(),
+        ));
+    };
+    let input_root = Path::new(workspace_root);
+    let requested_root = if input_root.is_absolute() {
+        input_root.to_path_buf()
+    } else {
+        canonical_root.join(input_root)
+    };
+    let Ok(requested_root) = requested_root.canonicalize() else {
+        return Err(CapabilityError::Forbidden(format!(
+            "workspace root '{workspace_root}' is not this executor's workspace root"
+        )));
+    };
+    if requested_root != canonical_root {
+        return Err(CapabilityError::Forbidden(format!(
+            "workspace root '{workspace_root}' is not this executor's workspace root"
+        )));
+    }
+    Ok(requested_root)
+}
+
+/// Refuse a child that is absolute or walks out of `Works/<work_ref>/`.
+fn validate_rel_child(rel_child: &str) -> Result<&Path, CapabilityError> {
+    let rel_child = Path::new(rel_child);
+    if rel_child.is_absolute()
+        || rel_child
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(CapabilityError::InputInvalid(format!(
+            "rel_child '{}' must be a relative path below Works/<work_ref>/",
+            rel_child.display()
+        )));
+    }
+    Ok(rel_child)
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use nexus_capability::{Capability, WorkArtifactBatchEntry};
     use nexus_local_db::works;
 
     use super::*;
@@ -342,6 +433,38 @@ mod tests {
     const CREATOR: &str = "ctr_seam";
     const WORK_ID: &str = "wrk_seam";
     const WORK_REF: &str = "demo";
+
+    /// Record every `works.runtime_lock_holder` transition in this fixture's
+    /// isolated database, so a batch test observes the real acquire/release
+    /// sequence at the production executor boundary.
+    async fn record_lock_transitions(pool: &sqlx::SqlitePool) {
+        for sql in [
+            "CREATE TABLE lock_transitions (
+                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                 old_holder TEXT,
+                 new_holder TEXT
+             )",
+            "CREATE TRIGGER record_lock_transition
+             AFTER UPDATE OF runtime_lock_holder ON works
+             WHEN OLD.runtime_lock_holder IS NOT NEW.runtime_lock_holder
+             BEGIN
+                 INSERT INTO lock_transitions (old_holder, new_holder)
+                 VALUES (OLD.runtime_lock_holder, NEW.runtime_lock_holder);
+             END",
+        ] {
+            sqlx::query(sql)
+                .execute(pool)
+                .await
+                .expect("lock transition recorder");
+        }
+    }
+
+    async fn lock_transitions(pool: &sqlx::SqlitePool) -> Vec<(Option<String>, Option<String>)> {
+        sqlx::query_as("SELECT old_holder, new_holder FROM lock_transitions ORDER BY seq")
+            .fetch_all(pool)
+            .await
+            .expect("lock transitions")
+    }
 
     /// The shape a scaffold builtin holds: the orchestration trait handle,
     /// received at construction, never a `nexus_core` type.
@@ -500,6 +623,194 @@ mod tests {
         assert!(
             !unrelated.path().join("leak.md").exists(),
             "nothing may be written outside the Work tree"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_work_artifact_batch_acquires_and_releases_the_work_lock_once() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        record_lock_transitions(&pool).await;
+
+        let landed = executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: workspace.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                progress: WorkArtifactBatchProgress::new(),
+                artifacts: vec![
+                    WorkArtifactBatchEntry {
+                        rel_child: "Body/chapter-01.md".to_string(),
+                        content: "# Chapter 1\n".to_string(),
+                    },
+                    WorkArtifactBatchEntry {
+                        rel_child: "Body/chapter-02.md".to_string(),
+                        content: "# Chapter 2\n".to_string(),
+                    },
+                    WorkArtifactBatchEntry {
+                        rel_child: "README.md".to_string(),
+                        content: "# Demo\n".to_string(),
+                    },
+                ],
+            })
+            .await
+            .expect("batch commit");
+        assert_eq!(landed, 3, "every artifact of the batch landed");
+
+        for (rel, expected) in [
+            ("Body/chapter-01.md", "# Chapter 1\n"),
+            ("Body/chapter-02.md", "# Chapter 2\n"),
+            ("README.md", "# Demo\n"),
+        ] {
+            assert_eq!(
+                std::fs::read_to_string(workspace.path().join("Works/demo").join(rel))
+                    .expect("read"),
+                expected
+            );
+        }
+
+        // The database itself reports one acquire (`NULL → holder`) followed by
+        // one release of that same holder. A per-file dispatch would log a
+        // cycle per artifact.
+        let transitions = lock_transitions(&pool).await;
+        assert_eq!(
+            transitions.len(),
+            2,
+            "exactly one acquire and one release: {transitions:?}"
+        );
+        let (old, new) = &transitions[0];
+        assert!(old.is_none(), "the batch starts unheld: {transitions:?}");
+        let held = new.as_deref().expect("the first transition takes a holder");
+        assert!(
+            held.starts_with("cli:tool:fs_write:"),
+            "the batch's own holder: {held}"
+        );
+        assert_eq!(
+            transitions[1],
+            (Some(held.to_string()), None),
+            "the release clears the holder the batch acquired"
+        );
+        assert_eq!(
+            nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read"),
+            None,
+            "the batch releases the lock"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_work_artifact_batch_refuses_a_foreign_root_and_an_invalid_child() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let unrelated = tempfile::tempdir().expect("unrelated directory");
+        let (_pool, executor) = seam(home.path(), workspace.path()).await;
+        let entry = WorkArtifactBatchEntry {
+            rel_child: "Body/chapter-01.md".to_string(),
+            content: "# Leak\n".to_string(),
+        };
+
+        let err = executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: unrelated.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                progress: WorkArtifactBatchProgress::new(),
+                artifacts: vec![entry.clone()],
+            })
+            .await
+            .expect_err("a foreign workspace root must be refused");
+        assert_eq!(err.landed, 0, "nothing lands in a refused root");
+        assert!(
+            matches!(err.error, CapabilityError::Forbidden(_)),
+            "expected the confinement refusal, got: {}",
+            err.error
+        );
+
+        let err = executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: workspace.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                progress: WorkArtifactBatchProgress::new(),
+                artifacts: vec![
+                    entry,
+                    WorkArtifactBatchEntry {
+                        rel_child: "../sibling/chapter-02.md".to_string(),
+                        content: "# Leak\n".to_string(),
+                    },
+                ],
+            })
+            .await
+            .expect_err("a parent-relative child must be refused");
+        assert_eq!(err.landed, 0, "a shape refusal precedes every write");
+        assert!(
+            matches!(err.error, CapabilityError::InputInvalid(_)),
+            "expected the shape refusal, got: {}",
+            err.error
+        );
+        assert!(
+            !unrelated.path().join("Works").exists(),
+            "nothing may be created in the foreign root"
+        );
+        assert!(
+            !workspace.path().join("Works").exists(),
+            "no child before the refused one is written"
+        );
+    }
+
+    /// A post-rename failure is counted as landed, so the scaffold's rollback
+    /// restores the bytes it already replaced and removes the file it already
+    /// created. The failure is a bounded fault injection at the write boundary,
+    /// not a platform-specific fsync failure.
+    #[tokio::test]
+    async fn an_essay_rollback_undoes_a_failed_but_renamed_artifact() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+        let work_dir = root.join("Works").join(WORK_REF);
+        std::fs::create_dir_all(&work_dir).expect("work dir");
+        std::fs::write(work_dir.join("README.md"), "ORIGINAL\n").expect("seed readme");
+        let outline = work_dir.join("Outlines/outline.md");
+        crate::content::inject_post_rename_failure(&outline);
+
+        let essay = nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+            .with_workspace_executor(Some(executor));
+        let error = essay
+            .run(serde_json::json!({
+                "creator_id": CREATOR,
+                "work_id": WORK_ID,
+                "work_ref": WORK_REF,
+                "title": "Post-rename Essay",
+            }))
+            .await
+            .expect_err("the injected post-rename failure fails the scaffold");
+        assert!(
+            matches!(error, CapabilityError::Internal(_)),
+            "expected the write refusal, got: {error}"
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(work_dir.join("README.md")).expect("read readme"),
+            "ORIGINAL\n",
+            "the landed overwrite is restored"
+        );
+        assert!(
+            !outline.exists(),
+            "the failed-but-renamed file is rolled back"
+        );
+        assert!(
+            !work_dir.join("Drafts").exists(),
+            "directories this run created are removed"
+        );
+        assert_eq!(
+            nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read"),
+            None,
+            "the failed batch releases the lock"
         );
     }
 
