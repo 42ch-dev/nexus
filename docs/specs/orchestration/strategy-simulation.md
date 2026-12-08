@@ -49,6 +49,17 @@ Consumers MUST treat an unknown `simulation_level` as a newer, unsupported level
 a known one, and MUST NOT read a node's absence from `nodes_visited` as "unreached": a collapsed
 node is absent there by design.
 
+### Contract boundary
+
+The trajectory wire contract is v2-only: `schema_version` is the const `2`, `collapsed_nodes` is
+required, and no generated deserializer accepts a v1 payload. The daemon refuses one on approve, and
+a stored approval snapshot carries the v2 shape.
+
+The web disclosure and overlay still render a payload without `collapsed_nodes` defensively, because
+out-of-contract runtime data can reach the browser. That is display tolerance, not a compatibility
+promise, and it never invents the missing fact: the disclosure says collapse coverage is unavailable,
+and the overlay marks no node unreached, so "zero collapsed" is never inferred from absence.
+
 ### Disclosure
 
 Any surface offering an approve decision from a simulation MUST show, for the document hash being

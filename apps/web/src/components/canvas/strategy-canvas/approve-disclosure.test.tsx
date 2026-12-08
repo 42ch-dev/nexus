@@ -129,15 +129,18 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     );
   });
 
-  it('renders a legacy schema_version 1 trajectory without collapsed_nodes', () => {
-    const legacy = {
+  it('renders an out-of-contract payload without collapsed_nodes as unavailable coverage', () => {
+    // Out of contract: the generated type fixes `schema_version: 2` and requires
+    // `collapsed_nodes`, so no generated deserializer accepts this payload. Only this display
+    // layer tolerates out-of-contract runtime data; the cast stays at the test boundary.
+    const outOfContract: Record<string, unknown> = {
       ...simulationTrajectory(),
       schema_version: 1,
       simulation_level: 'reachability',
-    } as unknown as Record<string, unknown>;
-    delete legacy.collapsed_nodes;
+    };
+    delete outOfContract.collapsed_nodes;
 
-    renderDisclosure({ trajectory: legacy as never });
+    renderDisclosure({ trajectory: outOfContract as never });
 
     expect(screen.getByTestId('approve-simulation-level')).toHaveTextContent(
       'Reachability only; judge branches not explored',

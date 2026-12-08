@@ -10,6 +10,10 @@
  * one level through a non-default judge outcome, and `notReached` for the rest.
  * A collapsed node is absent from `nodes_visited` by design, so absence there
  * must never be read as unreached.
+ *
+ * The contract (`schema_version 2`) always carries `collapsed_nodes`. A payload
+ * without it is out-of-contract runtime data, not "zero collapsed nodes": its
+ * absence says nothing about collapse coverage, so nothing is marked unreached.
  */
 import type { Node } from '@xyflow/react';
 
@@ -28,7 +32,8 @@ export function applyTrajectoryOverlay(
     if (wait.reason === 'manual') waitByNode.set(wait.subject, wait.reason);
   }
   const explored = new Set(trajectory.nodes_visited);
-  const collapsed = new Set(trajectory.collapsed_nodes);
+  // Out of contract (no generated deserializer accepts it): unknown collapse coverage is not zero.
+  const collapsed = trajectory.collapsed_nodes ? new Set(trajectory.collapsed_nodes) : null;
 
   return nodes.map((node) => {
     // Structural projection chrome (inner steps, slot rows, containment child slots) is not what
@@ -37,8 +42,8 @@ export function applyTrajectoryOverlay(
     const { stateId } = node.data;
     const predictedWait = waitByNode.get(stateId);
     const isExplored = explored.has(stateId);
-    const isCollapsed = !isExplored && collapsed.has(stateId);
-    const notReached = !isExplored && !isCollapsed;
+    const isCollapsed = collapsed !== null && !isExplored && collapsed.has(stateId);
+    const notReached = collapsed !== null && !isExplored && !isCollapsed;
     return {
       ...node,
       data: {
