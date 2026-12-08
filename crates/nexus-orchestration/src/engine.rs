@@ -653,6 +653,13 @@ pub struct EngineSharedState {
     /// never wire it (in-memory/test engines): recovery keeps the
     /// descriptor-only behaviour.
     pub applied_document_source: Option<Arc<dyn crate::applied_document::AppliedDocumentSource>>,
+    /// Trusted nexus root (`~/.nexus42`) used to derive trace files.
+    ///
+    /// Kept on the SHARED state (not the engine) so spawn/boundary sanitizing —
+    /// which run through `EngineSharedState` and `EngineProxy` — cannot be
+    /// redirected by a session- or caller-supplied context value. `None` means
+    /// capability tracing is disabled for this engine.
+    trace_home: std::sync::RwLock<Option<std::path::PathBuf>>,
 }
 
 impl EngineSharedState {
@@ -671,6 +678,7 @@ impl EngineSharedState {
             workspace_state_provider: None,
             core_context_store: None,
             applied_document_source: None,
+            trace_home: std::sync::RwLock::new(None),
         }
     }
 
@@ -692,7 +700,68 @@ impl EngineSharedState {
             workspace_state_provider: None,
             core_context_store: None,
             applied_document_source: None,
+            trace_home: std::sync::RwLock::new(None),
         }
+    }
+
+    /// Record the trusted nexus root used for trace identity.
+    ///
+    /// Called by [`GraphFlowEngine::set_nexus_home`] so every shared-state
+    /// consumer sees one trusted value.
+    pub fn set_trusted_nexus_home(&self, nexus_home: Option<std::path::PathBuf>) {
+        *self
+            .trace_home
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = nexus_home;
+    }
+
+    /// The trusted nexus root, if this engine has one.
+    fn trusted_nexus_home(&self) -> Option<std::path::PathBuf> {
+        self.trace_home
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Seed run correlation on a new context from one trusted home value.
+    fn seed_run_identity(
+        &self,
+        context: &graph_flow::Context,
+    ) -> Result<(), graph_flow::GraphError> {
+        let trusted = self.trusted_nexus_home();
+        crate::tasks::seed_run_identity(context, trusted.as_deref())
+    }
+
+    /// Sanitize a persisted session's trace-home marker at a step boundary.
+    ///
+    /// The marker is engine state, never session data: a restored row (or a
+    /// caller-seeded context) may carry a stale or forged home. It is rewritten
+    /// to the trusted home — or removed when none exists — and persisted before
+    /// the runner reloads the session, so capability execution can never write
+    /// through a foreign root. A matching marker performs no write.
+    async fn sanitize_trace_home_at_boundary(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<(), EngineError> {
+        let Some(session) = self
+            .storage
+            .get(&session_id.0)
+            .await
+            .map_err(EngineError::GraphFlow)?
+        else {
+            return Ok(());
+        };
+        let trusted = self.trusted_nexus_home();
+        if !crate::tasks::sanitize_trace_home(&session.context, trusted.as_deref())
+            .map_err(EngineError::GraphFlow)?
+        {
+            return Ok(());
+        }
+        self.storage
+            .save(session)
+            .await
+            .map_err(EngineError::GraphFlow)?;
+        Ok(())
     }
 
     /// Set the live workspace state provider (v1.188 P3).
@@ -1701,6 +1770,10 @@ impl EngineSharedState {
         let mut step_witness: Option<FailedStepWitness> = None;
 
         self.refresh_core_context_at_boundary(session_id).await?;
+        // Trace identity is trusted engine state: sanitize the persisted
+        // context (restored root or reattached child) before this step's
+        // capability execution can read it.
+        self.sanitize_trace_home_at_boundary(session_id).await?;
 
         let (expected_revision, pre_step_status, pre_execution_version) =
             if let Some(store) = &self.workflow_store {
@@ -2166,7 +2239,9 @@ impl EngineSharedState {
         session_mut
             .context
             .set("_parent_session_id", params.parent_session_id.clone())?;
-        crate::tasks::ensure_run_id(&session_mut.context)?;
+        // `initial_context` is caller-supplied: mint the run id when absent and
+        // bind/clear the trace-home marker from the trusted engine root only.
+        self.seed_run_identity(&session_mut.context)?;
 
         if let Some(store) = &self.workflow_store {
             let root_record = store
@@ -2726,11 +2801,10 @@ impl OrchestrationEngine for EngineProxy {
         let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
         let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
         session.context.set("_session_id", session_id.clone())?;
-        // `EngineSharedState` carries no trusted nexus home, so this in-memory
-        // path stamps only the run id; capability tracing stays disabled for
-        // it. The path refuses to run at all when a workflow store is present,
-        // so no durable run can lose its trace identity here.
-        crate::tasks::ensure_run_id(&session.context)?;
+        // The shared state may still persist this session, but no trusted
+        // nexus home is available on this proxy path, so the trace marker is
+        // cleared (tracing disabled) rather than inherited from any context.
+        crate::tasks::seed_run_identity(&session.context, None)?;
         if self.state.workflow_store.is_some() {
             return Err(EngineError::GraphFlow(graph_flow::GraphError::StorageError(
                 "start_session_with_graph cannot create a recoverable run without a preset descriptor"
@@ -3008,6 +3082,7 @@ impl GraphFlowEngine {
     /// Set the nexus home (`~/.nexus42`) used to resolve directory presets
     /// for source identity (A2/A7). Called by the daemon boot.
     pub fn set_nexus_home(&mut self, nexus_home: std::path::PathBuf) {
+        self.state.set_trusted_nexus_home(Some(nexus_home.clone()));
         self.nexus_home = Some(nexus_home);
     }
 
@@ -4143,11 +4218,7 @@ impl GraphFlowEngine {
         &self,
         context: &graph_flow::Context,
     ) -> Result<(), graph_flow::GraphError> {
-        crate::tasks::ensure_run_id(context)?;
-        if let Some(home) = self.nexus_home.as_deref().and_then(std::path::Path::to_str) {
-            context.set(crate::tasks::TRACE_HOME_KEY, home)?;
-        }
-        Ok(())
+        crate::tasks::seed_run_identity(context, self.nexus_home.as_deref())
     }
 
     /// Start a session on a specific graph.
@@ -5036,6 +5107,218 @@ mod tests {
         assert!(
             minted_run_id.starts_with("run_"),
             "run id form: {minted_run_id}"
+        );
+    }
+
+    /// I-000628 PR #893: `initial_context` is caller-supplied, so a supplied
+    /// trace home is overwritten by the engine's trusted root on spawn.
+    #[tokio::test]
+    async fn spawn_child_overwrites_untrusted_trace_home() {
+        let home = tempfile::TempDir::new().unwrap();
+        let mut engine = test_engine();
+        engine.set_nexus_home(home.path().to_path_buf());
+
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("spawn-trusted-home")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let initial = graph_flow::Context::new();
+        initial
+            .set(crate::tasks::TRACE_HOME_KEY, "/forged/nexus42")
+            .expect("forge marker");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: "parent-1".to_string(),
+                inner_graph: inner,
+                initial_context: initial,
+            })
+            .await
+            .expect("spawn child");
+
+        assert_eq!(
+            engine
+                .get_context(&child)
+                .await
+                .expect("child context")
+                .get::<String>(crate::tasks::TRACE_HOME_KEY)
+                .as_deref(),
+            home.path().to_str(),
+            "a forged trace home must be replaced by the trusted one"
+        );
+    }
+
+    /// I-000628 PR #893: without a trusted engine home the marker is removed,
+    /// never inherited from `initial_context`.
+    #[tokio::test]
+    async fn spawn_child_without_trusted_home_removes_marker() {
+        let engine = test_engine();
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("spawn-untrusted-home")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let initial = graph_flow::Context::new();
+        initial
+            .set(crate::tasks::TRACE_HOME_KEY, "/forged/nexus42")
+            .expect("forge marker");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: "parent-1".to_string(),
+                inner_graph: inner,
+                initial_context: initial,
+            })
+            .await
+            .expect("spawn child");
+
+        assert!(
+            engine
+                .get_context(&child)
+                .await
+                .expect("child context")
+                .get::<String>(crate::tasks::TRACE_HOME_KEY)
+                .is_none(),
+            "no trusted home means no marker"
+        );
+    }
+
+    /// I-000628 PR #893: a restored/tampered root marker is sanitized at the
+    /// step boundary before capability execution — it is rewritten to the
+    /// trusted home and the trace lands under that home only.
+    #[tokio::test]
+    async fn step_boundary_rewrites_tampered_root_trace_home() {
+        let trusted = tempfile::TempDir::new().unwrap();
+        let attacker = tempfile::TempDir::new().unwrap();
+        let mut engine = test_engine();
+        engine.set_nexus_home(trusted.path().to_path_buf());
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("tampered-root")
+                .add_task(Arc::new(SeedCapabilityInput))
+                .add_task(Arc::new(crate::tasks::CapabilityTask {
+                    registry: Arc::new(CapabilityRegistry::with_builtins()),
+                }))
+                .add_edge("seed_capability_input", "capability_task")
+                .build()
+                .expect("trace graph"),
+        );
+        let session = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start session");
+
+        // Simulate a restored row whose marker no longer matches this engine.
+        let stored = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get session")
+            .expect("session exists");
+        stored
+            .context
+            .set(
+                crate::tasks::TRACE_HOME_KEY,
+                attacker.path().display().to_string(),
+            )
+            .expect("forge marker");
+        engine
+            .state
+            .storage
+            .save(stored)
+            .await
+            .expect("persist forged marker");
+
+        for _ in 0..2 {
+            engine.run_step(&session).await.expect("step runs");
+        }
+
+        let ctx = engine.get_context(&session).await.expect("run context");
+        assert_eq!(
+            ctx.get::<String>(crate::tasks::TRACE_HOME_KEY).as_deref(),
+            trusted.path().to_str(),
+            "the boundary must rewrite the marker to the trusted home"
+        );
+        let run_id: String = ctx.get("_run_id").expect("run id stamped");
+        let trace_path = trusted
+            .path()
+            .join("acp")
+            .join("runs")
+            .join(&run_id)
+            .join("trace.jsonl");
+        assert!(
+            trace_path.is_file(),
+            "the trace must land under the trusted home"
+        );
+        assert!(
+            !attacker.path().join("acp").exists(),
+            "the forged home must never receive a trace write"
+        );
+    }
+
+    /// I-000628 PR #893: with no trusted home, a tampered marker is removed at
+    /// the boundary and no trace is written anywhere.
+    #[tokio::test]
+    async fn step_boundary_removes_marker_without_trusted_home() {
+        let attacker = tempfile::TempDir::new().unwrap();
+        let engine = test_engine();
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("untrusted-root")
+                .add_task(Arc::new(SeedCapabilityInput))
+                .add_task(Arc::new(crate::tasks::CapabilityTask {
+                    registry: Arc::new(CapabilityRegistry::with_builtins()),
+                }))
+                .add_edge("seed_capability_input", "capability_task")
+                .build()
+                .expect("trace graph"),
+        );
+        let session = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start session");
+
+        let stored = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get session")
+            .expect("session exists");
+        stored
+            .context
+            .set(
+                crate::tasks::TRACE_HOME_KEY,
+                attacker.path().display().to_string(),
+            )
+            .expect("forge marker");
+        engine
+            .state
+            .storage
+            .save(stored)
+            .await
+            .expect("persist forged marker");
+
+        for _ in 0..2 {
+            engine.run_step(&session).await.expect("step runs");
+        }
+
+        let ctx = engine.get_context(&session).await.expect("run context");
+        assert!(
+            ctx.get::<String>(crate::tasks::TRACE_HOME_KEY).is_none(),
+            "no trusted home means the marker is removed"
+        );
+        assert!(
+            !attacker.path().join("acp").exists(),
+            "no trace may be written through an untrusted marker"
+        );
+        assert!(
+            ctx.get::<String>("_last_capability_call_id").is_some(),
+            "the capability still ran (metadata only)"
         );
     }
 
