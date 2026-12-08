@@ -2162,6 +2162,7 @@ impl EngineSharedState {
         session_mut
             .context
             .set("_parent_session_id", params.parent_session_id.clone())?;
+        crate::tasks::ensure_run_id(&session_mut.context)?;
 
         if let Some(store) = &self.workflow_store {
             let root_record = store
@@ -3789,6 +3790,7 @@ impl GraphFlowEngine {
             let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
             let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
             session.context.set("_session_id", session_id.clone())?;
+            crate::tasks::ensure_run_id(&session.context)?;
             if !creator_id.is_empty() {
                 session.context.set("_creator_id", creator_id.to_string())?;
             }
@@ -3950,6 +3952,7 @@ impl GraphFlowEngine {
             let session =
                 graph_flow::Session::new_from_task(session_id.to_string(), &start_task_id);
             session.context.set("_session_id", session_id.to_string())?;
+            crate::tasks::ensure_run_id(&session.context)?;
             if !creator_id.is_empty() {
                 session.context.set("_creator_id", creator_id.to_string())?;
             }
@@ -4073,6 +4076,7 @@ impl GraphFlowEngine {
         let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
         let session = graph_flow::Session::new_from_task(session_id.to_string(), &start_task_id);
         session.context.set("_session_id", session_id.to_string())?;
+        crate::tasks::ensure_run_id(&session.context)?;
         if !creator_id.is_empty() {
             session.context.set("_creator_id", creator_id.to_string())?;
         }
@@ -4151,6 +4155,7 @@ impl GraphFlowEngine {
 
         let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
         session.context.set("_session_id", session_id.clone())?;
+        crate::tasks::ensure_run_id(&session.context)?;
         if let Some(creator_id) = creator_id {
             session.context.set("_creator_id", creator_id.to_string())?;
         }
@@ -4288,6 +4293,9 @@ impl OrchestrationEngine for GraphFlowEngine {
         let session = graph_flow::Session::new_from_task(session_id.clone(), "");
         session.context.set("_session_id", session_id.clone())?;
         session.context.set("_creator_id", key.creator_id.clone())?;
+        // A session id is not a run correlation id; the wrapper `Context`
+        // exposes no caller value, so this path always mints its own.
+        crate::tasks::ensure_run_id(&session.context)?;
         if let Some(store) = &self.state.workflow_store {
             let (source, preset_version) = self.resolve_source_identity(&key.preset_id)?;
             let descriptor = RunDescriptorV1 {
@@ -4861,6 +4869,281 @@ mod tests {
             CapabilityRegistry::with_builtins(),
         ));
         GraphFlowEngine::new_with_storage(storage, caps)
+    }
+
+    /// I-000628: root session creation mints `_run_id`, each root gets its
+    /// own, and an inner-graph child inherits the run id and trace file.
+    #[tokio::test]
+    async fn start_session_stamps_run_id_and_children_inherit_it() {
+        use graph_flow::Task as _;
+
+        let engine = Arc::new(test_engine());
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("run-id-root")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("test graph"),
+        );
+        let session_id = engine
+            .start_session("novel-writing", graph.clone())
+            .await
+            .expect("start session");
+        let other_id = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start second session");
+
+        let ctx = engine.get_context(&session_id).await.expect("root context");
+        let run_id: String = ctx.get("_run_id").expect("run id stamped");
+        assert!(run_id.starts_with("run_"), "run id form: {run_id}");
+        let other_run_id: String = engine
+            .get_context(&other_id)
+            .await
+            .expect("second context")
+            .get("_run_id")
+            .expect("run id stamped on the second session");
+        assert_ne!(other_run_id, run_id, "each root run gets its own id");
+
+        ctx.set("_trace_file", "/tmp/i-000628-trace.jsonl")
+            .expect("set trace file");
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("run-id-inner")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("inner graph"),
+        );
+        let task = crate::tasks::InnerGraphTask::new(
+            engine.clone(),
+            inner.clone(),
+            "A",
+            "_session_id",
+            None,
+        );
+        task.run(ctx.clone()).await.expect("inner graph runs");
+
+        let child_id = engine
+            .attach_existing_child_session(&session_id.0, inner)
+            .await
+            .expect("attach child")
+            .expect("child session exists");
+        let child_ctx = engine.get_context(&child_id).await.expect("child context");
+        assert_eq!(
+            child_ctx.get::<String>("_run_id").as_deref(),
+            Some(run_id.as_str()),
+            "nested child must inherit the run id"
+        );
+        assert_eq!(
+            child_ctx.get::<String>("_trace_file").as_deref(),
+            Some("/tmp/i-000628-trace.jsonl"),
+            "nested child must inherit the trace file"
+        );
+    }
+
+    /// I-000628: spawning a child preserves a supplied `_run_id` and mints one
+    /// when the child context carries none.
+    #[tokio::test]
+    async fn spawn_child_session_preserves_or_mints_run_id() {
+        let engine = test_engine();
+        let parent_graph = Arc::new(
+            graph_flow::GraphBuilder::new("run-id-parent")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("test graph"),
+        );
+        let parent = engine
+            .start_session("novel-writing", parent_graph)
+            .await
+            .expect("start session");
+
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("run-id-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let supplied = graph_flow::Context::new();
+        supplied
+            .set("_run_id", "run_supplied0000000000000000000001")
+            .expect("set supplied run id");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent.0.clone(),
+                inner_graph: inner.clone(),
+                initial_context: supplied,
+            })
+            .await
+            .expect("spawn child");
+        assert_eq!(
+            engine
+                .get_context(&child)
+                .await
+                .expect("child context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some("run_supplied0000000000000000000001"),
+            "a supplied run id must be preserved"
+        );
+
+        let minted_child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent.0.clone(),
+                inner_graph: inner,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child without run id");
+        let minted_run_id: String = engine
+            .get_context(&minted_child)
+            .await
+            .expect("minted child context")
+            .get("_run_id")
+            .expect("run id minted");
+        assert!(
+            minted_run_id.starts_with("run_"),
+            "run id form: {minted_run_id}"
+        );
+    }
+
+    /// Durable engine fixture: a real sqlite workflow store (the paths under
+    /// test persist through it) plus the loaded embedded preset.
+    async fn durable_engine(
+        db: &tempfile::NamedTempFile,
+    ) -> (GraphFlowEngine, Arc<sqlx::SqlitePool>) {
+        let guarded = nexus_local_db::init_engine_pool(db.path())
+            .await
+            .expect("open pool");
+        let pool = Arc::new(guarded.clone_pool());
+        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
+        let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let storage: Arc<dyn SessionStorage> = sqlite;
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        (
+            GraphFlowEngine::new_with_storage_and_workflow_store(storage, store, caps),
+            pool,
+        )
+    }
+
+    fn durable_graph(name: &str) -> Arc<Graph> {
+        Arc::new(
+            graph_flow::GraphBuilder::new(name)
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("durable test graph"),
+        )
+    }
+
+    async fn assert_run_id_stamped(engine: &GraphFlowEngine, session: &SessionId) -> String {
+        let run_id: String = engine
+            .get_context(session)
+            .await
+            .expect("run context")
+            .get("_run_id")
+            .expect("run id stamped on a durable run");
+        assert!(run_id.starts_with("run_"), "run id form: {run_id}");
+        run_id
+    }
+
+    /// I-000628 AC1: both durable preset-run entry points stamp `_run_id` on
+    /// the persisted root checkpoint.
+    #[tokio::test]
+    async fn durable_preset_run_paths_stamp_run_id() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _pool) = durable_engine(&db).await;
+        let loaded = nexus_preset::load_embedded_preset("novel-writing", &engine.current_caps())
+            .expect("embedded preset loads");
+
+        let run = engine
+            .start_preset_run(&loaded, "alice", None, None, durable_graph("durable-root"))
+            .await
+            .expect("start_preset_run");
+        assert_run_id_stamped(&engine, &run).await;
+
+        let input_run = engine
+            .start_preset_run_with_input(
+                "novel-writing:durable-input-run",
+                &loaded,
+                "alice",
+                None,
+                serde_json::Map::new(),
+                None,
+                HashMap::new(),
+                None,
+                None,
+                durable_graph("durable-input-root"),
+            )
+            .await
+            .expect("start_preset_run_with_input");
+        assert_run_id_stamped(&engine, &input_run).await;
+    }
+
+    /// I-000628 AC1: the schedule admission path stamps `_run_id` on the v1
+    /// run row created in the same claim transaction.
+    #[tokio::test]
+    async fn admit_schedule_run_path_stamps_run_id() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, pool) = durable_engine(&db).await;
+        let loaded = nexus_preset::load_embedded_preset("novel-writing", &engine.current_caps())
+            .expect("embedded preset loads");
+
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, execution_policy, \
+              concurrency_kind, current_core_context_version, created_at, updated_at) \
+             VALUES (?, ?, ?, 1, 'pending', 'driven_v1', 'serial', 0, 0, 0)",
+        )
+        .bind("sch-i-000628")
+        .bind("alice")
+        .bind("novel-writing")
+        .execute(&*pool)
+        .await
+        .expect("schedule row");
+
+        let run = engine
+            .admit_schedule_run_with_input(
+                "sch-i-000628",
+                "novel-writing:durable-admit-run",
+                &loaded,
+                "alice",
+                None,
+                serde_json::Map::new(),
+                None,
+                0,
+                0,
+                HashMap::new(),
+                None,
+                None,
+                None,
+                None,
+                durable_graph("durable-admit-root"),
+            )
+            .await
+            .expect("admit_schedule_run_with_input");
+        assert_run_id_stamped(&engine, &run).await;
+    }
+
+    /// I-000628 AC1: the trait `new_session` durable path stamps `_run_id` on
+    /// the persisted root.
+    #[tokio::test]
+    async fn new_session_stamps_run_id() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _pool) = durable_engine(&db).await;
+
+        let session = engine
+            .new_session(
+                SessionKey {
+                    creator_id: "alice".to_string(),
+                    preset_id: "novel-writing".to_string(),
+                    instance_id: "new-session-run-id".to_string(),
+                },
+                Context::new(),
+            )
+            .await
+            .expect("new_session");
+        assert_run_id_stamped(&engine, &session).await;
     }
 
     /// v1.195 P0-T6: the applied-version marker distinguishes a LEGACY run
