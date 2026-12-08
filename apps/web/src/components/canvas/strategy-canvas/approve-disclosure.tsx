@@ -13,7 +13,10 @@
  *
  * States are kept apart so none of them reads as approval-ready:
  * `idle` (not simulated), `failed` (simulate refused), `stale` (the candidate
- * changed after the run) and `runtime` share a disabled Approve.
+ * changed after the run) and `runtime` share a disabled Approve. The caller can
+ * additionally report `trajectoryMismatch` — a retained snapshot walked from a
+ * document other than the displayed one — which is stale for this surface even
+ * when the hook's staleness flag is clear.
  */
 import { useTranslation } from 'react-i18next';
 
@@ -40,6 +43,14 @@ export interface ApproveDisclosureProps {
    * `status` is complete, and the banner follows `status === 'stale'`.
    */
   isStale?: boolean;
+  /**
+   * The retained snapshot was walked from a document other than the one this
+   * surface displays (the applied view displays the applied graph while
+   * Simulate walks the installed preset). `isStale` cannot carry this: the hook
+   * compares its own candidate, not the displayed document. While it holds, the
+   * trajectory is disclosed as stale and Approve stays disabled.
+   */
+  trajectoryMismatch?: boolean;
   trajectory: SimulationTrajectory | null;
   error: unknown;
   /**
@@ -111,6 +122,7 @@ export function ApproveDisclosure({
   onOpenChange,
   status,
   isStale = false,
+  trajectoryMismatch = false,
   trajectory,
   error,
   onApprove,
@@ -135,9 +147,10 @@ export function ApproveDisclosure({
   // carries no collapse coverage at all.
   const hasCollapsedCoverage = trajectory?.collapsed_nodes !== undefined;
   const collapsedNodes: string[] = trajectory?.collapsed_nodes ?? [];
-  // `status` owns the banner; `isStale` only re-adds it while a newer fact
-  // (`running`, `failed`) outranks staleness in `status`.
-  const showStale = status === 'stale' || isStale;
+  // `status` owns the banner; `isStale` re-adds it while a newer fact
+  // (`running`, `failed`) outranks staleness in `status`; a retained snapshot
+  // walked from another document is stale regardless of the hook's candidate.
+  const showStale = status === 'stale' || isStale || trajectoryMismatch;
   // Apply is aimed at a listed approval. Only an absent explicit selection
   // defaults to the newest; an explicitly aimed approval that a refetch no
   // longer lists is never silently re-aimed — a rollback must not become a
@@ -273,7 +286,12 @@ export function ApproveDisclosure({
                 {t('strategy.approve.effectSummary')}
               </dt>
               <dd data-testid="approve-effect-summary" className="text-copy-13 text-gray-1000">
-                {t('strategy.approve.effectSummaryValue', { effect: trajectory.effect_summary })}
+                {t(
+                  hasCollapsedCoverage
+                    ? 'strategy.approve.effectSummaryValue'
+                    : 'strategy.approve.effectSummaryNoCoverage',
+                  { effect: trajectory.effect_summary },
+                )}
               </dd>
             </div>
 
@@ -576,7 +594,9 @@ export function ApproveDisclosure({
           <button
             type="button"
             onClick={onApprove}
-            disabled={status !== 'ready' || !onApprove || Boolean(gateReason)}
+            disabled={
+              status !== 'ready' || !onApprove || Boolean(gateReason) || trajectoryMismatch
+            }
             className="rounded-control bg-purple-700 px-3 py-1.5 text-button-12 text-white hover:bg-purple-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t('strategy.approve.approve')}

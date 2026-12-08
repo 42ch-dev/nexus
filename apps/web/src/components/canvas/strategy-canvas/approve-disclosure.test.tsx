@@ -154,6 +154,12 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     expect(collapsed).not.toHaveTextContent('No collapsed nodes');
     expect(collapsed.querySelector('ul')).toBeNull();
     expect(screen.getByTestId('approve-stubbed-judges')).toBeInTheDocument();
+    // No collapse coverage → the effect copy reports the supplied value without
+    // claiming collapsed nodes were included or implying an upper bound.
+    const effect = screen.getByTestId('approve-effect-summary');
+    expect(effect).toHaveTextContent('as supplied by this trajectory');
+    expect(effect).not.toHaveTextContent(/over explored and collapsed nodes/i);
+    expect(effect).not.toHaveTextContent(/beyond a collapsed node/i);
     expect(screen.queryByTestId('approve-predicted-waits-bound')).not.toBeInTheDocument();
   });
 
@@ -200,6 +206,15 @@ describe('ApproveDisclosure — approval readiness', () => {
     expect(screen.getByTestId('approve-stale')).toBeInTheDocument();
     expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument();
     expect(approveButton()).toBeDisabled();
+  });
+
+  it('shows a stale alert and disables Approve when the trajectory describes another document', () => {
+    const props = renderDisclosure({ trajectoryMismatch: true });
+
+    expect(screen.getByTestId('approve-stale')).toBeInTheDocument();
+    expect(approveButton()).toBeDisabled();
+    fireEvent.click(approveButton());
+    expect(props.onApprove).not.toHaveBeenCalled();
   });
 
   it('keeps a failed simulation distinct from "not simulated" and not approval-ready', () => {

@@ -103,7 +103,14 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
   // Graph markers are admitted only when the retained snapshot describes the document this
   // surface displays: a Compose edit moves that document, and the applied view displays the
   // applied graph while Simulate walks the installed preset. The disclosure and approval keep
-  // receiving `simulation.trajectory`, so a mismatch stays visible as a stale disclosure.
+  // receiving `simulation.trajectory`, but the mismatch is reported explicitly so the surface
+  // never presents it as current and approval cannot freeze it.
+  const trajectoryMismatch = useMemo(
+    () =>
+      simulation.trajectory !== null &&
+      (!document || !simulation.describesDocument(document)),
+    [document, simulation.trajectory, simulation.describesDocument],
+  );
   const graphTrajectory = useMemo(() => {
     if (!document || !simulation.trajectory || simulation.isStale) return null;
     return simulation.describesDocument(document) ? simulation.trajectory : null;
@@ -181,6 +188,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
   }
 
   function handleApprove() {
+    if (trajectoryMismatch) return;
     application.dismissApplication();
     setApplyTargetId(null);
     void approval
@@ -386,6 +394,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
         onOpenChange={setApproveOpen}
         status={simulation.status}
         isStale={simulation.isStale}
+        trajectoryMismatch={trajectoryMismatch}
         trajectory={simulation.trajectory}
         error={simulation.error}
         onRun={handleSimulate}
