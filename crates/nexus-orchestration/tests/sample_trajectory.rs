@@ -25,12 +25,17 @@ fn simulate(document: &WorkflowDocument) -> nexus_contracts::SimulationTrajector
 fn the_sample_trajectory_walks_the_declared_default_judge_branch() {
     let trajectory = simulate(&sample());
 
-    assert_eq!(*trajectory.schema_version, 1);
-    assert_eq!(trajectory.simulation_level, "reachability");
+    assert_eq!(*trajectory.schema_version, 2);
+    assert_eq!(trajectory.simulation_level, "judge_branch_reachability");
     assert_eq!(
         trajectory.nodes_visited,
         ["done", "routing", "trigger_extract"],
-        "the judge's conditional lane is invisible to the default-branch walk"
+        "the judge's conditional lane is not expanded into the explored closure"
+    );
+    assert_eq!(
+        trajectory.collapsed_nodes,
+        ["scheduled_sweep"],
+        "the conditional lane is entered one level and marked collapsed"
     );
     assert_eq!(trajectory.stubbed_judges, ["routing"]);
     assert!(

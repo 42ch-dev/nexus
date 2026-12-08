@@ -54,10 +54,11 @@ export function simulationTrajectory(
   overrides: Partial<SimulationTrajectory> = {},
 ): SimulationTrajectory {
   return {
-    schema_version: 1,
+    schema_version: 2,
     ir_content_hash: 'hash-1',
-    simulation_level: 'reachability',
+    simulation_level: 'judge_branch_reachability',
     nodes_visited: ['done', 'draft', 'routing'],
+    collapsed_nodes: ['pause'],
     predicted_waits: [{ reason: 'manual', subject: 'pause' }],
     effect_summary: 'write_candidate',
     stubbed_judges: ['routing'],

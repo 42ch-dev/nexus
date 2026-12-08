@@ -6,19 +6,21 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusSimulationTrajectory {
-    ///Worst-case effect fence over the visited default-branch nodes and their nested children, compared by the total order `pure < read < write_candidate < external` (a parent is the maximum of its children). The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
+    ///Node ids entered exactly one level through a declared non-default judge outcome (`go`, `nogo`, `conditional`) and not expanded further, sorted lexicographically in `str` order. One id per node, not per branch edge: two alternate edges into the same node list it once. Disjoint from `nodes_visited` because a target the explored closure also reaches counts as explored. A target that is not a node of the document is never listed.
+    pub collapsed_nodes: ::std::vec::Vec<::std::string::String>,
+    ///Worst-case effect fence over `nodes_visited` together with `collapsed_nodes` and their nested children, compared by the total order `pure < read < write_candidate < external` (a parent is the maximum of its children). Effects beyond a collapsed node are not included, because that node is not expanded. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
     pub effect_summary: NexusSimulationTrajectoryEffectSummary,
     ///BLAKE3 canonical content hash recomputed over the request's candidate IR. Never echoed from an optional request `content_hash`.
     pub ir_content_hash: ::std::string::String,
-    ///Node ids reached from `entry`, sorted lexicographically in `str` order (not traversal order), so the same IR yields the same list across runs.
+    ///Node ids on the explored default/linear closure from `entry`, sorted lexicographically in `str` order (not traversal order), so the same IR yields the same list across runs. A node entered through a non-default judge outcome is absent from this list unless the closure also reaches it; absence alone is never evidence that a node was unreached.
     pub nodes_visited: ::std::vec::Vec<::std::string::String>,
-    ///Static parking points reachable from `entry`.
+    ///Static parking points on the explored closure and on the alternate-only nodes in `collapsed_nodes`. Nodes reachable only *through* a collapsed node are not walked, so their waits are not predicted.
     pub predicted_waits: ::std::vec::Vec<SimulationPredictedWait>,
-    ///Trajectory contract revision, fixed at 1 for this shape. A structural change bumps it; adding a `simulation_level` value does not.
+    ///Trajectory contract revision, fixed at 2 for this shape. A structural change bumps it; adding a `simulation_level` value does not.
     pub schema_version: NexusSimulationTrajectorySchemaVersion,
-    ///Open string naming how deeply the walk explored the graph. `reachability` is the only value v0 emits: judge branches are not explored (each `llm_judge` follows its declared default edge and is listed in `stubbed_judges`) and no provider is called. Consumers MUST treat an unknown value as a newer, unsupported level instead of failing deserialization or assuming `reachability`.
+    ///Open string naming how deeply the walk explored the graph. `judge_branch_reachability` is the only value emitted: the default/linear closure is explored (each `llm_judge` follows its single declared `default` edge when it has one and is listed in `stubbed_judges`), and a declared non-default judge outcome whose target is not already on that closure is entered exactly one level and listed in `collapsed_nodes` without being expanded. A target the closure also reaches counts as explored, so not every declared outcome collapses. No provider is called. Consumers MUST treat an unknown value as a newer, unsupported level instead of failing deserialization or assuming a known one.
     pub simulation_level: ::std::string::String,
-    ///Node ids visited through an `exit_when.kind: llm_judge` whose declared default branch was followed without a model call.
+    ///Node ids visited through an `exit_when.kind: llm_judge` that was never evaluated: its declared `default` edge, when it has one, was followed without a model call. A judge with no `default` edge is still stubbed here; only its declared outcomes are entered, one level deep.
     pub stubbed_judges: ::std::vec::Vec<::std::string::String>,
 }
 impl NexusSimulationTrajectory {
@@ -26,7 +28,7 @@ impl NexusSimulationTrajectory {
         Default::default()
     }
 }
-///Worst-case effect fence over the visited default-branch nodes and their nested children, compared by the total order `pure < read < write_candidate < external` (a parent is the maximum of its children). The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
+///Worst-case effect fence over `nodes_visited` together with `collapsed_nodes` and their nested children, compared by the total order `pure < read < write_candidate < external` (a parent is the maximum of its children). Effects beyond a collapsed node are not included, because that node is not expanded. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -90,7 +92,7 @@ for NexusSimulationTrajectoryEffectSummary {
         value.parse()
     }
 }
-///Trajectory contract revision, fixed at 1 for this shape. A structural change bumps it; adding a `simulation_level` value does not.
+///Trajectory contract revision, fixed at 2 for this shape. A structural change bumps it; adding a `simulation_level` value does not.
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(transparent)]
 pub struct NexusSimulationTrajectorySchemaVersion(i64);
@@ -121,7 +123,7 @@ impl ::std::convert::TryFrom<i64> for NexusSimulationTrajectorySchemaVersion {
     fn try_from(
         value: i64,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if ![1_i64].contains(&value) {
+        if ![2_i64].contains(&value) {
             Err("invalid value".into())
         } else {
             Ok(Self(value))
@@ -225,6 +227,10 @@ impl StrategyApproveRequest {
 pub mod builder {
     #[derive(Clone, Debug)]
     pub struct NexusSimulationTrajectory {
+        collapsed_nodes: ::std::result::Result<
+            ::std::vec::Vec<::std::string::String>,
+            ::std::string::String,
+        >,
         effect_summary: ::std::result::Result<
             super::NexusSimulationTrajectoryEffectSummary,
             ::std::string::String,
@@ -257,6 +263,9 @@ pub mod builder {
     impl ::std::default::Default for NexusSimulationTrajectory {
         fn default() -> Self {
             Self {
+                collapsed_nodes: Err(
+                    "no value supplied for collapsed_nodes".to_string(),
+                ),
                 effect_summary: Err("no value supplied for effect_summary".to_string()),
                 ir_content_hash: Err(
                     "no value supplied for ir_content_hash".to_string(),
@@ -274,6 +283,18 @@ pub mod builder {
         }
     }
     impl NexusSimulationTrajectory {
+        pub fn collapsed_nodes<T>(mut self, value: T) -> Self
+        where
+            T: ::std::convert::TryInto<::std::vec::Vec<::std::string::String>>,
+            T::Error: ::std::fmt::Display,
+        {
+            self.collapsed_nodes = value
+                .try_into()
+                .map_err(|e| {
+                    format!("error converting supplied value for collapsed_nodes: {e}")
+                });
+            self
+        }
         pub fn effect_summary<T>(mut self, value: T) -> Self
         where
             T: ::std::convert::TryInto<super::NexusSimulationTrajectoryEffectSummary>,
@@ -366,6 +387,7 @@ pub mod builder {
             value: NexusSimulationTrajectory,
         ) -> ::std::result::Result<Self, super::error::ConversionError> {
             Ok(Self {
+                collapsed_nodes: value.collapsed_nodes?,
                 effect_summary: value.effect_summary?,
                 ir_content_hash: value.ir_content_hash?,
                 nodes_visited: value.nodes_visited?,
@@ -380,6 +402,7 @@ pub mod builder {
     for NexusSimulationTrajectory {
         fn from(value: super::NexusSimulationTrajectory) -> Self {
             Self {
+                collapsed_nodes: Ok(value.collapsed_nodes),
                 effect_summary: Ok(value.effect_summary),
                 ir_content_hash: Ok(value.ir_content_hash),
                 nodes_visited: Ok(value.nodes_visited),

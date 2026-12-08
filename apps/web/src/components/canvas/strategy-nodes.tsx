@@ -105,22 +105,7 @@ export const StrategyStateNode = memo(function StrategyStateNode({
       <Handle type="target" position={Position.Top} className="!h-2.5 !w-2.5 !border-canvas-port !bg-canvas-port" />
       <NodeHeader label={d.label} status={status} />
       <KindTag kind={d.stateKind} />
-      {d.predictedWait ? (
-        <span
-          data-testid="strategy-node-predicted-wait"
-          className="mt-0.5 inline-block rounded-pill bg-amber-100 px-1.5 py-0.5 text-label-12 text-gray-1000"
-        >
-          {t('strategy.node.predictedWait')}
-        </span>
-      ) : null}
-      {d.branchNotExplored ? (
-        <span
-          data-testid="strategy-node-branch-not-explored"
-          className="mt-0.5 inline-block rounded-pill bg-gray-alpha-100 px-1.5 py-0.5 text-label-12 text-gray-900"
-        >
-          {t('strategy.node.branchNotExplored')}
-        </span>
-      ) : null}
+      <SimulationMarkers data={d} />
       {d.description ? <p className="mt-1 text-copy-13 text-gray-900 line-clamp-2">{d.description}</p> : null}
       {d.isInitial ? <span className="mt-1 inline-block text-label-12 text-purple-700">{t('strategy.node.start')}</span> : null}
       <Handle type="source" position={Position.Bottom} className="!h-2.5 !w-2.5 !border-canvas-port !bg-canvas-port" />
@@ -128,6 +113,54 @@ export const StrategyStateNode = memo(function StrategyStateNode({
     </NodeChromeShell>
   );
 });
+
+/**
+ * Static-simulation markers, shared by every strategy node variant.
+ *
+ * The three states are explicit so no renderer infers "not reached" from a
+ * missing marker: `simulated` is the explored closure, `branchNotExplored` is a
+ * node entered one level through a non-default judge outcome, and `notReached`
+ * is a node the walk never reached. With no trajectory none of them is set.
+ */
+function SimulationMarkers({ data }: { data: StrategyNodeData }) {
+  const { t } = useTranslation('canvas');
+  return (
+    <>
+      {data.predictedWait ? (
+        <span
+          data-testid="strategy-node-predicted-wait"
+          className="mt-0.5 inline-block rounded-pill bg-amber-100 px-1.5 py-0.5 text-label-12 text-gray-1000"
+        >
+          {t('strategy.node.predictedWait')}
+        </span>
+      ) : null}
+      {data.simulated ? (
+        <span
+          data-testid="strategy-node-explored"
+          className="mt-0.5 inline-block rounded-pill bg-teal-100 px-1.5 py-0.5 text-label-12 text-gray-1000"
+        >
+          {t('strategy.node.explored')}
+        </span>
+      ) : null}
+      {data.branchNotExplored ? (
+        <span
+          data-testid="strategy-node-branch-not-explored"
+          className="mt-0.5 inline-block rounded-pill bg-gray-alpha-100 px-1.5 py-0.5 text-label-12 text-gray-900"
+        >
+          {t('strategy.node.branchNotExplored')}
+        </span>
+      ) : null}
+      {data.notReached ? (
+        <span
+          data-testid="strategy-node-not-reached"
+          className="mt-0.5 inline-block rounded-pill border border-gray-alpha-400 px-1.5 py-0.5 text-label-12 text-gray-700"
+        >
+          {t('strategy.node.notReached')}
+        </span>
+      ) : null}
+    </>
+  );
+}
 
 /** Inner-graph group node (contains child steps). */
 export const StrategyGroupNode = memo(function StrategyGroupNode({
@@ -151,6 +184,7 @@ export const StrategyGroupNode = memo(function StrategyGroupNode({
       <p className="mt-0.5 text-copy-13 text-gray-700">
         {t('strategy.node.innerGraph', { id: d.innerGraphId })}
       </p>
+      <SimulationMarkers data={d} />
       <Handle type="source" position={Position.Bottom} className="!h-2.5 !w-2.5 !border-canvas-port !bg-canvas-port" />
     </NodeChromeShell>
   );
@@ -177,6 +211,7 @@ export const StrategyJoinNode = memo(function StrategyJoinNode({
       <span className="mt-0.5 inline-block rounded-pill bg-[color-mix(in_srgb,var(--color-purple-700)_12%,transparent)] px-1.5 py-0.5 text-label-12 text-purple-1000">
         {t('strategy.node.join', { strategy: d.convergeStrategy ?? 'wait_for_all' })}
       </span>
+      <SimulationMarkers data={d} />
       <Handle type="source" position={Position.Bottom} className="!h-2.5 !w-2.5 !border-canvas-port !bg-canvas-port" />
     </NodeChromeShell>
   );
@@ -202,6 +237,7 @@ export const StrategyTerminalNode = memo(function StrategyTerminalNode({
       <Handle type="target" position={Position.Top} className="!h-2.5 !w-2.5 !border-canvas-port !bg-canvas-port" />
       <NodeHeader label={d.label} status={status} />
       <span className="mt-0.5 inline-block text-label-12 text-gray-700">{t('strategy.node.end')}</span>
+      <SimulationMarkers data={d} />
     </NodeChromeShell>
   );
 });
@@ -224,6 +260,7 @@ export const StrategyInnerNode = memo(function StrategyInnerNode({
     >
       <Handle type="target" position={Position.Left} className="!h-2.5 !w-2.5 !border-canvas-port !bg-canvas-port" />
       <NodeHeader label={d.label} status={status} />
+      <SimulationMarkers data={d} />
       {d.slotBindingRow ? (
         <span
           data-testid="slot-binding-row"
@@ -286,14 +323,7 @@ export const StrategyPatternSlotNode = memo(function StrategyPatternSlotNode({
       >
         {t(`strategy.node.effect.${d.patternEffectClass ?? 'pure'}`)}
       </span>
-      {d.simulated ? (
-        <span
-          data-testid="pattern-slot-simulated"
-          className="mt-0.5 inline-block rounded-pill bg-teal-100 px-1.5 py-0.5 text-label-12 text-gray-1000"
-        >
-          {t('strategy.node.simulated')}
-        </span>
-      ) : null}
+      <SimulationMarkers data={d} />
       {d.unboundRequired && d.unboundRequired.length > 0 ? (
         <p
           data-testid="pattern-slot-unbound"

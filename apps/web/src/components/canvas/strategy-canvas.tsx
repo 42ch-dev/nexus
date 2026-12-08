@@ -114,7 +114,10 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
       data: {
         revision: document.revision,
         activeSession: strategyState.activeSession,
-        trajectory: simulation.trajectory,
+        // A retained snapshot stops describing the graph once the document moves: its markers
+        // must not paint the edited graph. The disclosure still receives `simulation.trajectory`
+        // and shows it as stale.
+        trajectory: simulation.isStale ? null : simulation.trajectory,
         document,
         patterns: compose.patternsQuery.data?.items,
         expandedSlots: compose.expandedSlots,
@@ -129,6 +132,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
     document,
     refetchSurface,
     strategyState.activeSession,
+    simulation.isStale,
     simulation.trajectory,
     compose.patternsQuery.data,
     compose.expandedSlots,

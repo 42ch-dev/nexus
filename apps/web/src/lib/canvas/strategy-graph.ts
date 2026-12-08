@@ -46,8 +46,10 @@ export interface StrategyNodeData extends Record<string, unknown> {
   status?: string;
   description?: string;
   predictedWait?: 'manual' | 'signal';
-  /** Static-simulation overlay: an `llm_judge` state collapsed to its declared default branch. */
+  /** Static-simulation overlay: a node entered one level through a non-default judge outcome. */
   branchNotExplored?: boolean;
+  /** Static-simulation overlay: the walk did not reach this node at all. */
+  notReached?: boolean;
   /**
    * Absent on every YAML-projected node, so the flag-off render is untouched.
    */
@@ -64,7 +66,7 @@ export interface StrategyNodeData extends Record<string, unknown> {
   expanded?: boolean;
   /** A slot-binding child row of an expanded slot. */
   slotBindingRow?: SlotBindingRow;
-  /** Compose-path simulation overlay: the trajectory visited this node. */
+  /** Static-simulation overlay: the explored closure reached this node. */
   simulated?: boolean;
   /** Slot expand/collapse toggle, patched on by the adapter (compose path only). */
   onToggleExpand?: () => void;

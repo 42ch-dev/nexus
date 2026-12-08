@@ -3,7 +3,10 @@
  * (`.mstar/research/p2-simulator-limits.md` §3, five required elements).
  *
  * The modal is disclosure-first: the trajectory's `simulation_level`,
- * `stubbed_judges`, `effect_summary` and `predicted_waits` decide the copy.
+ * `stubbed_judges`, `collapsed_nodes`, `effect_summary` and `predicted_waits`
+ * decide the copy. Explored and collapsed nodes are disclosed separately: a
+ * collapsed node is reached one level and not expanded, so reading absence from
+ * `nodes_visited` as "unreached" would be wrong.
  * A status-only "simulated" badge is deliberately not renderable here — the
  * five elements either render from the trajectory or the surface is not
  * approval-ready.
@@ -227,6 +230,38 @@ export function ApproveDisclosure({
 
             <div>
               <dt className="text-label-12 text-gray-700">
+                {t('strategy.approve.collapsedNodes')}
+              </dt>
+              <dd data-testid="approve-collapsed-nodes" className="text-copy-13 text-gray-1000">
+                <p>
+                  {t('strategy.approve.exploredNodesCount', {
+                    count: trajectory.nodes_visited.length,
+                  })}
+                </p>
+                <p>
+                  {trajectory.collapsed_nodes.length > 0
+                    ? t('strategy.approve.collapsedNodesCount', {
+                        count: trajectory.collapsed_nodes.length,
+                      })
+                    : t('strategy.approve.collapsedNodesEmpty')}
+                </p>
+                {trajectory.collapsed_nodes.length > 0 ? (
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-copy-13 text-purple-700">
+                      {t('strategy.approve.collapsedNodesExpand')}
+                    </summary>
+                    <ul className="mt-1 flex flex-col gap-0.5 font-mono text-label-12 text-gray-900">
+                      {trajectory.collapsed_nodes.map((id) => (
+                        <li key={id}>{id}</li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+              </dd>
+            </div>
+
+            <div>
+              <dt className="text-label-12 text-gray-700">
                 {t('strategy.approve.effectSummary')}
               </dt>
               <dd data-testid="approve-effect-summary" className="text-copy-13 text-gray-1000">
@@ -256,7 +291,7 @@ export function ApproveDisclosure({
                     data-testid="approve-predicted-waits-bound"
                     className="mt-1 text-label-12 text-gray-700"
                   >
-                    {t('strategy.approve.predictedWaitsDefaultPathOnly')}
+                    {t('strategy.approve.predictedWaitsBounds')}
                   </p>
                 ) : null}
               </dd>
@@ -560,5 +595,5 @@ function errorMessage(error: unknown): string {
 
 /** `simulation_level` → copy. Unknown levels are surfaced as unsupported, never assumed. */
 const LEVEL_COPY: Record<string, string> = {
-  reachability: 'strategy.approve.level.reachability',
+  judge_branch_reachability: 'strategy.approve.level.judgeBranchReachability',
 };
