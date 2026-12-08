@@ -1994,17 +1994,17 @@ fn expression_context_entries(
     let Ok(serialized) = serde_json::to_value(context) else {
         return serde_json::Map::new();
     };
-    serialized
+    let Some(data) = serialized
         .as_object()
         .and_then(|obj| obj.get("data"))
         .and_then(|d| d.as_object())
-        .map(|data| {
-            data.iter()
-                .filter(|(key, _)| !is_hidden_context_key(key))
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
+    else {
+        return serde_json::Map::new();
+    };
+    data.iter()
+        .filter(|(key, _)| !is_hidden_context_key(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
 }
 
 /// Build a JSON object from context keys for expression evaluation.
