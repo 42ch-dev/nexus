@@ -9,7 +9,7 @@ use super::work_commit::{
     claim_work_ref_with_recording, commit_work_bytes_batch, require_executor, resolve_works_dirs,
 };
 use crate::path_is_occupied;
-use crate::{Capability, CapabilityError, WorkspaceExecutor};
+use crate::{Capability, CapabilityError, WorkArtifactBatchProgress, WorkspaceExecutor};
 use async_trait::async_trait;
 use nexus_local_db::{work_chapters, works};
 use serde::Deserialize;
@@ -721,6 +721,11 @@ struct ScaffoldTransaction {
     /// removal until the batch reports them landed: a run that fails before (or
     /// during) the flush must delete no file at all.
     planned: Vec<PathBuf>,
+    /// Landed progress of the batch this transaction is currently awaiting.
+    ///
+    /// Present only while `flush` is in flight: a cancelled future returns no
+    /// count, so `Drop` arms rollback from what this receipt observed.
+    progress: Option<WorkArtifactBatchProgress>,
     files_created: Vec<PathBuf>,
     dirs_created: Vec<PathBuf>,
     /// Whether the executor records its writes instead of landing them. Such a
@@ -734,6 +739,7 @@ impl ScaffoldTransaction {
         Self {
             pending: Vec::new(),
             planned: Vec::new(),
+            progress: None,
             files_created: Vec::new(),
             dirs_created: Vec::new(),
             recording,
@@ -781,13 +787,21 @@ impl ScaffoldTransaction {
         work_ref: &str,
     ) -> Result<(), CapabilityError> {
         let staged = std::mem::take(&mut self.pending);
-        let mut planned = std::mem::take(&mut self.planned);
-        match commit_work_bytes_batch(executor, workspace_root, work_ref, staged).await {
+        let progress = WorkArtifactBatchProgress::new();
+        // Visible to `Drop` while the batch runs: a cancelled future never sees
+        // the returned count, only this receipt.
+        self.progress = Some(progress.clone());
+        let outcome =
+            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress).await;
+        self.progress = None;
+        match outcome {
             Ok(_) => {
+                let mut planned = std::mem::take(&mut self.planned);
                 self.files_created.append(&mut planned);
                 Ok(())
             }
             Err(failure) => {
+                let mut planned = std::mem::take(&mut self.planned);
                 planned.truncate(failure.landed);
                 self.files_created.append(&mut planned);
                 Err(failure.error)
@@ -836,6 +850,13 @@ impl Drop for ScaffoldTransaction {
     fn drop(&mut self) {
         if self.committed || self.recording {
             return;
+        }
+        // A run cancelled mid-flush never saw the batch result: arm exactly the
+        // writes the shared receipt observed as landed.
+        if let Some(progress) = self.progress.take() {
+            let mut planned = std::mem::take(&mut self.planned);
+            planned.truncate(progress.observed());
+            self.files_created.append(&mut planned);
         }
         for f in &self.files_created {
             if let Err(e) = std::fs::remove_file(f) {

@@ -13,7 +13,7 @@ use sqlx::SqlitePool;
 
 use crate::{
     CapabilityError, WorkArtifactBatchEntry, WorkArtifactBatchError, WorkArtifactBatchInput,
-    WorkspaceExecutor,
+    WorkArtifactBatchProgress, WorkspaceExecutor,
 };
 
 /// The injected executor, or the house "provider not wired" refusal.
@@ -356,7 +356,9 @@ pub async fn commit_work_bytes(
 /// falls back to one commit per artifact.
 ///
 /// Returns how many artifacts landed. A refusal carries the landed prefix so a
-/// caller can undo exactly the writes that changed the tree.
+/// caller can undo exactly the writes that changed the tree, and `progress`
+/// reports the same prefix while the batch is still running, so a cancelled
+/// caller reads it without a return value.
 ///
 /// # Errors
 /// Propagates the executor's refusal for the first artifact it refuses;
@@ -366,6 +368,7 @@ pub async fn commit_work_bytes_batch(
     workspace_root: &Path,
     work_ref: &str,
     artifacts: Vec<(PathBuf, String)>,
+    progress: WorkArtifactBatchProgress,
 ) -> Result<usize, WorkArtifactBatchError> {
     executor
         .commit_work_artifact_batch(WorkArtifactBatchInput {
@@ -378,6 +381,7 @@ pub async fn commit_work_bytes_batch(
                     content,
                 })
                 .collect(),
+            progress,
         })
         .await
 }
@@ -966,6 +970,7 @@ mod tests {
                 (PathBuf::from("Stories/ch1.md"), "# One\n".to_string()),
                 (PathBuf::from("README.md"), "# Demo\n".to_string()),
             ],
+            WorkArtifactBatchProgress::new(),
         )
         .await
         .expect("the default batch falls back to per-file commits");
@@ -997,9 +1002,15 @@ mod tests {
     async fn commit_work_bytes_batch_with_no_artifacts_commits_nothing() {
         let executor = RecordingExecutor::new();
 
-        commit_work_bytes_batch(executor.as_ref(), Path::new("/unused"), "demo", Vec::new())
-            .await
-            .expect("an empty batch is a no-op");
+        commit_work_bytes_batch(
+            executor.as_ref(),
+            Path::new("/unused"),
+            "demo",
+            Vec::new(),
+            WorkArtifactBatchProgress::new(),
+        )
+        .await
+        .expect("an empty batch is a no-op");
 
         assert!(executor.commits().is_empty(), "no commit is attempted");
     }

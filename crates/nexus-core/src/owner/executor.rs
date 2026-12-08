@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use nexus_capability::{
-    CapabilityError, WorkArtifactBatchError, WorkArtifactBatchInput, WorkspaceExecutor,
+    CapabilityError, WorkArtifactBatchError, WorkArtifactBatchInput, WorkArtifactBatchProgress,
+    WorkspaceExecutor,
 };
 use nexus_contracts::local::orchestration::{
     WorkArtifactCommitInput, WorkArtifactCommitOutput, WorkspaceCommitInput, WorkspaceCommitOutput,
@@ -139,17 +140,18 @@ impl WorkspaceCommitExecutor {
         workspace_root: &Path,
         work_ref: &str,
         artifacts: Vec<(PathBuf, String)>,
+        progress: &WorkArtifactBatchProgress,
     ) -> Result<usize, WorkArtifactBatchError> {
         match &self.work_artifact {
             WorkArtifactBinding::Filesystem(nexus_home) => {
                 let pool = self.session_manager.pool();
                 FsWorkArtifactPort::new((*pool).clone(), nexus_home.clone())
-                    .commit_batch(workspace_root, work_ref, artifacts)
+                    .commit_batch(workspace_root, work_ref, artifacts, progress)
                     .await
                     .map_err(WorkArtifactBatchError::from)
             }
             WorkArtifactBinding::Recording(port) => port
-                .commit_batch(workspace_root, work_ref, artifacts)
+                .commit_batch(workspace_root, work_ref, artifacts, progress)
                 .await
                 .map_err(WorkArtifactBatchError::from),
             WorkArtifactBinding::Unbound => Err(WorkArtifactBatchError {
@@ -355,6 +357,7 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
             workspace_root,
             work_ref,
             artifacts,
+            progress,
         } = batch;
         let requested_root =
             requested_workspace_root(&self.canonical_workspace_root, &workspace_root)
@@ -365,7 +368,7 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
                 .map_err(|error| WorkArtifactBatchError { landed: 0, error })?;
             staged.push((PathBuf::from(artifact.rel_child), artifact.content));
         }
-        self.commit_batch_into_selected_port(&requested_root, &work_ref, staged)
+        self.commit_batch_into_selected_port(&requested_root, &work_ref, staged, &progress)
             .await
     }
 }
@@ -422,7 +425,7 @@ fn validate_rel_child(rel_child: &str) -> Result<&Path, CapabilityError> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use nexus_capability::WorkArtifactBatchEntry;
+    use nexus_capability::{Capability, WorkArtifactBatchEntry};
     use nexus_local_db::works;
 
     use super::*;
@@ -634,6 +637,7 @@ mod tests {
             .commit_work_artifact_batch(WorkArtifactBatchInput {
                 workspace_root: workspace.path().to_string_lossy().into_owned(),
                 work_ref: WORK_REF.to_string(),
+                progress: WorkArtifactBatchProgress::new(),
                 artifacts: vec![
                     WorkArtifactBatchEntry {
                         rel_child: "Body/chapter-01.md".to_string(),
@@ -710,6 +714,7 @@ mod tests {
             .commit_work_artifact_batch(WorkArtifactBatchInput {
                 workspace_root: unrelated.path().to_string_lossy().into_owned(),
                 work_ref: WORK_REF.to_string(),
+                progress: WorkArtifactBatchProgress::new(),
                 artifacts: vec![entry.clone()],
             })
             .await
@@ -725,6 +730,7 @@ mod tests {
             .commit_work_artifact_batch(WorkArtifactBatchInput {
                 workspace_root: workspace.path().to_string_lossy().into_owned(),
                 work_ref: WORK_REF.to_string(),
+                progress: WorkArtifactBatchProgress::new(),
                 artifacts: vec![
                     entry,
                     WorkArtifactBatchEntry {
@@ -748,6 +754,63 @@ mod tests {
         assert!(
             !workspace.path().join("Works").exists(),
             "no child before the refused one is written"
+        );
+    }
+
+    /// A post-rename failure is counted as landed, so the scaffold's rollback
+    /// restores the bytes it already replaced and removes the file it already
+    /// created. The failure is a bounded fault injection at the write boundary,
+    /// not a platform-specific fsync failure.
+    #[tokio::test]
+    async fn an_essay_rollback_undoes_a_failed_but_renamed_artifact() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+        let work_dir = root.join("Works").join(WORK_REF);
+        std::fs::create_dir_all(&work_dir).expect("work dir");
+        std::fs::write(work_dir.join("README.md"), "ORIGINAL\n").expect("seed readme");
+        let outline = work_dir.join("Outlines/outline.md");
+        crate::content::inject_post_rename_failure(&outline);
+
+        let essay = nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+            .with_workspace_executor(Some(executor));
+        let error = essay
+            .run(serde_json::json!({
+                "creator_id": CREATOR,
+                "work_id": WORK_ID,
+                "work_ref": WORK_REF,
+                "title": "Post-rename Essay",
+            }))
+            .await
+            .expect_err("the injected post-rename failure fails the scaffold");
+        assert!(
+            matches!(error, CapabilityError::Internal(_)),
+            "expected the write refusal, got: {error}"
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(work_dir.join("README.md")).expect("read readme"),
+            "ORIGINAL\n",
+            "the landed overwrite is restored"
+        );
+        assert!(
+            !outline.exists(),
+            "the failed-but-renamed file is rolled back"
+        );
+        assert!(
+            !work_dir.join("Drafts").exists(),
+            "directories this run created are removed"
+        );
+        assert_eq!(
+            nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read"),
+            None,
+            "the failed batch releases the lock"
         );
     }
 

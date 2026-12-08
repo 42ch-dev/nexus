@@ -27,6 +27,7 @@ use crate::content::{create_parent_dirs, fsync_write_atomic_reported, WorkLock};
 use crate::error::CoreError as NexusApiError;
 use crate::slug::validate_slug_name;
 use crate::works::RuntimeLockGuard;
+use nexus_capability::WorkArtifactBatchProgress;
 
 /// A raw tool path classified against the `Works/<work_ref>/` shape.
 #[derive(Debug)]
@@ -228,6 +229,7 @@ pub(crate) trait WorkArtifactPort {
         workspace_root: &Path,
         work_ref: &str,
         artifacts: Vec<(PathBuf, String)>,
+        progress: &WorkArtifactBatchProgress,
     ) -> Result<usize, BatchCommitError> {
         let mut landed = 0;
         for (rel_child, content) in artifacts {
@@ -240,6 +242,7 @@ pub(crate) trait WorkArtifactPort {
             .await
             .map_err(|error| BatchCommitError { landed, error })?;
             landed += 1;
+            progress.record(landed);
         }
         Ok(landed)
     }
@@ -438,6 +441,7 @@ impl FsWorkArtifactPort {
         workspace_root: &Path,
         work_ref: &str,
         artifacts: Vec<(PathBuf, String)>,
+        progress: &WorkArtifactBatchProgress,
     ) -> Result<usize, BatchCommitError> {
         let mut landed = 0;
         for (rel_child, content) in artifacts {
@@ -450,13 +454,17 @@ impl FsWorkArtifactPort {
                 })
                 .await
             {
-                Ok(()) => landed += 1,
+                Ok(()) => {
+                    landed += 1;
+                    progress.record(landed);
+                }
                 Err(refusal) => {
                     // A post-rename durability failure already published these
                     // bytes: the artifact changed the tree even though the
                     // batch fails here.
                     if refusal.landed {
                         landed += 1;
+                        progress.record(landed);
                     }
                     return Err(BatchCommitError {
                         landed,
@@ -615,6 +623,7 @@ impl WorkArtifactPort for FsWorkArtifactPort {
         workspace_root: &Path,
         work_ref: &str,
         artifacts: Vec<(PathBuf, String)>,
+        progress: &WorkArtifactBatchProgress,
     ) -> Result<usize, BatchCommitError> {
         if artifacts.is_empty() {
             return Ok(0);
@@ -633,7 +642,7 @@ impl WorkArtifactPort for FsWorkArtifactPort {
             .map_err(|error| BatchCommitError { landed: 0, error })?
         {
             return self
-                .write_all_locked(workspace_root, work_ref, artifacts)
+                .write_all_locked(workspace_root, work_ref, artifacts, progress)
                 .await;
         }
 
@@ -642,7 +651,7 @@ impl WorkArtifactPort for FsWorkArtifactPort {
             .await
             .map_err(|error| BatchCommitError { landed: 0, error })?;
         let result = self
-            .write_all_locked(workspace_root, work_ref, artifacts)
+            .write_all_locked(workspace_root, work_ref, artifacts, progress)
             .await;
         lock.release().await;
         result
@@ -1259,7 +1268,12 @@ mod tests {
 
         let landed = fixture
             .port
-            .commit_batch(fixture.workspace.path(), WORK_REF, artifacts)
+            .commit_batch(
+                fixture.workspace.path(),
+                WORK_REF,
+                artifacts,
+                &WorkArtifactBatchProgress::new(),
+            )
             .await
             .expect("batch commit");
         assert_eq!(landed, 3, "every artifact of the batch landed");
@@ -1287,7 +1301,12 @@ mod tests {
 
         let landed = fixture
             .port
-            .commit_batch(fixture.workspace.path(), WORK_REF, Vec::new())
+            .commit_batch(
+                fixture.workspace.path(),
+                WORK_REF,
+                Vec::new(),
+                &WorkArtifactBatchProgress::new(),
+            )
             .await
             .expect("an empty batch is a no-op");
         assert_eq!(landed, 0, "an empty batch lands nothing");
@@ -1312,7 +1331,12 @@ mod tests {
             ];
             let error = fixture
                 .port
-                .commit_batch(fixture.workspace.path(), WORK_REF, artifacts)
+                .commit_batch(
+                    fixture.workspace.path(),
+                    WORK_REF,
+                    artifacts,
+                    &WorkArtifactBatchProgress::new(),
+                )
                 .await
                 .expect_err("an invalid child refuses the batch");
             assert_eq!(error.landed, 0, "a shape refusal precedes every byte");
@@ -1351,7 +1375,12 @@ mod tests {
 
         let error = fixture
             .port
-            .commit_batch(fixture.workspace.path(), WORK_REF, artifacts)
+            .commit_batch(
+                fixture.workspace.path(),
+                WORK_REF,
+                artifacts,
+                &WorkArtifactBatchProgress::new(),
+            )
             .await
             .expect_err("the second write fails");
 
@@ -1403,7 +1432,12 @@ mod tests {
 
         let landed = fixture
             .port
-            .commit_batch(fixture.workspace.path(), WORK_REF, artifacts)
+            .commit_batch(
+                fixture.workspace.path(),
+                WORK_REF,
+                artifacts,
+                &WorkArtifactBatchProgress::new(),
+            )
             .await
             .expect("a schedule-driven run writes under its own holder");
         assert_eq!(landed, 2, "both artifacts landed under the schedule holder");
@@ -1422,6 +1456,64 @@ mod tests {
             lock_transitions(&fixture.pool).await.is_empty(),
             "the schedule holder is written under, never acquired"
         );
+    }
+
+    /// Bounded fault injection at the write boundary: the artifact's bytes are
+    /// renamed into place, then the writer reports a post-rename failure. The
+    /// batch must count it as landed — so a caller rolls it back — and release
+    /// the lock, instead of hiding published bytes behind an "unlanded" refusal.
+    #[tokio::test]
+    async fn commit_batch_counts_a_failed_but_renamed_artifact() {
+        let fixture = fixture(true).await;
+        record_lock_transitions(&fixture.pool).await;
+        let target = fixture.workspace.path().join("Works/demo/README.md");
+        std::fs::create_dir_all(target.parent().expect("target parent")).expect("work dir");
+        std::fs::write(&target, "# user\n").expect("seed user file");
+        crate::content::inject_post_rename_failure(&target);
+        let progress = WorkArtifactBatchProgress::new();
+
+        let error = fixture
+            .port
+            .commit_batch(
+                fixture.workspace.path(),
+                WORK_REF,
+                vec![
+                    (PathBuf::from("README.md"), "# template\n".to_string()),
+                    (PathBuf::from("Stories/ch1.md"), "# one\n".to_string()),
+                ],
+                &progress,
+            )
+            .await
+            .expect_err("the injected post-rename failure stops the batch");
+
+        assert_eq!(
+            error.landed, 1,
+            "the renamed artifact changed the tree and must be counted"
+        );
+        assert_eq!(
+            progress.observed(),
+            1,
+            "the receipt reports the same prefix while the batch runs"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "# template\n",
+            "the injected failure happens after the rename, so the bytes landed"
+        );
+        assert!(
+            !fixture
+                .workspace
+                .path()
+                .join("Works/demo/Stories/ch1.md")
+                .exists(),
+            "nothing after the failure is written"
+        );
+        assert_eq!(
+            holder(&fixture.pool).await,
+            None,
+            "the lock is released after the failure"
+        );
+        assert_one_lock_cycle(&lock_transitions(&fixture.pool).await);
     }
 
     #[cfg(unix)]
@@ -1443,7 +1535,12 @@ mod tests {
 
         let error = fixture
             .port
-            .commit_batch(fixture.workspace.path(), WORK_REF, artifacts)
+            .commit_batch(
+                fixture.workspace.path(),
+                WORK_REF,
+                artifacts,
+                &WorkArtifactBatchProgress::new(),
+            )
             .await
             .expect_err("an escaping symlink refuses");
 

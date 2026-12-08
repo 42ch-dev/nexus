@@ -233,6 +233,39 @@ pub struct WorkArtifactBatchEntry {
     pub content: String,
 }
 
+/// Live count of the artifacts a running batch has already landed.
+///
+/// The batch records each artifact as soon as it is known to be in place, so a
+/// caller whose future is cancelled before the batch returns can still undo
+/// exactly the prefix that changed the tree. The returned count stays the
+/// authoritative result of a completed batch; this receipt covers the case
+/// where there is no result.
+#[derive(Debug, Clone, Default)]
+pub struct WorkArtifactBatchProgress(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl WorkArtifactBatchProgress {
+    /// A receipt reporting no landed artifact yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record that `landed` artifacts are now in place.
+    ///
+    /// Monotonic: a late or repeated report never lowers the count, so a reader
+    /// running concurrently with the batch only ever moves forward.
+    pub fn record(&self, landed: usize) {
+        self.0
+            .fetch_max(landed, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The number of artifacts observed as landed so far.
+    #[must_use]
+    pub fn observed(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 /// A batch of Work artifact writes for ONE Work and ONE workspace root.
 ///
 /// Naming both once makes a mixed batch unrepresentable, so the production
@@ -245,6 +278,8 @@ pub struct WorkArtifactBatchInput {
     pub work_ref: String,
     /// The staged writes, in commit order.
     pub artifacts: Vec<WorkArtifactBatchEntry>,
+    /// Shared landed progress, updated as each artifact is known to be in place.
+    pub progress: WorkArtifactBatchProgress,
 }
 
 /// A failed batch commit and how many of its artifacts had already landed.
@@ -334,7 +369,9 @@ pub trait WorkspaceExecutor: Send + Sync {
     /// `daemon:schedule:<id>` holder is written under, never re-acquired.
     ///
     /// Returns how many artifacts landed: the whole batch on success, and on a
-    /// refusal the prefix already written before it.
+    /// refusal the prefix already written before it. The input's
+    /// [`WorkArtifactBatchProgress`] is updated as each artifact lands, so a
+    /// cancelled caller can read the same prefix without a return value.
     ///
     /// Default falls back to one [`Self::commit_work_artifact`] per artifact,
     /// so an executor that does not batch keeps its per-file behavior. An
@@ -351,6 +388,7 @@ pub trait WorkspaceExecutor: Send + Sync {
             workspace_root,
             work_ref,
             artifacts,
+            progress,
         } = batch;
         let mut landed = 0;
         for artifact in artifacts {
@@ -365,6 +403,7 @@ pub trait WorkspaceExecutor: Send + Sync {
             .await
             .map_err(|error| WorkArtifactBatchError { landed, error })?;
             landed += 1;
+            progress.record(landed);
         }
         Ok(landed)
     }

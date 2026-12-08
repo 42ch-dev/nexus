@@ -192,6 +192,72 @@ impl WorkspaceExecutor for BatchCalls {
     }
 }
 
+/// The real executor, interrupted between artifacts: it commits the first
+/// artifact as a real one-artifact batch (real port, real lock, real receipt),
+/// signals, then suspends forever. Dropping the scaffold future here is a flush
+/// cancelled after its first write published, so only the shared landed receipt
+/// can tell the rollback what to undo.
+struct InterruptedBatch {
+    inner: Arc<dyn WorkspaceExecutor>,
+    reached: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl WorkspaceExecutor for InterruptedBatch {
+    fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+        self.inner.workspace_root()
+    }
+
+    fn records_work_artifacts(&self) -> bool {
+        self.inner.records_work_artifacts()
+    }
+
+    async fn open(
+        &self,
+        input: WorkspaceOpenInput,
+    ) -> Result<WorkspaceOpenOutput, CapabilityError> {
+        self.inner.open(input).await
+    }
+
+    async fn commit(
+        &self,
+        input: WorkspaceCommitInput,
+    ) -> Result<WorkspaceCommitOutput, CapabilityError> {
+        self.inner.commit(input).await
+    }
+
+    async fn commit_work_artifact(
+        &self,
+        input: WorkArtifactCommitInput,
+    ) -> Result<WorkArtifactCommitOutput, CapabilityError> {
+        self.inner.commit_work_artifact(input).await
+    }
+
+    async fn commit_work_artifact_batch(
+        &self,
+        batch: WorkArtifactBatchInput,
+    ) -> Result<usize, WorkArtifactBatchError> {
+        let WorkArtifactBatchInput {
+            workspace_root,
+            work_ref,
+            mut artifacts,
+            progress,
+        } = batch;
+        let first = artifacts.remove(0);
+        self.inner
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root,
+                work_ref,
+                artifacts: vec![first],
+                progress,
+            })
+            .await?;
+        self.reached.notify_one();
+        std::future::pending::<()>().await;
+        Ok(1)
+    }
+}
+
 /// The pieces one production-shaped run needs: the CLI home the port resolves
 /// the active creator/workspace from, the canonical workspace root the executor
 /// was built for, the unrelated cwd, and the engine pool both halves share.
@@ -966,6 +1032,96 @@ async fn a_pre_flush_failure_arms_no_file_rollback() {
             "{work_id}: the failed run restores the claimed work_ref"
         );
     }
+}
+
+/// F-001: a flush cancelled after its first artifact published must roll that
+/// prefix back. The batch future is dropped before it can return a count, so the
+/// transaction's `Drop` reads the shared landed receipt instead.
+///
+/// The abort lands after the interior one-artifact batch returned, so that
+/// batch's `lock.release()` completed; a cancellation while the batch still
+/// holds its lock is not repaired here — the runtime-lock TTL is the explicit
+/// guarantee for that window, and no cancellation-safe release is claimed.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_cancelled_flush_rolls_back_the_published_prefix() {
+    let fx = fixture().await;
+    let _cwd = CwdGuard::enter(fx.cwd.path());
+
+    let work_id = "wrk_cancel_essay";
+    works::create_work(&fx.pool, &work_record(work_id))
+        .await
+        .expect("works row");
+
+    let work_dir = fx.root.path().join("Works").join("cancel-essay");
+    std::fs::create_dir_all(&work_dir).expect("work dir");
+    std::fs::write(work_dir.join("README.md"), "ORIGINAL\n").expect("seed readme");
+    // A path the interrupted batch never reaches.
+    let later = work_dir.join("Outlines/outline.md");
+    std::fs::create_dir_all(later.parent().expect("outline parent")).expect("outlines dir");
+    std::fs::write(&later, "USER OUTLINE\n").expect("seed user outline");
+
+    let reached = Arc::new(tokio::sync::Notify::new());
+    let executor: Arc<dyn WorkspaceExecutor> = Arc::new(InterruptedBatch {
+        inner: Arc::clone(&fx.executor),
+        reached: Arc::clone(&reached),
+    });
+    let essay = Arc::new(
+        EssayProjectScaffold::with_pool((*fx.pool).clone()).with_workspace_executor(Some(executor)),
+    );
+    let batches_before = fx.batches.count();
+    let handle = tokio::spawn(async move {
+        essay
+            .run(json!({
+                "creator_id": CREATOR,
+                "work_id": work_id,
+                "work_ref": "cancel-essay",
+                "title": "Cancelled Essay",
+            }))
+            .await
+    });
+
+    reached.notified().await;
+    handle.abort();
+    let _ = handle.await;
+
+    assert_eq!(
+        std::fs::read_to_string(work_dir.join("README.md")).expect("read readme"),
+        "ORIGINAL\n",
+        "the published overwrite is restored from the receipt's landed prefix"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&later).expect("read user outline"),
+        "USER OUTLINE\n",
+        "a path the batch never reached keeps the user's bytes"
+    );
+    assert!(
+        !work_dir.join("Logs").exists(),
+        "directories this run created are still removed"
+    );
+    assert_eq!(
+        fx.batches.count(),
+        batches_before + 1,
+        "one real batch call reached the port before the interruption"
+    );
+    assert_eq!(
+        stored_holder(&fx.pool, work_id).await,
+        None,
+        "the completed interior batch released the Work lock"
+    );
+    assert_one_lock_cycle(&lock_transitions(&fx.pool, work_id).await);
+
+    // The cancelled `WorkRefClaim` reverts from its own `Drop`, on a spawned
+    // task, so give that task a bounded window.
+    let mut restored = false;
+    for _ in 0..200 {
+        if stored_work_ref(&fx.pool, work_id).await.is_none() {
+            restored = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(restored, "the cancelled run restores the claimed work_ref");
 }
 
 #[tokio::test(flavor = "multi_thread")]

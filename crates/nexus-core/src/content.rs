@@ -289,6 +289,42 @@ pub async fn create_parent_dirs(parent: &Path) -> std::io::Result<()> {
 /// and keeps the sibling in the same directory for the rename.
 const ATOMIC_TEMP_PREFIX: &str = ".nexus-atomic-";
 
+/// Test-only fault injection at the write boundary: the next atomic write whose
+/// target matches reports a post-rename failure even though the rename landed.
+///
+/// A real `DirSync` failure is not portable to induce, so this seam proves the
+/// batch and the scaffold count (and roll back) a failure that happens after
+/// publication. Keyed by the exact absolute target, so parallel tests that write
+/// elsewhere are unaffected.
+#[cfg(test)]
+static POST_RENAME_FAILURE: std::sync::Mutex<Vec<std::path::PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Arm the post-rename failure for `target`; consumed by the next write to it.
+///
+/// A list, not a single slot: tests in one process run in parallel and each may
+/// arm its own target.
+#[cfg(test)]
+pub fn inject_post_rename_failure(target: &Path) {
+    POST_RENAME_FAILURE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(target.to_path_buf());
+}
+
+/// Whether this write must report the armed post-rename failure.
+#[cfg(test)]
+fn take_post_rename_failure(target: &Path) -> bool {
+    let mut armed = POST_RENAME_FAILURE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(index) = armed.iter().position(|path| path == target) else {
+        return false;
+    };
+    armed.remove(index);
+    true
+}
+
 /// A fresh sibling temp path for one staged write.
 ///
 /// The kernel creates this path exclusively, so a per-call name is required:
@@ -446,6 +482,18 @@ async fn fsync_write_atomic_reported_at(
         }
         Err(failure) => Err(failure),
     };
+
+    #[cfg(test)]
+    let write_result = write_result.and_then(|()| {
+        if take_post_rename_failure(&target) {
+            Err(AtomicWriteFailure {
+                landed: true,
+                error: std::io::Error::other("injected post-rename failure"),
+            })
+        } else {
+            Ok(())
+        }
+    });
 
     cleanup_temp_on_failure(write_result, &temp_path, created.load(Ordering::SeqCst)).await
 }
@@ -1327,6 +1375,37 @@ mod tests {
         assert!(!failure.landed, "a rename refusal publishes nothing");
         assert!(target.is_dir(), "the refusing target is untouched");
         assert!(!temp_path.exists(), "the owned temp is cleaned up");
+    }
+
+    /// The bounded fault injection reports a failure after the rename: the
+    /// target already holds the new bytes, so the batch must count it as landed
+    /// and a rollback must undo it.
+    #[tokio::test]
+    async fn injected_post_rename_failure_reports_landed_bytes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join("chapter.md");
+        std::fs::write(&target, "old bytes").expect("seed target");
+        inject_post_rename_failure(&target);
+
+        let failure = fsync_write_atomic_reported(target.clone(), "new bytes".to_string())
+            .await
+            .expect_err("the injected failure reports after the rename");
+
+        assert!(failure.landed, "the rename already published the bytes");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "new bytes",
+            "the injected failure happens after publication"
+        );
+
+        // One-shot: the next write to the same target succeeds.
+        fsync_write_atomic_reported(target.clone(), "later bytes".to_string())
+            .await
+            .expect("the injection is consumed");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "later bytes"
+        );
     }
 
     /// A successful write reports no failure, so a batch counts every artifact.
