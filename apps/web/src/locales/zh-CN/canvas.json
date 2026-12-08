@@ -356,7 +356,7 @@
         "pinChanged": "模式 {{id}}@{{version}} 已更改：记录哈希 {{recorded}}，当前哈希 {{current}}。请恢复记录哈希对应的原始固定内容，然后重试应用该快照；或选择另一个有效快照或新候选。",
         "pinUnavailable": "模式 {{id}}@{{version}} 不可用。请恢复原始固定的模式包或模式库访问，然后重试应用该快照。",
         "pinsRegistryUnreadable": "模式库无法读取。请恢复模式库访问，然后重试应用该快照。",
-        "pinsRecordInvalid": "冻结快照的模式固定无效：{{detail}}。请选择另一个有效快照，或编辑候选、重新模拟并批准新快照。"
+        "pinsRecordInvalid": "冻结快照的模式固定无效。请选择另一个有效快照，或编辑候选、重新模拟并批准新快照。"
       }
     },
     "draftTransitionEditor": "草稿转换编辑器",
