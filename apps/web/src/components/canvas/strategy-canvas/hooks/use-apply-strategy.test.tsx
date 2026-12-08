@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useLayoutEffect, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -12,11 +12,24 @@ import {
   type UseApplyStrategyResult,
 } from './use-apply-strategy';
 
-const { applyStrategy } = vi.hoisted(() => ({ applyStrategy: vi.fn() }));
+const clientBox = vi.hoisted(() => {
+  const applyStrategy = vi.fn();
+  return {
+    applyStrategy,
+    client: { applyStrategy },
+    current: { applyStrategy },
+  };
+});
 
 vi.mock('@/lib/client-context', () => ({
-  useNexusClient: () => ({ applyStrategy }),
+  useNexusClient: () => clientBox.current,
 }));
+
+const { applyStrategy } = clientBox;
+
+afterEach(() => {
+  clientBox.current = clientBox.client;
+});
 
 function withResolvers<T>(): {
   promise: Promise<T>;
@@ -529,6 +542,90 @@ describe('useApplyStrategy', () => {
     expect(result.current.application).toEqual({
       kind: 'applied',
       applied: appliedRow('apl_a'),
+    });
+  });
+
+  it('does not coalesce a superseded client request into the new client', async () => {
+    const oldTarget = withResolvers<AppliedStrategy>();
+    applyStrategy.mockReturnValue(oldTarget.promise);
+
+    const { result, rerender } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let oldCall!: Promise<AppliedStrategy>;
+    act(() => {
+      oldCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    // A new client identity (auth epoch or config) must start clean.
+    const nextApply = vi.fn();
+    const newTarget = withResolvers<AppliedStrategy>();
+    nextApply.mockReturnValue(newTarget.promise);
+    clientBox.current = { applyStrategy: nextApply };
+
+    rerender();
+    expect(result.current.application).toBeNull();
+
+    let newCall!: Promise<AppliedStrategy>;
+    act(() => {
+      newCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    // Same approval, but the old in-flight request is not reused.
+    expect(nextApply).toHaveBeenCalledTimes(1);
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    await act(async () => {
+      oldTarget.resolve(appliedRow('apl_old_client'));
+      await oldCall;
+    });
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    await act(async () => {
+      newTarget.resolve(appliedRow('apl_new_client'));
+      await newCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_new_client'),
+    });
+  });
+
+  it('ignores a late refusal from a superseded client', async () => {
+    const oldTarget = withResolvers<AppliedStrategy>();
+    applyStrategy.mockReturnValue(oldTarget.promise);
+
+    const { result, rerender } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let oldCall!: Promise<unknown>;
+    act(() => {
+      oldCall = result.current.apply({ content_hash: 'a'.repeat(64) }).catch((error) => error);
+    });
+
+    const nextApply = vi.fn();
+    clientBox.current = { applyStrategy: nextApply };
+    rerender();
+
+    await act(async () => {
+      nextApply.mockResolvedValueOnce(appliedRow('apl_new_client'));
+      await result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_new_client'),
+    });
+
+    await act(async () => {
+      oldTarget.reject(
+        new NexusClientError(422, 'invalid_input', 'input validation failed', {
+          code: 'apply_refused',
+          reason: 'already_applied',
+        }),
+      );
+      await oldCall;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_new_client'),
     });
   });
 
