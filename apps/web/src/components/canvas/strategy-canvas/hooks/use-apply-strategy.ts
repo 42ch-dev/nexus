@@ -9,13 +9,13 @@
  * message, so `already_applied` never renders as a generic failure. Nothing
  * auto-retries; the applied identity comes from the response, never a reload.
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import type { StrategyAppliedStatus } from '@42ch/nexus-contracts';
 
 import { useNexusClient } from '@/lib/client-context';
-import { NexusClientError } from '@/lib/nexus';
+import { NexusClientError, type NexusClient } from '@/lib/nexus';
 import { queryKeys } from '@/lib/nexus/query-keys';
 
 /** One immutable apply row, as the wire returns it. */
@@ -33,39 +33,169 @@ export function applyRefusalMessage(error: NexusClientError): string {
   return typeof reason === 'string' && reason !== '' ? reason : error.message;
 }
 
-export function useApplyStrategy(presetId: string) {
+/**
+ * Render state is kept per preset so a switch shows nothing new. Ownership lives
+ * in `latestRequest`, not in the visible rows: dismissing feedback clears the
+ * display only, never the identity of the newest request, so an older response
+ * can never be mistaken for it. A settled row is a confirmation for the visit
+ * that produced it, never authoritative status: leaving the target and coming
+ * back does not re-present a result that may have changed out of band.
+ * A second apply for the same target and approval that already has a request in
+ * flight reuses it: the duplicate never reaches the daemon, so its
+ * `already_applied` refusal can never replace the real success both callers are
+ * waiting on. A different approval is a genuinely new request, keeps its own
+ * identity and is subject to the newest-wins guard.
+ */
+type TargetRow = { visit: number; state: ApplyRenderState };
+type InFlightRequest = {
+  client: NexusClient;
+  requestId: number;
+  promise?: Promise<AppliedStrategy>;
+};
+type VisitState = { presetId: string; visits: Map<string, number> };
+
+export interface UseApplyStrategyResult {
+  application: ApplyRenderState | null;
+  apply: (approval: { content_hash: string }) => Promise<AppliedStrategy>;
+  dismissApplication: () => void;
+}
+
+/** Layout effects keep the async mirror current at commit; SSR falls back to an effect. */
+const useCommitEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
+
+export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
   const client = useNexusClient();
   const queryClient = useQueryClient();
-  const [state, setState] = useState<ApplyRenderState | null>(null);
+  const [rows, setRows] = useState<Map<string, TargetRow>>(() => new Map());
+  const [visitState, setVisitState] = useState<VisitState>(() => ({
+    presetId: '',
+    visits: new Map(),
+  }));
+  const visitsRef = useRef(visitState.visits);
+  const activeClient = useRef(client);
+  const latestRequest = useRef(new Map<string, number>());
+  const inFlight = useRef(new Map<string, Map<string, InFlightRequest>>());
+  const requestCounter = useRef(0);
 
-  const apply = useCallback(
-    async (approval: { content_hash: string }) => {
-      setState({ kind: 'pending' });
-      try {
-        const applied = await client.applyStrategy(presetId, {
-          approval_content_hash: approval.content_hash,
-        });
-        setState({ kind: 'applied', applied });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.strategies.applied(presetId) });
-        return applied;
-      } catch (error) {
-        if (error instanceof NexusClientError) {
-          setState({ kind: 'refused', message: applyRefusalMessage(error) });
-        } else {
-          setState({
-            kind: 'refused',
-            message: error instanceof Error ? error.message : String(error),
-          });
-        }
-        throw error;
-      }
+  // Rendering the first time for a preset advances its visit synchronously, before
+  // commit; React discards that render, so an aborted render changes nothing.
+  if (visitState.presetId !== presetId) {
+    setVisitState((prev) => {
+      const visits = new Map(prev.visits);
+      visits.set(presetId, (visits.get(presetId) ?? 0) + 1);
+      return { presetId, visits };
+    });
+  }
+
+  // The async read mirror is written at commit, never during render: a request
+  // settling right after the return commit already sees the new visit.
+  useCommitEffect(() => {
+    visitsRef.current = visitState.visits;
+  }, [visitState]);
+
+  // A new client identity (auth epoch or config) owns a different daemon session:
+  // discard every old request's ownership, coalescing slot and confirmation before
+  // any new apply can run on the new client.
+  useCommitEffect(() => {
+    if (activeClient.current === client) return;
+    activeClient.current = client;
+    latestRequest.current = new Map();
+    inFlight.current = new Map();
+    setRows(new Map());
+  }, [client]);
+
+  const row = rows.get(presetId);
+  const application =
+    row === undefined
+      ? null
+      : row.state.kind === 'pending' ||
+          row.visit === (visitState.visits.get(presetId) ?? 0)
+        ? row.state
+        : null;
+
+  const writeIfLatest = useCallback(
+    (target: string, owner: NexusClient, requestId: number, state: ApplyRenderState) => {
+      // A request from a superseded client may resolve its caller, never this row.
+      if (activeClient.current !== owner) return;
+      // Only the target's newest request may settle its row, present or dismissed.
+      if (latestRequest.current.get(target) !== requestId) return;
+      // Captured before enqueueing the write; the updater stays free of ref reads.
+      const visit = visitsRef.current.get(target) ?? 0;
+      setRows((prev) => new Map(prev).set(target, { visit, state }));
     },
-    [client, presetId, queryClient],
+    [],
   );
 
-  return {
-    application: state,
-    apply,
-    dismissApplication: useCallback(() => setState(null), []),
-  };
+  const apply = useCallback(
+    (approval: { content_hash: string }): Promise<AppliedStrategy> => {
+      const target = presetId;
+      const { content_hash: contentHash } = approval;
+      const byHash = inFlight.current.get(target);
+      const pending = byHash?.get(contentHash);
+      if (pending?.client === client && pending.promise !== undefined) {
+        // A re-apply after dismissal must look like the request it is: pending
+        // again, and the owner again, without sending a duplicate to the daemon.
+        latestRequest.current.set(target, pending.requestId);
+        const visit = visitsRef.current.get(target) ?? 0;
+        setRows((prev) =>
+          new Map(prev).set(target, { visit, state: { kind: 'pending' } }),
+        );
+        return pending.promise;
+      }
+
+      const requestId = ++requestCounter.current;
+      latestRequest.current.set(target, requestId);
+      const visit = visitsRef.current.get(target) ?? 0;
+      setRows((prev) => new Map(prev).set(target, { visit, state: { kind: 'pending' } }));
+
+      const store = byHash ?? new Map<string, InFlightRequest>();
+      const entry: InFlightRequest = { client, requestId };
+      store.set(contentHash, entry);
+      inFlight.current.set(target, store);
+
+      const request = (async () => {
+        try {
+          const applied = await client.applyStrategy(target, {
+            approval_content_hash: contentHash,
+          });
+          // The applied query belongs to the target, so it refreshes even after a switch.
+          void queryClient.invalidateQueries({ queryKey: queryKeys.strategies.applied(target) });
+          writeIfLatest(target, client, requestId, { kind: 'applied', applied });
+          return applied;
+        } catch (error) {
+          writeIfLatest(target, client, requestId, {
+            kind: 'refused',
+            message:
+              error instanceof NexusClientError
+                ? applyRefusalMessage(error)
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
+          });
+          throw error;
+        } finally {
+          // Cleanup belongs to the operation itself, so the returned promise can
+          // never settle while a settled entry is still discoverable.
+          if (store.get(contentHash) === entry) store.delete(contentHash);
+          if (store.size === 0 && inFlight.current.get(target) === store) {
+            inFlight.current.delete(target);
+          }
+        }
+      })();
+      entry.promise = request;
+      return request;
+    },
+    [client, presetId, queryClient, writeIfLatest],
+  );
+
+  const dismissApplication = useCallback(() => {
+    setRows((prev) => {
+      if (!prev.has(presetId)) return prev;
+      const next = new Map(prev);
+      next.delete(presetId);
+      return next;
+    });
+  }, [presetId]);
+
+  return { application, apply, dismissApplication };
 }

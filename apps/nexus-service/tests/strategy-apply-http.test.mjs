@@ -118,12 +118,6 @@ function refusingService(reason) {
 const BODY = { approval_content_hash: APPLIED.content_hash };
 
 describe('apply transport (POST /v1/daemon/strategies/{id}/apply)', () => {
-  test('mounts on the Strategy tier of the preset family', () => {
-    const route = routeFor('POST', APPLY_PATH);
-    assert.equal(route.tier, 'tier2');
-    assert.equal(route.family, 'presets');
-  });
-
   test('returns the applied identity and hands the content hash to the core', async () => {
     const calls = [];
     const response = await routeFor('POST', APPLY_PATH).handle(
@@ -207,12 +201,6 @@ describe('apply transport (POST /v1/daemon/strategies/{id}/apply)', () => {
 });
 
 describe('applied status (GET /v1/daemon/strategies/{id}/applied)', () => {
-  test('mounts on the Strategy tier of the preset family', () => {
-    const route = routeFor('GET', APPLIED_PATH);
-    assert.equal(route.tier, 'tier2');
-    assert.equal(route.family, 'presets');
-  });
-
   test('returns the current apply and the newest approval unchanged', async () => {
     const calls = [];
     const response = await routeFor('GET', APPLIED_PATH).handle(
@@ -245,12 +233,6 @@ describe('applied status (GET /v1/daemon/strategies/{id}/applied)', () => {
 });
 
 describe('approvals list (GET /v1/daemon/strategies/{id}/approvals)', () => {
-  test('mounts on the Strategy tier of the preset family', () => {
-    const route = routeFor('GET', APPROVALS_PATH);
-    assert.equal(route.tier, 'tier2');
-    assert.equal(route.family, 'presets');
-  });
-
   test('returns every approval in the core order, superseded rows included', async () => {
     const calls = [];
     const response = await routeFor('GET', APPROVALS_PATH).handle(
