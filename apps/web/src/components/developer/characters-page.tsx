@@ -1014,7 +1014,7 @@ function KnowledgeEditForm({
         </Select>
       </div>
       <div className="flex items-center gap-3">
-        <Button type="submit" size="small" disabled={saving}>
+        <Button type="submit" size="small" disabled={saving || isStale || conflict}>
           {saving ? t('knowledge.saving') : t('knowledge.save')}
         </Button>
         <Button type="button" variant="tertiary" size="small" onClick={onCancel}>
@@ -1062,6 +1062,21 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
     editingRef.current = entryId;
     setEditingId(entryId);
   };
+  // "Saving" cannot come from the mutation observer: `patch.reset()` (cancel or
+  // switch) clears `isPending` while the request is still on the wire, which
+  // would re-enable Save and let the same entry send a duplicate stale save.
+  // The counter follows the request itself, from onMutate to onSettled.
+  const [savingByEntry, setSavingByEntry] = useState<Record<string, number>>({});
+  const adjustSaving = (entryId: string, delta: 1 | -1) => {
+    setSavingByEntry((counts) => {
+      const next = (counts[entryId] ?? 0) + delta;
+      if (next > 0) return { ...counts, [entryId]: next };
+      const rest = { ...counts };
+      delete rest[entryId];
+      return rest;
+    });
+  };
+
   const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
   const detail = useQuery({
     queryKey: detailKey,
@@ -1084,6 +1099,12 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
       sessionId: number;
       request: UpdateKnowledgeEntryRequest;
     }) => client.patchCharacterKnowledge(characterId, entryId, request),
+    onMutate: ({ entryId }) => {
+      adjustSaving(entryId, 1);
+    },
+    onSettled: (_data, _error, { entryId }) => {
+      adjustSaving(entryId, -1);
+    },
     onSuccess: async (saved, { entryId, sessionId }) => {
       const savedKey = queryKeys.characters.knowledge.detail(characterId, entryId);
       // A detail read started before the save would land after it and overwrite
@@ -1247,7 +1268,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
                   characterId={characterId}
                   detail={formDetail}
                   liveRevision={detail.data?.item.revision ?? formDetail.item.revision}
-                  saving={settledHere && patch.isPending}
+                  saving={(savingByEntry[formDetail.item.entry_id] ?? 0) > 0}
                   error={settledHere ? patch.error : null}
                   onSave={(request) =>
                     patch.mutate({
