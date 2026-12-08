@@ -137,6 +137,30 @@ describe('useSimulationTrajectory', () => {
     expect(posts).toBe(3);
   });
 
+  it('reports a document it cannot canonicalise as failed, then accepts a valid one', async () => {
+    const posts = vi.fn(() => HttpResponse.json(simulationTrajectory()));
+    useHandlers(http.post(SIMULATE_PATH, posts));
+
+    // A BigInt has no JSON form, so the identity taken before the POST throws.
+    const unserialisable = {
+      ...candidateDocument(),
+      meta: { ...candidateDocument().meta, extra: 1n },
+    } as unknown as WorkflowDocument;
+
+    const view = renderInApp(<MutableHarness doc={unserialisable} />, {
+      client: new BrowserClient(),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('failed'));
+    expect(posts).not.toHaveBeenCalled();
+
+    view.rerender(<MutableHarness doc={candidateDocument()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('ready'));
+    expect(posts).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores a second run while a walk is in flight', async () => {
     const posts = vi.fn(async () => {
       await delay(50);

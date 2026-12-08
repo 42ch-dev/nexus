@@ -96,8 +96,8 @@ export function useSimulationTrajectory(
       inFlight.current = true;
       setIsRunning(true);
       setError(null);
-      const identity = identityOf(doc);
       try {
+        const identity = identityOf(doc);
         const trajectory = await client.simulateStrategy(doc.id, { document: doc });
         setSnapshot({ trajectory, identity });
       } catch (caught) {
