@@ -356,6 +356,16 @@ A family that has landed on the target:
 
 The old mixed-handler topology no longer exists to conflict with. The retained route families are implemented and exercised (§6.5), while their product acceptance and Run Studio completeness remain distinct from that evidence. Do not label implemented routes “unexercised”, or claim the remaining product/distribution/first-run qualification obligations are delivered without their own evidence.
 
+### 17. Runtime capability-call trace correlation
+
+Orchestration sessions carry an engine-authoritative `_run_id` lineage. Durable roots and restored sessions register their identity before capability execution; child sessions inherit the registered parent identity through durable descriptors or engine-maintained private spawn edges. Session context cannot select another run's trace destination.
+
+When a trusted Nexus home is configured, the shared writer in `crates/nexus-home-layout/src/trace.rs` derives `acp/runs/<run-id>/trace.jsonl`. The CLI and orchestration runtime use the same writer. Run ids must be single ordinary path components; absolute, drive-qualified, UNC, alternate-stream, and multi-component forms are rejected before path construction.
+
+Each resolved capability invocation emits one `capability_call_started` and one terminal `capability_call_finished` event with a unique call id. Unknown or rejected capability names emit no invocation trace. Events contain fixed correlation metadata only, never request inputs, outputs, credentials, or raw I/O errors. ACP `session_id` remains unset for orchestration-local calls. Cancellation uses the cancelled terminal status; dropped calls retain start-before-terminal ordering and perform file I/O off the async worker.
+
+Trace records are best-effort diagnostics: a writer failure does not change the capability result. Per-path writers serialize one complete JSON line and flush each event. The cache is bounded, canonicalizes file identity, enforces the existing size limit, and rejects an oversized event before creating or truncating a file. A step-boundary identity correction is conditional on the in-flight graph version; its confirmed version becomes the failure witness before the root is re-read, so the step never claims a concurrent writer's version.
+
 ## Invariants
 
 The normative constraints for this surface are stated in §Current state; a change must not break them.
