@@ -344,6 +344,8 @@
       "targetsPending": "批准列表仍在加载。列表到达前无法应用。",
       "targetsRefreshing": "正在刷新批准列表。列表到达前无法应用。",
       "targetsEmpty": "尚无批准。请先批准候选，以生成可供应用安装的快照。",
+      "targetLost": "所选批准已不可用。请先选择另一个批准再应用。",
+      "targetUnavailableOption": "{{approvalId}} — 已不可用",
       "rollbackNote": "应用此较早的批准会将生产回滚到该快照。应用历史仅追加——不会删除任何应用记录。",
       "refusal": {
         "alreadyApplied": "该批准已是当前应用的身份。请刷新或重新检查已应用文档，或打开组合/批准视图选择另一个有效快照。",
