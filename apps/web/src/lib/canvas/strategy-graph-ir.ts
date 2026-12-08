@@ -203,6 +203,9 @@ export function buildStrategyGraphFromIr(
       isGroup: expanded || innerGraphNameOf(node) !== undefined,
       description: node.ui?.description ?? undefined,
       ...(node.converge ? { convergeStrategy: node.converge.strategy } : {}),
+      // A contained slot whose parent is not expanded is emitted hidden so the canvas can later
+      // reveal it; it is presentation chrome, never an overlay-classifiable walk member.
+      ...(hidden ? { simulationStructuralProjection: true } : {}),
       ...(isSlot
         ? {
             patternId: node.pattern?.registry_id ?? '',
@@ -268,6 +271,7 @@ export function buildStrategyGraphFromIr(
           isTerminal: false,
           isInitial: false,
           isGroup: false,
+          simulationStructuralProjection: true,
         },
         parentId: ownerId,
         extent: 'parent',
@@ -341,6 +345,7 @@ function pushSlotSubtree(
         isInitial: false,
         isGroup: false,
         slotBindingRow: row,
+        simulationStructuralProjection: true,
       },
     });
   }
@@ -367,6 +372,7 @@ function pushSlotSubtree(
         slotRows: rows,
         unboundRequired: rows.filter((row) => row.required && row.value === undefined).map((row) => row.name),
         expanded: false,
+        simulationStructuralProjection: true,
       },
     });
   }

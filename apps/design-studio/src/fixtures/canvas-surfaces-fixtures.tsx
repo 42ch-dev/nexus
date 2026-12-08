@@ -1736,7 +1736,8 @@ export function CanvasSurfacesFixtures() {
             <div>
               <dt className="text-label-12 text-gray-700">Effect summary</dt>
               <dd className="text-copy-13 text-gray-1000">
-                Worst-case effect fence: write_candidate — a fence, not a forecast.
+                Declared effect summary: write_candidate — a declared-class estimate over explored
+                and collapsed nodes; effects beyond a collapsed node are not included.
               </dd>
             </div>
             <div>
@@ -1744,7 +1745,7 @@ export function CanvasSurfacesFixtures() {
               <dd className="text-copy-13 text-gray-1000">
                 <p>Predicted (static) waits: 1</p>
                 <p className="mt-1 text-label-12 text-gray-700">
-                  One-level bound: waits and the effect fence include collapsed nodes themselves;
+                  One-level bound: waits and the effect summary include collapsed nodes themselves;
                   nodes beyond them are not walked.
                 </p>
               </dd>

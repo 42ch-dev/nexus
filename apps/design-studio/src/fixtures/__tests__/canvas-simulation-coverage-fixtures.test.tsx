@@ -44,7 +44,8 @@ describe('Canvas surfaces — strategy simulation coverage', () => {
     expect(coverage).toHaveTextContent('recheck');
     expect(coverage).toHaveTextContent('Judge');
     expect(coverage).toHaveTextContent('no model call');
-    expect(coverage).toHaveTextContent('a fence, not a forecast');
+    expect(coverage).toHaveTextContent('declared-class estimate over explored and collapsed nodes');
+    expect(coverage).toHaveTextContent('effects beyond a collapsed node are not included');
     expect(coverage).toHaveTextContent('One-level bound');
   });
 

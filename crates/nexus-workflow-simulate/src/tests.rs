@@ -322,7 +322,7 @@ fn alternate_outcomes_are_collapsed_one_level_and_never_expanded() {
 }
 
 #[test]
-fn alternate_only_nodes_contribute_waits_and_the_effect_fence() {
+fn alternate_only_nodes_contribute_waits_and_the_effect_summary() {
     let trajectory = simulate(&document(BRANCHED));
 
     assert_eq!(
@@ -337,7 +337,7 @@ fn alternate_only_nodes_contribute_waits_and_the_effect_fence() {
     assert_eq!(
         trajectory.effect_summary,
         SimulationTrajectoryEffectSummary::External,
-        "the collapsed node's own class fences the trajectory; the deeper write is not entered"
+        "the collapsed node's own declared class enters the summary; the deeper write is not entered"
     );
 }
 
@@ -345,9 +345,14 @@ fn alternate_only_nodes_contribute_waits_and_the_effect_fence() {
 fn cycles_and_joins_terminate_without_revisiting_a_node() {
     let trajectory = simulate(&document(BRANCHED));
 
-    let mut unique = trajectory.nodes_visited.clone();
-    unique.dedup();
-    assert_eq!(unique.len(), trajectory.nodes_visited.len());
+    assert!(
+        trajectory
+            .nodes_visited
+            .windows(2)
+            .all(|pair| pair[0] != pair[1]),
+        "no node is visited twice: {:?}",
+        trajectory.nodes_visited
+    );
     assert!(trajectory
         .collapsed_nodes
         .iter()
@@ -404,29 +409,26 @@ fn a_capability_bearing_document_simulates_without_resolving_the_capability() {
     );
 }
 
-/// A judged node whose outside lanes are one labeled `linear` route (a declared outcome) and one
-/// bare `linear` edge (not an outcome). Only the labeled target may collapse; the bare target must
-/// not carry a wait or raise the fence.
-const LABELED_AND_BARE_LINEAR: &str = r#"{
+/// A judged node whose outside lane is one labeled `linear` route: that is the projected N-way
+/// outcome, so it collapses while the `default` target is explored.
+const LABELED_LINEAR_ROUTE: &str = r#"{
     "ir_version": 0,
-    "id": "labeled-and-bare-linear",
+    "id": "labeled-linear-route",
     "version": 1,
     "revision": 0,
     "state": "candidate",
-    "meta": {"description": "labeled vs bare linear", "kind": "creator", "run_intents": [], "requires_capabilities": []},
+    "meta": {"description": "labeled linear route", "kind": "creator", "run_intents": [], "requires_capabilities": []},
     "entry": "judge",
     "terminal": ["done"],
     "nodes": [
         {"id": "judge", "kind": "outer_state", "effect_class": "pure", "exit_when": {"kind": "llm_judge"}},
         {"id": "explored", "kind": "outer_state", "effect_class": "pure"},
         {"id": "branch_manual", "kind": "outer_state", "effect_class": "read", "exit_when": {"kind": "manual"}},
-        {"id": "bare_external", "kind": "outer_state", "effect_class": "external", "exit_when": {"kind": "manual"}},
         {"id": "done", "kind": "terminal", "effect_class": "pure"}
     ],
     "edges": [
         {"id": "judge->explored", "from": "judge", "to": "explored", "kind": "default"},
         {"id": "judge->branch_manual", "from": "judge", "to": "branch_manual", "kind": "linear", "label": "left"},
-        {"id": "judge->bare_external", "from": "judge", "to": "bare_external", "kind": "linear"},
         {"id": "explored->done", "from": "explored", "to": "done", "kind": "linear"}
     ],
     "nests": [], "assets": [], "signals": [], "roles": [],
@@ -434,14 +436,14 @@ const LABELED_AND_BARE_LINEAR: &str = r#"{
 }"#;
 
 #[test]
-fn only_a_labeled_linear_edge_from_a_judge_is_a_declared_outcome() {
-    let trajectory = simulate(&document(LABELED_AND_BARE_LINEAR));
+fn a_labeled_linear_edge_from_a_judge_is_a_declared_outcome() {
+    let trajectory = simulate(&document(LABELED_LINEAR_ROUTE));
 
     assert_eq!(trajectory.nodes_visited, ["done", "explored", "judge"]);
     assert_eq!(
         trajectory.collapsed_nodes,
         ["branch_manual"],
-        "the labeled linear route collapses; a bare linear edge does not"
+        "the labeled linear route is a declared outcome and collapses one level"
     );
     assert_eq!(
         trajectory
@@ -449,12 +451,50 @@ fn only_a_labeled_linear_edge_from_a_judge_is_a_declared_outcome() {
             .iter()
             .map(|wait| wait.subject.as_str())
             .collect::<Vec<_>>(),
-        ["branch_manual"],
-        "the bare linear target is not entered, so its manual wait is not predicted"
+        ["branch_manual"]
+    );
+}
+
+/// A bare `linear` edge from a judge carries no declared semantics: it is neither the fallback the
+/// closure follows nor an outcome it may collapse. Following it would invent a default and
+/// collapsing it would invent an outcome, both silently reporting a closure the document never
+/// declared. The walk therefore refuses deterministically, naming the judged node and the unlabeled
+/// target and asking for a `default` fallback or a routing `label` outcome.
+#[test]
+fn a_bare_linear_edge_from_a_judge_is_refused() {
+    let bare_only =
+        judge_with_defaults(r#"[{"id": "j->d", "from": "judge", "to": "done", "kind": "linear"}]"#);
+
+    let error = simulate_document(&bare_only).unwrap_err();
+    assert_eq!(
+        error,
+        SimulationError::UnlabeledJudgeLinear {
+            node: "judge".into(),
+            target: "done".into()
+        }
     );
     assert_eq!(
-        trajectory.effect_summary,
-        SimulationTrajectoryEffectSummary::Read,
-        "the bare linear target's external class never enters the fence"
+        error.to_string(),
+        "judge node `judge` has an unlabeled `linear` edge to `done`; use `default` for the fallback branch or add a routing `label` for a declared outcome",
+        "the refusal names the source, the unlabeled target and both repairs"
+    );
+}
+
+#[test]
+fn a_bare_linear_edge_from_a_judge_is_refused_even_with_a_default() {
+    let bare_and_default = judge_with_defaults(
+        r#"[
+            {"id": "j->d", "from": "judge", "to": "done", "kind": "default"},
+            {"id": "j->j", "from": "judge", "to": "judge", "kind": "linear"}
+        ]"#,
+    );
+
+    assert_eq!(
+        simulate_document(&bare_and_default).unwrap_err(),
+        SimulationError::UnlabeledJudgeLinear {
+            node: "judge".into(),
+            target: "judge".into()
+        },
+        "the refusal depends on the bare edge, never on whether a default is also present"
     );
 }

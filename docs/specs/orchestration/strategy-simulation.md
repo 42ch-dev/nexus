@@ -12,7 +12,7 @@ What a strategy simulation reports, what it refuses to claim, and where the disc
 |---|---|
 | Which states are reachable from the entry node | What any node would output |
 | Where the graph can stop and wait (statically) | Whether a wait's signal will actually fire |
-| The maximum declared `effect_class` over explored nodes and collapsed nodes themselves (a collapsed node is not expanded, so no nested body or successor beyond it is included) | What a real judge branch would decide |
+| A declared-class effect summary over explored nodes and collapsed nodes themselves (a collapsed node is not expanded, so no nested body, successor or effect beyond it is included) | What a real judge branch would decide |
 | Which declared judge outcomes are entered one level deep | Which outcome a judge would actually pick |
 | Whether two runs of the same document produce identical bytes | Whether the graph is useful |
 
@@ -29,10 +29,13 @@ What a strategy simulation reports, what it refuses to claim, and where the disc
 - Every declared non-default judge outcome (`go`, `nogo`, `conditional`, or a `linear` edge carrying
   a routing `label`) whose target is a declared node *outside the explored closure* is entered
   exactly one level and listed in `collapsed_nodes`; a target the closure also reaches stays
-  explored. A bare `linear` edge from an `llm_judge` is not a declared outcome, so a direct candidate
-  IR carrying one contributes neither a collapsed node nor a wait nor an effect. A collapsed node is **not expanded**: its
-  successors are neither walked nor named. `collapsed_nodes` and `nodes_visited` are therefore
-  disjoint. Traversal is a set walk, so cycles and joins terminate without revisiting a node.
+  explored. A bare `linear` edge from an `llm_judge` is neither a declared outcome nor a fallback,
+  so the walk refuses the document deterministically instead of following or collapsing it: either
+  choice would report a closure the document never declared. The refusal names the judged node and
+  the unlabeled target and asks for a `default` fallback or a routing `label` outcome. A collapsed
+  node is **not expanded**: its successors are neither walked nor named. `collapsed_nodes` and
+  `nodes_visited` are therefore disjoint. Traversal is a set walk, so cycles and joins terminate
+  without revisiting a node.
 - No provider is called. A trajectory carries no cost, no latency and no output.
 - Waits are derived from the explored and collapsed sets: a `manual_wait` node, or a state whose
   `exit_when` is `manual`, yields `reason: manual` with the node id. So a wait on an alternate-only
@@ -50,10 +53,10 @@ node is absent there by design.
 
 Any surface offering an approve decision from a simulation MUST show, for the document hash being
 approved: the level in words, the stubbed-judge count with ids, the explored-closure size and the
-alternate-only collapsed count with ids (unique node ids, not branch edges), the fence reading, the
-static label on predicted waits, and a statement that a passed simulation does not preview output. A
-bare "simulated" badge is a defect, and so is rendering the explored and collapsed states
-identically.
+alternate-only collapsed count with ids (unique node ids, not branch edges), the declared effect
+summary, the static label on predicted waits, and a statement that a passed simulation does not
+preview output. A bare "simulated" badge is a defect, and so is rendering the explored and collapsed
+states identically.
 
 These elements are what the shipped surface renders
 (`apps/web/src/components/canvas/strategy-canvas/approve-disclosure.tsx`), and the bound note on the
@@ -70,12 +73,14 @@ signal-conditioned waits. None of them is implied by this document.
   `external` reach no port. A simulator that ever needs to dispatch must do it through a registry that
   is fresh per call; a shared registry would make the isolation claim untestable (see
   `.agents/knowledge/architecture-patterns/isolation-tests-need-observable-difference.md`).
-- **The effect rollup is a fence, not a forecast.** `effect_summary` is the maximum declared
-  `effect_class` over the nodes in the explored closure and in the collapsed set, under the total
-  order `pure < read < write_candidate < external`, taken from the generated enum's `Ord`. A
-  collapsed node contributes only its own declared class: it is not expanded, so nothing reachable
-  through it is counted. A deferred (`defer_until_apply`) nest likewise contributes its declared
-  class and its body is not walked.
+- **The effect summary is a declared-class estimate, not a forecast or an upper bound.**
+  `effect_summary` is the maximum declared `effect_class` over the nodes in the explored closure and
+  in the collapsed set, under the total order `pure < read < write_candidate < external`, taken from
+  the generated enum's `Ord`. A collapsed node contributes only its own declared class: it is not
+  expanded, so nothing reachable through it — including any nested content or effect — is counted.
+  Effects beyond a collapsed node are therefore excluded, which makes this a summary of what the
+  walk saw, never a bound on the document. A deferred (`defer_until_apply`) nest likewise
+  contributes its declared class and its body is not walked.
 - **The wait list is not exhaustive.** Waits on collapsed nodes are predicted, but a wait reachable
   only *through* a collapsed node is never predicted; the disclosure's bound note states that
   one-level cutoff. Within both sets the list over-reports: a wait the run would never reach is

@@ -1,7 +1,7 @@
 /**
  * A bare "simulated" badge satisfies none of these: every assertion reads a
  * trajectory value (level wording, the stubbed-judge count and ids, the effect
- * fence reading, the predicted-wait label) or the no-output-preview statement.
+ * summary reading, the predicted-wait label) or the no-output-preview statement.
  */
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -59,15 +59,16 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     expect(details.open).toBe(true);
   });
 
-  it('3. labels effect_summary as a worst-case fence, not a forecast', () => {
+  it('3. labels effect_summary as a declared-class estimate, not a forecast', () => {
     renderDisclosure({
       trajectory: simulationTrajectory({ effect_summary: 'external' }),
     });
 
     const summary = screen.getByTestId('approve-effect-summary');
     expect(summary).toHaveTextContent('external');
-    expect(summary).toHaveTextContent(/worst-case effect fence/i);
-    expect(summary).toHaveTextContent(/a fence, not a forecast/i);
+    expect(summary).toHaveTextContent(/declared effect summary/i);
+    expect(summary).toHaveTextContent(/declared-class estimate over explored and collapsed nodes/i);
+    expect(summary).toHaveTextContent(/effects beyond a collapsed node are not included/i);
   });
 
   it('4. labels predicted waits and bounds the list when a judge is stubbed', () => {

@@ -41,12 +41,19 @@ pub enum SimulationError {
     /// The declared entry is not a node of this document.
     #[error("entry node `{0}` is not declared")]
     EntryNotFound(String),
-    /// A judged node may declare at most one walkable `default` edge; never guess a branch.
-    /// Zero is allowed (a go/nogo judge with no fallback), more than one is ambiguous.
+    /// A judged node may declare at most one walkable `default` edge; more than one is ambiguous.
+    /// Zero is allowed (a go/nogo judge with no fallback).
     #[error(
         "judge node `{node}` declares {count} walkable `default` edges; at most one is allowed"
     )]
     JudgeBranch { node: String, count: usize },
+    /// A bare `linear` edge from a judged node is undeclared routing: it is neither the fallback
+    /// the walk follows nor an outcome it may collapse. Following it would invent a default and
+    /// collapsing it would invent an outcome, so the walk refuses and names the repair.
+    #[error(
+        "judge node `{node}` has an unlabeled `linear` edge to `{target}`; use `default` for the fallback branch or add a routing `label` for a declared outcome"
+    )]
+    UnlabeledJudgeLinear { node: String, target: String },
     /// The trajectory contract revision cannot be represented by the generated schema const.
     #[error("trajectory schema_version {0} is not the schema const")]
     SchemaVersion(i64),
@@ -60,8 +67,10 @@ pub enum SimulationError {
 /// # Errors
 ///
 /// Returns [`SimulationError`] when the entry is undeclared, a judged node declares more than one
-/// walkable `default` edge into this document, the trajectory contract revision cannot be
-/// represented by the generated schema const, or the canonical content hash cannot be computed.
+/// walkable `default` edge into this document or a bare `linear` outgoing edge whose semantics the
+/// walk refuses to guess (the refusal names the judged node and the unlabeled target), the
+/// trajectory contract revision cannot be represented by the generated schema const, or the
+/// canonical content hash cannot be computed.
 pub fn simulate_document(
     document: &WorkflowDocument,
 ) -> Result<SimulationTrajectory, SimulationError> {
@@ -183,6 +192,18 @@ fn successors<'a>(
     if !judged {
         return Ok(outgoing.iter().map(|edge| edge.to.as_str()).collect());
     }
+    // A bare `linear` edge from a judge is semantically undeclared: the walk may neither follow it
+    // (that would invent a fallback) nor collapse it (that would invent an outcome). Refusing keeps
+    // the reported closure honest instead of silently truncating it, and names the edge to repair.
+    if let Some(edge) = outgoing
+        .iter()
+        .find(|edge| edge.kind == WorkflowEdgeKind::Linear && edge.label.is_none())
+    {
+        return Err(SimulationError::UnlabeledJudgeLinear {
+            node: node.id.clone(),
+            target: edge.to.clone(),
+        });
+    }
     let mut defaults: Vec<&'a str> = Vec::new();
     for edge in outgoing {
         let target = edge.to.as_str();
@@ -221,7 +242,7 @@ fn is_manual_wait(node: &WorkflowNode) -> bool {
 /// A `linear` edge counts only when it carries a routing `label`: that is the projected N-way
 /// outcome. A bare `linear` edge from an `llm_judge` is not a declared outcome — an unlabeled
 /// judge advance is projected as `default` by the importer — so direct candidate IR carrying one
-/// is neither collapsed nor allowed to contribute waits or effects.
+/// is refused by `successors` rather than followed, collapsed or allowed to contribute waits.
 const fn is_judge_outcome(edge: &WorkflowEdge) -> bool {
     match edge.kind {
         WorkflowEdgeKind::Go | WorkflowEdgeKind::Nogo | WorkflowEdgeKind::Conditional => true,
