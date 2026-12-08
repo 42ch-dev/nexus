@@ -312,7 +312,9 @@ export function ApproveDisclosure({
                     ))}
                   </ul>
                 ) : null}
-                {hasCollapsedCoverage && trajectory.stubbed_judges.length > 0 ? (
+                {hasCollapsedCoverage &&
+                collapsedNodes.length > 0 &&
+                trajectory.stubbed_judges.length > 0 ? (
                   <p
                     data-testid="approve-predicted-waits-bound"
                     className="mt-1 text-label-12 text-gray-700"
@@ -582,7 +584,9 @@ export function ApproveDisclosure({
         ) : null}
 
         <div className="mt-4 flex justify-end gap-2">
-          {onRun && status !== 'ready' && status !== 'running' ? (
+          {onRun &&
+          status !== 'running' &&
+          (status !== 'ready' || trajectoryMismatch) ? (
             <button
               type="button"
               onClick={onRun}

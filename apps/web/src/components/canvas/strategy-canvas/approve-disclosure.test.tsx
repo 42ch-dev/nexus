@@ -109,6 +109,9 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     expect(screen.getByTestId('approve-collapsed-nodes')).toHaveTextContent(
       'No collapsed nodes: every declared judge outcome of the explored judges led back into the explored closure',
     );
+    // A stubbed judge alone does not warrant the one-level bound note: with nothing collapsed the
+    // empty-closure copy above already says it, and no wait can be hidden behind a collapsed node.
+    expect(screen.queryByTestId('approve-predicted-waits-bound')).not.toBeInTheDocument();
   });
 
   it('shows no bound note when no judge is stubbed', () => {

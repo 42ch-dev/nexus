@@ -750,6 +750,7 @@ describe('StrategyCanvas — flag-off parity (T7)', () => {
     let irReads = 0;
     let patternReads = 0;
     let composeCalls = 0;
+    let simulateBody: unknown = null;
     useHandlers(
       http.get(IR_PATH, () => {
         irReads += 1;
@@ -777,7 +778,10 @@ describe('StrategyCanvas — flag-off parity (T7)', () => {
         composeCalls += 1;
         return HttpResponse.json(nestedResponse());
       }),
-      http.post(SIMULATE_PATH, () => HttpResponse.json(simulationTrajectory())),
+      http.post(SIMULATE_PATH, async ({ request }) => {
+        simulateBody = await request.json();
+        return HttpResponse.json(simulationTrajectory());
+      }),
     );
 
     renderCanvas();
@@ -794,7 +798,9 @@ describe('StrategyCanvas — flag-off parity (T7)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
     await waitFor(() => expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument());
-    expect(irReads).toBe(1);
+    // The applied view walks the applied document it displays; the installed IR is never read.
+    expect(simulateBody).toEqual({ document: SEED });
+    expect(irReads).toBe(0);
 
     expect(screen.getByTestId('approve-unavailable')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();

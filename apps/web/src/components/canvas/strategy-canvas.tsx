@@ -180,11 +180,16 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
   function handleSimulate() {
     setApproveOpen(true);
     if (simulation.status === 'running') return;
-    if (!simulationCandidate) {
+    // Walk what the surface displays: the compose working document, else the applied document.
+    // The installed-preset read (`runStrategy`) is the fallback only when nothing is displayed.
+    const target = simulationCandidate ?? appliedDocument;
+    if (!target) {
       void simulation.runStrategy(presetId);
       return;
     }
-    if (simulation.status !== 'ready') void simulation.run(simulationCandidate);
+    if (simulation.status !== 'ready' || !simulation.describesDocument(target)) {
+      void simulation.run(target);
+    }
   }
 
   function handleApprove() {
