@@ -77,7 +77,11 @@ describe('useApproveStrategy', () => {
     expect(result.current.approval).toEqual({
       kind: 'refused',
       message:
-        'This exact content is already approved as apr_123. If you restored the original pinned bundle or registry access, retry applying that snapshot instead of approving again.',
+        'This exact content is already approved as apr_123. Edit the candidate and re-simulate it, then approve the new snapshot. If you were recovering a pinned bundle or registry access failure, restore access and retry applying this existing snapshot instead.',
+      copy: {
+        key: 'strategy.approve.alreadyApproved',
+        params: { approvalId: 'apr_123' },
+      },
     });
   });
 
