@@ -411,22 +411,9 @@ impl WorkArtifactBatchProgress {
             self.state.cancel_gate.1.notify_all();
             drop(cancelled);
         }
-        // Wait for every registered worker to settle: a worker that was queued
-        // but not started still owns a prepared temp, and it removes that temp
-        // under the publication gate before finishing.
-        let mut in_flight = self
-            .state
-            .in_flight
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while *in_flight > 0 {
-            in_flight = self
-                .state
-                .idle
-                .wait(in_flight)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-        drop(in_flight);
+        // Every registered worker settles (and removes its own prepared temp)
+        // before the canceller observes the count.
+        self.wait_publications_idle();
         let landed = self.lock_landed();
         let observed = *landed;
         drop(landed);
@@ -456,6 +443,28 @@ impl WorkArtifactBatchProgress {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         drop(cancelled);
         self.is_cancelled()
+    }
+
+    /// Wait until no registered publication worker is in flight.
+    ///
+    /// A worker removes its own prepared temp on every failure exit, so this is
+    /// the settlement point a cancellation (or a test) uses before inspecting
+    /// the tree. Blocks the calling thread; there is no timeout by design,
+    /// because settling early could miss a worker's cleanup.
+    #[allow(clippy::significant_drop_tightening)]
+    pub fn wait_publications_idle(&self) {
+        let mut in_flight = self
+            .state
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *in_flight > 0 {
+            in_flight = self
+                .state
+                .idle
+                .wait(in_flight)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
     }
 
     /// Register a publication worker before it is handed to a blocking pool.

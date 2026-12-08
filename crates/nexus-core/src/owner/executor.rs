@@ -951,6 +951,110 @@ mod tests {
         }
     }
 
+    /// A worker cancelled while its temp is being prepared settles before the
+    /// rollback: the prepare registration is drained, the temp it created is
+    /// gone, and the directory rolls back. Looped to exercise the ordering.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_worker_cancelled_while_preparing_settles_before_rollback() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+
+        for iteration in 0..10 {
+            let work_id = format!("wrk_cancel_prepare_{iteration}");
+            let work_ref = format!("cancel-prepare-{iteration}");
+            works::create_work(
+                &pool,
+                &crate::owner::fixtures::work_record(
+                    &work_id,
+                    CREATOR,
+                    &work_ref,
+                    "Cancelled While Preparing",
+                    "Prove the ordering",
+                    "A temp",
+                ),
+            )
+            .await
+            .expect("works row");
+
+            let work_dir = root.join("Works").join(&work_ref);
+            std::fs::create_dir_all(&work_dir).expect("work dir");
+            let readme = work_dir.join("README.md");
+            std::fs::write(&readme, "ORIGINAL\n").expect("seed readme");
+            let entered = crate::content::suspend_after_temp_created_in(&work_dir.join("Outlines"));
+
+            let cancel_work_id = work_id.clone();
+            let essay = Arc::new(
+                nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+                    .with_workspace_executor(Some(Arc::clone(&executor))),
+            );
+            let handle = tokio::spawn(async move {
+                essay
+                    .run(serde_json::json!({
+                        "creator_id": CREATOR,
+                        "work_id": work_id,
+                        "work_ref": work_ref,
+                        "title": "Cancelled While Preparing",
+                    }))
+                    .await
+            });
+
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                tokio::task::spawn_blocking(move || {
+                    entered.recv_timeout(std::time::Duration::from_secs(10))
+                }),
+            )
+            .await
+            .expect("the prepare must reach its post-temp point")
+            .expect("join the suspension probe")
+            .expect("the prepare worker reports entering");
+
+            handle.abort();
+            assert!(
+                handle
+                    .await
+                    .expect_err("the abort cancels the run")
+                    .is_cancelled(),
+                "iteration {iteration}: the task is cancelled"
+            );
+
+            assert_eq!(
+                std::fs::read_to_string(&readme).expect("read readme"),
+                "ORIGINAL\n",
+                "iteration {iteration}: the landed prefix is restored"
+            );
+            assert!(
+                !work_dir.join("Outlines").exists(),
+                "iteration {iteration}: settlement drained the prepare, so the directory rolls back"
+            );
+            let leftovers: Vec<String> = std::fs::read_dir(&work_dir)
+                .expect("work dir readable")
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with(".nexus-atomic-"))
+                .collect();
+            assert!(
+                leftovers.is_empty(),
+                "iteration {iteration}: no temp remains after settlement: {leftovers:?}"
+            );
+
+            let holder =
+                nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, &cancel_work_id)
+                    .await
+                    .expect("holder read");
+            if let Some(holder) = holder {
+                nexus_local_db::release_runtime_lock(&pool, CREATOR, &cancel_work_id, &holder)
+                    .await
+                    .expect("release the cancelled batch's lock");
+            }
+        }
+    }
+
     /// A publication that renamed before the batch was cancelled must still be
     /// rolled back: the shared gate makes the canceller wait for the in-flight
     /// commit, so no renamed byte is missed.
