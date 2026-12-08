@@ -100,6 +100,15 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
   refetchApplied.current = () => void applied.refetch();
   const refetchSurface = useCallback(() => refetchApplied.current(), []);
 
+  // Graph markers are admitted only when the retained snapshot describes the document this
+  // surface displays: a Compose edit moves that document, and the applied view displays the
+  // applied graph while Simulate walks the installed preset. The disclosure and approval keep
+  // receiving `simulation.trajectory`, so a mismatch stays visible as a stale disclosure.
+  const graphTrajectory = useMemo(() => {
+    if (!document || !simulation.trajectory || simulation.isStale) return null;
+    return simulation.describesDocument(document) ? simulation.trajectory : null;
+  }, [document, simulation.isStale, simulation.trajectory, simulation.describesDocument]);
+
   const surfaceQuery = useMemo<CanvasSurfaceQueryResult<StrategySurfaceGraph>>(() => {
     if (!document) {
       return {
@@ -114,10 +123,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
       data: {
         revision: document.revision,
         activeSession: strategyState.activeSession,
-        // A retained snapshot stops describing the graph once the document moves: its markers
-        // must not paint the edited graph. The disclosure still receives `simulation.trajectory`
-        // and shows it as stale.
-        trajectory: simulation.isStale ? null : simulation.trajectory,
+        trajectory: graphTrajectory,
         document,
         patterns: compose.patternsQuery.data?.items,
         expandedSlots: compose.expandedSlots,
@@ -132,8 +138,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
     document,
     refetchSurface,
     strategyState.activeSession,
-    simulation.isStale,
-    simulation.trajectory,
+    graphTrajectory,
     compose.patternsQuery.data,
     compose.expandedSlots,
     compose.containment,

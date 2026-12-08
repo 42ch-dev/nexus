@@ -98,34 +98,7 @@ pub fn simulate_document(
         }
 
         let outgoing = outgoing.get(id).map_or_default(Vec::as_slice);
-        let judged = node
-            .exit_when
-            .as_ref()
-            .is_some_and(|exit| exit.kind == WorkflowExitWhenKind::LlmJudge);
-        let next: Vec<&str> = if judged {
-            let mut defaults: Vec<&str> = Vec::new();
-            for edge in outgoing {
-                if !by_id.contains_key(edge.to.as_str()) {
-                    continue;
-                }
-                if edge.kind == WorkflowEdgeKind::Default {
-                    defaults.push(edge.to.as_str());
-                }
-                if is_judge_outcome(edge.kind) {
-                    collapsed.insert(edge.to.as_str());
-                }
-            }
-            if defaults.len() > 1 {
-                return Err(SimulationError::JudgeBranch {
-                    node: node.id.clone(),
-                    count: defaults.len(),
-                });
-            }
-            stubbed_judges.push(node.id.as_str());
-            defaults
-        } else {
-            outgoing.iter().map(|edge| edge.to.as_str()).collect()
-        };
+        let next = successors(node, outgoing, &by_id, &mut collapsed, &mut stubbed_judges)?;
         for target in next {
             if by_id.contains_key(target) && seen.insert(target) {
                 queue.push_back(target);
@@ -184,14 +157,53 @@ pub fn simulate_document(
         ir_content_hash: content_hash(document)?,
         simulation_level: SIMULATION_LEVEL.to_string(),
         nodes_visited,
-        collapsed_nodes: collapsed_nodes
-            .iter()
-            .map(|node| node.id.clone())
-            .collect(),
+        collapsed_nodes: collapsed_nodes.iter().map(|node| node.id.clone()).collect(),
         predicted_waits: waits,
         effect_summary: effect_summary(effect),
         stubbed_judges,
     })
+}
+
+/// The edges the walk leaves `node` along.
+///
+/// A plain node follows every outgoing edge. A judged node follows its single walkable `default`
+/// edge, if it has one, and registers each declared non-default outcome in `collapsed` instead of
+/// queueing it: those are entered one level and never expanded.
+fn successors<'a>(
+    node: &'a WorkflowNode,
+    outgoing: &[&'a WorkflowEdge],
+    by_id: &HashMap<&'a str, &'a WorkflowNode>,
+    collapsed: &mut HashSet<&'a str>,
+    stubbed_judges: &mut Vec<&'a str>,
+) -> Result<Vec<&'a str>, SimulationError> {
+    let judged = node
+        .exit_when
+        .as_ref()
+        .is_some_and(|exit| exit.kind == WorkflowExitWhenKind::LlmJudge);
+    if !judged {
+        return Ok(outgoing.iter().map(|edge| edge.to.as_str()).collect());
+    }
+    let mut defaults: Vec<&'a str> = Vec::new();
+    for edge in outgoing {
+        let target = edge.to.as_str();
+        if !by_id.contains_key(target) {
+            continue;
+        }
+        if edge.kind == WorkflowEdgeKind::Default {
+            defaults.push(target);
+        }
+        if is_judge_outcome(edge.kind) {
+            collapsed.insert(target);
+        }
+    }
+    if defaults.len() > 1 {
+        return Err(SimulationError::JudgeBranch {
+            node: node.id.clone(),
+            count: defaults.len(),
+        });
+    }
+    stubbed_judges.push(node.id.as_str());
+    Ok(defaults)
 }
 
 /// A node the walk parks at: an explicit manual wait, or a state that exits on `manual`.

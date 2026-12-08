@@ -267,7 +267,10 @@ describe('StrategyCanvas — compose path (flag on)', () => {
       (shellProps.current.nodes as Array<{ data: Record<string, unknown> }> | undefined) ?? [];
     const markedNodes = () =>
       canvasNodes().filter(
-        (node) => node.data.simulated || node.data.branchNotExplored || node.data.notReached,
+        (node) =>
+          node.data.simulated === true ||
+          node.data.branchNotExplored === true ||
+          node.data.notReached === true,
       );
 
     renderCanvas();

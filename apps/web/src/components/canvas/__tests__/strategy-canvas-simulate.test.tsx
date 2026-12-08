@@ -19,9 +19,12 @@ import {
 } from '@/test/simulation-fixture';
 import { renderInApp } from '@/test/test-providers';
 
+const applied = vi.hoisted(() => ({ current: undefined as unknown }));
+const shellProps = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+
 vi.mock('@/components/canvas/strategy-canvas/hooks/use-strategy-applied', async () => {
   const { candidateDocument } = await import('@/test/simulation-fixture');
-  const document = candidateDocument({ id: 'novel-writing' });
+  const fallback = candidateDocument({ id: 'novel-writing' });
   return {
     useStrategyApplied: () => ({
       data: {
@@ -33,7 +36,7 @@ vi.mock('@/components/canvas/strategy-canvas/hooks/use-strategy-applied', async 
           supersedes_apply_id: null,
         },
         newest_approval: null,
-        applied_document: document,
+        applied_document: (applied.current ?? fallback) as typeof fallback,
         applied_document_refusal: null,
       },
       isLoading: false,
@@ -45,7 +48,10 @@ vi.mock('@/components/canvas/strategy-canvas/hooks/use-strategy-applied', async 
   };
 });
 vi.mock('@/components/canvas/canvas-shell', () => ({
-  CanvasShell: () => null,
+  CanvasShell: (props: Record<string, unknown>) => {
+    shellProps.current = props;
+    return null;
+  },
   useNodeChangeHandler: () => () => {},
 }));
 
@@ -101,7 +107,10 @@ function renderCanvas() {
   renderInApp(<StrategyCanvas presetId={STRATEGY_ID} />, { client: new BrowserClient() });
 }
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  applied.current = undefined;
+});
 
 describe('StrategyCanvas — Simulate action', () => {
   it('reads the strategy IR, walks it, and opens the disclosure with the trajectory', async () => {
@@ -173,6 +182,51 @@ describe('StrategyCanvas — Simulate action', () => {
     expect(simulate).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument();
     expect(screen.queryByTestId('approve-stale')).not.toBeInTheDocument();
+  });
+
+  it('shows no coverage markers when the applied graph is not the installed preset', async () => {
+    const base = candidateDocument({ id: STRATEGY_ID });
+    applied.current = candidateDocument({
+      id: STRATEGY_ID,
+      nodes: [
+        ...base.nodes,
+        { id: 'applied-only', kind: 'outer_state', effect_class: 'pure' },
+      ],
+    });
+
+    useHandlers(
+      http.get(IR_PATH, () => HttpResponse.json(servedIrDocument({ id: STRATEGY_ID }))),
+      http.post(SIMULATE_PATH, () =>
+        HttpResponse.json(simulationTrajectory({ collapsed_nodes: [] })),
+      ),
+    );
+
+    renderCanvas();
+    fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
+    await waitFor(() => expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument());
+    await waitFor(() =>
+      expect((shellProps.current.nodes as unknown[] | undefined)?.length).toBeGreaterThan(0),
+    );
+
+    const nodes = shellProps.current.nodes as Array<{
+      id: string;
+      data: Record<string, unknown>;
+    }>;
+    expect(nodes.map((node) => node.id)).toContain('applied-only');
+    expect(
+      nodes.filter(
+        (node) =>
+          node.data.simulated === true ||
+          node.data.branchNotExplored === true ||
+          node.data.notReached === true,
+      ),
+    ).toEqual([]);
+    expect(shellProps.current.summaryText).toContain('Not simulated.');
+    expect(shellProps.current.summaryText).not.toContain('Simulated nodes:');
+
+    // The disclosure keeps the walked trajectory even though the graph is another document.
+    expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument();
+    expect(screen.getByTestId('approve-stubbed-judges')).toBeInTheDocument();
   });
 
   it('re-walks an installed preset whose IR moved on between opens', async () => {
