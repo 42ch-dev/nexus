@@ -18,13 +18,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use nexus_capability::builtins::{
     EssayProjectScaffold, GameBibleProjectScaffold, NovelProjectScaffold, ScriptProjectScaffold,
 };
-use nexus_capability::{Capability, CapabilityError, WorkspaceExecutor};
+use nexus_capability::{Capability, CapabilityError, WorkArtifactBatchInput, WorkspaceExecutor};
 use nexus_contracts::local::orchestration::{
     WorkArtifactCommitInput, WorkArtifactCommitOutput, WorkspaceCommitInput, WorkspaceCommitOutput,
     WorkspaceOpenInput, WorkspaceOpenOutput,
@@ -99,6 +100,92 @@ impl WorkspaceExecutor for FailOnChild {
         }
         self.inner.commit_work_artifact(input).await
     }
+
+    /// The same refusal inside a batch: the artifacts before the named one land
+    /// as one real batch (one lock cycle), then the batch fails — the partial
+    /// write the scaffold's rollback has to undo.
+    async fn commit_work_artifact_batch(
+        &self,
+        batch: WorkArtifactBatchInput,
+    ) -> Result<(), CapabilityError> {
+        let Some(index) = batch
+            .artifacts
+            .iter()
+            .position(|artifact| artifact.rel_child == self.fail_on)
+        else {
+            return self.inner.commit_work_artifact_batch(batch).await;
+        };
+        let mut landed = batch;
+        landed.artifacts.truncate(index);
+        if !landed.artifacts.is_empty() {
+            self.inner.commit_work_artifact_batch(landed).await?;
+        }
+        Err(CapabilityError::Forbidden(format!(
+            "injected refusal for {}",
+            self.fail_on
+        )))
+    }
+}
+
+/// The real executor, counting how many Work batches a scaffold commits: the
+/// seam exists so a run asks for ONE batch instead of one commit per file, and
+/// a regression to per-file writes shows up as more than one.
+struct BatchCalls {
+    inner: Arc<dyn WorkspaceExecutor>,
+    batches: AtomicUsize,
+}
+
+impl BatchCalls {
+    fn new(inner: Arc<dyn WorkspaceExecutor>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            batches: AtomicUsize::new(0),
+        })
+    }
+
+    fn count(&self) -> usize {
+        self.batches.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl WorkspaceExecutor for BatchCalls {
+    fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+        self.inner.workspace_root()
+    }
+
+    fn records_work_artifacts(&self) -> bool {
+        self.inner.records_work_artifacts()
+    }
+
+    async fn open(
+        &self,
+        input: WorkspaceOpenInput,
+    ) -> Result<WorkspaceOpenOutput, CapabilityError> {
+        self.inner.open(input).await
+    }
+
+    async fn commit(
+        &self,
+        input: WorkspaceCommitInput,
+    ) -> Result<WorkspaceCommitOutput, CapabilityError> {
+        self.inner.commit(input).await
+    }
+
+    async fn commit_work_artifact(
+        &self,
+        input: WorkArtifactCommitInput,
+    ) -> Result<WorkArtifactCommitOutput, CapabilityError> {
+        self.inner.commit_work_artifact(input).await
+    }
+
+    async fn commit_work_artifact_batch(
+        &self,
+        batch: WorkArtifactBatchInput,
+    ) -> Result<(), CapabilityError> {
+        self.batches.fetch_add(1, Ordering::SeqCst);
+        self.inner.commit_work_artifact_batch(batch).await
+    }
 }
 
 /// The pieces one production-shaped run needs: the CLI home the port resolves
@@ -110,25 +197,27 @@ struct Fixture {
     cwd: tempfile::TempDir,
     root: tempfile::TempDir,
     executor: Arc<dyn WorkspaceExecutor>,
+    batches: Arc<BatchCalls>,
 }
 
 async fn fixture() -> Fixture {
     let (home, pool) = home_and_pool().await;
     let cwd = tempfile::tempdir().expect("temp cwd");
     let root = tempfile::tempdir().expect("temp workspace");
-    let executor: Arc<dyn WorkspaceExecutor> = Arc::new(
+    let batches = BatchCalls::new(Arc::new(
         WorkspaceCommitExecutor::new(
             Arc::new(WorkspaceSessionManager::new(Arc::clone(&pool))),
             root.path().to_string_lossy().into_owned(),
         )
         .with_work_artifact_home(home.path().to_path_buf()),
-    );
+    ));
     Fixture {
         _home: home,
         cwd,
         root,
         pool,
-        executor,
+        executor: Arc::clone(&batches) as Arc<dyn WorkspaceExecutor>,
+        batches,
     }
 }
 
@@ -150,6 +239,7 @@ async fn home_and_pool() -> (tempfile::TempDir, Arc<SqlitePool>) {
     nexus_local_db::creators::ensure_creator_row(&pool, CREATOR, "Production Shape")
         .await
         .expect("creator row");
+    record_lock_transitions(&pool).await;
     (home, pool)
 }
 
@@ -235,6 +325,76 @@ async fn stored_work_ref(pool: &SqlitePool, work_id: &str) -> Option<String> {
         .expect("read works row")
 }
 
+async fn stored_holder(pool: &SqlitePool, work_id: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT runtime_lock_holder FROM works WHERE work_id = ?")
+        .bind(work_id)
+        .fetch_one(pool)
+        .await
+        .expect("read lock holder")
+}
+
+/// Record every `works.runtime_lock_holder` transition this fixture's isolated
+/// database makes, so a batch test observes the real acquire/release sequence
+/// instead of a counter in the seam under test. Test-only table and trigger; no
+/// production schema or writer-protocol change.
+async fn record_lock_transitions(pool: &SqlitePool) {
+    for sql in [
+        "CREATE TABLE lock_transitions (
+             seq INTEGER PRIMARY KEY AUTOINCREMENT,
+             work_id TEXT NOT NULL,
+             old_holder TEXT,
+             new_holder TEXT
+         )",
+        "CREATE TRIGGER record_lock_transition
+         AFTER UPDATE OF runtime_lock_holder ON works
+         WHEN OLD.runtime_lock_holder IS NOT NEW.runtime_lock_holder
+         BEGIN
+             INSERT INTO lock_transitions (work_id, old_holder, new_holder)
+             VALUES (NEW.work_id, OLD.runtime_lock_holder, NEW.runtime_lock_holder);
+         END",
+    ] {
+        sqlx::query(sql)
+            .execute(pool)
+            .await
+            .expect("lock transition recorder");
+    }
+}
+
+async fn lock_transitions(
+    pool: &SqlitePool,
+    work_id: &str,
+) -> Vec<(Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT old_holder, new_holder FROM lock_transitions WHERE work_id = ? ORDER BY seq",
+    )
+    .bind(work_id)
+    .fetch_all(pool)
+    .await
+    .expect("lock transitions")
+}
+
+/// Exactly one acquire (`NULL → holder`) followed by one release
+/// (`holder → NULL`) of that same holder.
+fn assert_one_lock_cycle(transitions: &[(Option<String>, Option<String>)]) {
+    assert_eq!(
+        transitions.len(),
+        2,
+        "exactly one acquire and one release: {transitions:?}"
+    );
+    let (old, new) = &transitions[0];
+    assert!(old.is_none(), "the cycle starts unheld: {transitions:?}");
+    let holder = new.as_deref().expect("the first transition takes a holder");
+    assert!(
+        holder.starts_with("cli:tool:fs_write:"),
+        "the batch's own holder: {holder}"
+    );
+    assert_eq!(
+        transitions[1],
+        (Some(holder.to_string()), None),
+        "the release clears the holder the batch acquired"
+    );
+}
+
 /// Land one first scaffold and prove the bytes went through the port.
 async fn assert_first_scaffold_lands(
     fixture: &Fixture,
@@ -244,6 +404,7 @@ async fn assert_first_scaffold_lands(
     work_ref: &str,
     rel_child: &str,
 ) {
+    let batches_before = fixture.batches.count();
     assert_eq!(
         stored_work_ref(&fixture.pool, work_id).await,
         None,
@@ -279,6 +440,14 @@ async fn assert_first_scaffold_lands(
         Some(work_ref),
         "the scaffold leaves the work_ref it wrote under"
     );
+
+    // The seam's whole point: one batch, one real lock cycle, per run.
+    assert_eq!(
+        fixture.batches.count(),
+        batches_before + 1,
+        "{work_id}: the scaffold must flush exactly ONE Work batch"
+    );
+    assert_one_lock_cycle(&lock_transitions(&fixture.pool, work_id).await);
 }
 
 /// Every entry under `root`, relative and ordered: `None` for a directory,
@@ -499,6 +668,12 @@ async fn a_later_port_refusal_restores_the_canonical_tree() {
         None,
         "the failed scaffold restores the claimed work_ref"
     );
+    assert_eq!(
+        stored_holder(&fx.pool, work_id).await,
+        None,
+        "the failed batch must release the Work lock"
+    );
+    assert_one_lock_cycle(&lock_transitions(&fx.pool, work_id).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -627,6 +802,10 @@ async fn simulated_scaffold_records_without_touching_work_tree() {
     assert!(
         fx.executor.records_work_artifacts(),
         "the executor stays recording even with a Work artifact home attached"
+    );
+    assert!(
+        lock_transitions(&fx.pool, work_id).await.is_empty(),
+        "a dry run takes no Work lock"
     );
 }
 

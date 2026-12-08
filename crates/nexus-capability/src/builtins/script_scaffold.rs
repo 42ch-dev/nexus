@@ -28,7 +28,7 @@
 
 use super::novel_scaffold_sanitize::validate_work_ref;
 use super::work_commit::{
-    claim_work_ref_with_recording, commit_work_bytes, publish_work_identity_with_recording,
+    claim_work_ref_with_recording, commit_work_bytes_batch, publish_work_identity_with_recording,
     require_executor, resolve_works_dirs,
 };
 use crate::{path_is_occupied, Capability, CapabilityError, WorkspaceExecutor};
@@ -96,6 +96,11 @@ fn render_template(tmpl: &ScriptTemplate) -> String {
 // removes what this run wrote.
 
 struct ScaffoldTransaction {
+    /// Staged artifact writes, in commit order. Nothing lands until [`flush`],
+    /// which commits the whole scaffold as one Work batch.
+    ///
+    /// [`flush`]: ScaffoldTransaction::flush
+    pending: Vec<(PathBuf, String)>,
     /// Files that did NOT exist before — deleted on rollback.
     created_files: Vec<PathBuf>,
     /// Files that existed before — original content restored on rollback.
@@ -113,6 +118,7 @@ struct ScaffoldTransaction {
 impl ScaffoldTransaction {
     const fn new(recording: bool) -> Self {
         Self {
+            pending: Vec::new(),
             created_files: Vec::new(),
             overwritten_files: Vec::new(),
             created_dirs: Vec::new(),
@@ -151,14 +157,14 @@ impl ScaffoldTransaction {
         Ok(true)
     }
 
-    /// Commit a file through the Work artifact port.
+    /// Stage a file for the run's single Work batch.
     ///
     /// If the file already exists, its original content is saved so rollback
-    /// can restore it. The bytes land through the injected executor (Work
-    /// lock + durable atomic write); rollback bookkeeping stays here.
-    async fn write_file(
+    /// can restore it. Nothing lands here: [`Self::flush`] commits every staged
+    /// write through the injected executor (Work lock + durable atomic write),
+    /// and rollback bookkeeping stays here.
+    fn write_file(
         &mut self,
-        executor: &dyn WorkspaceExecutor,
         workspace_root: &Path,
         work_ref: &str,
         rel_child: &Path,
@@ -175,7 +181,8 @@ impl ScaffoldTransaction {
             None
         };
 
-        commit_work_bytes(executor, workspace_root, work_ref, rel_child, content).await?;
+        self.pending
+            .push((rel_child.to_path_buf(), content.to_string()));
 
         let is_create = original.is_none();
         // A recording run lands nothing, so it owns nothing: reporting these
@@ -190,9 +197,26 @@ impl ScaffoldTransaction {
         info!(
             path = %path.display(),
             is_create,
-            "script_scaffold.write_file: ok"
+            "script_scaffold.write_file: staged"
         );
         Ok(())
+    }
+
+    /// Commit every staged write as ONE Work batch, so the port resolves the
+    /// Work and takes its runtime lock once instead of once per file.
+    async fn flush(
+        &mut self,
+        executor: &dyn WorkspaceExecutor,
+        workspace_root: &Path,
+        work_ref: &str,
+    ) -> Result<(), CapabilityError> {
+        commit_work_bytes_batch(
+            executor,
+            workspace_root,
+            work_ref,
+            std::mem::take(&mut self.pending),
+        )
+        .await
     }
 }
 
@@ -369,43 +393,39 @@ impl Capability for ScriptProjectScaffold {
                 work_id = inp.work_id,
             );
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("README.md"),
                 &readme_content,
-            )
-            .await?;
+            )?;
 
             let script_content = render_template(&SCRIPT_TEMPLATES[0]);
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Scripts/script.md"),
                 &script_content,
-            )
-            .await?;
+            )?;
 
             let beat_content = render_template(&SCRIPT_TEMPLATES[1]);
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Beats/beat-sheet.md"),
                 &beat_content,
-            )
-            .await?;
+            )?;
 
             let characters_content = render_template(&SCRIPT_TEMPLATES[2]);
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Characters/characters.md"),
                 &characters_content,
-            )
-            .await?;
+            )?;
+
+            // One flush for the whole scaffold: the port resolves the Work and
+            // takes its runtime lock once, before the identity is published.
+            tx.flush(executor, &workspace_root, &work_ref).await?;
 
             publish_work_identity_with_recording(
                 self.pool.as_ref(),
@@ -681,14 +701,20 @@ mod tests {
 
         let scaffold_content = "# Overwritten\n\nScaffold template content.\n";
         tx.write_file(
-            executor.as_ref(),
             tmp.path(),
             "user-data-survival",
             Path::new("README.md"),
             scaffold_content,
         )
-        .await
-        .expect("write scaffold README");
+        .expect("stage scaffold README");
+        tx.flush(executor.as_ref(), tmp.path(), "user-data-survival")
+            .await
+            .expect("flush the staged README over the user file");
+        assert_eq!(
+            std::fs::read_to_string(&readme_path).expect("read flushed README"),
+            scaffold_content,
+            "the flush lands the staged bytes before rollback"
+        );
 
         drop(tx);
 
