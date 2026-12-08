@@ -15,7 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { StrategyAppliedStatus } from '@42ch/nexus-contracts';
 
 import { useNexusClient } from '@/lib/client-context';
-import { NexusClientError } from '@/lib/nexus';
+import { NexusClientError, type NexusClient } from '@/lib/nexus';
 import { queryKeys } from '@/lib/nexus/query-keys';
 
 /** One immutable apply row, as the wire returns it. */
@@ -47,7 +47,11 @@ export function applyRefusalMessage(error: NexusClientError): string {
  * identity and is subject to the newest-wins guard.
  */
 type TargetRow = { visit: number; state: ApplyRenderState };
-type InFlightRequest = { requestId: number; promise?: Promise<AppliedStrategy> };
+type InFlightRequest = {
+  client: NexusClient;
+  requestId: number;
+  promise?: Promise<AppliedStrategy>;
+};
 type VisitState = { presetId: string; visits: Map<string, number> };
 
 export interface UseApplyStrategyResult {
@@ -68,6 +72,7 @@ export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
     visits: new Map(),
   }));
   const visitsRef = useRef(visitState.visits);
+  const activeClient = useRef(client);
   const latestRequest = useRef(new Map<string, number>());
   const inFlight = useRef(new Map<string, Map<string, InFlightRequest>>());
   const requestCounter = useRef(0);
@@ -88,6 +93,17 @@ export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
     visitsRef.current = visitState.visits;
   }, [visitState]);
 
+  // A new client identity (auth epoch or config) owns a different daemon session:
+  // discard every old request's ownership, coalescing slot and confirmation before
+  // any new apply can run on the new client.
+  useCommitEffect(() => {
+    if (activeClient.current === client) return;
+    activeClient.current = client;
+    latestRequest.current = new Map();
+    inFlight.current = new Map();
+    setRows(new Map());
+  }, [client]);
+
   const row = rows.get(presetId);
   const application =
     row === undefined
@@ -98,7 +114,9 @@ export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
         : null;
 
   const writeIfLatest = useCallback(
-    (target: string, requestId: number, state: ApplyRenderState) => {
+    (target: string, owner: NexusClient, requestId: number, state: ApplyRenderState) => {
+      // A request from a superseded client may resolve its caller, never this row.
+      if (activeClient.current !== owner) return;
       // Only the target's newest request may settle its row, present or dismissed.
       if (latestRequest.current.get(target) !== requestId) return;
       // Captured before enqueueing the write; the updater stays free of ref reads.
@@ -114,7 +132,7 @@ export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
       const { content_hash: contentHash } = approval;
       const byHash = inFlight.current.get(target);
       const pending = byHash?.get(contentHash);
-      if (pending?.promise !== undefined) {
+      if (pending?.client === client && pending.promise !== undefined) {
         // A re-apply after dismissal must look like the request it is: pending
         // again, and the owner again, without sending a duplicate to the daemon.
         latestRequest.current.set(target, pending.requestId);
@@ -131,7 +149,7 @@ export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
       setRows((prev) => new Map(prev).set(target, { visit, state: { kind: 'pending' } }));
 
       const store = byHash ?? new Map<string, InFlightRequest>();
-      const entry: InFlightRequest = { requestId };
+      const entry: InFlightRequest = { client, requestId };
       store.set(contentHash, entry);
       inFlight.current.set(target, store);
 
@@ -142,10 +160,10 @@ export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
           });
           // The applied query belongs to the target, so it refreshes even after a switch.
           void queryClient.invalidateQueries({ queryKey: queryKeys.strategies.applied(target) });
-          writeIfLatest(target, requestId, { kind: 'applied', applied });
+          writeIfLatest(target, client, requestId, { kind: 'applied', applied });
           return applied;
         } catch (error) {
-          writeIfLatest(target, requestId, {
+          writeIfLatest(target, client, requestId, {
             kind: 'refused',
             message:
               error instanceof NexusClientError
