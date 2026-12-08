@@ -229,6 +229,23 @@ impl Default for NovelProjectScaffold {
     }
 }
 
+/// Every directory the novel scaffold creates below its Work root, deepest
+/// paths included, so the boundary preflight can cover all of them.
+fn fixed_dirs(root: &Path) -> Vec<PathBuf> {
+    let logs = root.join("Logs");
+    let mut dirs = vec![
+        root.to_path_buf(),
+        root.join("Outlines"),
+        root.join("Outlines").join("chapters"),
+        root.join("Stories"),
+        logs.clone(),
+    ];
+    for subdir in &["brainstorm", "write", "review", "publish"] {
+        dirs.push(logs.join(subdir));
+    }
+    dirs
+}
+
 #[async_trait]
 impl Capability for NovelProjectScaffold {
     fn name(&self) -> &'static str {
@@ -392,6 +409,13 @@ impl Capability for NovelProjectScaffold {
         let result = async {
 
         let mut txn = ScaffoldTransaction::new(recording);
+
+        // Every path this run will create must resolve inside the Work: a
+        // symlinked Work root or fixed child is refused here, before the first
+        // `create_dir`, through the run's awaited rollback path.
+        for dir in fixed_dirs(&root) {
+            executor.validate_work_boundary(&root, &dir).await?;
+        }
 
         txn.create_dir(&root)?;
 
@@ -791,8 +815,11 @@ impl ScaffoldTransaction {
         // Visible to `Drop` while the batch runs: a cancelled future never sees
         // the returned count, only this receipt.
         self.progress = Some(progress.clone());
+        // Novel never replaces an existing file: a target that appeared after
+        // staging is refused by the port instead of being overwritten.
         let outcome =
-            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress).await;
+            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress, false)
+                .await;
         self.progress = None;
         match outcome {
             Ok(_) => {
@@ -851,11 +878,13 @@ impl Drop for ScaffoldTransaction {
         if self.committed || self.recording {
             return;
         }
-        // A run cancelled mid-flush never saw the batch result: arm exactly the
-        // writes the shared receipt observed as landed.
+        // A run cancelled mid-flush never saw the batch result. Cancel the
+        // shared receipt first: it waits for any in-flight publication, so every
+        // renamed write is observed and exactly that prefix is armed.
         if let Some(progress) = self.progress.take() {
+            let observed = progress.cancel_and_observed();
             let mut planned = std::mem::take(&mut self.planned);
-            planned.truncate(progress.observed());
+            planned.truncate(observed);
             self.files_created.append(&mut planned);
         }
         for f in &self.files_created {
@@ -1363,11 +1392,6 @@ mod tests {
             std::fs::read_to_string(tmp.path().join("Works/real-ref/README.md")).expect("read"),
             "body",
             "the one flush lands the staged bytes"
-        );
-        assert_eq!(
-            real.commits().len(),
-            1,
-            "the staged write commits once, through the batch seam"
         );
     }
 

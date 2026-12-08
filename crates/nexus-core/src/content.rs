@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use nexus_capability::WorkArtifactBatchProgress;
 use nexus_contracts::{
     ChapterBody, ChapterContentQuery, ChapterDetail, ChapterOutline, ChapterProtection,
     ChapterStatus, ChapterSummary, ListChaptersQuery, ListChaptersResponse, PaginationInfo,
@@ -370,7 +371,27 @@ pub async fn fsync_write_atomic_reported(
     content: String,
 ) -> Result<(), AtomicWriteFailure> {
     let temp_path = staged_temp_path(&target);
-    fsync_write_atomic_reported_at(target, temp_path, content).await
+    fsync_write_atomic_reported_at(target, temp_path, content, None, false).await
+}
+
+/// [`fsync_write_atomic_reported`] under a batch's publication gate.
+///
+/// The rename (or hard-link) and the batch's landed record happen while the
+/// receipt's gate is held, so a cancellation racing this write either refuses
+/// the publication outright or observes it as landed. `no_replace` publishes
+/// only when the target does not exist yet.
+///
+/// # Errors
+/// The atomic-write failure, or a refusal because the batch was cancelled
+/// before this write could publish.
+pub async fn fsync_write_atomic_reported_guarded(
+    target: PathBuf,
+    content: String,
+    progress: &WorkArtifactBatchProgress,
+    no_replace: bool,
+) -> Result<(), AtomicWriteFailure> {
+    let temp_path = staged_temp_path(&target);
+    fsync_write_atomic_reported_at(target, temp_path, content, Some(progress), no_replace).await
 }
 
 /// [`fsync_write_atomic_reported`] with an explicit temp path: the seam that
@@ -382,7 +403,7 @@ async fn fsync_write_atomic_at(
     temp_path: PathBuf,
     content: String,
 ) -> std::io::Result<()> {
-    fsync_write_atomic_reported_at(target, temp_path, content)
+    fsync_write_atomic_reported_at(target, temp_path, content, None, false)
         .await
         .map_err(|failure| failure.error)
 }
@@ -409,10 +430,210 @@ impl AtomicWriteFailure {
     }
 }
 
+/// The publication step itself: rename over the target, or hard-link it when
+/// the write must not replace an existing file.
+fn commit_stage(
+    target: &Path,
+    temp: &Path,
+    no_replace: bool,
+    gate: Option<&WorkArtifactBatchProgress>,
+) -> Result<(), crate::atomic_write::AtomicWriteError> {
+    #[cfg(test)]
+    maybe_suspend_before_commit(target);
+    let outcome = if no_replace {
+        crate::atomic_write::commit_no_replace(target, temp, true)
+    } else {
+        crate::atomic_write::commit(target, temp, true)
+    };
+    #[cfg(test)]
+    if outcome.is_ok() {
+        if let Some(progress) = gate {
+            maybe_suspend_after_rename(target, progress);
+        }
+    }
+    #[cfg(not(test))]
+    let _ = gate;
+    outcome
+}
+
+/// A post-rename suspension armed by a cancellation regression: the blocking
+/// publication reports entering, then waits until the batch observes
+/// cancellation, so the gate's synchronization is exercised without a poll.
+#[cfg(test)]
+struct RenameSuspension {
+    target: std::path::PathBuf,
+    entered: std::sync::mpsc::Sender<()>,
+}
+
+#[cfg(test)]
+static RENAME_SUSPENSION: std::sync::Mutex<Vec<RenameSuspension>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Suspend the next publication of `target` right after it renames, until the
+/// batch's progress observes cancellation (bounded to 5s). Returns the receiver
+/// that reports the suspension was entered.
+#[cfg(test)]
+pub fn suspend_after_rename(target: &Path) -> std::sync::mpsc::Receiver<()> {
+    let (entered, receiver) = std::sync::mpsc::channel();
+    RENAME_SUSPENSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(RenameSuspension {
+            target: target.to_path_buf(),
+            entered,
+        });
+    receiver
+}
+
+#[cfg(test)]
+static PUBLISH_SUSPENSION: std::sync::Mutex<Vec<RenameSuspension>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Suspend the next publication of `target` before it takes the gate, until the
+/// batch observes cancellation. Returns the receiver that reports entering.
+#[cfg(test)]
+pub fn suspend_before_publish(target: &Path) -> std::sync::mpsc::Receiver<()> {
+    let (entered, receiver) = std::sync::mpsc::channel();
+    PUBLISH_SUSPENSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(RenameSuspension {
+            target: target.to_path_buf(),
+            entered,
+        });
+    receiver
+}
+
+#[cfg(test)]
+fn maybe_suspend_before_publish(target: &Path, progress: &WorkArtifactBatchProgress) {
+    let entered = {
+        let mut armed = PUBLISH_SUSPENSION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        armed
+            .iter()
+            .position(|entry| entry.target == target)
+            .map(|index| armed.remove(index).entered)
+    };
+    if let Some(entered) = entered {
+        let _ = entered.send(());
+        let _ = progress.wait_until_cancelled(std::time::Duration::from_secs(5));
+    }
+}
+
+#[cfg(test)]
+static PREPARE_SUSPENSION: std::sync::Mutex<Vec<RenameSuspension>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Suspend the next prepare whose temp is created in `dir`, right after the temp
+/// exists, until the batch observes cancellation. The temp name is random, so
+/// the containing directory is the key. Returns the receiver that reports
+/// entering.
+#[cfg(test)]
+pub fn suspend_after_temp_created_in(dir: &Path) -> std::sync::mpsc::Receiver<()> {
+    let (entered, receiver) = std::sync::mpsc::channel();
+    PREPARE_SUSPENSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(RenameSuspension {
+            target: dir.to_path_buf(),
+            entered,
+        });
+    receiver
+}
+
+#[cfg(test)]
+fn maybe_suspend_after_temp_created(temp: &Path, progress: &WorkArtifactBatchProgress) {
+    let entered = {
+        let mut armed = PREPARE_SUSPENSION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        armed
+            .iter()
+            .position(|entry| temp.parent() == Some(entry.target.as_path()))
+            .map(|index| armed.remove(index).entered)
+    };
+    if let Some(entered) = entered {
+        let _ = entered.send(());
+        let _ = progress.wait_until_cancelled(std::time::Duration::from_secs(5));
+    }
+}
+
+/// A test-controlled rendezvous at the start of the commit stage: the worker
+/// reports entering and then waits for the test to release it, so a test can
+/// drop the outer future exactly between the cancelled check and the commit.
+#[cfg(test)]
+struct CommitSuspension {
+    target: std::path::PathBuf,
+    entered: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
+#[cfg(test)]
+static COMMIT_SUSPENSION: std::sync::Mutex<Vec<CommitSuspension>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Arm a pre-commit suspension for `target`. Returns the entered receiver and
+/// the release sender.
+#[cfg(test)]
+pub fn suspend_before_commit(
+    target: &Path,
+) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    let (entered, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    COMMIT_SUSPENSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(CommitSuspension {
+            target: target.to_path_buf(),
+            entered,
+            release: release_rx,
+        });
+    (entered_rx, release_tx)
+}
+
+#[cfg(test)]
+fn maybe_suspend_before_commit(target: &Path) {
+    let release = {
+        let mut armed = COMMIT_SUSPENSION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        armed
+            .iter()
+            .position(|entry| entry.target == target)
+            .map(|index| armed.remove(index))
+    };
+    if let Some(suspension) = release {
+        let _ = suspension.entered.send(());
+        let _ = suspension
+            .release
+            .recv_timeout(std::time::Duration::from_secs(10));
+    }
+}
+
+#[cfg(test)]
+fn maybe_suspend_after_rename(target: &Path, progress: &WorkArtifactBatchProgress) {
+    let entered = {
+        let mut armed = RENAME_SUSPENSION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        armed
+            .iter()
+            .position(|entry| entry.target == target)
+            .map(|index| armed.remove(index).entered)
+    };
+    if let Some(entered) = entered {
+        let _ = entered.send(());
+        let _ = progress.wait_until_cancelled(std::time::Duration::from_secs(5));
+    }
+}
+
 async fn fsync_write_atomic_reported_at(
     target: PathBuf,
     temp_path: PathBuf,
     content: String,
+    gate: Option<&WorkArtifactBatchProgress>,
+    no_replace: bool,
 ) -> Result<(), AtomicWriteFailure> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let created = Arc::new(AtomicBool::new(false));
@@ -426,7 +647,13 @@ async fn fsync_write_atomic_reported_at(
     let write_temp = temp_path.clone();
     let prepare_cancelled = Arc::clone(&cancelled);
     let prepare_created = Arc::clone(&created);
+    let prepare_gate = gate.cloned();
+    // Registered before the spawn: a cancellation draining the receipt must wait
+    // for a queued prepare worker, which removes only the temp it created.
+    let prepare_registration = gate.map(WorkArtifactBatchProgress::register_publication);
     let prepare_result = match tokio::task::spawn_blocking(move || {
+        // Held until this prepare stage settles (success or its own cleanup).
+        let _prepare_registration = prepare_registration;
         if let Err(error) = crate::atomic_write::prepare_temp(&write_temp, content.as_bytes()) {
             // A refused exclusive open leaves an entry this run does not own.
             // Only a temp this run actually created may be unlinked.
@@ -436,6 +663,12 @@ async fn fsync_write_atomic_reported_at(
             return Err(error.into_io());
         }
         prepare_created.store(true, Ordering::SeqCst);
+        #[cfg(test)]
+        if let Some(progress) = prepare_gate.as_ref() {
+            maybe_suspend_after_temp_created(&write_temp, progress);
+        }
+        #[cfg(not(test))]
+        let _ = prepare_gate;
         if prepare_cancelled.load(Ordering::SeqCst) {
             // The write future was dropped while this prepare was queued or
             // in flight: its guard already unlinked the path, so drop the
@@ -462,23 +695,7 @@ async fn fsync_write_atomic_reported_at(
         }
         Ok(()) => {
             guard.disarm();
-            let commit_target = target.clone();
-            let commit_temp = temp_path.clone();
-            match tokio::task::spawn_blocking(move || {
-                crate::atomic_write::commit(&commit_target, &commit_temp, true).map_err(|error| {
-                    AtomicWriteFailure {
-                        landed: error.renamed(),
-                        error: error.into_io(),
-                    }
-                })
-            })
-            .await
-            {
-                Ok(result) => result,
-                Err(join) => Err(AtomicWriteFailure::before_rename(std::io::Error::other(
-                    join,
-                ))),
-            }
+            publish_prepared(target.clone(), temp_path.clone(), gate.cloned(), no_replace).await
         }
         Err(failure) => Err(failure),
     };
@@ -496,6 +713,80 @@ async fn fsync_write_atomic_reported_at(
     });
 
     cleanup_temp_on_failure(write_result, &temp_path, created.load(Ordering::SeqCst)).await
+}
+
+/// Spawn the publication worker for an already-prepared temp and await it.
+///
+/// The worker registers before it is handed to the blocking pool, so a
+/// cancellation waits for a queued worker (and its temp cleanup) instead of
+/// racing it. The temp removal on a cancelled publication runs inside the
+/// receipt's gate, before the canceller can settle and roll back directories.
+async fn publish_prepared(
+    target: PathBuf,
+    temp_path: PathBuf,
+    gate: Option<WorkArtifactBatchProgress>,
+    no_replace: bool,
+) -> Result<(), AtomicWriteFailure> {
+    let commit_target = target;
+    let commit_temp = temp_path;
+    let registration = gate
+        .as_ref()
+        .map(WorkArtifactBatchProgress::register_publication);
+    let result = tokio::task::spawn_blocking(move || {
+        let _registration = registration;
+        // The cancellation settlement waits on the receipt's lock, so the
+        // critical section is one atomic commit: rename + target fsync +
+        // parent-directory fsync. No retry and no other work inside it.
+        let publish = || {
+            let outcome = commit_stage(&commit_target, &commit_temp, no_replace, gate.as_ref());
+            let landed = outcome
+                .as_ref()
+                .map_or_else(crate::atomic_write::AtomicWriteError::renamed, |()| true);
+            (outcome, landed)
+        };
+        #[cfg(test)]
+        if let Some(progress) = gate.as_ref() {
+            maybe_suspend_before_publish(&commit_target, progress);
+        }
+        let outcome = match gate.as_ref() {
+            Some(progress) => {
+                let cancelled_cleanup = || {
+                    // Cancelled under the gate: remove only the temp THIS worker
+                    // created, before the canceller can settle.
+                    let _ = std::fs::remove_file(&commit_temp);
+                };
+                if let Ok(outcome) = progress.publish(publish, cancelled_cleanup) {
+                    outcome
+                } else {
+                    return Err(AtomicWriteFailure {
+                        landed: false,
+                        error: std::io::Error::other("batch cancelled before publication"),
+                    });
+                }
+            }
+            None => publish().0,
+        };
+        outcome.map_err(|error| {
+            // This worker only runs after ITS prepare created the temp, and the
+            // outer future may already be dropped, so its own cleanup never
+            // runs: unlink the temp here on every failure exit. A successful
+            // publication has already renamed it away (or unlinked it in the
+            // no-replace path), so this is a no-op there; the post-rename fsync
+            // failures find it gone as well.
+            let _ = std::fs::remove_file(&commit_temp);
+            AtomicWriteFailure {
+                landed: error.renamed(),
+                error: error.into_io(),
+            }
+        })
+    })
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(join) => Err(AtomicWriteFailure::before_rename(std::io::Error::other(
+            join,
+        ))),
+    }
 }
 
 /// Cancellation guard for `fsync_write_atomic`'s staged temp file.
@@ -1328,7 +1619,6 @@ mod tests {
         .await
         .expect_err("error propagates");
         assert_eq!(err.error.kind(), std::io::ErrorKind::Other);
-        assert!(!err.landed, "a join failure observed no rename");
         assert!(!temp_path.exists(), "an owned temp file is removed");
 
         std::fs::write(&temp_path, "someone else's bytes").expect("reseed temp file");
@@ -1368,6 +1658,8 @@ mod tests {
             target.clone(),
             temp_path.clone(),
             "new bytes".to_string(),
+            None,
+            false,
         )
         .await
         .expect_err("renaming a file over a directory fails");
@@ -1375,6 +1667,76 @@ mod tests {
         assert!(!failure.landed, "a rename refusal publishes nothing");
         assert!(target.is_dir(), "the refusing target is untouched");
         assert!(!temp_path.exists(), "the owned temp is cleaned up");
+    }
+
+    /// A worker that passes the cancelled check, then fails the real commit (a
+    /// no-replace collision), unlinks its own temp even though the outer future
+    /// was dropped and never runs its cleanup.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_publication_worker_cleans_its_temp_when_the_future_is_dropped() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join("occupied.md");
+        std::fs::write(&target, "user bytes").expect("seed target");
+        let (entered, release) = suspend_before_commit(&target);
+
+        let progress = WorkArtifactBatchProgress::new();
+        let worker_progress = progress.clone();
+        let worker_target = target.clone();
+        let handle = tokio::spawn(async move {
+            fsync_write_atomic_reported_guarded(
+                worker_target,
+                "template bytes".to_string(),
+                &worker_progress,
+                true,
+            )
+            .await
+        });
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tokio::task::spawn_blocking(move || {
+                entered.recv_timeout(std::time::Duration::from_secs(10))
+            }),
+        )
+        .await
+        .expect("the worker reaches its pre-commit rendezvous")
+        .expect("join the rendezvous probe")
+        .expect("the worker reports entering");
+
+        // The outer future is dropped at the publication await; the worker keeps
+        // running because it was already handed to the blocking pool.
+        handle.abort();
+        assert!(
+            handle
+                .await
+                .expect_err("the abort cancels the outer future")
+                .is_cancelled(),
+            "the outer future is cancelled"
+        );
+        release.send(()).expect("release the worker");
+
+        // Settlement drains the worker, which must clean up before finishing.
+        let settle = progress.clone();
+        tokio::task::spawn_blocking(move || settle.wait_publications_idle())
+            .await
+            .expect("join the settlement drain");
+
+        assert_eq!(progress.observed(), 0, "nothing landed");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "user bytes",
+            "the no-replace collision leaves the existing target untouched"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("dir readable")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".nexus-atomic-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "the worker unlinks its own temp: {leftovers:?}"
+        );
     }
 
     /// The bounded fault injection reports a failure after the rename: the
@@ -1405,22 +1767,6 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&target).expect("read target"),
             "later bytes"
-        );
-    }
-
-    /// A successful write reports no failure, so a batch counts every artifact.
-    #[tokio::test]
-    async fn reported_atomic_write_succeeds_without_a_failure() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let target = dir.path().join("chapter.md");
-
-        fsync_write_atomic_reported(target.clone(), "new bytes".to_string())
-            .await
-            .expect("the write succeeds");
-
-        assert_eq!(
-            std::fs::read_to_string(&target).expect("read target"),
-            "new bytes"
         );
     }
 

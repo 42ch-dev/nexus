@@ -76,6 +76,14 @@ impl WorkspaceExecutor for FailOnChild {
         self.inner.workspace_root()
     }
 
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        self.inner.validate_work_boundary(work_root, target).await
+    }
+
     async fn open(
         &self,
         input: WorkspaceOpenInput,
@@ -158,6 +166,14 @@ impl WorkspaceExecutor for BatchCalls {
         self.inner.workspace_root()
     }
 
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        self.inner.validate_work_boundary(work_root, target).await
+    }
+
     fn records_work_artifacts(&self) -> bool {
         self.inner.records_work_artifacts()
     }
@@ -208,6 +224,14 @@ impl WorkspaceExecutor for InterruptedBatch {
         self.inner.workspace_root()
     }
 
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        self.inner.validate_work_boundary(work_root, target).await
+    }
+
     fn records_work_artifacts(&self) -> bool {
         self.inner.records_work_artifacts()
     }
@@ -255,6 +279,65 @@ impl WorkspaceExecutor for InterruptedBatch {
         self.reached.notify_one();
         std::future::pending::<()>().await;
         Ok(1)
+    }
+}
+
+/// The real executor, creating a target after the scaffold staged it and before
+/// the batch reaches the port — the race the no-replace policy closes.
+struct AppearsBeforeFlush {
+    inner: Arc<dyn WorkspaceExecutor>,
+    target: PathBuf,
+    bytes: &'static str,
+}
+
+#[async_trait]
+impl WorkspaceExecutor for AppearsBeforeFlush {
+    fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+        self.inner.workspace_root()
+    }
+
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        self.inner.validate_work_boundary(work_root, target).await
+    }
+
+    fn records_work_artifacts(&self) -> bool {
+        self.inner.records_work_artifacts()
+    }
+
+    async fn open(
+        &self,
+        input: WorkspaceOpenInput,
+    ) -> Result<WorkspaceOpenOutput, CapabilityError> {
+        self.inner.open(input).await
+    }
+
+    async fn commit(
+        &self,
+        input: WorkspaceCommitInput,
+    ) -> Result<WorkspaceCommitOutput, CapabilityError> {
+        self.inner.commit(input).await
+    }
+
+    async fn commit_work_artifact(
+        &self,
+        input: WorkArtifactCommitInput,
+    ) -> Result<WorkArtifactCommitOutput, CapabilityError> {
+        self.inner.commit_work_artifact(input).await
+    }
+
+    async fn commit_work_artifact_batch(
+        &self,
+        batch: WorkArtifactBatchInput,
+    ) -> Result<usize, WorkArtifactBatchError> {
+        if let Some(parent) = self.target.parent() {
+            std::fs::create_dir_all(parent).expect("appearing target dir");
+        }
+        std::fs::write(&self.target, self.bytes).expect("appearing target");
+        self.inner.commit_work_artifact_batch(batch).await
     }
 }
 
@@ -1137,6 +1220,255 @@ async fn a_cancelled_flush_rolls_back_the_published_prefix() {
     assert!(restored, "the cancelled run restores the claimed work_ref");
 }
 
+/// Novel stages an idempotent write, the target appears before the flush, and
+/// the port must refuse rather than replace it: the file is the user's by then.
+/// A fixed child directory that is a symlink out of the Work is refused by the
+/// preflight, before any directory of the run is created.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_symlinked_child_directory_refuses_before_creating_directories() {
+    let fx = fixture().await;
+    let _cwd = CwdGuard::enter(fx.cwd.path());
+
+    let work_id = "wrk_child_novel";
+    works::create_work(&fx.pool, &work_record(work_id))
+        .await
+        .expect("works row");
+    let outside = tempfile::tempdir().expect("outside dir");
+    let work_dir = fx.root.path().join("Works").join("child-novel");
+    std::fs::create_dir_all(&work_dir).expect("work dir");
+    std::os::unix::fs::symlink(outside.path(), work_dir.join("Logs")).expect("child symlink");
+    let outside_before = std::fs::metadata(outside.path())
+        .expect("outside metadata")
+        .modified()
+        .expect("outside mtime");
+
+    let novel = NovelProjectScaffold::with_pool((*fx.pool).clone())
+        .with_workspace_executor(Some(Arc::clone(&fx.executor)));
+    let err = novel
+        .run(json!({
+            "creator_id": CREATOR,
+            "work_id": work_id,
+            "work_ref": "child-novel",
+            "title": "Child Novel",
+            "create_world": true,
+            "world_title": "Child World",
+            "total_planned_chapters": 1,
+        }))
+        .await
+        .expect_err("a symlinked child directory is refused");
+    assert!(
+        matches!(err, CapabilityError::Forbidden(_)),
+        "expected the boundary refusal, got: {err}"
+    );
+
+    let leaked: Vec<String> = std::fs::read_dir(outside.path())
+        .expect("outside dir readable")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "no directory of the run is created through the child symlink: {leaked:?}"
+    );
+    assert_eq!(
+        std::fs::metadata(outside.path())
+            .expect("outside metadata after")
+            .modified()
+            .expect("outside mtime after"),
+        outside_before,
+        "the outside directory's mtime is unchanged"
+    );
+    assert!(
+        !work_dir.join("Outlines").exists(),
+        "the preflight refuses before creating any fixed directory"
+    );
+    assert_eq!(
+        stored_work_ref(&fx.pool, work_id).await,
+        None,
+        "the boundary refusal restores the claimed work_ref before run returns"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_target_that_appears_before_the_flush_is_refused_by_novel() {
+    let fx = fixture().await;
+    let _cwd = CwdGuard::enter(fx.cwd.path());
+
+    let work_id = "wrk_race_novel";
+    works::create_work(&fx.pool, &work_record(work_id))
+        .await
+        .expect("works row");
+    let work_dir = fx.root.path().join("Works").join("race-novel");
+    let readme = work_dir.join("README.md");
+
+    let executor: Arc<dyn WorkspaceExecutor> = Arc::new(AppearsBeforeFlush {
+        inner: Arc::clone(&fx.executor),
+        target: readme.clone(),
+        bytes: "USER README\n",
+    });
+    let novel =
+        NovelProjectScaffold::with_pool((*fx.pool).clone()).with_workspace_executor(Some(executor));
+
+    let err = novel
+        .run(json!({
+            "creator_id": CREATOR,
+            "work_id": work_id,
+            "work_ref": "race-novel",
+            "title": "Race Novel",
+            "create_world": true,
+            "world_title": "Race World",
+            "total_planned_chapters": 1,
+        }))
+        .await
+        .expect_err("the appeared target must be refused, not replaced");
+    assert!(
+        matches!(err, CapabilityError::Forbidden(_)),
+        "expected the no-replace refusal, got: {err}"
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(&readme).expect("read the appeared target"),
+        "USER README\n",
+        "the file that appeared after staging is not overwritten"
+    );
+    assert!(
+        !work_dir.join("Outlines").exists() && !work_dir.join("Logs").exists(),
+        "nothing the refused write would have followed is created"
+    );
+    assert_eq!(
+        stored_work_ref(&fx.pool, work_id).await,
+        None,
+        "the failed scaffold restores the claimed work_ref"
+    );
+    assert_eq!(
+        stored_holder(&fx.pool, work_id).await,
+        None,
+        "the refused batch releases the lock"
+    );
+    assert_one_lock_cycle(&lock_transitions(&fx.pool, work_id).await);
+}
+
+/// Essay keeps overwrite semantics: the same race replaces the appeared target.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_target_that_appears_before_the_flush_is_replaced_by_essay() {
+    let fx = fixture().await;
+    let _cwd = CwdGuard::enter(fx.cwd.path());
+
+    let work_id = "wrk_race_essay";
+    works::create_work(&fx.pool, &work_record(work_id))
+        .await
+        .expect("works row");
+    let work_dir = fx.root.path().join("Works").join("race-essay");
+    let readme = work_dir.join("README.md");
+
+    let executor: Arc<dyn WorkspaceExecutor> = Arc::new(AppearsBeforeFlush {
+        inner: Arc::clone(&fx.executor),
+        target: readme.clone(),
+        bytes: "USER README\n",
+    });
+    let essay =
+        EssayProjectScaffold::with_pool((*fx.pool).clone()).with_workspace_executor(Some(executor));
+
+    essay
+        .run(json!({
+            "creator_id": CREATOR,
+            "work_id": work_id,
+            "work_ref": "race-essay",
+            "title": "Race Essay",
+        }))
+        .await
+        .expect("the essay scaffold replaces the appeared target");
+
+    let readme = std::fs::read_to_string(&readme).expect("read the replaced target");
+    assert!(
+        readme.contains("Essay project"),
+        "the scaffold's bytes replaced the appeared target: {readme}"
+    );
+    assert!(
+        !readme.contains("USER README"),
+        "the appeared target is overwritten, not kept"
+    );
+}
+
+/// A Work root that is a symlink out of the tree is refused before the scaffold
+/// creates any directory: nothing outside the Work is touched.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_work_root_symlink_refuses_before_creating_directories() {
+    let fx = fixture().await;
+    let _cwd = CwdGuard::enter(fx.cwd.path());
+
+    let work_id = "wrk_boundary_novel";
+    works::create_work(&fx.pool, &work_record(work_id))
+        .await
+        .expect("works row");
+    let outside = tempfile::tempdir().expect("outside dir");
+    let works_dir = fx.root.path().join("Works");
+    std::fs::create_dir_all(&works_dir).expect("works dir");
+    let root_link = works_dir.join("boundary-novel");
+    std::os::unix::fs::symlink(outside.path(), &root_link).expect("work root symlink");
+    let outside_before = std::fs::metadata(outside.path())
+        .expect("outside metadata")
+        .modified()
+        .expect("outside mtime");
+
+    let novel = NovelProjectScaffold::with_pool((*fx.pool).clone())
+        .with_workspace_executor(Some(Arc::clone(&fx.executor)));
+    let err = novel
+        .run(json!({
+            "creator_id": CREATOR,
+            "work_id": work_id,
+            "work_ref": "boundary-novel",
+            "title": "Boundary Novel",
+            "create_world": true,
+            "world_title": "Boundary World",
+            "total_planned_chapters": 1,
+        }))
+        .await
+        .expect_err("a Work root outside the tree is refused");
+    assert!(
+        matches!(err, CapabilityError::Forbidden(_)),
+        "expected the boundary refusal, got: {err}"
+    );
+
+    let leaked: Vec<String> = std::fs::read_dir(outside.path())
+        .expect("outside dir readable")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "the scaffold creates nothing outside the Work: {leaked:?}"
+    );
+    assert_eq!(
+        std::fs::metadata(outside.path())
+            .expect("outside metadata after")
+            .modified()
+            .expect("outside mtime after"),
+        outside_before,
+        "the outside directory's mtime is unchanged"
+    );
+
+    assert_eq!(
+        stored_work_ref(&fx.pool, work_id).await,
+        None,
+        "the boundary refusal restores the claimed work_ref before run returns"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
 async fn a_partial_reinit_uses_the_stored_ref_through_the_real_port() {
@@ -1281,6 +1613,14 @@ struct RecordingThenRefusal {
 impl WorkspaceExecutor for RecordingThenRefusal {
     fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
         self.inner.workspace_root()
+    }
+
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        self.inner.validate_work_boundary(work_root, target).await
     }
 
     async fn open(

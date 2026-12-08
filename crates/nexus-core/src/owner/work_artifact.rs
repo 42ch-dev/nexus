@@ -146,6 +146,26 @@ pub(crate) struct WorkReconcile<'a> {
     pub(crate) dry_run: bool,
 }
 
+/// Whether one staged artifact may replace an existing file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OverwritePolicy {
+    /// The write replaces whatever is at the target.
+    Replace,
+    /// The write publishes only when the target does not exist yet.
+    NoReplace,
+}
+
+impl OverwritePolicy {
+    /// The policy for a batch entry's `replace` flag.
+    pub(crate) const fn from_replace(replace: bool) -> Self {
+        if replace {
+            Self::Replace
+        } else {
+            Self::NoReplace
+        }
+    }
+}
+
 /// A failed batch commit and how many of its artifacts had already landed.
 ///
 /// The landed prefix is the only part of a failed batch that changed the tree:
@@ -228,11 +248,11 @@ pub(crate) trait WorkArtifactPort {
         &self,
         workspace_root: &Path,
         work_ref: &str,
-        artifacts: Vec<(PathBuf, String)>,
+        artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
         progress: &WorkArtifactBatchProgress,
     ) -> Result<usize, BatchCommitError> {
         let mut landed = 0;
-        for (rel_child, content) in artifacts {
+        for (rel_child, content, _policy) in artifacts {
             self.commit(WorkArtifactWrite {
                 workspace_root,
                 work_ref,
@@ -308,7 +328,7 @@ fn validate_workspace_root(root: &Path) -> Result<(), NexusApiError> {
 /// resolve inside `Works/<work_ref>/`, so a symlink anywhere on the way out is
 /// refused before any byte lands. Same racy-correct TOCTOU model as
 /// `resolve_guarded_path`.
-fn check_works_boundary(
+pub(crate) fn check_works_boundary(
     workspace_root: &Path,
     work_ref: &str,
     target: &Path,
@@ -440,18 +460,22 @@ impl FsWorkArtifactPort {
         &self,
         workspace_root: &Path,
         work_ref: &str,
-        artifacts: Vec<(PathBuf, String)>,
+        artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
         progress: &WorkArtifactBatchProgress,
     ) -> Result<usize, BatchCommitError> {
         let mut landed = 0;
-        for (rel_child, content) in artifacts {
+        for (rel_child, content, policy) in artifacts {
             match self
-                .write_locked(WorkArtifactWrite {
-                    workspace_root,
-                    work_ref,
-                    rel_child: &rel_child,
-                    content,
-                })
+                .write_locked(
+                    WorkArtifactWrite {
+                        workspace_root,
+                        work_ref,
+                        rel_child: &rel_child,
+                        content,
+                    },
+                    policy,
+                    Some(progress),
+                )
                 .await
             {
                 Ok(()) => {
@@ -527,12 +551,16 @@ impl FsWorkArtifactPort {
                 unrendered += 1;
                 continue;
             };
-            self.write_locked(WorkArtifactWrite {
-                workspace_root: request.workspace_root,
-                work_ref: request.work_ref,
-                rel_child,
-                content: rendered,
-            })
+            self.write_locked(
+                WorkArtifactWrite {
+                    workspace_root: request.workspace_root,
+                    work_ref: request.work_ref,
+                    rel_child,
+                    content: rendered,
+                },
+                OverwritePolicy::Replace,
+                None,
+            )
             .await?;
         }
         let mut report =
@@ -549,7 +577,12 @@ impl FsWorkArtifactPort {
 
     /// The write itself, run while the caller holds the Work lock:
     /// boundary re-check → parent creation → durable atomic bytes.
-    async fn write_locked(&self, write: WorkArtifactWrite<'_>) -> Result<(), WriteRefusal> {
+    async fn write_locked(
+        &self,
+        write: WorkArtifactWrite<'_>,
+        policy: OverwritePolicy,
+        progress: Option<&WorkArtifactBatchProgress>,
+    ) -> Result<(), WriteRefusal> {
         let target = write
             .workspace_root
             .join("Works")
@@ -588,9 +621,31 @@ impl FsWorkArtifactPort {
                 ),
             })
         })?;
-        fsync_write_atomic_reported(target.clone(), write.content)
-            .await
-            .map_err(|failure| WriteRefusal {
+        let no_replace = policy == OverwritePolicy::NoReplace;
+        let written = match progress {
+            Some(progress) => {
+                crate::content::fsync_write_atomic_reported_guarded(
+                    target.clone(),
+                    write.content,
+                    progress,
+                    no_replace,
+                )
+                .await
+            }
+            None => fsync_write_atomic_reported(target.clone(), write.content).await,
+        };
+        written.map_err(|failure| {
+            // A no-replace publication that found a target is a boundary
+            // refusal, not a write failure: the existing file is untouched.
+            if no_replace && failure.error.kind() == std::io::ErrorKind::AlreadyExists {
+                return WriteRefusal {
+                    landed: false,
+                    error: NexusApiError::Forbidden {
+                        resource: format!("file: '{}' already exists", target.display()),
+                    },
+                };
+            }
+            WriteRefusal {
                 landed: failure.landed,
                 error: NexusApiError::Internal {
                     category: format!(
@@ -599,7 +654,8 @@ impl FsWorkArtifactPort {
                         failure.error
                     ),
                 },
-            })?;
+            }
+        })?;
         Ok(())
     }
 }
@@ -609,11 +665,17 @@ impl WorkArtifactPort for FsWorkArtifactPort {
         Self::validate_rel_child(write.work_ref, write.rel_child)?;
         let (creator_id, work_id) = self.resolve_work(write.work_ref).await?;
         if self.schedule_holder_owns(&creator_id, &work_id).await? {
-            return self.write_locked(write).await.map_err(NexusApiError::from);
+            return self
+                .write_locked(write, OverwritePolicy::Replace, None)
+                .await
+                .map_err(NexusApiError::from);
         }
 
         let lock = self.acquire_write_lock(&creator_id, &work_id).await?;
-        let result = self.write_locked(write).await.map_err(NexusApiError::from);
+        let result = self
+            .write_locked(write, OverwritePolicy::Replace, None)
+            .await
+            .map_err(NexusApiError::from);
         lock.release().await;
         result
     }
@@ -622,13 +684,13 @@ impl WorkArtifactPort for FsWorkArtifactPort {
         &self,
         workspace_root: &Path,
         work_ref: &str,
-        artifacts: Vec<(PathBuf, String)>,
+        artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
         progress: &WorkArtifactBatchProgress,
     ) -> Result<usize, BatchCommitError> {
         if artifacts.is_empty() {
             return Ok(0);
         }
-        for (rel_child, _) in &artifacts {
+        for (rel_child, _, _) in &artifacts {
             Self::validate_rel_child(work_ref, rel_child)
                 .map_err(|error| BatchCommitError { landed: 0, error })?;
         }
@@ -747,6 +809,23 @@ impl RecordingWorkArtifactPort {
         }
     }
 
+    /// Append one recorded mutation; the recording arm shares this between the
+    /// single write and the batch.
+    fn record(&self, work_ref: &str, rel_child: &Path, content: &str) {
+        let mut sha = Sha256::new();
+        sha.update(content.as_bytes());
+        let record = RecordedMutation {
+            work_ref: work_ref.to_string(),
+            rel_child: rel_child.display().to_string(),
+            bytes: content.len(),
+            sha256: hex::encode(sha.finalize()),
+        };
+        self.mutations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(record);
+    }
+
     /// Snapshot of the log in commit order.
     #[must_use]
     pub(crate) fn mutations(&self) -> Vec<RecordedMutation> {
@@ -758,20 +837,27 @@ impl RecordingWorkArtifactPort {
 }
 
 impl WorkArtifactPort for RecordingWorkArtifactPort {
+    /// Record every entry but report zero landed artifacts.
+    ///
+    /// A recording run lands no bytes, so nothing changed the tree: a rollback
+    /// must undo nothing and the shared progress must not advance.
+    #[allow(clippy::unused_async_trait_impl)]
+    async fn commit_batch(
+        &self,
+        _workspace_root: &Path,
+        work_ref: &str,
+        artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
+        _progress: &WorkArtifactBatchProgress,
+    ) -> Result<usize, BatchCommitError> {
+        for (rel_child, content, _policy) in artifacts {
+            self.record(work_ref, &rel_child, &content);
+        }
+        Ok(0)
+    }
+
     #[allow(clippy::unused_async_trait_impl)]
     async fn commit(&self, write: WorkArtifactWrite<'_>) -> Result<(), NexusApiError> {
-        let mut sha = Sha256::new();
-        sha.update(write.content.as_bytes());
-        let record = RecordedMutation {
-            work_ref: write.work_ref.to_string(),
-            rel_child: write.rel_child.display().to_string(),
-            bytes: write.content.len(),
-            sha256: hex::encode(sha.finalize()),
-        };
-        self.mutations
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(record);
+        self.record(write.work_ref, write.rel_child, &write.content);
         Ok(())
     }
 
@@ -1261,9 +1347,21 @@ mod tests {
         let fixture = fixture(true).await;
         record_lock_transitions(&fixture.pool).await;
         let artifacts = vec![
-            (PathBuf::from("Stories/ch1.md"), "# One\n".to_string()),
-            (PathBuf::from("Stories/ch2.md"), "# Two\n".to_string()),
-            (PathBuf::from("README.md"), "# Demo\n".to_string()),
+            (
+                PathBuf::from("Stories/ch1.md"),
+                "# One\n".to_string(),
+                OverwritePolicy::Replace,
+            ),
+            (
+                PathBuf::from("Stories/ch2.md"),
+                "# Two\n".to_string(),
+                OverwritePolicy::Replace,
+            ),
+            (
+                PathBuf::from("README.md"),
+                "# Demo\n".to_string(),
+                OverwritePolicy::Replace,
+            ),
         ];
 
         let landed = fixture
@@ -1326,8 +1424,12 @@ mod tests {
 
         for invalid in [PathBuf::from("../sibling/ch2.md"), absolute_child.clone()] {
             let artifacts = vec![
-                (PathBuf::from("Stories/ch1.md"), "body".to_string()),
-                (invalid, "body".to_string()),
+                (
+                    PathBuf::from("Stories/ch1.md"),
+                    "body".to_string(),
+                    OverwritePolicy::Replace,
+                ),
+                (invalid, "body".to_string(), OverwritePolicy::Replace),
             ];
             let error = fixture
                 .port
@@ -1369,8 +1471,16 @@ mod tests {
         std::fs::write(fixture.workspace.path().join("Works/demo/Stories"), b"file")
             .expect("blocking file");
         let artifacts = vec![
-            (PathBuf::from("Good/ch1.md"), "# One\n".to_string()),
-            (PathBuf::from("Stories/ch2.md"), "# Two\n".to_string()),
+            (
+                PathBuf::from("Good/ch1.md"),
+                "# One\n".to_string(),
+                OverwritePolicy::Replace,
+            ),
+            (
+                PathBuf::from("Stories/ch2.md"),
+                "# Two\n".to_string(),
+                OverwritePolicy::Replace,
+            ),
         ];
 
         let error = fixture
@@ -1426,8 +1536,16 @@ mod tests {
         // lock activity is all this log can show.
         record_lock_transitions(&fixture.pool).await;
         let artifacts = vec![
-            (PathBuf::from("Stories/ch1.md"), "# One\n".to_string()),
-            (PathBuf::from("README.md"), "# Demo\n".to_string()),
+            (
+                PathBuf::from("Stories/ch1.md"),
+                "# One\n".to_string(),
+                OverwritePolicy::Replace,
+            ),
+            (
+                PathBuf::from("README.md"),
+                "# Demo\n".to_string(),
+                OverwritePolicy::Replace,
+            ),
         ];
 
         let landed = fixture
@@ -1478,8 +1596,16 @@ mod tests {
                 fixture.workspace.path(),
                 WORK_REF,
                 vec![
-                    (PathBuf::from("README.md"), "# template\n".to_string()),
-                    (PathBuf::from("Stories/ch1.md"), "# one\n".to_string()),
+                    (
+                        PathBuf::from("README.md"),
+                        "# template\n".to_string(),
+                        OverwritePolicy::Replace,
+                    ),
+                    (
+                        PathBuf::from("Stories/ch1.md"),
+                        "# one\n".to_string(),
+                        OverwritePolicy::Replace,
+                    ),
                 ],
                 &progress,
             )
@@ -1516,6 +1642,109 @@ mod tests {
         assert_one_lock_cycle(&lock_transitions(&fixture.pool).await);
     }
 
+    /// A receipt cancelled before the batch reaches the port refuses every
+    /// publication: no artifact lands, the count stays zero, and nothing is
+    /// left for a rollback to clean up.
+    #[tokio::test]
+    async fn a_cancelled_receipt_refuses_publication() {
+        let fixture = fixture(true).await;
+        record_lock_transitions(&fixture.pool).await;
+        let progress = WorkArtifactBatchProgress::new();
+        assert_eq!(
+            progress.cancel_and_observed(),
+            0,
+            "the receipt starts with nothing landed"
+        );
+
+        let error = fixture
+            .port
+            .commit_batch(
+                fixture.workspace.path(),
+                WORK_REF,
+                vec![(
+                    PathBuf::from("README.md"),
+                    "# template\n".to_string(),
+                    OverwritePolicy::Replace,
+                )],
+                &progress,
+            )
+            .await
+            .expect_err("a cancelled receipt refuses the publication");
+
+        assert_eq!(error.landed, 0, "nothing is reported as landed");
+        assert_eq!(progress.observed(), 0, "the receipt stays at zero");
+        assert!(
+            !fixture
+                .workspace
+                .path()
+                .join("Works/demo/README.md")
+                .exists(),
+            "no file appears after the cancellation"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(fixture.workspace.path().join("Works/demo"))
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with(".nexus-atomic-"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            leftovers.is_empty(),
+            "the refused worker leaves no temp behind: {leftovers:?}"
+        );
+        assert_eq!(
+            holder(&fixture.pool).await,
+            None,
+            "the refused batch releases its lock"
+        );
+    }
+
+    /// A recording batch records every entry but lands nothing: the receipt does
+    /// not advance and no Work tree appears, so a rollback would undo nothing.
+    #[tokio::test]
+    async fn recording_batch_records_every_entry_and_reports_nothing_landed() {
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let progress = WorkArtifactBatchProgress::new();
+        let port = RecordingWorkArtifactPort::new();
+
+        let landed = port
+            .commit_batch(
+                workspace.path(),
+                WORK_REF,
+                vec![
+                    (
+                        PathBuf::from("README.md"),
+                        "# template\n".to_string(),
+                        OverwritePolicy::Replace,
+                    ),
+                    (
+                        PathBuf::from("AGENTS.md"),
+                        "# rules\n".to_string(),
+                        OverwritePolicy::NoReplace,
+                    ),
+                ],
+                &progress,
+            )
+            .await
+            .expect("a recording batch records without publishing");
+
+        assert_eq!(landed, 0, "a recording batch lands no bytes");
+        assert_eq!(progress.observed(), 0, "the receipt does not advance");
+        let recorded = port.mutations();
+        let names: Vec<&str> = recorded.iter().map(|m| m.rel_child.as_str()).collect();
+        assert_eq!(
+            names,
+            ["README.md", "AGENTS.md"],
+            "every entry is recorded in batch order"
+        );
+        assert!(
+            !workspace.path().join("Works").exists(),
+            "no Work tree is created"
+        );
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn commit_batch_refuses_a_symlink_escape_and_releases_the_lock() {
@@ -1529,8 +1758,16 @@ mod tests {
         )
         .expect("symlink");
         let artifacts = vec![
-            (PathBuf::from("Good/ch1.md"), "# One\n".to_string()),
-            (PathBuf::from("Leak/pwned.md"), "body".to_string()),
+            (
+                PathBuf::from("Good/ch1.md"),
+                "# One\n".to_string(),
+                OverwritePolicy::Replace,
+            ),
+            (
+                PathBuf::from("Leak/pwned.md"),
+                "body".to_string(),
+                OverwritePolicy::Replace,
+            ),
         ];
 
         let error = fixture

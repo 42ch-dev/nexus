@@ -218,7 +218,8 @@ impl ScaffoldTransaction {
         // the returned count, only this receipt.
         self.progress = Some(progress.clone());
         let outcome =
-            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress).await;
+            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress, true)
+                .await;
         self.progress = None;
         match outcome {
             Ok(_) => {
@@ -257,11 +258,13 @@ impl Drop for ScaffoldTransaction {
         if self.committed || self.recording {
             return;
         }
-        // A run cancelled mid-flush never saw the batch result: arm exactly the
-        // writes the shared receipt observed as landed.
+        // A run cancelled mid-flush never saw the batch result. Cancel the
+        // shared receipt first: it waits for any in-flight publication, so every
+        // renamed write is observed and exactly that prefix is armed.
         if let Some(progress) = self.progress.take() {
+            let observed = progress.cancel_and_observed();
             let mut planned = std::mem::take(&mut self.planned);
-            planned.truncate(progress.observed());
+            planned.truncate(observed);
             self.arm(planned);
         }
         for tmp in &self.temp_files {
@@ -416,14 +419,21 @@ impl Capability for EssayProjectScaffold {
             let logs_write_dir = logs_dir.join("write");
             let logs_review_dir = logs_dir.join("review");
 
-            for dir in [
+            let dirs = [
                 &work_dir,
                 &outlines_dir,
                 &drafts_dir,
                 &logs_dir,
                 &logs_write_dir,
                 &logs_review_dir,
-            ] {
+            ];
+            // Every path this run will create must resolve inside the Work: a
+            // symlinked Work root or fixed child is refused here, before the
+            // first `create_dir`, through the run's awaited rollback path.
+            for dir in dirs {
+                executor.validate_work_boundary(&work_dir, dir).await?;
+            }
+            for dir in dirs {
                 tx.create_dir(dir)?;
             }
 
