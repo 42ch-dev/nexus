@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { act, render, renderHook } from '@testing-library/react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { NexusClientError } from '@/lib/nexus';
-import { useApplyStrategy, type AppliedStrategy } from './use-apply-strategy';
+import {
+  useApplyStrategy,
+  type AppliedStrategy,
+  type UseApplyStrategyResult,
+} from './use-apply-strategy';
 
 const { applyStrategy } = vi.hoisted(() => ({ applyStrategy: vi.fn() }));
 
@@ -41,6 +45,27 @@ function wrapper({ children }: { children: ReactNode }) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+}
+
+/**
+ * Measures the instant right after the return commit: the hook's own layout
+ * effect (declared first) has synced its visit, then this one resolves the
+ * pending request — before paint and before any passive effect.
+ */
+function CommitProbe({
+  presetId,
+  onCommit,
+  sink,
+}: {
+  presetId: string;
+  onCommit: () => void;
+  sink: { current: UseApplyStrategyResult | null };
+}) {
+  sink.current = useApplyStrategy(presetId);
+  useLayoutEffect(() => {
+    onCommit();
+  });
+  return null;
 }
 
 describe('useApplyStrategy', () => {
@@ -162,6 +187,83 @@ describe('useApplyStrategy', () => {
     expect(result.current.application).toEqual({
       kind: 'applied',
       applied: appliedRow('apl_preset_a'),
+    });
+  });
+
+  it('shows a success that settles at the return commit', async () => {
+    const target = withResolvers<AppliedStrategy>();
+    applyStrategy.mockReturnValue(target.promise);
+
+    let armed = false;
+    const sink: { current: UseApplyStrategyResult | null } = { current: null };
+    const onCommit = () => {
+      if (!armed) return;
+      armed = false;
+      target.resolve(appliedRow('apl_preset_a'));
+    };
+    const view = render(<CommitProbe presetId="preset-a" onCommit={onCommit} sink={sink} />, {
+      wrapper,
+    });
+
+    let call!: Promise<AppliedStrategy>;
+    act(() => {
+      call = sink.current!.apply({ content_hash: 'a'.repeat(64) });
+    });
+    view.rerender(<CommitProbe presetId="preset-b" onCommit={onCommit} sink={sink} />);
+    expect(sink.current!.application).toBeNull();
+
+    await act(async () => {
+      armed = true;
+      view.rerender(<CommitProbe presetId="preset-a" onCommit={onCommit} sink={sink} />);
+    });
+    await act(async () => {
+      await call;
+    });
+
+    expect(sink.current!.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_preset_a'),
+    });
+  });
+
+  it('shows a refusal that settles at the return commit', async () => {
+    const target = withResolvers<AppliedStrategy>();
+    applyStrategy.mockReturnValue(target.promise);
+
+    const refusal = new NexusClientError(422, 'invalid_input', 'input validation failed', {
+      code: 'apply_refused',
+      reason: 'already_applied',
+    });
+
+    let armed = false;
+    const sink: { current: UseApplyStrategyResult | null } = { current: null };
+    const onCommit = () => {
+      if (!armed) return;
+      armed = false;
+      target.reject(refusal);
+    };
+    const view = render(<CommitProbe presetId="preset-a" onCommit={onCommit} sink={sink} />, {
+      wrapper,
+    });
+
+    let call!: Promise<unknown>;
+    act(() => {
+      call = sink.current!.apply({ content_hash: 'a'.repeat(64) }).catch((error) => error);
+    });
+    view.rerender(<CommitProbe presetId="preset-b" onCommit={onCommit} sink={sink} />);
+    expect(sink.current!.application).toBeNull();
+
+    await act(async () => {
+      armed = true;
+      view.rerender(<CommitProbe presetId="preset-a" onCommit={onCommit} sink={sink} />);
+    });
+    await act(async () => {
+      await call;
+    });
+
+    expect(sink.current!.application).toEqual({
+      kind: 'refused',
+      message: 'already_applied',
     });
   });
 
