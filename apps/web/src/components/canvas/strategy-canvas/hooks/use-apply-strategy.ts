@@ -5,9 +5,9 @@
  * its content hash only, so a rollback is the same call aimed at a superseded
  * approval's hash — there is no second mechanism.
  *
- * Every refusal carries its typed `reason` in `details`: the code itself is the
- * message, so `already_applied` never renders as a generic failure. Nothing
- * auto-retries; the applied identity comes from the response, never a reload.
+ * Every refusal carries its typed `reason` in `details`; each named reason has
+ * its own recovery copy, and an unnamed one keeps the envelope's human message.
+ * Nothing auto-retries; the applied identity comes from the response, never a reload.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -15,6 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { StrategyAppliedStatus } from '@42ch/nexus-contracts';
 
 import { useNexusClient } from '@/lib/client-context';
+import { i18n } from '@/lib/i18n/config';
 import { NexusClientError, type NexusClient } from '@/lib/nexus';
 import { queryKeys } from '@/lib/nexus/query-keys';
 
@@ -26,11 +27,44 @@ export type ApplyRenderState =
   | { kind: 'applied'; applied: AppliedStrategy }
   | { kind: 'refused'; message: string };
 
-/** The refusal's own code; only an untyped failure falls back to its message. */
+/** Recovery copy for a named apply refusal; an unnamed one keeps the human message. */
 export function applyRefusalMessage(error: NexusClientError): string {
   const details = (error.details ?? {}) as Record<string, unknown>;
-  const reason = details.reason;
-  return typeof reason === 'string' && reason !== '' ? reason : error.message;
+  const str = (value: unknown) => (typeof value === 'string' ? value : '');
+  switch (details.reason) {
+    case 'already_applied':
+      return i18n.t('strategy.apply.refusal.alreadyApplied', { ns: 'canvas' });
+    case 'approval_hash_changed':
+      return i18n.t('strategy.apply.refusal.hashChanged', { ns: 'canvas' });
+    case 'approval_not_found':
+      return i18n.t('strategy.apply.refusal.approvalNotFound', { ns: 'canvas' });
+    case 'approval_strategy_mismatch':
+      return i18n.t('strategy.apply.refusal.approvalStrategyMismatch', { ns: 'canvas' });
+    case 'strategy_not_user_preset':
+      return i18n.t('strategy.apply.refusal.notUserPreset', { ns: 'canvas' });
+    case 'strategy_has_no_schedule':
+      return i18n.t('strategy.apply.refusal.noSchedule', { ns: 'canvas' });
+    case 'document_unbuildable':
+      return i18n.t('strategy.apply.refusal.documentUnbuildable', { ns: 'canvas' });
+    case 'pin_changed':
+      return i18n.t('strategy.apply.refusal.pinChanged', {
+        ns: 'canvas',
+        id: str(details.package_id),
+        version: str(details.package_version),
+        recorded: str(details.recorded_content_hash),
+        current: str(details.scanned_content_hash),
+      });
+    case 'pin_unavailable':
+      return i18n.t('strategy.apply.refusal.pinUnavailable', {
+        ns: 'canvas',
+        id: str(details.package_id),
+        version: str(details.package_version),
+      });
+    case 'approval_pins_unverifiable':
+      return i18n.t('strategy.apply.refusal.pinsUnverifiable', { ns: 'canvas' });
+    default:
+      return str(details.message) || error.message;
+  }
 }
 
 /**

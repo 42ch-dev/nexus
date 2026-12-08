@@ -332,7 +332,8 @@
       "slotUnbound": "Bind slot {{slot}} on {{pattern}} before approval.",
       "listingUnreadable": "The pattern listing is unreadable: {{message}}. Unbound required slots are unknown, so approval is not ready.",
       "listingPending": "The pattern listing has not loaded yet. Unbound required slots are unknown, so approval is not ready.",
-      "pinChanged": "Pattern {{id}}@{{version}} changed: recorded {{recorded}}, current {{current}}. Recompose and simulate again before approval."
+      "pinChanged": "Pattern {{id}}@{{version}} changed: recorded {{recorded}}, current {{current}}. Recompose and simulate again before approval.",
+      "alreadyApproved": "This exact content is already approved as {{approvalId}}. Edit the candidate to create a new revision, then approve that."
     },
     "apply": {
       "action": "Apply snapshot",
@@ -347,7 +348,21 @@
       "target": "Apply target",
       "targetOption": "{{approvalId}} · revision {{revision}}",
       "targetsUnreadable": "Apply targets are unreadable: {{message}}.",
-      "rollbackNote": "Applying this earlier approval rolls production back to it. Apply history is append-only — no apply row is deleted."
+      "targetsPending": "Approvals are still loading. Apply is unavailable until the list arrives.",
+      "targetsEmpty": "No approval exists yet. Approve a candidate to create the snapshot Apply installs.",
+      "rollbackNote": "Applying this earlier approval rolls production back to it. Apply history is append-only — no apply row is deleted.",
+      "refusal": {
+        "alreadyApplied": "This approval is already the running identity. Apply a different approval to roll back.",
+        "hashChanged": "The approved document no longer hashes to the identity the approval recorded. Re-approve the candidate before applying it.",
+        "approvalNotFound": "This approval no longer exists. Reload the approval list and choose another.",
+        "approvalStrategyMismatch": "This approval belongs to another strategy. Reload the approval list and choose one from this strategy.",
+        "notUserPreset": "Only a user-authored preset can be applied. This strategy's source does not accept an apply.",
+        "noSchedule": "This strategy has no schedule, so applying it would run nothing. Add a schedule, then apply.",
+        "documentUnbuildable": "The approved document cannot become a runnable graph. Re-approve a buildable candidate before applying.",
+        "pinChanged": "Pattern {{id}}@{{version}} changed: recorded {{recorded}}, current {{current}}. Re-approve against the current package before applying.",
+        "pinUnavailable": "Pattern {{id}}@{{version}} is unavailable. Reinstall it, then re-approve.",
+        "pinsUnverifiable": "This approval's pattern pins cannot be verified, so it cannot be installed. Re-approve once the pattern store is readable."
+      }
     },
     "draftTransitionEditor": "Draft transition editor",
     "revisionBadge": {

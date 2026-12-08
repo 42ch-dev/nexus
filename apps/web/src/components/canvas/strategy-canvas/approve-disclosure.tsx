@@ -372,6 +372,20 @@ export function ApproveDisclosure({
           </p>
         ) : null}
 
+        {/* Apply lists its target, so a pending or empty list is the reason it
+            is unavailable — stated here instead of silently dropping the control. */}
+        {onApply && !approvalsError ? (
+          approvals === null ? (
+            <p data-testid="apply-targets-pending" className="mt-3 text-copy-13 text-gray-900">
+              {t('strategy.apply.targetsPending')}
+            </p>
+          ) : approvals.length === 0 ? (
+            <p data-testid="apply-targets-empty" className="mt-3 text-copy-13 text-gray-900">
+              {t('strategy.apply.targetsEmpty')}
+            </p>
+          ) : null
+        ) : null}
+
         {onApply && approvals && approvals.length > 0 && applyTarget ? (
           <div data-testid="apply-targets" className="mt-3 flex flex-col gap-2">
             <label className="flex flex-col gap-1 text-label-12 text-gray-700">

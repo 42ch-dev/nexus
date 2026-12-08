@@ -81,6 +81,23 @@ describe('approveRefusalMessage', () => {
     });
     expect(approveRefusalMessage(error)).toBe('Simulation is stale.');
   });
+
+  it('turns a repeat-approve 409 into recovery guidance naming the snapshot', () => {
+    const error = new NexusClientError(
+      409,
+      'strategy_already_approved',
+      'This exact content is already approved as snapshot apr_123. Edit the candidate before approving again.',
+      {
+        strategy_id: 'user/demo',
+        content_hash: 'hash-3',
+        approval_id: 'apr_123',
+        candidate_revision: 3,
+      },
+    );
+    expect(approveRefusalMessage(error)).toBe(
+      'This exact content is already approved as apr_123. Edit the candidate to create a new revision, then approve that.',
+    );
+  });
 });
 
 describe('ApproveDisclosure — wired approve (compose path)', () => {
@@ -120,14 +137,25 @@ describe('ApproveDisclosure — wired approve (compose path)', () => {
 });
 
 describe('applyRefusalMessage', () => {
-  it('renders the refusal reason code itself, never the wire prose', () => {
+  it('renders localized recovery copy, never the wire code or prose', () => {
     const error = new NexusClientError(409, 'invalid_input', 'approval apr_123 is already current', {
       code: 'apply_refused',
       reason: 'already_applied',
       apply_id: 'ap_1',
       approval_id: 'apr_123',
     });
-    expect(applyRefusalMessage(error)).toBe('already_applied');
+    expect(applyRefusalMessage(error)).toBe(
+      'This approval is already the running identity. Apply a different approval to roll back.',
+    );
+  });
+
+  it('keeps the envelope human message for a refusal it does not name', () => {
+    const error = new NexusClientError(422, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'some_future_reason',
+      message: 'The approval cannot be installed.',
+    });
+    expect(applyRefusalMessage(error)).toBe('The approval cannot be installed.');
   });
 
   it('keeps the message of an untyped (transport) failure', () => {
@@ -159,7 +187,7 @@ describe('ApproveDisclosure — apply on an approved snapshot (compose path)', (
     expect(screen.getByTestId('apply-content-hash')).toHaveTextContent('hash-3');
   });
 
-  it('renders the typed refusal code as the message, not a generic failure', () => {
+  it('renders the localized recovery copy for a typed refusal, not the wire code', () => {
     const error = new NexusClientError(409, 'invalid_input', 'approval apr_123 is already current', {
       code: 'apply_refused',
       reason: 'already_applied',
@@ -172,8 +200,27 @@ describe('ApproveDisclosure — apply on an approved snapshot (compose path)', (
       approvals: [approvalRow()],
       application: { kind: 'refused', message: applyRefusalMessage(error) },
     });
-    expect(screen.getByTestId('apply-refused')).toHaveTextContent('already_applied');
+    expect(screen.getByTestId('apply-refused')).toHaveTextContent(
+      'This approval is already the running identity. Apply a different approval to roll back.',
+    );
+    expect(screen.getByTestId('apply-refused')).not.toHaveTextContent('already_applied');
     expect(screen.getByTestId('apply-refused')).not.toHaveTextContent('already current');
+  });
+
+  it('names the pending approval list as the reason Apply is unavailable', () => {
+    renderDisclosure({ onApply: vi.fn(), approvals: null, approvalsError: null });
+    expect(screen.getByTestId('apply-targets-pending')).toHaveTextContent(
+      'Approvals are still loading',
+    );
+    expect(screen.queryByRole('button', { name: 'Apply snapshot' })).toBeNull();
+  });
+
+  it('names the empty approval list as the reason Apply is unavailable', () => {
+    renderDisclosure({ onApply: vi.fn(), approvals: [] });
+    expect(screen.getByTestId('apply-targets-empty')).toHaveTextContent(
+      'No approval exists yet',
+    );
+    expect(screen.queryByRole('button', { name: 'Apply snapshot' })).toBeNull();
   });
 
   it('offers Apply only with a listed approval and passes that target through', () => {
