@@ -211,8 +211,9 @@ const WINDOWS_ACL_TIMEOUT_MS = 10_000;
  * tab-delimited record per Allow ACE (`A`, SID, rights, propagation flags),
  * the owner/current SIDs, the privileged roles the current token holds (`M`
  * lines) and a terminator. SIDs and numbers only — no path, no environment, no
- * request data. Rights and propagation are classified here, in one place, so an
- * inherit-only ACE can never be counted as a writer.
+ * request data. Rights and propagation are classified here, in one place: an
+ * inherit-only ACE is ignored only for the trusted SIDs and otherwise counts as
+ * a writer.
  */
 const WINDOWS_ACL_SCRIPT = `$ErrorActionPreference = 'Stop'
 $target = $env:NEXUS_GUARD_ACL_PATH
@@ -406,6 +407,11 @@ function validateWindowsAttemptDirAcl(dir) {
         env: {
           SystemRoot: trusted.systemRoot,
           windir: trusted.systemRoot,
+          // Fixed values under the trusted root: libuv backfills a missing TEMP
+          // from the parent process, which would forward a caller-controlled
+          // temp path into the query.
+          TEMP: join(trusted.systemRoot, 'Temp'),
+          TMP: join(trusted.systemRoot, 'Temp'),
           NEXUS_GUARD_ACL_PATH: dir,
         },
       },
