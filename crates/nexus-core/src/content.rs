@@ -1677,6 +1677,51 @@ mod tests {
     /// A cancellation that cannot take the gate still returns every landing
     /// already confirmed, so an earlier artifact is not dropped from rollback.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancellation_keeps_the_confirmed_prefix_while_the_gate_is_held() {
+        let progress = WorkArtifactBatchProgress::new();
+        progress
+            .publish(|| ((), true), || {})
+            .expect("the first artifact lands");
+        assert_eq!(progress.observed(), 1);
+
+        let holder = progress.clone();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            holder.publish(
+                || {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv_timeout(std::time::Duration::from_secs(10));
+                    ((), true)
+                },
+                || {},
+            )
+        });
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the second publication holds the landed gate");
+
+        let started = std::time::Instant::now();
+        let observed = progress.cancel_and_observed();
+        let elapsed = started.elapsed();
+        assert_eq!(observed, 1, "the confirmed prefix survives a held gate");
+        assert!(
+            elapsed < nexus_capability::PUBLICATION_SETTLEMENT_TIMEOUT * 3,
+            "the settlement is bounded: {elapsed:?}"
+        );
+
+        release_tx.send(()).expect("release the held publisher");
+        assert!(handle.join().expect("join the held publisher").is_ok());
+        assert_eq!(progress.observed(), 2, "both landings are recorded");
+
+        let late = progress.publish(|| ((), true), || {});
+        assert!(
+            late.is_err(),
+            "the cancelled receipt refuses a late publication"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancellation_returns_within_the_bound_while_the_landed_gate_is_held() {
         let progress = WorkArtifactBatchProgress::new();
         let holder = progress.clone();
