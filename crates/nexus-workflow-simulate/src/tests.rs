@@ -403,3 +403,58 @@ fn a_capability_bearing_document_simulates_without_resolving_the_capability() {
         SimulationTrajectoryEffectSummary::WriteCandidate
     );
 }
+
+/// A judged node whose outside lanes are one labeled `linear` route (a declared outcome) and one
+/// bare `linear` edge (not an outcome). Only the labeled target may collapse; the bare target must
+/// not carry a wait or raise the fence.
+const LABELED_AND_BARE_LINEAR: &str = r#"{
+    "ir_version": 0,
+    "id": "labeled-and-bare-linear",
+    "version": 1,
+    "revision": 0,
+    "state": "candidate",
+    "meta": {"description": "labeled vs bare linear", "kind": "creator", "run_intents": [], "requires_capabilities": []},
+    "entry": "judge",
+    "terminal": ["done"],
+    "nodes": [
+        {"id": "judge", "kind": "outer_state", "effect_class": "pure", "exit_when": {"kind": "llm_judge"}},
+        {"id": "explored", "kind": "outer_state", "effect_class": "pure"},
+        {"id": "branch_manual", "kind": "outer_state", "effect_class": "read", "exit_when": {"kind": "manual"}},
+        {"id": "bare_external", "kind": "outer_state", "effect_class": "external", "exit_when": {"kind": "manual"}},
+        {"id": "done", "kind": "terminal", "effect_class": "pure"}
+    ],
+    "edges": [
+        {"id": "judge->explored", "from": "judge", "to": "explored", "kind": "default"},
+        {"id": "judge->branch_manual", "from": "judge", "to": "branch_manual", "kind": "linear", "label": "left"},
+        {"id": "judge->bare_external", "from": "judge", "to": "bare_external", "kind": "linear"},
+        {"id": "explored->done", "from": "explored", "to": "done", "kind": "linear"}
+    ],
+    "nests": [], "assets": [], "signals": [], "roles": [],
+    "effect_summary": "read", "provenance": {"source": "compose"}
+}"#;
+
+#[test]
+fn only_a_labeled_linear_edge_from_a_judge_is_a_declared_outcome() {
+    let trajectory = simulate(&document(LABELED_AND_BARE_LINEAR));
+
+    assert_eq!(trajectory.nodes_visited, ["done", "explored", "judge"]);
+    assert_eq!(
+        trajectory.collapsed_nodes,
+        ["branch_manual"],
+        "the labeled linear route collapses; a bare linear edge does not"
+    );
+    assert_eq!(
+        trajectory
+            .predicted_waits
+            .iter()
+            .map(|wait| wait.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["branch_manual"],
+        "the bare linear target is not entered, so its manual wait is not predicted"
+    );
+    assert_eq!(
+        trajectory.effect_summary,
+        SimulationTrajectoryEffectSummary::Read,
+        "the bare linear target's external class never enters the fence"
+    );
+}

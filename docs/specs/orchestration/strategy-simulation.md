@@ -26,9 +26,11 @@ What a strategy simulation reports, what it refuses to claim, and where the disc
   declared node: more than one is a deterministic error, while zero is allowed so a go/nogo judge
   with no fallback still yields a trajectory. A `default` edge to an undeclared node is discarded by
   the walk, never fabricated into a node.
-- Every declared non-default judge outcome (`go`, `nogo`, `conditional`, or a labeled `linear`
-  routing edge) whose target is a declared node *outside the explored closure* is entered exactly one
-  level and listed in `collapsed_nodes`; a target the closure also reaches stays explored. A collapsed node is **not expanded**: its
+- Every declared non-default judge outcome (`go`, `nogo`, `conditional`, or a `linear` edge carrying
+  a routing `label`) whose target is a declared node *outside the explored closure* is entered
+  exactly one level and listed in `collapsed_nodes`; a target the closure also reaches stays
+  explored. A bare `linear` edge from an `llm_judge` is not a declared outcome, so a direct candidate
+  IR carrying one contributes neither a collapsed node nor a wait nor an effect. A collapsed node is **not expanded**: its
   successors are neither walked nor named. `collapsed_nodes` and `nodes_visited` are therefore
   disjoint. Traversal is a set walk, so cycles and joins terminate without revisiting a node.
 - No provider is called. A trajectory carries no cost, no latency and no output.

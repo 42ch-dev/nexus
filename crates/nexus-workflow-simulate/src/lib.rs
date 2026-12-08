@@ -192,7 +192,7 @@ fn successors<'a>(
         if edge.kind == WorkflowEdgeKind::Default {
             defaults.push(target);
         }
-        if is_judge_outcome(edge.kind) {
+        if is_judge_outcome(edge) {
             collapsed.insert(target);
         }
     }
@@ -217,16 +217,17 @@ fn is_manual_wait(node: &WorkflowNode) -> bool {
 
 /// A declared judge outcome: the lanes a judge selects between. `default` is the fallback the
 /// explored closure follows, and `depends_on` is a graph dependency rather than an outcome.
-/// A labeled N-way route projects as a labeled `linear` edge, so it counts here; an unlabeled
-/// judge advance is projected as `default` by the importer, never as a bare `linear` edge.
-const fn is_judge_outcome(kind: WorkflowEdgeKind) -> bool {
-    matches!(
-        kind,
-        WorkflowEdgeKind::Go
-            | WorkflowEdgeKind::Nogo
-            | WorkflowEdgeKind::Conditional
-            | WorkflowEdgeKind::Linear
-    )
+///
+/// A `linear` edge counts only when it carries a routing `label`: that is the projected N-way
+/// outcome. A bare `linear` edge from an `llm_judge` is not a declared outcome — an unlabeled
+/// judge advance is projected as `default` by the importer — so direct candidate IR carrying one
+/// is neither collapsed nor allowed to contribute waits or effects.
+const fn is_judge_outcome(edge: &WorkflowEdge) -> bool {
+    match edge.kind {
+        WorkflowEdgeKind::Go | WorkflowEdgeKind::Nogo | WorkflowEdgeKind::Conditional => true,
+        WorkflowEdgeKind::Linear => edge.label.is_some(),
+        WorkflowEdgeKind::Default | WorkflowEdgeKind::DependsOn => false,
+    }
 }
 
 /// The one conversion from the IR effect lattice to the trajectory wire enum.
