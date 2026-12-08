@@ -136,6 +136,8 @@
     "save": "保存",
     "saving": "保存中…",
     "cancel": "取消",
+    "editStale": "编辑期间该条目已在别处更新，保存会被拒绝——请取消并重新打开以加载最新版本。",
+    "editConflict": "保存前该条目已被更新，请取消并重新打开以加载最新版本。",
     "editError": "无法更新条目。",
     "createTitle": "创建条目",
     "createSubmit": "创建",
