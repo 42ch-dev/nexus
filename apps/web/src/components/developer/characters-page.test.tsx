@@ -15,12 +15,14 @@
  */
 import { http, HttpResponse, type RequestHandler } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { QueryClient } from '@tanstack/react-query';
 
 import { CharactersPage } from '@/components/developer/characters-page';
 import { i18n } from '@/lib/i18n/config';
 import { BrowserClient } from '@/lib/nexus';
+import { queryKeys } from '@/lib/nexus/query-keys';
 import { useHandlers } from '@/test/msw-server';
-import { renderInApp } from '@/test/test-providers';
+import { makeQueryClient, renderInApp } from '@/test/test-providers';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 
@@ -70,8 +72,8 @@ const asBindBody = (body: unknown) => ({
   world_id: stringField(body, 'world_id'),
 });
 
-function renderPage() {
-  return renderInApp(<CharactersPage />, { client: new BrowserClient() });
+function renderPage(queryClient?: QueryClient) {
+  return renderInApp(<CharactersPage />, { client: new BrowserClient(), queryClient });
 }
 
 beforeEach(async () => {
@@ -247,8 +249,8 @@ describe('CharactersPage', () => {
       );
     }
 
-    async function openArtifacts(user: UserEvent) {
-      renderPage();
+    async function openArtifacts(user: UserEvent, queryClient?: QueryClient) {
+      renderPage(queryClient);
       await user.click(await screen.findByRole('button', { name: 'Artifacts' }));
     }
 
@@ -576,6 +578,142 @@ describe('CharactersPage', () => {
             audience: { kind: 'shared' },
           }),
         );
+      });
+
+      it('reopens on the saved revision so a second save uses the new one', async () => {
+        let stored: Record<string, unknown> = { ...entry };
+        const saves: Record<string, unknown>[] = [];
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, () =>
+            HttpResponse.json({ item: stored, summary: 'the harbor pilot' }),
+          ),
+          http.patch(detailUrl, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            saves.push(body);
+            stored = {
+              ...stored,
+              revision: (stored.revision as number) + 1,
+              canonical_name: String(body.canonical_name),
+            };
+            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
+          }),
+        ]);
+
+        const user = userEvent.setup();
+        await openArtifacts(user);
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        let form = await screen.findByRole('form', { name: 'Edit entry' });
+        const firstName = await within(form).findByLabelText('Canonical name');
+        await user.clear(firstName);
+        await user.type(firstName, 'Mira Vell');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(saves).toHaveLength(1));
+        expect(saves[0]).toEqual({
+          expected_revision: 3,
+          canonical_name: 'Mira Vell',
+          summary: 'the harbor pilot',
+        });
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira Vell');
+        const secondName = within(form).getByLabelText('Canonical name');
+        await user.clear(secondName);
+        await user.type(secondName, 'Mira Vale');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(saves).toHaveLength(2));
+        expect(saves[1]).toEqual({
+          expected_revision: 4,
+          canonical_name: 'Mira Vale',
+          summary: 'the harbor pilot',
+        });
+      });
+
+      it('keeps typed text and flags a stale edit when the detail revision advances', async () => {
+        let stored: Record<string, unknown> = { ...entry };
+        let patched: Record<string, unknown> | null = null;
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, () =>
+            HttpResponse.json({ item: stored, summary: 'the harbor pilot' }),
+          ),
+          http.patch(detailUrl, async ({ request }) => {
+            patched = (await request.json()) as Record<string, unknown>;
+            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
+          }),
+        ]);
+
+        const queryClient = makeQueryClient();
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        const form = await screen.findByRole('form', { name: 'Edit entry' });
+        const nameInput = await within(form).findByLabelText('Canonical name');
+        await user.clear(nameInput);
+        await user.type(nameInput, 'Mira Vell');
+
+        stored = { ...stored, revision: 4, canonical_name: 'Mira Renamed' };
+        await queryClient.refetchQueries({ queryKey: queryKeys.characters.knowledge.details() });
+
+        await screen.findByText(/changed elsewhere while you were editing/);
+        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vell');
+        expect(within(form).getByLabelText('Summary')).toHaveValue('the harbor pilot');
+
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+        await waitFor(() =>
+          expect(patched).toEqual({
+            expected_revision: 3,
+            canonical_name: 'Mira Vell',
+            summary: 'the harbor pilot',
+          }),
+        );
+      });
+
+      it('shows the CAS refusal when the server rejects the seeded revision', async () => {
+        let patched: Record<string, unknown> | null = null;
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, () =>
+            HttpResponse.json({ item: entry, summary: 'the harbor pilot' }),
+          ),
+          http.patch(detailUrl, async ({ request }) => {
+            patched = (await request.json()) as Record<string, unknown>;
+            return HttpResponse.json(
+              {
+                success: false,
+                error: { code: 'owner_busy', message: 'revision mismatch: expected 3, stored 4' },
+              },
+              { status: 409 },
+            );
+          }),
+        ]);
+
+        const user = userEvent.setup();
+        await openArtifacts(user);
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        const form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByLabelText('Canonical name');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+
+        await screen.findByText(/changed before your save was applied/);
+        expect(patched).toEqual({
+          expected_revision: 3,
+          canonical_name: 'Mira',
+          summary: 'the harbor pilot',
+        });
+        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira');
       });
 
       it('deletes an entry with the list revision as a query member', async () => {
