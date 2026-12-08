@@ -73,11 +73,16 @@ export function applyRefusalCopy(error: NexusClientError): RefusalCopy | null {
     case 'approval_pins_unverifiable': {
       // The core prefixes a registry read failure with `pattern registry `;
       // package ids in an invalid-record detail may also contain "registry",
-      // so a broad keyword match would misroute that case.
+      // so a broad keyword match would misroute that case. The prefix itself is
+      // a discriminator, not content — the locale label already names it.
       const detail = str(details.pin_detail);
-      return detail.startsWith('pattern registry ')
-        ? { key: 'strategy.apply.refusal.pinsRegistryUnreadable', params: { detail } }
-        : { key: 'strategy.apply.refusal.pinsRecordInvalid', params: { detail } };
+      if (detail.startsWith('pattern registry ')) {
+        return {
+          key: 'strategy.apply.refusal.pinsRegistryUnreadable',
+          params: { detail: detail.slice('pattern registry '.length) },
+        };
+      }
+      return { key: 'strategy.apply.refusal.pinsRecordInvalid', params: { detail } };
     }
     default:
       return null;
