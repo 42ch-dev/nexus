@@ -13,46 +13,53 @@ What a strategy simulation reports, what it refuses to claim, and where the disc
 | Which states are reachable from the entry node | What any node would output |
 | Where the graph can stop and wait (statically) | Whether a wait's signal will actually fire |
 | The worst effect class that can escape, rolled up across nests | What a real judge branch would decide |
+| Which declared judge outcomes are entered one level deep | Which outcome a judge would actually pick |
 | Whether two runs of the same document produce identical bytes | Whether the graph is useful |
 
 ### Levels
 
-`simulation_level` is an open string. `reachability` is the only level produced today:
+`simulation_level` is an open string. `judge_branch_reachability` is the only level produced today:
 
-- A node whose `exit_when` is `llm_judge` follows its single declared `default` edge and is listed in
-  `stubbed_judges`. The walk counts only `default` edges whose target is a declared node, and that
-  count must be exactly one: zero or more than one is a deterministic error, never a successful
-  trajectory. An extra `default` edge to an undeclared node is discarded by the walk rather than
-  refused, so it fails the count only when it is the sole such edge.
+- The default/linear closure from `entry` is explored to completion and listed in `nodes_visited`.
+  A node whose `exit_when` is `llm_judge` follows its single walkable `default` edge, when it has
+  one, and is listed in `stubbed_judges`. The walk counts only `default` edges whose target is a
+  declared node: more than one is a deterministic error, while zero is allowed so a go/nogo judge
+  with no fallback still yields a trajectory. A `default` edge to an undeclared node is discarded by
+  the walk, never fabricated into a node.
+- Every declared non-default judge outcome (`go`, `nogo`, `conditional`) whose target is a declared
+  node is entered exactly one level and listed in `collapsed_nodes`. A collapsed node is **not
+  expanded**: its successors are neither walked nor named. `collapsed_nodes` and `nodes_visited` are
+  disjoint — a node reachable from both the closure and an alternate outcome counts as explored.
+  Traversal is a set walk, so cycles and joins terminate without revisiting a node.
 - No provider is called. A trajectory carries no cost, no latency and no output.
-- Waits are derived from the visited set: a visited `manual_wait` node, or a visited state whose
-  `exit_when` is `manual`, yields `reason: manual` with the node id. **A wait is reported when its
-  node is visited, and a node whose `exit_when` is `llm_judge` is left only along its single
-  `default` edge**, so a wait reachable only through that node's other branches is never predicted —
-  an under-report by construction, not an omission to fix. Within the visited set the list
-  over-reports instead: a wait the run would never reach is still named.
+- Waits are derived from the explored and collapsed sets: a `manual_wait` node, or a state whose
+  `exit_when` is `manual`, yields `reason: manual` with the node id. So a wait on an alternate-only
+  node is predicted, but a wait reachable only *through* a collapsed node is not — an under-report
+  by construction. Within both sets the list over-reports instead: a wait the run would never reach
+  is still named.
 - A document-global signal is not bounded by the walk at all: `signals[].action: pause` yields a
   `reason: signal` wait for the document, whichever nodes the walk visits.
 
 Consumers MUST treat an unknown `simulation_level` as a newer, unsupported level rather than assuming
-`reachability`.
+a known one, and MUST NOT read a node's absence from `nodes_visited` as "unreached": a collapsed
+node is absent there by design.
 
 ### Disclosure
 
 Any surface offering an approve decision from a simulation MUST show, for the document hash being
-approved: the level in words, the stubbed-judge count with ids, the fence reading, the static label on
-predicted waits, and a statement that a passed simulation does not preview output. A bare "simulated"
-badge is a defect.
+approved: the level in words, the stubbed-judge count with ids, the collapsed-branch count with ids,
+the fence reading, the static label on predicted waits, and a statement that a passed simulation does
+not preview output. A bare "simulated" badge is a defect, and so is rendering the explored and
+collapsed states identically.
 
-These five elements are what the shipped surface renders
-(`apps/web/src/components/canvas/strategy-canvas/approve-disclosure.tsx`). **They do not yet say that
-a stubbed judge bounds the wait list**: a reader who sees predicted waits and a stubbed-judge count
-still has to know the §Levels rule to know the list is partial.
+These elements are what the shipped surface renders
+(`apps/web/src/components/canvas/strategy-canvas/approve-disclosure.tsx`), and the bound note on the
+wait list states that collapsed nodes are entered one level and nothing beyond them is walked.
 
 ### Upgrade path
 
-Deeper levels are not promised: judge-branch exploration, a budgeted model-call
-mode, and signal-conditioned waits. None of them is implied by this document.
+Deeper levels are not promised: expanding a collapsed branch, a budgeted model-call mode, and
+signal-conditioned waits. None of them is implied by this document.
 
 ## Invariants
 

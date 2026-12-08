@@ -60,17 +60,41 @@ function nodeProps(data: Partial<StrategyNodeData>): NodeProps {
 }
 
 describe('applyTrajectoryOverlay', () => {
-  it('marks predicted waits and stubbed judge branches by node id', () => {
+  it('marks explored, collapsed and unreached nodes distinctly', () => {
     const nodes = applyTrajectoryOverlay(
       [canvasNode('draft'), canvasNode('routing'), canvasNode('pause'), canvasNode('done')],
+      simulationTrajectory({ collapsed_nodes: ['pause'] }),
+    );
+    const byId = new Map(nodes.map((n) => [n.id, n.data]));
+
+    expect(byId.get('draft')?.simulated).toBe(true);
+    expect(byId.get('draft')?.notReached).toBeUndefined();
+    expect(byId.get('pause')?.predictedWait).toBe('manual');
+    expect(byId.get('pause')?.branchNotExplored).toBe(true);
+    expect(byId.get('pause')?.simulated).toBeUndefined();
+    expect(byId.get('done')?.simulated).toBe(true);
+  });
+
+  it('never reads absence from nodes_visited as unreached', () => {
+    const nodes = applyTrajectoryOverlay(
+      [canvasNode('draft'), canvasNode('pause')],
+      simulationTrajectory({ collapsed_nodes: ['pause'] }),
+    );
+    const byId = new Map(nodes.map((n) => [n.id, n.data]));
+
+    expect(byId.get('pause')?.notReached).toBeUndefined();
+    expect(byId.get('pause')?.branchNotExplored).toBe(true);
+  });
+
+  it('marks a node in neither set as not reached', () => {
+    const nodes = applyTrajectoryOverlay(
+      [canvasNode('draft'), canvasNode('unreached')],
       simulationTrajectory(),
     );
     const byId = new Map(nodes.map((n) => [n.id, n.data]));
 
-    expect(byId.get('routing')?.branchNotExplored).toBe(true);
-    expect(byId.get('pause')?.predictedWait).toBe('manual');
-    expect(byId.get('draft')?.predictedWait).toBeUndefined();
-    expect(byId.get('draft')?.branchNotExplored).toBeUndefined();
+    expect(byId.get('unreached')?.notReached).toBe(true);
+    expect(byId.get('unreached')?.simulated).toBeUndefined();
   });
 
   it('leaves nodes untouched without a trajectory', () => {
@@ -85,6 +109,7 @@ describe('applyTrajectoryOverlay', () => {
       simulationTrajectory({
         predicted_waits: [{ reason: 'signal', subject: 'resume' }],
         stubbed_judges: [],
+        collapsed_nodes: [],
       }),
     );
 
@@ -100,6 +125,7 @@ describe('applyTrajectoryOverlay', () => {
           { reason: 'manual', subject: 'draft' },
         ],
         stubbed_judges: [],
+        collapsed_nodes: [],
       }),
     );
     const byId = new Map(nodes.map((n) => [n.id, n.data]));
@@ -110,7 +136,7 @@ describe('applyTrajectoryOverlay', () => {
 });
 
 describe('StrategyStateNode — simulation markers', () => {
-  it('renders the predicted-wait and branch-not-explored markers', () => {
+  it('renders the predicted-wait and collapsed-branch markers', () => {
     renderInApp(
       <StrategyStateNode {...nodeProps({ predictedWait: 'manual', branchNotExplored: true })} />,
     );
@@ -119,14 +145,22 @@ describe('StrategyStateNode — simulation markers', () => {
       'Predicted wait (static)',
     );
     expect(screen.getByTestId('strategy-node-branch-not-explored')).toHaveTextContent(
-      'Branch not explored',
+      'Collapsed branch (not expanded)',
     );
   });
 
-  it('renders neither marker for an uncovered node', () => {
-    renderInApp(<StrategyStateNode {...nodeProps({})} />);
+  it('renders the explored marker instead of the collapsed one', () => {
+    renderInApp(<StrategyStateNode {...nodeProps({ simulated: true })} />);
+
+    expect(screen.getByTestId('strategy-node-explored')).toHaveTextContent('Explored (static)');
+    expect(screen.queryByTestId('strategy-node-branch-not-explored')).not.toBeInTheDocument();
+  });
+
+  it('renders neither marker for a node the walk never reached', () => {
+    renderInApp(<StrategyStateNode {...nodeProps({ notReached: true })} />);
 
     expect(screen.queryByTestId('strategy-node-predicted-wait')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('strategy-node-explored')).not.toBeInTheDocument();
     expect(screen.queryByTestId('strategy-node-branch-not-explored')).not.toBeInTheDocument();
   });
 });

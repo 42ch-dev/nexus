@@ -125,7 +125,7 @@ describe('StrategyCanvas — Simulate action', () => {
     expect(requests.ir).toBe(1);
     expect(requests.simulateBody).toMatchObject({ document: { id: STRATEGY_ID } });
     expect(screen.getByTestId('approve-simulation-level')).toHaveTextContent(
-      'Reachability only; judge branches not explored',
+      'Judge branch reachability',
     );
     expect(screen.getByTestId('approve-stubbed-judges')).toBeInTheDocument();
     expect(screen.getByTestId('approve-effect-summary')).toBeInTheDocument();

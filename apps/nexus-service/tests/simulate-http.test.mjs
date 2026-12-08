@@ -60,10 +60,11 @@ const CANDIDATE = {
 };
 
 const TRAJECTORY = {
-  schema_version: 1,
+  schema_version: 2,
   ir_content_hash: 'f'.repeat(64),
-  simulation_level: 'reachability',
+  simulation_level: 'judge_branch_reachability',
   nodes_visited: ['done', 'routing', 'trigger_extract'],
+  collapsed_nodes: [],
   predicted_waits: [],
   effect_summary: 'external',
   stubbed_judges: ['routing'],

@@ -34,7 +34,7 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     renderDisclosure();
 
     expect(screen.getByTestId('approve-simulation-level')).toHaveTextContent(
-      'Reachability only; judge branches not explored',
+      'Judge branch reachability: the default path is explored and every declared judge outcome is entered one level, then collapsed',
     );
   });
 
@@ -46,7 +46,7 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     });
 
     expect(screen.getByTestId('approve-stubbed-judges')).toHaveTextContent(
-      '2 judge branches not explored',
+      '2 judges not evaluated (no model call)',
     );
     const details = screen
       .getByTestId('approve-stubbed-judges')
@@ -55,7 +55,7 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     expect(details).toHaveTextContent('routing');
     expect(details).toHaveTextContent('quality_gate');
 
-    fireEvent.click(screen.getByText('Show stubbed judge ids'));
+    fireEvent.click(screen.getByText('Show unevaluated judge ids'));
     expect(details.open).toBe(true);
   });
 
@@ -79,7 +79,27 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     expect(waits).toHaveTextContent('Predicted (static) waits: 1');
     expect(waits).toHaveTextContent('pause');
     expect(screen.getByTestId('approve-predicted-waits-bound')).toHaveTextContent(
-      'covers only the default path',
+      'include nodes entered one level',
+    );
+  });
+
+  it('discloses collapsed branches separately from the explored closure', () => {
+    renderDisclosure({
+      trajectory: simulationTrajectory({ collapsed_nodes: ['pause', 'routing'] }),
+    });
+
+    const collapsed = screen.getByTestId('approve-collapsed-nodes');
+    expect(collapsed).toHaveTextContent('2 collapsed branches (entered one level, not expanded)');
+    expect(collapsed).toHaveTextContent('pause');
+    expect(collapsed).toHaveTextContent('routing');
+    expect(screen.getByTestId('approve-predicted-waits')).toHaveTextContent('pause');
+  });
+
+  it('states that nothing was collapsed when every outcome was explored', () => {
+    renderDisclosure();
+
+    expect(screen.getByTestId('approve-collapsed-nodes')).toHaveTextContent(
+      'No collapsed branches: every declared judge outcome was explored',
     );
   });
 

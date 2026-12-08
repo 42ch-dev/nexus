@@ -479,8 +479,9 @@ describe('simulate over a composed candidate (v1.239 P3-T8)', () => {
     const first = await post(WALKABLE_SIMULATE_PATH, { document });
     assert.equal(first.status, 200, JSON.stringify(first.payload));
     assert.match(first.payload.ir_content_hash, HASH);
-    assert.equal(first.payload.simulation_level, 'reachability');
-    assert.equal(first.payload.schema_version, 1);
+    assert.equal(first.payload.simulation_level, 'judge_branch_reachability');
+    assert.equal(first.payload.schema_version, 2);
+    assert.deepEqual(first.payload.collapsed_nodes, []);
 
     const again = await post(WALKABLE_SIMULATE_PATH, { document });
     assert.equal(again.payload.ir_content_hash, first.payload.ir_content_hash);

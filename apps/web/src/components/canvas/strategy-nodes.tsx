@@ -113,6 +113,14 @@ export const StrategyStateNode = memo(function StrategyStateNode({
           {t('strategy.node.predictedWait')}
         </span>
       ) : null}
+      {d.simulated ? (
+        <span
+          data-testid="strategy-node-explored"
+          className="mt-0.5 inline-block rounded-pill bg-teal-100 px-1.5 py-0.5 text-label-12 text-gray-1000"
+        >
+          {t('strategy.node.explored')}
+        </span>
+      ) : null}
       {d.branchNotExplored ? (
         <span
           data-testid="strategy-node-branch-not-explored"

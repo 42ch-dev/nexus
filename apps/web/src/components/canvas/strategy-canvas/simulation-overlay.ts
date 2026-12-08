@@ -4,6 +4,12 @@
  * surface. Predicted waits and collapsed judge branches are attached to the
  * matching nodes so the creator sees them on the canvas — not only inside the
  * Approve modal. Signal waits have no target node, so they stay modal-only.
+ *
+ * Three states are written explicitly, never inferred from a missing marker:
+ * `simulated` for the explored closure, `branchNotExplored` for a node entered
+ * one level through a non-default judge outcome, and `notReached` for the rest.
+ * A collapsed node is absent from `nodes_visited` by design, so absence there
+ * must never be read as unreached.
  */
 import type { Node } from '@xyflow/react';
 
@@ -21,19 +27,23 @@ export function applyTrajectoryOverlay(
   for (const wait of trajectory.predicted_waits) {
     if (wait.reason === 'manual') waitByNode.set(wait.subject, wait.reason);
   }
-  const stubbed = new Set(trajectory.stubbed_judges);
+  const explored = new Set(trajectory.nodes_visited);
+  const collapsed = new Set(trajectory.collapsed_nodes);
 
   return nodes.map((node) => {
     const { stateId } = node.data;
     const predictedWait = waitByNode.get(stateId);
-    const branchNotExplored = stubbed.has(stateId);
-    if (!predictedWait && !branchNotExplored) return node;
+    const isExplored = explored.has(stateId);
+    const isCollapsed = !isExplored && collapsed.has(stateId);
+    const notReached = !isExplored && !isCollapsed;
     return {
       ...node,
       data: {
         ...node.data,
         ...(predictedWait ? { predictedWait } : {}),
-        ...(branchNotExplored ? { branchNotExplored: true } : {}),
+        ...(isExplored ? { simulated: true } : {}),
+        ...(isCollapsed ? { branchNotExplored: true } : {}),
+        ...(notReached ? { notReached: true } : {}),
       },
     };
   });
