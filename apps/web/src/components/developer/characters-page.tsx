@@ -1083,9 +1083,31 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   // a passive effect) so a settlement can tell its own session apart.
   const editingRef = useRef<string | null>(null);
   const sessionRef = useRef(0);
+  // Save lifecycle is data, never a query: a workspace-wide `invalidateQueries`
+  // would refetch a registered query and a synthetic EMPTY would erase a
+  // pending or refused save. The cache holds it per character+entry and local
+  // state mirrors the open entry's copy.
+  const [saveState, setSaveState] = useState<KnowledgeSaveState>(EMPTY_SAVE_STATE);
+  const readSaveState = (entryId: string) =>
+    qc.getQueryData<KnowledgeSaveState>(knowledgeSaveStateKey(characterId, entryId)) ??
+    EMPTY_SAVE_STATE;
+  const writeSaveState = (
+    entryId: string,
+    update: (state: KnowledgeSaveState) => KnowledgeSaveState,
+  ) => {
+    const next = update(readSaveState(entryId));
+    qc.setQueryData<KnowledgeSaveState>(knowledgeSaveStateKey(characterId, entryId), next);
+    if (editingRef.current === entryId) setSaveState(next);
+  };
   const openEntry = (entryId: string | null) => {
     sessionRef.current += 1;
     editingRef.current = entryId;
+    setSaveState(
+      entryId
+        ? qc.getQueryData<KnowledgeSaveState>(knowledgeSaveStateKey(characterId, entryId)) ??
+            EMPTY_SAVE_STATE
+        : EMPTY_SAVE_STATE,
+    );
     setEditingId(entryId);
   };
   const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
@@ -1098,33 +1120,14 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
     if (editingId && detail.data) setOpenDetail(detail.data);
   }, [editingId, detail.data]);
 
-  // "Saving" and a refused revision cannot be component state: `patch.reset()`
-  // puts the observer back to idle while the request is on the wire, and the
-  // Artifacts panel can unmount this section entirely. Both live in the query
-  // cache under the entry's own key, so they survive a remount and never cross
-  // into another character or entry.
-  const saveState = useQuery({
-    queryKey: knowledgeSaveStateKey(characterId, editingId ?? ''),
-    queryFn: () => EMPTY_SAVE_STATE,
-    staleTime: Infinity,
-    enabled: editingId !== null,
-  });
-  const currentSaveState = saveState.data ?? EMPTY_SAVE_STATE;
-  const writeSaveState = (
-    entryId: string,
-    update: (state: KnowledgeSaveState) => KnowledgeSaveState,
-  ) => {
-    qc.setQueryData<KnowledgeSaveState>(
-      knowledgeSaveStateKey(characterId, entryId),
-      (current) => update(current ?? EMPTY_SAVE_STATE),
-    );
-  };
   useEffect(() => {
     if (!editingId || !detail.data) return;
     const key = knowledgeSaveStateKey(characterId, editingId);
     const cached = qc.getQueryData<KnowledgeSaveState>(key);
     if (cached && cached.rejectedRevision >= 0 && detail.data.item.revision > cached.rejectedRevision) {
-      qc.setQueryData<KnowledgeSaveState>(key, { ...cached, rejectedRevision: -1 });
+      const next = { ...cached, rejectedRevision: -1 };
+      qc.setQueryData<KnowledgeSaveState>(key, next);
+      if (editingRef.current === editingId) setSaveState(next);
     }
   }, [characterId, detail.data, editingId, qc]);
 
@@ -1315,8 +1318,8 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
                   characterId={characterId}
                   detail={formDetail}
                   liveRevision={detail.data?.item.revision ?? formDetail.item.revision}
-                  saving={currentSaveState.inFlight > 0}
-                  rejectedRevision={currentSaveState.rejectedRevision}
+                  saving={saveState.inFlight > 0}
+                  rejectedRevision={saveState.rejectedRevision}
                   error={settledHere ? patch.error : null}
                   onSave={(request) =>
                     patch.mutate({

@@ -737,6 +737,10 @@ describe('CharactersPage', () => {
         const reopened = await screen.findByRole('form', { name: 'Edit entry' });
         await within(reopened).findByDisplayValue('Mira');
         expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
+        // A workspace-wide invalidation must not synthesize an empty lifecycle.
+        await act(async () => {
+          await queryClient.invalidateQueries();
+        });
         expect(within(reopened).getByRole('button', { name: /Sav/ })).toBeDisabled();
 
         // A genuinely newer row unblocks a fresh draft of the same entry.
@@ -939,7 +943,7 @@ describe('CharactersPage', () => {
 
       it('keeps a reopened draft of the same entry when the old save lands', async () => {
         const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
-        let releaseSave: (() => void) | null = null;
+        const releases: Array<() => void> = [];
         let stored: Record<string, unknown> = { ...entry };
         const saves: Record<string, unknown>[] = [];
         useArtifactsPage([
@@ -951,7 +955,7 @@ describe('CharactersPage', () => {
             const body = (await request.json()) as Record<string, unknown>;
             saves.push(body);
             await new Promise<void>((resolve) => {
-              releaseSave = resolve;
+              releases.push(resolve);
             });
             stored = {
               ...stored,
@@ -962,8 +966,9 @@ describe('CharactersPage', () => {
           }),
         ]);
 
+        const queryClient = productionQueryClient();
         const user = userEvent.setup();
-        await openArtifacts(user, productionQueryClient());
+        await openArtifacts(user, queryClient);
 
         await screen.findByText('Mira');
         await user.click(screen.getByRole('button', { name: 'Edit' }));
@@ -972,8 +977,9 @@ describe('CharactersPage', () => {
         await user.clear(firstName);
         await user.type(firstName, 'Mira Vell');
         await user.click(within(firstForm).getByRole('button', { name: 'Save' }));
-        await waitFor(() => expect(releaseSave).not.toBeNull());
+        await waitFor(() => expect(releases).toHaveLength(1));
 
+        // Same section: cancel and reopen the entry while that save is on the wire.
         await user.click(within(firstForm).getByRole('button', { name: 'Cancel' }));
         await user.click(screen.getByRole('button', { name: 'Edit' }));
         const form = screen.getByRole('form', { name: 'Edit entry' });
@@ -981,25 +987,47 @@ describe('CharactersPage', () => {
         expect(nameInput).toHaveValue('Mira');
         await user.clear(nameInput);
         await user.type(nameInput, 'Mira Vale');
-        // The first save is still on the wire: Save must not resend it.
         expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
 
-        // A section remount must not forget the in-flight save either.
+        releases[0]();
+
+        // The old session's success must not close or overwrite this draft.
+        await screen.findByText(/changed elsewhere while you were editing/);
+        expect(screen.getByRole('form', { name: 'Edit entry' })).toBe(form);
+        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vale');
+        expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
+        expect(saves).toHaveLength(1);
+
+        // A section remount must not forget an in-flight save, and a workspace
+        // invalidation must not synthesize an empty lifecycle.
+        await user.click(within(form).getByRole('button', { name: 'Cancel' }));
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        const freshForm = screen.getByRole('form', { name: 'Edit entry' });
+        await within(freshForm).findByDisplayValue('Mira Vell');
+        const freshName = within(freshForm).getByLabelText('Canonical name');
+        await user.clear(freshName);
+        await user.type(freshName, 'Mira Vale II');
+        await user.click(within(freshForm).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(releases).toHaveLength(2));
+
         await user.click(screen.getByRole('button', { name: 'Artifacts' }));
         await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit entry' })).toBeNull());
         await user.click(screen.getByRole('button', { name: 'Artifacts' }));
         await screen.findByText('Mira');
         await user.click(screen.getByRole('button', { name: 'Edit' }));
         const remounted = await screen.findByRole('form', { name: 'Edit entry' });
-        await within(remounted).findByDisplayValue('Mira');
+        await within(remounted).findByDisplayValue('Mira Vell');
+        await act(async () => {
+          await queryClient.invalidateQueries();
+        });
         expect(within(remounted).getByRole('button', { name: /Sav/ })).toBeDisabled();
 
-        releaseSave!();
+        releases[1]();
 
-        await screen.findByText(/changed elsewhere while you were editing/);
+        await waitFor(() => expect(saves).toHaveLength(2));
+        await within(remounted).findByText(/changed elsewhere while you were editing/);
         expect(within(remounted).getByRole('button', { name: /Sav/ })).toBeDisabled();
-        expect(within(remounted).getByLabelText('Canonical name')).toHaveValue('Mira');
-        expect(saves).toHaveLength(1);
+        expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
       });
 
       it('deletes an entry with the list revision as a query member', async () => {
