@@ -23,6 +23,7 @@ import type {
   CharacterMemoryFragmentInfo,
   KnowledgeEntryDetail,
   KnowledgeViewItem,
+  RecordCharacterTomRequest,
   UpdateKnowledgeEntryRequest,
 } from '@42ch/nexus-contracts';
 
@@ -734,14 +735,11 @@ function TomSection({ character }: { character: CharacterDetail['character'] }) 
     queryFn: () => client.listCharacterTom(characterId, scope!),
     enabled: scope !== null,
   });
+  // The binding scope travels with the request so a late retry or settlement
+  // cannot re-read a selection the user has since changed.
   const record = useMutation({
-    mutationFn: (request: {
-      carrier_entry_id: string;
-      expected_revision: number;
-      holder: string;
-      proposition: string;
-      order: number;
-    }) => client.recordCharacterTom(characterId, { ...scope!, ...request }),
+    mutationFn: (request: RecordCharacterTomRequest) =>
+      client.recordCharacterTom(characterId, request),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.characters.tom.lists() });
     },
@@ -765,6 +763,8 @@ function TomSection({ character }: { character: CharacterDetail['character'] }) 
       return;
     record.mutate(
       {
+        binding_id: scope.binding_id,
+        world_id: scope.world_id,
         carrier_entry_id,
         expected_revision,
         holder: holderValue,

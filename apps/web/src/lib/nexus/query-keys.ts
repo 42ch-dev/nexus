@@ -121,15 +121,10 @@ export const queryKeys = {
     all: ['characters'] as const,
     lists: () => [...queryKeys.characters.all, 'list'] as const,
     list: (query?: object) => [...queryKeys.characters.lists(), query ?? {}] as const,
-    details: () => [...queryKeys.characters.all, 'detail'] as const,
-    detail: (characterId: string) => [...queryKeys.characters.details(), characterId] as const,
     bindings: {
       lists: () => [...queryKeys.characters.all, 'bindings', 'list'] as const,
       list: (characterId: string, query?: object) =>
         [...queryKeys.characters.bindings.lists(), characterId, query ?? {}] as const,
-      details: () => [...queryKeys.characters.all, 'bindings', 'detail'] as const,
-      detail: (characterId: string, bindingId: string) =>
-        [...queryKeys.characters.bindings.details(), characterId, bindingId] as const,
     },
     memory: {
       pendingLists: () => [...queryKeys.characters.all, 'memory', 'pending', 'list'] as const,
