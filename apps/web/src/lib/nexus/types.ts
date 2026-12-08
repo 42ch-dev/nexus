@@ -618,8 +618,6 @@ export interface NexusClient extends CoreSliceClient {
     strategyId: string,
     request: StrategySimulationRequest,
   ): Promise<SimulationTrajectory>;
-  /** `GET /v1/daemon/strategies/{strategy_id}/workflow-ir` — the installed strategy as candidate IR. */
-  getStrategyWorkflowIr(strategyId: string): Promise<WorkflowDocument>;
   getStrategyCandidate(strategyId: string): Promise<WorkflowDocument>;
   composeStrategy(
     strategyId: string,
