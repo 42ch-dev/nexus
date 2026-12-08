@@ -124,6 +124,7 @@
     "deleteError": "无法删除条目。",
     "editTitle": "编辑条目",
     "editLoading": "正在加载条目…",
+    "editLoadError": "无法加载条目。",
     "nameLabel": "规范名称",
     "namePlaceholder": "条目名称",
     "summaryLabel": "摘要",

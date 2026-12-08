@@ -1262,7 +1262,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
             }
             return detail.isError ? (
               <p role="alert" className="text-copy-13 text-red-700">
-                {t('knowledge.error')}
+                {t('knowledge.editLoadError')}
               </p>
             ) : (
               <LoadingState label={t('knowledge.editLoading')} />
