@@ -240,6 +240,7 @@ pub struct ChildSessionParams {
 /// graph-flow context (e.g. creator memory keys, preset input bindings).
 #[derive(Debug, Clone)]
 pub struct Context {
+    #[allow(dead_code)] // reserved for engine-specific metadata; no public accessor yet
     inner: graph_flow::Context,
 }
 
@@ -4311,17 +4312,14 @@ impl OrchestrationEngine for GraphFlowEngine {
         Ok(outcome)
     }
 
-    async fn new_session(&self, key: SessionKey, ctx: Context) -> Result<SessionId, EngineError> {
+    async fn new_session(&self, key: SessionKey, _ctx: Context) -> Result<SessionId, EngineError> {
         let session_id = format!("{}:{}", key.preset_id, key.instance_id);
 
         let session = graph_flow::Session::new_from_task(session_id.clone(), "");
         session.context.set("_session_id", session_id.clone())?;
         session.context.set("_creator_id", key.creator_id.clone())?;
-        // Preserve a caller-supplied run id. `Context` is this module's
-        // wrapper, so its inner graph-flow context is readable here.
-        if let Some(run_id) = ctx.inner.get::<String>("_run_id") {
-            session.context.set("_run_id", run_id)?;
-        }
+        // `Context` exposes no caller-set values, so this path always mints
+        // its run id (and the trusted-home marker when one is configured).
         self.seed_run_identity(&session.context)?;
         if let Some(store) = &self.state.workflow_store {
             let (source, preset_version) = self.resolve_source_identity(&key.preset_id)?;
@@ -5204,30 +5202,6 @@ mod tests {
             .expect("new_session");
         assert_run_id_stamped(&engine, &session).await;
         assert_trace_home(&engine, &session, home.path()).await;
-
-        let supplied_ctx = graph_flow::Context::new();
-        supplied_ctx
-            .set("_run_id", "run_supplied_session0000000000000001")
-            .expect("set supplied run id");
-        let supplied = engine
-            .new_session(
-                key("supplied-run-id"),
-                Context {
-                    inner: supplied_ctx,
-                },
-            )
-            .await
-            .expect("new_session with a supplied run id");
-        assert_eq!(
-            engine
-                .get_context(&supplied)
-                .await
-                .expect("supplied context")
-                .get::<String>("_run_id")
-                .as_deref(),
-            Some("run_supplied_session0000000000000001"),
-            "a caller-supplied run id must be preserved"
-        );
     }
 
     /// Seeds a capability invocation as the first step: the engine creates a
