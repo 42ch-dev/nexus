@@ -717,6 +717,10 @@ struct ScaffoldTransaction {
     ///
     /// [`flush`]: ScaffoldTransaction::flush
     pending: Vec<(PathBuf, String)>,
+    /// New-file paths staged as writes, in `pending` order. Not armed for
+    /// removal until the batch reports them landed: a run that fails before (or
+    /// during) the flush must delete no file at all.
+    planned: Vec<PathBuf>,
     files_created: Vec<PathBuf>,
     dirs_created: Vec<PathBuf>,
     /// Whether the executor records its writes instead of landing them. Such a
@@ -729,6 +733,7 @@ impl ScaffoldTransaction {
     const fn new(recording: bool) -> Self {
         Self {
             pending: Vec::new(),
+            planned: Vec::new(),
             files_created: Vec::new(),
             dirs_created: Vec::new(),
             recording,
@@ -755,18 +760,20 @@ impl ScaffoldTransaction {
         self.pending
             .push((rel_child.to_path_buf(), content.to_string()));
         // A recording run lands nothing, so it owns nothing: reporting this
-        // path as created would name a file that does not exist.
+        // path as created would name a file that does not exist. A real run only
+        // arms the path for removal once the batch reports it landed.
         if !self.recording {
-            self.files_created.push(path);
+            self.planned.push(path);
         }
     }
 
     /// Commit every staged write as ONE Work batch, so the port resolves the
     /// Work and takes its runtime lock once instead of once per file.
     ///
-    /// A refused batch lands only a prefix of it, so rollback keeps exactly that
-    /// prefix: an unattempted path must not be removed, and an occupied path the
-    /// port refused must not be written to at all.
+    /// Only writes the batch reports as landed are armed for removal, so a
+    /// refused batch keeps exactly its landed prefix and a run that fails before
+    /// the flush removes nothing: an unattempted path must not be deleted, and
+    /// an occupied path the port refused must not be written to at all.
     async fn flush(
         &mut self,
         executor: &dyn WorkspaceExecutor,
@@ -774,16 +781,15 @@ impl ScaffoldTransaction {
         work_ref: &str,
     ) -> Result<(), CapabilityError> {
         let staged = std::mem::take(&mut self.pending);
-        let targets: Vec<PathBuf> = staged
-            .iter()
-            .map(|(rel_child, _)| workspace_root.join("Works").join(work_ref).join(rel_child))
-            .collect();
+        let mut planned = std::mem::take(&mut self.planned);
         match commit_work_bytes_batch(executor, workspace_root, work_ref, staged).await {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                self.files_created.append(&mut planned);
+                Ok(())
+            }
             Err(failure) => {
-                let changed: std::collections::HashSet<&PathBuf> =
-                    targets.iter().take(failure.landed).collect();
-                self.files_created.retain(|path| changed.contains(path));
+                planned.truncate(failure.landed);
+                self.files_created.append(&mut planned);
                 Err(failure.error)
             }
         }
@@ -1318,16 +1324,20 @@ mod tests {
             !tmp.path().join("Works/real-ref/README.md").exists(),
             "staging alone lands nothing"
         );
-        assert_eq!(
-            written_files.files_created.len(),
-            1,
-            "a real run owns the file it staged"
+        assert!(
+            written_files.files_created.is_empty(),
+            "a staged write is not armed for rollback before the flush"
         );
 
         written_files
             .flush(real.as_ref(), tmp.path(), "real-ref")
             .await
             .expect("a real flush lands through the port");
+        assert_eq!(
+            written_files.files_created.len(),
+            1,
+            "the landed write is armed for rollback"
+        );
         assert_eq!(
             std::fs::read_to_string(tmp.path().join("Works/real-ref/README.md")).expect("read"),
             "body",

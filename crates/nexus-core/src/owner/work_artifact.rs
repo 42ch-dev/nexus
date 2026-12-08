@@ -23,7 +23,7 @@ use nexus_local_db::works;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
-use crate::content::{create_parent_dirs, fsync_write_atomic, WorkLock};
+use crate::content::{create_parent_dirs, fsync_write_atomic_reported, WorkLock};
 use crate::error::CoreError as NexusApiError;
 use crate::slug::validate_slug_name;
 use crate::works::RuntimeLockGuard;
@@ -156,6 +156,34 @@ pub(crate) struct BatchCommitError {
     pub(crate) landed: usize,
     /// The refusal that stopped the batch.
     pub(crate) error: NexusApiError,
+}
+
+/// A refusal from [`FsWorkArtifactPort::write_locked`], and whether the bytes
+/// are already in place despite it.
+///
+/// A post-rename durability error still published the content, so a batch that
+/// tracks landed writes must count that artifact.
+pub(crate) struct WriteRefusal {
+    /// The write already renamed its bytes into place; only durability failed.
+    pub(crate) landed: bool,
+    /// The refusal to report.
+    pub(crate) error: NexusApiError,
+}
+
+impl WriteRefusal {
+    /// A refusal from a stage that never published the bytes.
+    const fn before_write(error: NexusApiError) -> Self {
+        Self {
+            landed: false,
+            error,
+        }
+    }
+}
+
+impl From<WriteRefusal> for NexusApiError {
+    fn from(refusal: WriteRefusal) -> Self {
+        refusal.error
+    }
 }
 
 /// The single byte-write port for Work artifacts.
@@ -413,15 +441,29 @@ impl FsWorkArtifactPort {
     ) -> Result<usize, BatchCommitError> {
         let mut landed = 0;
         for (rel_child, content) in artifacts {
-            self.write_locked(WorkArtifactWrite {
-                workspace_root,
-                work_ref,
-                rel_child: &rel_child,
-                content,
-            })
-            .await
-            .map_err(|error| BatchCommitError { landed, error })?;
-            landed += 1;
+            match self
+                .write_locked(WorkArtifactWrite {
+                    workspace_root,
+                    work_ref,
+                    rel_child: &rel_child,
+                    content,
+                })
+                .await
+            {
+                Ok(()) => landed += 1,
+                Err(refusal) => {
+                    // A post-rename durability failure already published these
+                    // bytes: the artifact changed the tree even though the
+                    // batch fails here.
+                    if refusal.landed {
+                        landed += 1;
+                    }
+                    return Err(BatchCommitError {
+                        landed,
+                        error: refusal.error,
+                    });
+                }
+            }
         }
         Ok(landed)
     }
@@ -499,7 +541,7 @@ impl FsWorkArtifactPort {
 
     /// The write itself, run while the caller holds the Work lock:
     /// boundary re-check → parent creation → durable atomic bytes.
-    async fn write_locked(&self, write: WorkArtifactWrite<'_>) -> Result<(), NexusApiError> {
+    async fn write_locked(&self, write: WorkArtifactWrite<'_>) -> Result<(), WriteRefusal> {
         let target = write
             .workspace_root
             .join("Works")
@@ -520,28 +562,35 @@ impl FsWorkArtifactPort {
             check_works_boundary(&workspace_root, &work_ref, &probe_target)
         })
         .await
-        .map_err(|e| NexusApiError::Internal {
-            category: format!("PATH_GUARD_PANIC: path guard task panicked: {e}"),
-        })??;
+        .map_err(|e| {
+            WriteRefusal::before_write(NexusApiError::Internal {
+                category: format!("PATH_GUARD_PANIC: path guard task panicked: {e}"),
+            })
+        })?
+        .map_err(WriteRefusal::before_write)?;
 
         let Some(parent) = target.parent() else {
-            return Err(escape(&target));
+            return Err(WriteRefusal::before_write(escape(&target)));
         };
-        create_parent_dirs(parent)
-            .await
-            .map_err(|e| NexusApiError::Internal {
+        create_parent_dirs(parent).await.map_err(|e| {
+            WriteRefusal::before_write(NexusApiError::Internal {
                 category: format!(
                     "DIR_CREATE_FAILED: failed to create directory {}: {e}",
                     parent.display()
                 ),
-            })?;
-        fsync_write_atomic(target.clone(), write.content)
+            })
+        })?;
+        fsync_write_atomic_reported(target.clone(), write.content)
             .await
-            .map_err(|e| NexusApiError::Internal {
-                category: format!(
-                    "FILE_WRITE_FAILED: failed to write file {}: {e}",
-                    target.display()
-                ),
+            .map_err(|failure| WriteRefusal {
+                landed: failure.landed,
+                error: NexusApiError::Internal {
+                    category: format!(
+                        "FILE_WRITE_FAILED: failed to write file {}: {}",
+                        target.display(),
+                        failure.error
+                    ),
+                },
             })?;
         Ok(())
     }
@@ -552,11 +601,11 @@ impl WorkArtifactPort for FsWorkArtifactPort {
         Self::validate_rel_child(write.work_ref, write.rel_child)?;
         let (creator_id, work_id) = self.resolve_work(write.work_ref).await?;
         if self.schedule_holder_owns(&creator_id, &work_id).await? {
-            return self.write_locked(write).await;
+            return self.write_locked(write).await.map_err(NexusApiError::from);
         }
 
         let lock = self.acquire_write_lock(&creator_id, &work_id).await?;
-        let result = self.write_locked(write).await;
+        let result = self.write_locked(write).await.map_err(NexusApiError::from);
         lock.release().await;
         result
     }

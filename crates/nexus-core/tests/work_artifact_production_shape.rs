@@ -835,6 +835,139 @@ async fn a_refused_escape_rolls_back_only_the_landed_prefix() {
     }
 }
 
+/// A staging failure before the flush must roll back no file at all. The run
+/// snapshots `README.md` — here a link to a writable file outside the Work — and
+/// then fails staging a later path, so the port is never called: nothing changed
+/// in the tree, and a rollback write would land outside the Work.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_pre_flush_failure_arms_no_file_rollback() {
+    let fx = fixture().await;
+    let _cwd = CwdGuard::enter(fx.cwd.path());
+
+    // Per scaffold: the path staged as an existing directory (so its "original"
+    // read fails) and a directory this run creates, to prove directory rollback
+    // still works.
+    let cases: [(&str, &str, &str, &str); 3] = [
+        (
+            "wrk_preflush_essay",
+            "preflush-essay",
+            "Outlines/outline.md",
+            "Logs",
+        ),
+        (
+            "wrk_preflush_bible",
+            "preflush-bible",
+            "Design/overview.md",
+            "Logs",
+        ),
+        (
+            "wrk_preflush_script",
+            "preflush-script",
+            "Scripts/script.md",
+            "Logs",
+        ),
+    ];
+
+    for (index, (work_id, work_ref, blocking, created_dir)) in cases.into_iter().enumerate() {
+        works::create_work(&fx.pool, &work_record(work_id))
+            .await
+            .expect("works row");
+
+        let outside = tempfile::tempdir().expect("outside dir");
+        let outside_target = outside.path().join("target.md");
+        std::fs::write(&outside_target, format!("outside {index}\n")).expect("outside bytes");
+        let outside_before = std::fs::metadata(&outside_target)
+            .expect("outside metadata")
+            .modified()
+            .expect("outside mtime");
+
+        let work_dir = fx.root.path().join("Works").join(work_ref);
+        let readme = work_dir.join("README.md");
+        std::fs::create_dir_all(&work_dir).expect("work dir");
+        std::os::unix::fs::symlink(&outside_target, &readme).expect("escaping symlink");
+
+        // The scaffold reads the existing "original" of a later target before
+        // staging it; a directory cannot be read as file content, so staging
+        // fails before any flush.
+        std::fs::create_dir_all(work_dir.join(blocking)).expect("blocking directory");
+
+        let batches_before = fx.batches.count();
+        let executor = Some(Arc::clone(&fx.executor));
+        let cap: Arc<dyn Capability> = match index {
+            0 => Arc::new(
+                EssayProjectScaffold::with_pool((*fx.pool).clone())
+                    .with_workspace_executor(executor),
+            ),
+            1 => Arc::new(
+                GameBibleProjectScaffold::with_pool((*fx.pool).clone())
+                    .with_workspace_executor(executor),
+            ),
+            _ => Arc::new(
+                ScriptProjectScaffold::with_pool((*fx.pool).clone())
+                    .with_workspace_executor(executor),
+            ),
+        };
+
+        let err = cap
+            .run(json!({
+                "creator_id": CREATOR,
+                "work_id": work_id,
+                "work_ref": work_ref,
+                "title": format!("Pre-flush {index}"),
+            }))
+            .await
+            .expect_err("staging the blocked path fails");
+        assert!(
+            matches!(err, CapabilityError::Internal(_)),
+            "{work_id}: expected the staging refusal, got: {err}"
+        );
+
+        assert_eq!(
+            fx.batches.count(),
+            batches_before,
+            "{work_id}: no batch may reach the port"
+        );
+        assert!(
+            lock_transitions(&fx.pool, work_id).await.is_empty(),
+            "{work_id}: no Work lock is taken for a run that never flushed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&outside_target).expect("outside read"),
+            format!("outside {index}\n"),
+            "{work_id}: nothing may be written through the staged README link"
+        );
+        assert_eq!(
+            std::fs::metadata(&outside_target)
+                .expect("outside metadata after")
+                .modified()
+                .expect("outside mtime after"),
+            outside_before,
+            "{work_id}: the outside file's mtime must not change"
+        );
+        let link = std::fs::symlink_metadata(&readme)
+            .expect("the staged README link must survive the rollback");
+        assert!(
+            link.file_type().is_symlink(),
+            "{work_id}: the staged link must not be replaced by a file"
+        );
+        assert_eq!(
+            std::fs::read_link(&readme).expect("link target"),
+            outside_target,
+            "{work_id}: the staged link still points outside"
+        );
+        assert!(
+            !work_dir.join(created_dir).exists(),
+            "{work_id}: a directory this run created is still rolled back"
+        );
+        assert_eq!(
+            stored_work_ref(&fx.pool, work_id).await,
+            None,
+            "{work_id}: the failed run restores the claimed work_ref"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
 async fn a_partial_reinit_uses_the_stored_ref_through_the_real_port() {
