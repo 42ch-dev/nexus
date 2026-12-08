@@ -292,10 +292,12 @@ pub fn append_trace_event_at_nexus_home(
     Ok(())
 }
 
-/// Flush and release the singleton trace writer.
+/// Flush and release ALL cached per-path trace writers.
 ///
-/// Call this at the end of a CLI run to ensure all buffered data is
-/// written and the file handle is released. Safe to call multiple times.
+/// Every cached writer is dropped, which flushes its buffered data and closes
+/// its file handle. A later append for any path reopens that path in append
+/// mode (seeding its byte count from the file's metadata). Safe to call
+/// multiple times.
 pub fn flush_trace_writer() {
     let mut writers = TRACE_WRITERS
         .lock()
