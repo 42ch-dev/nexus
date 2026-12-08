@@ -23,7 +23,7 @@ import { BrowserClient } from '@/lib/nexus';
 import { queryKeys } from '@/lib/nexus/query-keys';
 import { useHandlers } from '@/test/msw-server';
 import { makeQueryClient, renderInApp } from '@/test/test-providers';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 
 const PAGINATION = { limit: 20, has_more: false };
@@ -878,6 +878,73 @@ describe('CharactersPage', () => {
           )?.item.revision,
         ).toBe(2);
         expect(detailCallsB).toBe(1);
+      });
+
+      it('keeps the newly opened entry when the previous save settles in the same turn', async () => {
+        const entryBId = 'kne_22222222222222222222222222222222';
+        const entryB = {
+          ...entry,
+          entry_id: entryBId,
+          canonical_name: 'Neri',
+          holder_entry_id: 'hld_22222222222222222222222222222222',
+          revision: 2,
+        };
+        let releaseSaveA: (() => void) | null = null;
+        const detailUrlA = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        const detailUrlB = `/v1/daemon/characters/${characterId}/knowledge/${entryBId}`;
+        useArtifactsPage([
+          knowledgeList([entry, entryB]),
+          http.get(detailUrlA, () =>
+            HttpResponse.json({ item: entry, summary: 'the harbor pilot' }),
+          ),
+          http.get(detailUrlB, () =>
+            HttpResponse.json({ item: entryB, summary: 'the ferry hand' }),
+          ),
+          http.patch(detailUrlA, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            await new Promise<void>((resolve) => {
+              releaseSaveA = resolve;
+            });
+            return HttpResponse.json({
+              item: { ...entry, revision: 4, canonical_name: String(body.canonical_name) },
+              summary: 'the harbor pilot',
+            });
+          }),
+        ]);
+
+        const queryClient = productionQueryClient();
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        const rowA = (await screen.findByText('Mira')).closest('li') as HTMLElement | null;
+        const rowB = screen.getByText('Neri').closest('li') as HTMLElement | null;
+        if (!rowA || !rowB) throw new Error('knowledge rows missing');
+
+        await user.click(within(rowA).getByRole('button', { name: 'Edit' }));
+        const formA = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(formA).findByDisplayValue('Mira');
+        await user.click(within(formA).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(releaseSaveA).not.toBeNull());
+
+        // Switch to B and settle A before React can flush any effect for the
+        // switch: the settle must already see B as the open entry.
+        await act(async () => {
+          fireEvent.click(within(rowB).getByRole('button', { name: 'Edit' }));
+          releaseSaveA!();
+          await Promise.resolve();
+        });
+
+        await waitFor(
+          () => expect(screen.queryByRole('form', { name: 'Edit entry' })).not.toBeNull(),
+          { timeout: 1000 },
+        );
+        const form = screen.getByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Neri');
+        expect(
+          queryClient.getQueryData<{ item: { revision: number } }>(
+            queryKeys.characters.knowledge.detail(characterId, entryId),
+          )?.item.revision,
+        ).toBe(4);
       });
 
       it('keeps the next entry draft and cache when a previous save settles as a conflict', async () => {
