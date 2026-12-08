@@ -24,6 +24,12 @@ pub enum CapabilityError {
     CancellationUnavailable(String),
     #[error("forbidden: {0}")]
     Forbidden(String),
+    /// The operation is refused because the environment cannot support it at
+    /// all (e.g. a no-replace publication on a filesystem without hard links).
+    /// Distinct from [`Self::Forbidden`] (a policy/target refusal) and
+    /// [`Self::Internal`] (unexpected failure): retrying cannot help.
+    #[error("not supported: {0}")]
+    NotSupported(String),
     #[error("internal error: {0}")]
     Internal(String),
 }

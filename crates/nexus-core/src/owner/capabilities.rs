@@ -3409,6 +3409,10 @@ async fn dispatch_user_cap(
             code: "service_unavailable".to_string(),
             message: format!("capability '{}' has no executor wired", cap.name()),
         },
+        CapabilityError::NotSupported(msg) => NexusApiError::Coded {
+            code: "not_supported".to_string(),
+            message: msg,
+        },
         other => NexusApiError::Internal {
             category: format!(
                 "CAPABILITY_RUN_FAILED: capability '{}' failed: {other}",

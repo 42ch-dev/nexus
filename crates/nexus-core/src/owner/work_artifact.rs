@@ -23,7 +23,9 @@ use nexus_local_db::works;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
-use crate::content::{create_parent_dirs, fsync_write_atomic_reported, WorkLock};
+use crate::content::{
+    create_parent_dirs, fsync_write_atomic_reported, AtomicWriteFailure, WorkLock,
+};
 use crate::error::CoreError as NexusApiError;
 use crate::slug::validate_slug_name;
 use crate::works::RuntimeLockGuard;
@@ -152,6 +154,10 @@ pub(crate) enum OverwritePolicy {
     /// The write replaces whatever is at the target.
     Replace,
     /// The write publishes only when the target does not exist yet.
+    ///
+    /// Publication is a hard link, so it requires a filesystem that supports
+    /// them; one that refuses is reported as `FILE_NO_REPLACE_UNSUPPORTED`
+    /// and the target is left untouched.
     NoReplace,
 }
 
@@ -205,6 +211,31 @@ impl From<WriteRefusal> for NexusApiError {
     fn from(refusal: WriteRefusal) -> Self {
         refusal.error
     }
+}
+
+/// Why a no-replace publication refused, when the refusal came from the hard
+/// link itself.
+///
+/// A target that appeared since staging is the refusal the policy promises.
+/// Any other link failure (EPERM/EOPNOTSUPP/… — a filesystem that cannot
+/// hard-link) is a distinct, actionable refusal, never a silent replacement.
+fn no_replace_link_refusal(target: &Path, failure: &AtomicWriteFailure) -> Option<NexusApiError> {
+    if !failure.link_refused {
+        return None;
+    }
+    if failure.error.kind() == std::io::ErrorKind::AlreadyExists {
+        return Some(NexusApiError::Forbidden {
+            resource: format!("file: '{}' already exists", target.display()),
+        });
+    }
+    Some(NexusApiError::Coded {
+        code: "not_supported".to_string(),
+        message: format!(
+            "FILE_NO_REPLACE_UNSUPPORTED: cannot publish {} without replacing it: the filesystem refused the hard link ({}). A no-replace Work write requires a filesystem that supports hard links.",
+            target.display(),
+            failure.error
+        ),
+    })
 }
 
 /// The single byte-write port for Work artifacts.
@@ -675,13 +706,10 @@ impl FsWorkArtifactPort {
         written.map_err(|failure| {
             // A no-replace publication that found a target is a boundary
             // refusal, not a write failure: the existing file is untouched.
-            if no_replace && failure.error.kind() == std::io::ErrorKind::AlreadyExists {
-                return WriteRefusal {
-                    landed: false,
-                    error: NexusApiError::Forbidden {
-                        resource: format!("file: '{}' already exists", target.display()),
-                    },
-                };
+            if no_replace {
+                if let Some(error) = no_replace_link_refusal(&target, &failure) {
+                    return WriteRefusal::before_write(error);
+                }
             }
             WriteRefusal {
                 landed: failure.landed,
@@ -894,15 +922,30 @@ impl WorkArtifactPort for RecordingWorkArtifactPort {
     ///
     /// A recording run lands no bytes, so nothing changed the tree: a rollback
     /// must undo nothing and the shared progress must not advance.
+    ///
+    /// A `NoReplace` entry whose target already exists refuses before it — and
+    /// everything after it — is recorded, exactly as the default batch does: a
+    /// dry run must meet the same refusal the real run would.
     #[allow(clippy::unused_async_trait_impl)]
     async fn commit_batch(
         &self,
-        _workspace_root: &Path,
+        workspace_root: &Path,
         work_ref: &str,
         artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
         _progress: &WorkArtifactBatchProgress,
     ) -> Result<usize, BatchCommitError> {
-        for (rel_child, content, _policy) in artifacts {
+        for (rel_child, content, policy) in artifacts {
+            if policy == OverwritePolicy::NoReplace {
+                let target = workspace_root.join("Works").join(work_ref).join(&rel_child);
+                if std::fs::symlink_metadata(&target).is_ok() {
+                    return Err(BatchCommitError {
+                        landed: 0,
+                        error: NexusApiError::Forbidden {
+                            resource: format!("file: '{}' already exists", target.display()),
+                        },
+                    });
+                }
+            }
             self.record(work_ref, &rel_child, &content);
         }
         Ok(0)
@@ -1794,6 +1837,90 @@ mod tests {
         assert!(
             !workspace.path().join("Works").exists(),
             "no Work tree is created"
+        );
+    }
+
+    /// A dry run meets the same `NoReplace` refusal the real run would: an
+    /// existing target refuses before it — or anything after it — is recorded.
+    #[tokio::test]
+    async fn recording_batch_refuses_an_existing_no_replace_target() {
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        std::fs::create_dir_all(workspace.path().join("Works/demo")).expect("work dir");
+        std::fs::write(workspace.path().join("Works/demo/README.md"), "# user\n")
+            .expect("existing target");
+        let port = RecordingWorkArtifactPort::new();
+
+        let error = port
+            .commit_batch(
+                workspace.path(),
+                WORK_REF,
+                vec![
+                    (
+                        PathBuf::from("README.md"),
+                        "# template\n".to_string(),
+                        OverwritePolicy::NoReplace,
+                    ),
+                    (
+                        PathBuf::from("AGENTS.md"),
+                        "# rules\n".to_string(),
+                        OverwritePolicy::Replace,
+                    ),
+                ],
+                &WorkArtifactBatchProgress::new(),
+            )
+            .await
+            .expect_err("an existing no-replace target is refused");
+
+        assert_eq!(error.landed, 0, "a recording run lands nothing");
+        match error.error {
+            NexusApiError::Forbidden { resource } => {
+                assert!(resource.contains("already exists"), "{resource}");
+            }
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        assert!(
+            port.mutations().is_empty(),
+            "the refused entry and everything after it stay unrecorded"
+        );
+        assert_eq!(
+            std::fs::read_to_string(workspace.path().join("Works/demo/README.md")).expect("read"),
+            "# user\n",
+            "the existing file is left untouched"
+        );
+    }
+
+    /// A no-replace refusal is classified from the link stage: an existing
+    /// target keeps the target-exists refusal, and a filesystem that cannot
+    /// hard-link gets the distinct unsupported refusal.
+    #[test]
+    fn a_no_replace_link_refusal_is_classified() {
+        let failure = |kind, link_refused| AtomicWriteFailure {
+            landed: false,
+            error: std::io::Error::from(kind),
+            link_refused,
+        };
+        let target = Path::new("Works/demo/README.md");
+
+        assert!(
+            matches!(
+                no_replace_link_refusal(target, &failure(std::io::ErrorKind::AlreadyExists, true)),
+                Some(NexusApiError::Forbidden { .. })
+            ),
+            "an existing target keeps the target-exists refusal"
+        );
+        let unsupported =
+            no_replace_link_refusal(target, &failure(std::io::ErrorKind::Unsupported, true));
+        match unsupported {
+            Some(NexusApiError::Coded { code, message }) => {
+                assert_eq!(code, "not_supported");
+                assert!(message.contains("FILE_NO_REPLACE_UNSUPPORTED"), "{message}");
+            }
+            other => panic!("expected the unsupported classification, got {other:?}"),
+        }
+        assert!(
+            no_replace_link_refusal(target, &failure(std::io::ErrorKind::Unsupported, false))
+                .is_none(),
+            "a failure outside the link stage is not a no-replace refusal"
         );
     }
 
