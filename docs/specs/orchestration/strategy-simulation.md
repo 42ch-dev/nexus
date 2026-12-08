@@ -12,7 +12,7 @@ What a strategy simulation reports, what it refuses to claim, and where the disc
 |---|---|
 | Which states are reachable from the entry node | What any node would output |
 | Where the graph can stop and wait (statically) | Whether a wait's signal will actually fire |
-| The worst effect class that can escape, rolled up across nests | What a real judge branch would decide |
+| The maximum declared `effect_class` over explored nodes and collapsed nodes themselves (a collapsed node is not expanded, so no nested body or successor beyond it is included) | What a real judge branch would decide |
 | Which declared judge outcomes are entered one level deep | Which outcome a judge would actually pick |
 | Whether two runs of the same document produce identical bytes | Whether the graph is useful |
 

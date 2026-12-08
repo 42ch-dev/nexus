@@ -150,6 +150,7 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     expect(collapsed).not.toHaveTextContent('No collapsed nodes');
     expect(collapsed.querySelector('ul')).toBeNull();
     expect(screen.getByTestId('approve-stubbed-judges')).toBeInTheDocument();
+    expect(screen.queryByTestId('approve-predicted-waits-bound')).not.toBeInTheDocument();
   });
 
   it('treats an unknown simulation_level as unsupported instead of assuming reachability', () => {
