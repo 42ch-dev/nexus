@@ -591,14 +591,16 @@ describe('CharactersPage', () => {
       });
 
       it('reopens on the saved revision so a second save uses the new one', async () => {
+        let detailCalls = 0;
         let stored: Record<string, unknown> = { ...entry };
         const saves: Record<string, unknown>[] = [];
         const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
         useArtifactsPage([
           knowledgeList([entry]),
-          http.get(detailUrl, () =>
-            HttpResponse.json({ item: stored, summary: 'the harbor pilot' }),
-          ),
+          http.get(detailUrl, () => {
+            detailCalls += 1;
+            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
+          }),
           http.patch(detailUrl, async ({ request }) => {
             const body = (await request.json()) as Record<string, unknown>;
             saves.push(body);
@@ -611,8 +613,10 @@ describe('CharactersPage', () => {
           }),
         ]);
 
+        // Production defaults: the reopened row must come from the cache the
+        // save seeded, not from a refetch that would mask a missed seed.
         const user = userEvent.setup();
-        await openArtifacts(user);
+        await openArtifacts(user, productionQueryClient());
 
         await screen.findByText('Mira');
         await user.click(screen.getByRole('button', { name: 'Edit' }));
@@ -630,8 +634,10 @@ describe('CharactersPage', () => {
         });
 
         await user.click(await screen.findByRole('button', { name: 'Edit' }));
-        form = await screen.findByRole('form', { name: 'Edit entry' });
-        await within(form).findByDisplayValue('Mira Vell');
+        form = screen.getByRole('form', { name: 'Edit entry' });
+        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vell');
+        expect(detailCalls).toBe(1);
+
         const secondName = within(form).getByLabelText('Canonical name');
         await user.clear(secondName);
         await user.type(secondName, 'Mira Vale');
@@ -783,6 +789,164 @@ describe('CharactersPage', () => {
           canonical_name: 'Mira Vale',
           summary: 'the harbor pilot',
         });
+      });
+
+      it('keeps the next entry draft open when a previous save succeeds after the switch', async () => {
+        const entryBId = 'kne_22222222222222222222222222222222';
+        const entryB = {
+          ...entry,
+          entry_id: entryBId,
+          canonical_name: 'Neri',
+          holder_entry_id: 'hld_22222222222222222222222222222222',
+          revision: 2,
+        };
+        let releaseSaveA: (() => void) | null = null;
+        let detailCallsB = 0;
+        const detailUrlA = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        const detailUrlB = `/v1/daemon/characters/${characterId}/knowledge/${entryBId}`;
+        useArtifactsPage([
+          knowledgeList([entry, entryB]),
+          http.get(detailUrlA, () =>
+            HttpResponse.json({ item: entry, summary: 'the harbor pilot' }),
+          ),
+          http.get(detailUrlB, () => {
+            detailCallsB += 1;
+            return HttpResponse.json({ item: entryB, summary: 'the ferry hand' });
+          }),
+          http.patch(detailUrlA, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            await new Promise<void>((resolve) => {
+              releaseSaveA = resolve;
+            });
+            return HttpResponse.json({
+              item: { ...entry, revision: 4, canonical_name: String(body.canonical_name) },
+              summary: 'the harbor pilot',
+            });
+          }),
+        ]);
+
+        const queryClient = productionQueryClient();
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        const rowA = (await screen.findByText('Mira')).closest('li') as HTMLElement | null;
+        const rowB = screen.getByText('Neri').closest('li') as HTMLElement | null;
+        if (!rowA || !rowB) throw new Error('knowledge rows missing');
+
+        await user.click(within(rowA).getByRole('button', { name: 'Edit' }));
+        let form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(releaseSaveA).not.toBeNull());
+
+        // The previous save is still in flight when the editor moves to B.
+        await user.click(within(rowB).getByRole('button', { name: 'Edit' }));
+        form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Neri');
+        const nameInput = within(form).getByLabelText('Canonical name');
+        await user.clear(nameInput);
+        await user.type(nameInput, 'Neri Voss');
+
+        releaseSaveA!();
+
+        await waitFor(() =>
+          expect(
+            queryClient.getQueryData<{ item: { revision: number } }>(
+              queryKeys.characters.knowledge.detail(characterId, entryId),
+            )?.item.revision,
+          ).toBe(4),
+        );
+        // A's settlement never closes or rewrites the B draft.
+        expect(screen.getByRole('form', { name: 'Edit entry' })).toBe(form);
+        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Neri Voss');
+        expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
+        expect(
+          queryClient.getQueryData<{ item: { revision: number } }>(
+            queryKeys.characters.knowledge.detail(characterId, entryBId),
+          )?.item.revision,
+        ).toBe(2);
+        expect(detailCallsB).toBe(1);
+      });
+
+      it('keeps the next entry draft and cache when a previous save settles as a conflict', async () => {
+        const entryBId = 'kne_22222222222222222222222222222222';
+        const entryB = {
+          ...entry,
+          entry_id: entryBId,
+          canonical_name: 'Neri',
+          holder_entry_id: 'hld_22222222222222222222222222222222',
+          revision: 2,
+        };
+        let releaseSaveA: (() => void) | null = null;
+        let detailCallsB = 0;
+        const detailUrlA = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        const detailUrlB = `/v1/daemon/characters/${characterId}/knowledge/${entryBId}`;
+        useArtifactsPage([
+          knowledgeList([entry, entryB]),
+          http.get(detailUrlA, () =>
+            HttpResponse.json({ item: entry, summary: 'the harbor pilot' }),
+          ),
+          http.get(detailUrlB, () => {
+            detailCallsB += 1;
+            return HttpResponse.json({ item: entryB, summary: 'the ferry hand' });
+          }),
+          http.patch(detailUrlA, async () => {
+            await new Promise<void>((resolve) => {
+              releaseSaveA = resolve;
+            });
+            return HttpResponse.json(
+              {
+                success: false,
+                error: {
+                  code: 'owner_busy',
+                  message: 'revision mismatch',
+                  details: { conflict_code: 'knowledge_revision_conflict' },
+                },
+              },
+              { status: 409 },
+            );
+          }),
+        ]);
+
+        const queryClient = productionQueryClient();
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        const rowA = (await screen.findByText('Mira')).closest('li') as HTMLElement | null;
+        const rowB = screen.getByText('Neri').closest('li') as HTMLElement | null;
+        if (!rowA || !rowB) throw new Error('knowledge rows missing');
+
+        await user.click(within(rowA).getByRole('button', { name: 'Edit' }));
+        let form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(releaseSaveA).not.toBeNull());
+
+        // The previous save is still in flight when the editor moves to B.
+        await user.click(within(rowB).getByRole('button', { name: 'Edit' }));
+        form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Neri');
+        const nameInput = within(form).getByLabelText('Canonical name');
+        await user.clear(nameInput);
+        await user.type(nameInput, 'Neri Voss');
+
+        releaseSaveA!();
+        await waitFor(() =>
+          expect(
+            queryClient.getQueryData(
+              queryKeys.characters.knowledge.detail(characterId, entryId),
+            ),
+          ).toBeUndefined(),
+        );
+
+        // A's refusal stays with A: B keeps its draft, its cache and no error.
+        expect(screen.getByRole('form', { name: 'Edit entry' })).toBe(form);
+        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Neri Voss');
+        expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
+        expect(
+          queryClient.getQueryData(queryKeys.characters.knowledge.detail(characterId, entryBId)),
+        ).toBeDefined();
+        expect(detailCallsB).toBe(1);
       });
 
       it('keeps the cached draft when the 409 is character_busy role contention', async () => {

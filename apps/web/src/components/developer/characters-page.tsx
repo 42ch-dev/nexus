@@ -12,7 +12,7 @@
  * Markup pattern follows `sessions-page.tsx`: app wiring (queries, router
  * reads, i18n copy) in this file, presentational pieces from `@/components/ui`.
  */
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -1050,6 +1050,9 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   // rendered when the cached row is evicted underneath it (revision conflict),
   // so the typed text and the refusal stay on screen.
   const [openDetail, setOpenDetail] = useState<KnowledgeEntryDetail | null>(null);
+  // Settling callbacks are not tied to the render they were born in: a save for
+  // entry A can land after the editor moved to entry B.
+  const editingRef = useRef<string | null>(null);
   const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
   const detail = useQuery({
     queryKey: detailKey,
@@ -1057,26 +1060,36 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
     enabled: editingId !== null,
   });
   useEffect(() => {
+    editingRef.current = editingId;
+  }, [editingId]);
+  useEffect(() => {
     if (editingId && detail.data) setOpenDetail(detail.data);
   }, [editingId, detail.data]);
 
   const patch = useMutation({
-    mutationFn: (request: UpdateKnowledgeEntryRequest) =>
-      client.patchCharacterKnowledge(characterId, editingId!, request),
-    onSuccess: async (saved) => {
+    // The entry travels with the request so a save that settles after the
+    // editor moved cannot seed, close or evict the wrong entry.
+    mutationFn: ({ entryId, request }: { entryId: string; request: UpdateKnowledgeEntryRequest }) =>
+      client.patchCharacterKnowledge(characterId, entryId, request),
+    onSuccess: async (saved, { entryId }) => {
+      const savedKey = queryKeys.characters.knowledge.detail(characterId, entryId);
       // A detail read started before the save would land after it and overwrite
       // the saved row; cancel it before seeding the cache.
-      await qc.cancelQueries({ queryKey: detailKey });
-      qc.setQueryData(detailKey, saved);
-      setOpenDetail(null);
-      setEditingId(null);
+      await qc.cancelQueries({ queryKey: savedKey });
+      qc.setQueryData(savedKey, saved);
+      if (editingRef.current === entryId) {
+        setOpenDetail(null);
+        setEditingId(null);
+      }
       void qc.invalidateQueries({ queryKey: queryKeys.characters.knowledge.lists() });
     },
-    onError: (error) => {
+    onError: (error, { entryId }) => {
       // Evict at the refusal, not at session end: the Artifacts panel can be
       // closed (unmounting this section) or the entry switched without a close
       // handler running, and the evicted row must never seed another save.
-      if (isRevisionConflict(error)) qc.removeQueries({ queryKey: detailKey });
+      if (isRevisionConflict(error)) {
+        qc.removeQueries({ queryKey: queryKeys.characters.knowledge.detail(characterId, entryId) });
+      }
     },
   });
   const remove = useMutation({
@@ -1208,15 +1221,19 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
           (() => {
             const formDetail = detail.data ?? openDetail;
             if (formDetail) {
+              // A settlement for another entry is not this draft's business.
+              const settledHere = patch.variables?.entryId === formDetail.item.entry_id;
               return (
                 <KnowledgeEditForm
                   key={formDetail.item.entry_id}
                   characterId={characterId}
                   detail={formDetail}
                   liveRevision={detail.data?.item.revision ?? formDetail.item.revision}
-                  saving={patch.isPending}
-                  error={patch.error}
-                  onSave={(request) => patch.mutate(request)}
+                  saving={settledHere && patch.isPending}
+                  error={settledHere ? patch.error : null}
+                  onSave={(request) =>
+                    patch.mutate({ entryId: formDetail.item.entry_id, request })
+                  }
                   onCancel={closeEdit}
                 />
               );
