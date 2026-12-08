@@ -1051,11 +1051,14 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   // so the typed text and the refusal stay on screen.
   const [openDetail, setOpenDetail] = useState<KnowledgeEntryDetail | null>(null);
   // Settling callbacks are not tied to the render they were born in: a save for
-  // entry A can land after the editor moved to entry B, before React has even
-  // flushed that commit. The ref is therefore latched in the same tick as the
-  // state change, never from render and never from a passive effect.
+  // entry A can land after the editor moved to another entry — or after a cancel
+  // and reopen of the same entry. Both the open entry and an edit-session id are
+  // latched in the same tick as the state change (never from render, never from
+  // a passive effect) so a settlement can tell its own session apart.
   const editingRef = useRef<string | null>(null);
+  const sessionRef = useRef(0);
   const openEntry = (entryId: string | null) => {
+    sessionRef.current += 1;
     editingRef.current = entryId;
     setEditingId(entryId);
   };
@@ -1070,17 +1073,26 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   }, [editingId, detail.data]);
 
   const patch = useMutation({
-    // The entry travels with the request so a save that settles after the
-    // editor moved cannot seed, close or evict the wrong entry.
-    mutationFn: ({ entryId, request }: { entryId: string; request: UpdateKnowledgeEntryRequest }) =>
-      client.patchCharacterKnowledge(characterId, entryId, request),
-    onSuccess: async (saved, { entryId }) => {
+    // The entry and the edit session travel with the request so a save that
+    // settles after the editor moved — to another entry or to a fresh draft of
+    // the same entry — cannot seed, close or evict the wrong session.
+    mutationFn: ({
+      entryId,
+      request,
+    }: {
+      entryId: string;
+      sessionId: number;
+      request: UpdateKnowledgeEntryRequest;
+    }) => client.patchCharacterKnowledge(characterId, entryId, request),
+    onSuccess: async (saved, { entryId, sessionId }) => {
       const savedKey = queryKeys.characters.knowledge.detail(characterId, entryId);
       // A detail read started before the save would land after it and overwrite
       // the saved row; cancel it before seeding the cache.
       await qc.cancelQueries({ queryKey: savedKey });
       qc.setQueryData(savedKey, saved);
-      if (editingRef.current === entryId) {
+      // The seed still lands for the saved entry, so a newer draft of it sees
+      // the saved revision and flags itself stale instead of silently winning.
+      if (editingRef.current === entryId && sessionRef.current === sessionId) {
         setOpenDetail(null);
         openEntry(null);
       }
@@ -1224,8 +1236,11 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
           (() => {
             const formDetail = detail.data ?? openDetail;
             if (formDetail) {
-              // A settlement for another entry is not this draft's business.
-              const settledHere = patch.variables?.entryId === formDetail.item.entry_id;
+              // A settlement for another entry or another edit session of this
+              // entry is not this draft's business.
+              const settledHere =
+                patch.variables?.entryId === formDetail.item.entry_id
+                && patch.variables?.sessionId === sessionRef.current;
               return (
                 <KnowledgeEditForm
                   key={formDetail.item.entry_id}
@@ -1235,7 +1250,11 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
                   saving={settledHere && patch.isPending}
                   error={settledHere ? patch.error : null}
                   onSave={(request) =>
-                    patch.mutate({ entryId: formDetail.item.entry_id, request })
+                    patch.mutate({
+                      entryId: formDetail.item.entry_id,
+                      sessionId: sessionRef.current,
+                      request,
+                    })
                   }
                   onCancel={closeEdit}
                 />
