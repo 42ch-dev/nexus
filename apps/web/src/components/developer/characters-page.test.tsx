@@ -648,17 +648,12 @@ describe('CharactersPage', () => {
 
       it('keeps typed text and flags a stale edit when the detail revision advances', async () => {
         let stored: Record<string, unknown> = { ...entry };
-        let patched: Record<string, unknown> | null = null;
         const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
         useArtifactsPage([
           knowledgeList([entry]),
           http.get(detailUrl, () =>
             HttpResponse.json({ item: stored, summary: 'the harbor pilot' }),
           ),
-          http.patch(detailUrl, async ({ request }) => {
-            patched = (await request.json()) as Record<string, unknown>;
-            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
-          }),
         ]);
 
         const queryClient = productionQueryClient();
@@ -677,15 +672,8 @@ describe('CharactersPage', () => {
 
         await screen.findByText(/changed elsewhere while you were editing/);
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vell');
-
-        await user.click(within(form).getByRole('button', { name: 'Save' }));
-        await waitFor(() =>
-          expect(patched).toEqual({
-            expected_revision: 3,
-            canonical_name: 'Mira Vell',
-            summary: 'the harbor pilot',
-          }),
-        );
+        // A frozen expected_revision must not be resubmitted.
+        expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
       });
 
       it('shows the stale-save refusal and reloads the server row on reopen', async () => {
@@ -734,6 +722,7 @@ describe('CharactersPage', () => {
         await user.click(within(form).getByRole('button', { name: 'Save' }));
         await screen.findByText(/changed before your save was applied/);
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira');
+        expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
 
         await user.click(within(form).getByRole('button', { name: 'Cancel' }));
         await user.click(screen.getByRole('button', { name: 'Edit' }));
@@ -972,12 +961,15 @@ describe('CharactersPage', () => {
         expect(nameInput).toHaveValue('Mira');
         await user.clear(nameInput);
         await user.type(nameInput, 'Mira Vale');
+        // The first save is still on the wire: Save must not resend it.
+        expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
 
         releaseSave!();
 
         await screen.findByText(/changed elsewhere while you were editing/);
         expect(screen.getByRole('form', { name: 'Edit entry' })).toBe(form);
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vale');
+        expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
         expect(saves).toHaveLength(1);
       });
 
