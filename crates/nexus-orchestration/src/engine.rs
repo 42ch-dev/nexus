@@ -225,8 +225,13 @@ pub enum EngineSignal {
 }
 
 /// Parameters for spawning a child session (inner graph).
+///
+/// The parent session named by [`Self::parent_session_id`] MUST already exist
+/// in `SessionStorage` (durable and non-durable engines alike); a spawn with a
+/// missing parent returns `EngineError::SessionNotFound` and publishes no run
+/// identity for it.
 pub struct ChildSessionParams {
-    /// ID of the parent session.
+    /// ID of the parent session. Must already exist in `SessionStorage`.
     pub parent_session_id: String,
     /// The inner graph to execute.
     pub inner_graph: Arc<Graph>,
@@ -537,6 +542,19 @@ pub trait OrchestrationEngine: Send + Sync {
     ///
     /// The child session runs on `inner_graph` with `initial_context`.
     /// Returns the child session ID.
+    ///
+    /// # Contract
+    ///
+    /// The parent session MUST already exist in `SessionStorage` — this holds
+    /// for both durable (workflow-store) and non-durable engines. A missing
+    /// parent is refused with [`EngineError::SessionNotFound`]; the engine
+    /// never fabricates a parent row or mapping for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EngineError::SessionNotFound`] when the parent session does
+    /// not exist, and other storage/adaptation errors when child admission
+    /// fails.
     async fn spawn_child_session(
         &self,
         params: ChildSessionParams,
