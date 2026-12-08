@@ -2893,7 +2893,7 @@ async fn failed_child_cas_restores_root_position() {
         .expect("get pre-step root")
         .expect("root present");
     let pre_task = pre_step.current_task_id.clone();
-    let pre_ctx = serde_json::to_vec(&pre_step.context).expect("serialize pre-step context");
+    let pre_ctx = serde_json::to_value(&pre_step.context).expect("serialize pre-step context");
 
     let err = engine
         .run_step(&parent_sid)
@@ -2916,7 +2916,7 @@ async fn failed_child_cas_restores_root_position() {
         after.current_task_id, pre_task,
         "root current_task_id must not advance on failed child CAS"
     );
-    let after_ctx = serde_json::to_vec(&after.context).expect("serialize post-failure context");
+    let after_ctx = serde_json::to_value(&after.context).expect("serialize post-failure context");
     assert_eq!(
         pre_ctx, after_ctx,
         "root context_json must not advance on failed child CAS"
@@ -3441,7 +3441,7 @@ async fn deterministic_failure_restores_pre_step_position() {
         .expect("get pre-step root")
         .expect("root present")
         .current_task_id;
-    let pre_ctx = serde_json::to_vec(
+    let pre_ctx = serde_json::to_value(
         &storage
             .get(&parent_sid.0)
             .await
@@ -3472,7 +3472,7 @@ async fn deterministic_failure_restores_pre_step_position() {
         after.current_task_id, pre_task,
         "deterministic step restored to pre-step position"
     );
-    let after_ctx = serde_json::to_vec(&after.context).expect("serialize post-failure context");
+    let after_ctx = serde_json::to_value(&after.context).expect("serialize post-failure context");
     assert_eq!(pre_ctx, after_ctx, "deterministic step context restored");
     let advanced: Option<bool> = after.context.get("advanced");
     assert_eq!(
