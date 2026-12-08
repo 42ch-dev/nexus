@@ -2,6 +2,7 @@ import { screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import type { Node } from '@xyflow/react';
+import type { SimulationTrajectory } from '@42ch/nexus-contracts';
 
 vi.mock('@xyflow/react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@xyflow/react')>();
@@ -95,6 +96,34 @@ describe('applyTrajectoryOverlay', () => {
 
     expect(byId.get('pause')?.notReached).toBeUndefined();
     expect(byId.get('pause')?.branchNotExplored).toBe(true);
+  });
+
+  it('never marks unvisited nodes unreached when collapsed_nodes is missing', () => {
+    // Out of contract: the generated type fixes `schema_version: 2` and requires
+    // `collapsed_nodes`, so no generated deserializer accepts this payload. Only this overlay
+    // tolerates out-of-contract runtime data; the cast stays at the test boundary.
+    const outOfContract: Record<string, unknown> = {
+      ...simulationTrajectory(),
+      schema_version: 1,
+    };
+    delete outOfContract.collapsed_nodes;
+
+    const nodes = applyTrajectoryOverlay(
+      [canvasNode('draft'), canvasNode('done'), canvasNode('pause'), canvasNode('spare')],
+      outOfContract as unknown as SimulationTrajectory,
+    );
+    const byId = new Map(nodes.map((node) => [node.id, node.data]));
+
+    // The explored closure keeps its classification.
+    expect(byId.get('draft')?.simulated).toBe(true);
+    expect(byId.get('done')?.simulated).toBe(true);
+    expect(byId.get('pause')?.predictedWait).toBe('manual');
+
+    // No collapse coverage: nothing is claimed collapsed, and absence is not unreached.
+    expect(byId.get('pause')?.branchNotExplored).toBeUndefined();
+    expect(byId.get('pause')?.notReached).toBeUndefined();
+    expect(byId.get('spare')?.notReached).toBeUndefined();
+    expect(byId.get('spare')?.simulated).toBeUndefined();
   });
 
   it('marks a node in neither set as not reached', () => {

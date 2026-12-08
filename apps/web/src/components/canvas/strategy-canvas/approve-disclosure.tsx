@@ -129,8 +129,10 @@ export function ApproveDisclosure({
   appliedStatusError = null,
 }: ApproveDisclosureProps) {
   const { t } = useTranslation('canvas');
-  // A `schema_version: 1` trajectory predates `collapsed_nodes`. Absence is not "zero collapsed
-  // nodes": it means this trajectory version carries no collapse coverage at all.
+  // The v2 wire contract always carries `collapsed_nodes`; no generated deserializer accepts a
+  // payload without it. One can still reach the browser as out-of-contract runtime data, so this
+  // surface renders it defensively: absence is not "zero collapsed nodes", it means the payload
+  // carries no collapse coverage at all.
   const hasCollapsedCoverage = trajectory?.collapsed_nodes !== undefined;
   const collapsedNodes: string[] = trajectory?.collapsed_nodes ?? [];
   // `status` owns the banner; `isStale` only re-adds it while a newer fact
@@ -601,7 +603,7 @@ function errorMessage(error: unknown): string {
 
 /** `simulation_level` → copy. Unknown levels are surfaced as unsupported, never assumed. */
 const LEVEL_COPY: Record<string, string> = {
-  // `reachability` is the legacy v1 level: known, shallower, and still rendered in words.
+  // `reachability` is the pre-v2 level name: out-of-contract data, still rendered in words.
   reachability: 'strategy.approve.level.reachability',
   judge_branch_reachability: 'strategy.approve.level.judgeBranchReachability',
 };
