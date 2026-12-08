@@ -345,6 +345,8 @@ impl WorkArtifactBatchProgress {
         let mut current = self.lock_landed();
         *current = (*current).max(landed);
         drop(current);
+        // A bounded settlement may be waiting for this gate to release.
+        self.state.idle.notify_all();
     }
 
     /// The number of artifacts observed as landed so far.
@@ -395,6 +397,8 @@ impl WorkArtifactBatchProgress {
             *landed += 1;
         }
         drop(landed);
+        // A bounded settlement may be waiting for this gate to release.
+        self.state.idle.notify_all();
         Ok(value)
     }
 
@@ -418,13 +422,48 @@ impl WorkArtifactBatchProgress {
             self.state.cancel_gate.1.notify_all();
             drop(cancelled);
         }
-        // Every registered worker settles (and removes its own prepared temp)
-        // before the canceller observes the count, bounded so Drop cannot hang.
-        let _ = self.wait_publications_idle(PUBLICATION_SETTLEMENT_TIMEOUT);
-        let landed = self.lock_landed();
-        let observed = *landed;
-        drop(landed);
-        observed
+        // One deadline bounds both waits: registered workers settling (and
+        // removing their own prepared temps) and the final landed read.
+        let deadline = std::time::Instant::now() + PUBLICATION_SETTLEMENT_TIMEOUT;
+        let _ = self.wait_publications_idle_until(deadline);
+        self.observed_within(deadline)
+    }
+
+    /// The landed count, read without waiting past `deadline`.
+    ///
+    /// An active publication records before it releases this gate, so a
+    /// successful read is exact. If the gate is still held at the deadline the
+    /// in-flight artifact cannot be observed: this returns the last safely read
+    /// count (zero when none) and leaves that artifact's rollback best-effort.
+    /// The cancelled flag stays set, so no new publication can start.
+    #[must_use]
+    #[allow(clippy::significant_drop_tightening)] // the gate guard is the condvar mutex
+    fn observed_within(&self, deadline: std::time::Instant) -> usize {
+        loop {
+            match self.state.landed.try_lock() {
+                Ok(observed) => return *observed,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                    return *poisoned.into_inner();
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                    if remaining.is_zero() {
+                        return 0;
+                    }
+                    let in_flight = self
+                        .state
+                        .in_flight
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let (guard, _) = self
+                        .state
+                        .idle
+                        .wait_timeout(in_flight, remaining)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    drop(guard);
+                }
+            }
+        }
     }
 
     /// Wait until a cancellation is observed, bounded by `timeout`.
@@ -462,9 +501,15 @@ impl WorkArtifactBatchProgress {
     /// best-effort. An active publication records its landed count before it
     /// releases the gate, so the count read afterwards is still consistent; a
     /// queued worker sees cancellation and refuses.
-    #[allow(clippy::significant_drop_tightening)]
+    #[must_use]
     pub fn wait_publications_idle(&self, timeout: std::time::Duration) -> bool {
-        let deadline = std::time::Instant::now() + timeout;
+        self.wait_publications_idle_until(std::time::Instant::now() + timeout)
+    }
+
+    /// [`Self::wait_publications_idle`] against a shared deadline.
+    #[must_use]
+    #[allow(clippy::significant_drop_tightening)]
+    fn wait_publications_idle_until(&self, deadline: std::time::Instant) -> bool {
         let mut in_flight = self
             .state
             .in_flight
