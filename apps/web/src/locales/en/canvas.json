@@ -360,7 +360,7 @@
         "notUserPreset": "Only a user-authored preset can be applied. This strategy's source does not accept an apply.",
         "noSchedule": "This strategy has no schedule, so applying it would run nothing. Add a schedule, then apply.",
         "documentUnbuildable": "The approved document cannot become a runnable graph. Re-approve a buildable candidate before applying.",
-        "pinChanged": "Pattern {{id}}@{{version}} changed: recorded {{recorded}}, current {{current}}. Restore the original pinned bundle access, then retry applying this snapshot.",
+        "pinChanged": "Pattern {{id}}@{{version}} changed: recorded {{recorded}}, current {{current}}. Restore the original pinned content at the recorded hash, then retry applying this snapshot; or select another valid snapshot or a new candidate.",
         "pinUnavailable": "Pattern {{id}}@{{version}} is unavailable. Restore the original pinned bundle or registry access, then retry applying this snapshot.",
         "pinsRegistryUnreadable": "The pattern registry is unreadable: {{detail}}. Restore registry access, then retry applying this snapshot.",
         "pinsRecordInvalid": "The frozen snapshot's pins are invalid: {{detail}}. Select another valid snapshot, or edit the candidate, re-simulate and approve a new one."

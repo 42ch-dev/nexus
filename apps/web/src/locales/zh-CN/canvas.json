@@ -353,7 +353,7 @@
         "notUserPreset": "只有用户自建的预设可以应用。该策略的来源不接受应用操作。",
         "noSchedule": "该策略没有调度，应用后不会运行任何内容。请先添加调度再应用。",
         "documentUnbuildable": "已批准文档无法构建为可运行图。请先重新批准一个可构建的候选，然后再应用。",
-        "pinChanged": "模式 {{id}}@{{version}} 已更改：记录哈希 {{recorded}}，当前哈希 {{current}}。请恢复原始固定的模式包访问，然后重试应用该快照。",
+        "pinChanged": "模式 {{id}}@{{version}} 已更改：记录哈希 {{recorded}}，当前哈希 {{current}}。请恢复记录哈希对应的原始固定内容，然后重试应用该快照；或选择另一个有效快照或新候选。",
         "pinUnavailable": "模式 {{id}}@{{version}} 不可用。请恢复原始固定的模式包或模式库访问，然后重试应用该快照。",
         "pinsRegistryUnreadable": "模式库无法读取：{{detail}}。请恢复模式库访问，然后重试应用该快照。",
         "pinsRecordInvalid": "冻结快照的模式固定无效：{{detail}}。请选择另一个有效快照，或编辑候选、重新模拟并批准新快照。"
