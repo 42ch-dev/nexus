@@ -86,8 +86,9 @@ export interface ApproveDisclosureProps {
    */
   approvalsFetching?: boolean;
   /**
-   * Compose-path apply outcome: the appended apply row, or the refusal's own
-   * typed code. Absent until the wired handler ran.
+   * Compose-path apply outcome: the pending apply, the appended apply row, or a
+   * refusal rendered from a localized copy descriptor (or the human fallback
+   * when no named copy exists). Absent until the wired handler ran.
    */
   application?: ApplyRenderState | null;
   onRun?: () => void;
@@ -128,12 +129,19 @@ export function ApproveDisclosure({
   // `status` owns the banner; `isStale` only re-adds it while a newer fact
   // (`running`, `failed`) outranks staleness in `status`.
   const showStale = status === 'stale' || isStale;
-  // Apply is aimed at a listed approval, defaulting to the newest. A stale
-  // selection (an approval a refetch no longer returns) falls back to newest.
-  const applyTarget =
-    approvals?.find((candidate) => candidate.approval_id === applyTargetId) ??
-    approvals?.[0] ??
-    null;
+  // Apply is aimed at a listed approval. Only an absent explicit selection
+  // defaults to the newest; an explicitly aimed approval that a refetch no
+  // longer lists is never silently re-aimed — a rollback must not become a
+  // forward apply. The user must choose again.
+  const selectedTarget =
+    applyTargetId === null
+      ? (approvals?.[0] ?? null)
+      : (approvals?.find((candidate) => candidate.approval_id === applyTargetId) ?? null);
+  const applyTarget = selectedTarget;
+  const selectionLost =
+    applyTargetId !== null &&
+    selectedTarget === null &&
+    (approvals?.length ?? 0) > 0;
   const liveApprovalId = appliedStatus?.current_apply?.approval_id ?? null;
   const newestApprovalId = appliedStatus?.newest_approval?.approval_id ?? null;
   // Three cases, `approval_id`s only (D11). Aimed at the live approval → the
@@ -401,16 +409,23 @@ export function ApproveDisclosure({
           ) : null
         ) : null}
 
-        {onApply && approvals && approvals.length > 0 && applyTarget ? (
+        {onApply && approvals && approvals.length > 0 ? (
           <div data-testid="apply-targets" className="mt-3 flex flex-col gap-2">
             <label className="flex flex-col gap-1 text-label-12 text-gray-700">
               {t('strategy.apply.target')}
               <select
                 data-testid="apply-target-select"
-                value={applyTarget.approval_id}
+                value={applyTarget?.approval_id ?? applyTargetId ?? ''}
                 onChange={(event) => onSelectApplyTarget?.(event.target.value)}
                 className="rounded-control border border-gray-alpha-400 bg-background-100 px-3 py-2 text-gray-1000 focus:border-blue-1000 dark:focus:border-blue-700"
               >
+                {selectionLost ? (
+                  <option value={applyTargetId ?? ''} disabled>
+                    {t('strategy.apply.targetUnavailableOption', {
+                      approvalId: applyTargetId,
+                    })}
+                  </option>
+                ) : null}
                 {approvals.map((candidate) => (
                   <option key={candidate.approval_id} value={candidate.approval_id}>
                     {t('strategy.apply.targetOption', {
@@ -424,12 +439,18 @@ export function ApproveDisclosure({
 
             <button
               type="button"
-              onClick={() => onApply(applyTarget)}
-              disabled={application?.kind === 'pending'}
+              onClick={() => applyTarget && onApply(applyTarget)}
+              disabled={application?.kind === 'pending' || applyTarget === null}
               className="rounded-control bg-purple-700 px-3 py-1.5 text-button-12 text-white hover:bg-purple-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t('strategy.apply.action')}
             </button>
+
+            {selectionLost ? (
+              <p data-testid="apply-target-lost" className="text-copy-13 text-gray-900">
+                {t('strategy.apply.targetLost')}
+              </p>
+            ) : null}
             {/* Rollback is this same control aimed at another listed approval:
                 history is append-only, so the copy never implies deletion. The
                 note appears only when the target is neither the live apply nor

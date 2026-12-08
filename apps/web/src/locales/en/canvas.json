@@ -351,6 +351,8 @@
       "targetsPending": "Approvals are still loading. Apply is unavailable until the list arrives.",
       "targetsRefreshing": "Refreshing approvals. Apply is unavailable until the list arrives.",
       "targetsEmpty": "No approval exists yet. Approve a candidate to create the snapshot Apply installs.",
+      "targetLost": "The selected approval is no longer available. Choose another approval before applying.",
+      "targetUnavailableOption": "{{approvalId}} — no longer available",
       "rollbackNote": "Applying this earlier approval rolls production back to it. Apply history is append-only — no apply row is deleted.",
       "refusal": {
         "alreadyApplied": "This approval is already the applied identity. Refresh or recheck the applied document, or open the compose/approval view to choose another valid snapshot.",
