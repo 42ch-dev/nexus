@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { act, render, renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { useLayoutEffect, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { NexusClientError } from '@/lib/nexus';
@@ -66,6 +68,73 @@ function CommitProbe({
     onCommit();
   });
   return null;
+}
+
+/**
+ * Drives apply → switch away → return with manual commits, so the settlement
+ * microtask is drained *before* passive effects flush. That is the one ordering
+ * where an effect-based visit advance would stamp the row with the previous
+ * visit; RTL's `act` normally hides it by flushing passive effects first.
+ */
+async function driveReturnCommit(settle: () => void): Promise<UseApplyStrategyResult> {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+
+  const sink: { current: UseApplyStrategyResult | null } = { current: null };
+  let armed = false;
+  let signalCommit: (() => void) | null = null;
+  const onCommit = () => {
+    if (!armed) return;
+    armed = false;
+    signalCommit?.();
+    settle();
+  };
+  const renderAt = (presetId: string) => {
+    root.render(
+      <QueryClientProvider
+        client={
+          new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+          })
+        }
+      >
+        <CommitProbe presetId={presetId} onCommit={onCommit} sink={sink} />
+      </QueryClientProvider>,
+    );
+  };
+  const flushPassive = async () => {
+    await act(async () => {});
+  };
+
+  try {
+    flushSync(() => renderAt('preset-a'));
+    await flushPassive();
+
+    flushSync(() => {
+      void sink.current!.apply({ content_hash: 'a'.repeat(64) }).catch(() => undefined);
+    });
+
+    flushSync(() => renderAt('preset-b'));
+    await flushPassive();
+    expect(sink.current!.application).toBeNull();
+
+    // The return is a normal concurrent update, not `flushSync` (which flushes
+    // passive effects synchronously): the settlement microtask therefore runs
+    // after the commit and *before* passive effects, which is the race under test.
+    armed = true;
+    const committed = withResolvers<void>();
+    signalCommit = committed.resolve;
+    renderAt('preset-a');
+    await committed.promise;
+    signalCommit = null;
+    await Promise.resolve();
+    await flushPassive();
+    return sink.current!;
+  } finally {
+    root.unmount();
+    container.remove();
+  }
 }
 
 describe('useApplyStrategy', () => {
@@ -194,33 +263,9 @@ describe('useApplyStrategy', () => {
     const target = withResolvers<AppliedStrategy>();
     applyStrategy.mockReturnValue(target.promise);
 
-    let armed = false;
-    const sink: { current: UseApplyStrategyResult | null } = { current: null };
-    const onCommit = () => {
-      if (!armed) return;
-      armed = false;
-      target.resolve(appliedRow('apl_preset_a'));
-    };
-    const view = render(<CommitProbe presetId="preset-a" onCommit={onCommit} sink={sink} />, {
-      wrapper,
-    });
+    const result = await driveReturnCommit(() => target.resolve(appliedRow('apl_preset_a')));
 
-    let call!: Promise<AppliedStrategy>;
-    act(() => {
-      call = sink.current!.apply({ content_hash: 'a'.repeat(64) });
-    });
-    view.rerender(<CommitProbe presetId="preset-b" onCommit={onCommit} sink={sink} />);
-    expect(sink.current!.application).toBeNull();
-
-    await act(async () => {
-      armed = true;
-      view.rerender(<CommitProbe presetId="preset-a" onCommit={onCommit} sink={sink} />);
-    });
-    await act(async () => {
-      await call;
-    });
-
-    expect(sink.current!.application).toEqual({
+    expect(result.application).toEqual({
       kind: 'applied',
       applied: appliedRow('apl_preset_a'),
     });
@@ -229,39 +274,14 @@ describe('useApplyStrategy', () => {
   it('shows a refusal that settles at the return commit', async () => {
     const target = withResolvers<AppliedStrategy>();
     applyStrategy.mockReturnValue(target.promise);
-
     const refusal = new NexusClientError(422, 'invalid_input', 'input validation failed', {
       code: 'apply_refused',
       reason: 'already_applied',
     });
 
-    let armed = false;
-    const sink: { current: UseApplyStrategyResult | null } = { current: null };
-    const onCommit = () => {
-      if (!armed) return;
-      armed = false;
-      target.reject(refusal);
-    };
-    const view = render(<CommitProbe presetId="preset-a" onCommit={onCommit} sink={sink} />, {
-      wrapper,
-    });
+    const result = await driveReturnCommit(() => target.reject(refusal));
 
-    let call!: Promise<unknown>;
-    act(() => {
-      call = sink.current!.apply({ content_hash: 'a'.repeat(64) }).catch((error) => error);
-    });
-    view.rerender(<CommitProbe presetId="preset-b" onCommit={onCommit} sink={sink} />);
-    expect(sink.current!.application).toBeNull();
-
-    await act(async () => {
-      armed = true;
-      view.rerender(<CommitProbe presetId="preset-a" onCommit={onCommit} sink={sink} />);
-    });
-    await act(async () => {
-      await call;
-    });
-
-    expect(sink.current!.application).toEqual({
+    expect(result.application).toEqual({
       kind: 'refused',
       message: 'already_applied',
     });
