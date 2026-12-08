@@ -291,7 +291,7 @@ export function ApproveDisclosure({
             role="alert"
             className="mt-2 rounded-card border border-amber-700 px-3 py-2 text-copy-13 text-gray-1000"
           >
-            {approval.message}
+            {approval.copy ? t(approval.copy.key, approval.copy.params ?? {}) : approval.message}
           </p>
         ) : null}
 
@@ -455,7 +455,7 @@ export function ApproveDisclosure({
                 role="alert"
                 className="rounded-card border border-amber-700 px-3 py-2 text-copy-13 text-gray-1000"
               >
-                {application.message}
+                {application.copy ? t(application.copy.key, application.copy.params ?? {}) : application.message}
               </p>
             ) : null}
 
