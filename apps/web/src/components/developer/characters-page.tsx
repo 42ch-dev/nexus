@@ -994,8 +994,15 @@ function KnowledgeEditForm({
   // A refused revision stays refused until a genuinely newer detail is loaded.
   const blockedByRejection = seededRevision <= rejectedRevision;
   // The refusal alert already carries the recovery instruction; the status
-  // line is for the non-conflict stale/blocked state only.
-  const showStaleNotice = !conflict && (isStale || blockedByRejection);
+  // line is for the non-conflict states, and a blocked draft explains the
+  // refusal instead of claiming a background edit happened.
+  const statusNotice = conflict
+    ? null
+    : blockedByRejection
+      ? t('knowledge.editBlocked')
+      : isStale
+        ? t('knowledge.editStale')
+        : null;
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1019,9 +1026,9 @@ function KnowledgeEditForm({
   return (
     <form onSubmit={submit} className="flex flex-col gap-3" aria-label={t('knowledge.editTitle')}>
       <p className="text-copy-14 font-medium">{t('knowledge.editTitle')}</p>
-      {showStaleNotice && (
+      {statusNotice && (
         <p role="status" className="text-copy-13 text-amber-700">
-          {t('knowledge.editStale')}
+          {statusNotice}
         </p>
       )}
       <div className="flex flex-col gap-1">
@@ -1115,9 +1122,18 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
     staleTime: Infinity,
   });
   const saveState = saveStateQuery.data ?? EMPTY_SAVE_STATE;
+  // A failure belongs to the execution that produced it. Rendering it from
+  // `patch.variables` would attribute whatever the latest mutation happens to
+  // be; the settling execution's identity is captured here instead.
+  const [draftFailure, setDraftFailure] = useState<{
+    entryId: string;
+    sessionId: number;
+    error: unknown;
+  } | null>(null);
   const openEntry = (entryId: string | null) => {
     sessionRef.current = allocateEditSessionId();
     editingRef.current = entryId;
+    setDraftFailure(null);
     setEditingId(entryId);
   };
   const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
@@ -1152,6 +1168,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
       request: UpdateKnowledgeEntryRequest;
     }) => client.patchCharacterKnowledge(characterId, entryId, request),
     onMutate: ({ entryId }) => {
+      setDraftFailure(null);
       writeSaveState(entryId, (state) => ({ ...state, inFlight: state.inFlight + 1 }));
     },
     onSettled: (_data, _error, { entryId }) => {
@@ -1174,7 +1191,8 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
       }
       void qc.invalidateQueries({ queryKey: queryKeys.characters.knowledge.lists() });
     },
-    onError: (error, { entryId, request }) => {
+    onError: (error, { entryId, sessionId, request }) => {
+      setDraftFailure({ entryId, sessionId, error });
       // Evict at the refusal, not at session end: the Artifacts panel can be
       // closed (unmounting this section) or the entry switched without a close
       // handler running, and the evicted row must never seed another save.
@@ -1315,11 +1333,13 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
           (() => {
             const formDetail = detail.data ?? openDetail;
             if (formDetail) {
-              // A settlement for another entry or another edit session of this
-              // entry is not this draft's business.
-              const settledHere =
-                patch.variables?.entryId === formDetail.item.entry_id
-                && patch.variables?.sessionId === sessionRef.current;
+              // Only this entry's current session may show a refusal.
+              const currentFailure =
+                draftFailure
+                && draftFailure.entryId === formDetail.item.entry_id
+                && draftFailure.sessionId === sessionRef.current
+                  ? draftFailure.error
+                  : null;
               return (
                 <KnowledgeEditForm
                   key={formDetail.item.entry_id}
@@ -1328,7 +1348,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
                   liveRevision={detail.data?.item.revision ?? formDetail.item.revision}
                   saving={saveState.inFlight > 0}
                   rejectedRevision={saveState.rejectedRevision}
-                  error={settledHere ? patch.error : null}
+                  error={currentFailure}
                   onSave={(request) =>
                     patch.mutate({
                       entryId: formDetail.item.entry_id,
