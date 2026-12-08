@@ -46,6 +46,61 @@ enum WorkArtifactBinding {
     Filesystem(PathBuf),
     /// Simulate: record the intended writes and touch nothing.
     Recording(Arc<RecordingWorkArtifactPort>),
+    /// Test-only filesystem-shaped port: returns its own refusal, so the
+    /// executor's error mapping runs on the real seam without a real
+    /// filesystem failure.
+    #[cfg(test)]
+    TestFilesystem(Arc<TestFilesystemPort>),
+}
+
+/// Test-only filesystem-shaped port: returns the port's structured
+/// `not_supported` refusal without needing a filesystem that cannot hard-link.
+#[cfg(test)]
+pub(crate) struct TestFilesystemPort;
+
+/// The refusal `FsWorkArtifactPort` reports for a no-replace publication the
+/// filesystem cannot hard-link.
+#[cfg(test)]
+fn not_supported_refusal() -> NexusApiError {
+    NexusApiError::Coded {
+        code: "not_supported".to_string(),
+        message: "FILE_NO_REPLACE_UNSUPPORTED: cannot publish /ws/Works/demo/README.md \
+                  without replacing it: the filesystem refused the hard link \
+                  (Operation not supported). A no-replace Work write requires a \
+                  filesystem that supports hard links."
+            .to_string(),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unused_async_trait_impl)]
+impl WorkArtifactPort for TestFilesystemPort {
+    async fn commit(&self, _write: WorkArtifactWrite<'_>) -> Result<(), NexusApiError> {
+        Err(not_supported_refusal())
+    }
+
+    async fn commit_batch(
+        &self,
+        _workspace_root: &Path,
+        _work_ref: &str,
+        _artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
+        _progress: &WorkArtifactBatchProgress,
+    ) -> Result<usize, BatchCommitError> {
+        Err(BatchCommitError {
+            landed: 1,
+            error: not_supported_refusal(),
+        })
+    }
+
+    async fn reconcile(
+        &self,
+        _request: crate::owner::work_artifact::WorkReconcile<'_>,
+        _recheck: &(dyn Fn() -> Result<(), NexusApiError> + Send + Sync),
+    ) -> Result<nexus_local_db::work_chapters::ReconcileReport, NexusApiError> {
+        Err(NexusApiError::Internal {
+            category: "SIMULATE_UNSUPPORTED: reconcile".to_string(),
+        })
+    }
 }
 
 impl WorkspaceCommitExecutor {
@@ -103,6 +158,8 @@ impl WorkspaceCommitExecutor {
         match &self.work_artifact {
             WorkArtifactBinding::Recording(port) => Some(port.mutations()),
             WorkArtifactBinding::Filesystem(_) | WorkArtifactBinding::Unbound => None,
+            #[cfg(test)]
+            WorkArtifactBinding::TestFilesystem(_) => None,
         }
     }
 }
@@ -122,6 +179,10 @@ impl WorkspaceCommitExecutor {
                     .map_err(map_port_error)
             }
             WorkArtifactBinding::Recording(port) => {
+                port.commit(write).await.map_err(map_port_error)
+            }
+            #[cfg(test)]
+            WorkArtifactBinding::TestFilesystem(port) => {
                 port.commit(write).await.map_err(map_port_error)
             }
             WorkArtifactBinding::Unbound => Err(CapabilityError::InputInvalid(
@@ -151,6 +212,11 @@ impl WorkspaceCommitExecutor {
                         error: map_port_error(error),
                     })
             }
+            #[cfg(test)]
+            WorkArtifactBinding::TestFilesystem(port) => port
+                .commit_reported(write)
+                .await
+                .map_err(WriteRefusal::into_write_error),
             WorkArtifactBinding::Unbound => Err(WorkArtifactWriteError {
                 landed: false,
                 error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
@@ -179,6 +245,11 @@ impl WorkspaceCommitExecutor {
                     .map_err(WorkArtifactBatchError::from)
             }
             WorkArtifactBinding::Recording(port) => port
+                .commit_batch(workspace_root, work_ref, artifacts, progress)
+                .await
+                .map_err(WorkArtifactBatchError::from),
+            #[cfg(test)]
+            WorkArtifactBinding::TestFilesystem(port) => port
                 .commit_batch(workspace_root, work_ref, artifacts, progress)
                 .await
                 .map_err(WorkArtifactBatchError::from),
@@ -286,6 +357,11 @@ fn map_port_error(err: NexusApiError) -> CapabilityError {
         NexusApiError::Forbidden { resource } => CapabilityError::Forbidden(resource),
         NexusApiError::InvalidInput { field, reason } => {
             CapabilityError::InputInvalid(format!("{field} — {reason}"))
+        }
+        // The port's `not_supported` is a structured class on the capability
+        // surface, not an internal failure: keep it for the caller.
+        NexusApiError::Coded { code, message } if code == "not_supported" => {
+            CapabilityError::NotSupported(message)
         }
         other => CapabilityError::Internal(other.to_string()),
     }
@@ -613,6 +689,76 @@ mod tests {
         )
         .expect("artifact bytes");
         assert_eq!(written, "# Chapter 1\n");
+    }
+
+    /// The production executor keeps the port's `not_supported` class on the
+    /// capability surface, with the landed prefix intact.
+    #[tokio::test]
+    async fn commit_batch_preserves_the_not_supported_refusal() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let pool = nexus_local_db::init_engine_pool(&home.path().join("state.db"))
+            .await
+            .expect("engine pool")
+            .clone_pool();
+        let mut executor = WorkspaceCommitExecutor::new(
+            Arc::new(WorkspaceSessionManager::new(Arc::new(pool))),
+            workspace.path().to_string_lossy().into_owned(),
+        );
+        executor.work_artifact = WorkArtifactBinding::TestFilesystem(Arc::new(TestFilesystemPort));
+
+        let error = executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: workspace.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                artifacts: vec![WorkArtifactBatchEntry {
+                    rel_child: "README.md".to_string(),
+                    content: "# Scaffold\n".to_string(),
+                    replace: false,
+                }],
+                progress: WorkArtifactBatchProgress::new(),
+            })
+            .await
+            .expect_err("the port refuses the publication");
+
+        assert_eq!(
+            error.landed, 1,
+            "the landed prefix survives the executor conversion"
+        );
+        match error.error {
+            CapabilityError::NotSupported(message) => assert!(
+                message.contains("FILE_NO_REPLACE_UNSUPPORTED"),
+                "the actionable refusal text is preserved: {message}"
+            ),
+            other => panic!("expected NotSupported, got: {other:?}"),
+        }
+    }
+
+    /// Only `not_supported` becomes a structured capability refusal; every
+    /// other coded error stays internal.
+    #[test]
+    fn map_port_error_preserves_only_the_not_supported_code() {
+        let mapped = map_port_error(NexusApiError::Coded {
+            code: "not_supported".to_string(),
+            message: "FILE_NO_REPLACE_UNSUPPORTED: no hard links".to_string(),
+        });
+        assert!(
+            matches!(
+                mapped,
+                CapabilityError::NotSupported(ref message)
+                    if message.contains("FILE_NO_REPLACE_UNSUPPORTED")
+            ),
+            "not_supported keeps its class: {mapped:?}"
+        );
+
+        let mapped = map_port_error(NexusApiError::Coded {
+            code: "policy_blocked".to_string(),
+            message: "blocked".to_string(),
+        });
+        assert!(
+            matches!(mapped, CapabilityError::Internal(_)),
+            "other codes stay internal: {mapped:?}"
+        );
     }
 
     #[tokio::test]
