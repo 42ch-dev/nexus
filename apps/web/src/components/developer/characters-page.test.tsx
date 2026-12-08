@@ -706,6 +706,78 @@ describe('CharactersPage', () => {
         });
       });
 
+      it('reloads the server row after a conflict instead of resubmitting the rejected revision', async () => {
+        let detailCalls = 0;
+        let stored: Record<string, unknown> = { ...entry };
+        const saves: Record<string, unknown>[] = [];
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, () => {
+            detailCalls += 1;
+            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
+          }),
+          http.patch(detailUrl, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            saves.push(body);
+            if (body.expected_revision !== stored.revision) {
+              return HttpResponse.json(
+                { success: false, error: { code: 'owner_busy', message: 'revision mismatch' } },
+                { status: 409 },
+              );
+            }
+            stored = {
+              ...stored,
+              revision: (stored.revision as number) + 1,
+              canonical_name: String(body.canonical_name),
+            };
+            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
+          }),
+        ]);
+
+        const queryClient = new QueryClient({
+          defaultOptions: {
+            queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 15_000 },
+            mutations: { retry: false },
+          },
+        });
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        let form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira');
+
+        // Another writer advances the row after this draft's revision was seeded.
+        stored = { ...stored, revision: 4, canonical_name: 'Mira Renamed' };
+
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+        await screen.findByText(/changed before your save was applied/);
+        expect(saves).toEqual([
+          { expected_revision: 3, canonical_name: 'Mira', summary: 'the harbor pilot' },
+        ]);
+
+        await user.click(within(form).getByRole('button', { name: 'Cancel' }));
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+
+        form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira Renamed');
+        expect(detailCalls).toBe(2);
+
+        const nameInput = within(form).getByLabelText('Canonical name');
+        await user.clear(nameInput);
+        await user.type(nameInput, 'Mira Vale');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(saves).toHaveLength(2));
+        expect(saves[1]).toEqual({
+          expected_revision: 4,
+          canonical_name: 'Mira Vale',
+          summary: 'the harbor pilot',
+        });
+      });
+
       it('keeps typed text and flags a stale edit when the detail revision advances', async () => {
         let stored: Record<string, unknown> = { ...entry };
         let patched: Record<string, unknown> | null = null;

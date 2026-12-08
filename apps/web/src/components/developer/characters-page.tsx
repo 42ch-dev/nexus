@@ -915,6 +915,9 @@ function TomSection({ character }: { character: CharacterDetail['character'] }) 
   );
 }
 
+const isStaleConflict = (error: unknown) =>
+  error instanceof NexusClientError && error.status === 409;
+
 function audienceFor(value: string, characterId: string) {
   return value === 'author-only'
     ? ({ kind: 'author-only' } as const)
@@ -949,7 +952,7 @@ function KnowledgeEditForm({
   const { t } = useTranslation('characters');
   const [seededRevision] = useState(detail.item.revision);
   const isStale = detail.item.revision !== seededRevision;
-  const conflict = error instanceof NexusClientError && error.status === 409;
+  const conflict = isStaleConflict(error);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1099,15 +1102,27 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   };
 
   // A mutation error belongs to the edit session that produced it: opening or
-  // closing the editor starts a clean one.
+  // closing the editor starts a clean one. A refused stale save also leaves the
+  // cached row behind the server, so the next open must read the server row
+  // instead of repeating the rejected revision.
+  const discardConflictedDetail = () => {
+    if (isStaleConflict(patch.error)) qc.removeQueries({ queryKey: detailKey });
+  };
+
   const closeEdit = () => {
+    discardConflictedDetail();
     patch.reset();
     setEditingId(null);
   };
 
   const toggleEdit = (entryId: string) => {
+    if (editingId === entryId) {
+      closeEdit();
+      return;
+    }
+    discardConflictedDetail();
     patch.reset();
-    setEditingId((current) => (current === entryId ? null : entryId));
+    setEditingId(entryId);
   };
 
   const items = knowledge.data?.items ?? [];
