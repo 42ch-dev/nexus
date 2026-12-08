@@ -1674,6 +1674,8 @@ mod tests {
     /// A published gate held past the deadline cannot hang `Drop`: the final
     /// read is bounded on the same deadline and returns zero, and rollback for
     /// the in-flight artifact is best-effort.
+    /// A cancellation that cannot take the gate still returns every landing
+    /// already confirmed, so an earlier artifact is not dropped from rollback.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancellation_returns_within_the_bound_while_the_landed_gate_is_held() {
         let progress = WorkArtifactBatchProgress::new();

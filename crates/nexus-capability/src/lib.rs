@@ -250,6 +250,10 @@ struct BatchProgressState {
     /// Artifacts whose bytes are in place. Held across a publication's rename
     /// and its landed record, so cancellation cannot land between the two.
     landed: std::sync::Mutex<usize>,
+    /// The same count, published the moment a publication records it and before
+    /// the gate is released, so a settlement that cannot take the gate still
+    /// reads every earlier landing instead of losing the confirmed prefix.
+    confirmed: std::sync::atomic::AtomicUsize,
     /// Set by the caller's cancellation, read by an in-flight publication.
     cancelled: std::sync::atomic::AtomicBool,
     /// Wakes a suspended publication when cancellation arrives. The blocking
@@ -297,6 +301,7 @@ impl Default for WorkArtifactBatchProgress {
         Self {
             state: std::sync::Arc::new(BatchProgressState {
                 landed: std::sync::Mutex::new(0),
+                confirmed: std::sync::atomic::AtomicUsize::new(0),
                 cancelled: std::sync::atomic::AtomicBool::new(false),
                 cancel_gate: (std::sync::Mutex::new(false), std::sync::Condvar::new()),
                 in_flight: std::sync::Mutex::new(0),
@@ -344,6 +349,9 @@ impl WorkArtifactBatchProgress {
     pub fn record(&self, landed: usize) {
         let mut current = self.lock_landed();
         *current = (*current).max(landed);
+        self.state
+            .confirmed
+            .store(*current, std::sync::atomic::Ordering::Release);
         drop(current);
         // A bounded settlement may be waiting for this gate to release.
         self.state.idle.notify_all();
@@ -395,6 +403,9 @@ impl WorkArtifactBatchProgress {
         let (value, did_land) = commit();
         if did_land {
             *landed += 1;
+            self.state
+                .confirmed
+                .store(*landed, std::sync::atomic::Ordering::Release);
         }
         drop(landed);
         // A bounded settlement may be waiting for this gate to release.
@@ -432,10 +443,11 @@ impl WorkArtifactBatchProgress {
     /// The landed count, read without waiting past `deadline`.
     ///
     /// An active publication records before it releases this gate, so a
-    /// successful read is exact. If the gate is still held at the deadline the
-    /// in-flight artifact cannot be observed: this returns the last safely read
-    /// count (zero when none) and leaves that artifact's rollback best-effort.
-    /// The cancelled flag stays set, so no new publication can start.
+    /// successful read is exact. If the gate is still held at the deadline, the
+    /// in-flight artifact cannot be observed, but every earlier landing already
+    /// published its count: this returns that confirmed prefix (never a lost
+    /// one) and leaves only the in-flight artifact's rollback best-effort. The
+    /// cancelled flag stays set, so no new publication can start.
     #[must_use]
     #[allow(clippy::significant_drop_tightening)] // the gate guard is the condvar mutex
     fn observed_within(&self, deadline: std::time::Instant) -> usize {
@@ -448,7 +460,12 @@ impl WorkArtifactBatchProgress {
                 Err(std::sync::TryLockError::WouldBlock) => {
                     let remaining = deadline.saturating_duration_since(std::time::Instant::now());
                     if remaining.is_zero() {
-                        return 0;
+                        // The gate holder may still land, but everything already
+                        // recorded is confirmed here.
+                        return self
+                            .state
+                            .confirmed
+                            .load(std::sync::atomic::Ordering::Acquire);
                     }
                     let in_flight = self
                         .state
