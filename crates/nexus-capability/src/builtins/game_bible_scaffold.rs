@@ -295,7 +295,8 @@ impl ScaffoldTransaction {
         // the returned count, only this receipt.
         self.progress = Some(progress.clone());
         let outcome =
-            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress).await;
+            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress, true)
+                .await;
         self.progress = None;
         match outcome {
             Ok(_) => {
@@ -334,11 +335,13 @@ impl Drop for ScaffoldTransaction {
         if self.committed || self.recording {
             return;
         }
-        // A run cancelled mid-flush never saw the batch result: arm exactly the
-        // writes the shared receipt observed as landed.
+        // A run cancelled mid-flush never saw the batch result. Cancel the
+        // shared receipt first: it waits for any in-flight publication, so every
+        // renamed write is observed and exactly that prefix is armed.
         if let Some(progress) = self.progress.take() {
+            let observed = progress.cancel_and_observed();
             let mut planned = std::mem::take(&mut self.planned);
-            planned.truncate(progress.observed());
+            planned.truncate(observed);
             self.arm(planned);
         }
         for tmp in &self.temp_files {
@@ -482,6 +485,11 @@ impl Capability for GameBibleProjectScaffold {
             recording,
         )
         .await?;
+
+        // The scaffold creates its directory skeleton below this root, before
+        // the port commits any byte: refuse a root that escapes the Work tree
+        // first, so nothing is created outside it.
+        executor.validate_work_boundary(&work_dir).await?;
 
         let result: Result<(Vec<String>, Vec<String>), CapabilityError> = async {
             let mut tx = ScaffoldTransaction::new(recording);

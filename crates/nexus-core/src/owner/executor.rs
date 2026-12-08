@@ -21,8 +21,8 @@ use nexus_contracts::local::orchestration::{
 use nexus_home_layout;
 
 use super::work_artifact::{
-    BatchCommitError, FsWorkArtifactPort, RecordedMutation, RecordingWorkArtifactPort,
-    WorkArtifactPort, WorkArtifactWrite,
+    check_works_boundary, BatchCommitError, FsWorkArtifactPort, OverwritePolicy, RecordedMutation,
+    RecordingWorkArtifactPort, WorkArtifactPort, WorkArtifactWrite,
 };
 use crate::error::CoreError as NexusApiError;
 use crate::error::CoreResult;
@@ -139,7 +139,7 @@ impl WorkspaceCommitExecutor {
         &self,
         workspace_root: &Path,
         work_ref: &str,
-        artifacts: Vec<(PathBuf, String)>,
+        artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
         progress: &WorkArtifactBatchProgress,
     ) -> Result<usize, WorkArtifactBatchError> {
         match &self.work_artifact {
@@ -343,6 +343,25 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
         Ok(WorkArtifactCommitOutput { committed: true })
     }
 
+    async fn validate_work_boundary(&self, works_root: &Path) -> Result<(), CapabilityError> {
+        let Some(work_ref) = works_root.file_name().and_then(|name| name.to_str()) else {
+            return Err(CapabilityError::InputInvalid(
+                "work root has no directory name".into(),
+            ));
+        };
+        let canonical_root = Path::new(&self.canonical_workspace_root)
+            .canonicalize()
+            .map_err(|_| CapabilityError::Internal("workspace root does not resolve".into()))?;
+        let target = works_root.to_path_buf();
+        let work_ref = work_ref.to_string();
+        tokio::task::spawn_blocking(move || {
+            check_works_boundary(&canonical_root, &work_ref, &target)
+        })
+        .await
+        .map_err(|e| CapabilityError::Internal(format!("path guard task panicked: {e}")))?
+        .map_err(map_port_error)
+    }
+
     async fn commit_work_artifact_batch(
         &self,
         batch: WorkArtifactBatchInput,
@@ -366,7 +385,11 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
         for artifact in artifacts {
             validate_rel_child(&artifact.rel_child)
                 .map_err(|error| WorkArtifactBatchError { landed: 0, error })?;
-            staged.push((PathBuf::from(artifact.rel_child), artifact.content));
+            staged.push((
+                PathBuf::from(artifact.rel_child),
+                artifact.content,
+                OverwritePolicy::from_replace(artifact.replace),
+            ));
         }
         self.commit_batch_into_selected_port(&requested_root, &work_ref, staged, &progress)
             .await
@@ -642,14 +665,17 @@ mod tests {
                     WorkArtifactBatchEntry {
                         rel_child: "Body/chapter-01.md".to_string(),
                         content: "# Chapter 1\n".to_string(),
+                        replace: true,
                     },
                     WorkArtifactBatchEntry {
                         rel_child: "Body/chapter-02.md".to_string(),
                         content: "# Chapter 2\n".to_string(),
+                        replace: true,
                     },
                     WorkArtifactBatchEntry {
                         rel_child: "README.md".to_string(),
                         content: "# Demo\n".to_string(),
+                        replace: true,
                     },
                 ],
             })
@@ -708,6 +734,7 @@ mod tests {
         let entry = WorkArtifactBatchEntry {
             rel_child: "Body/chapter-01.md".to_string(),
             content: "# Leak\n".to_string(),
+            replace: true,
         };
 
         let err = executor
@@ -736,6 +763,7 @@ mod tests {
                     WorkArtifactBatchEntry {
                         rel_child: "../sibling/chapter-02.md".to_string(),
                         content: "# Leak\n".to_string(),
+                        replace: true,
                     },
                 ],
             })
@@ -812,6 +840,85 @@ mod tests {
             None,
             "the failed batch releases the lock"
         );
+    }
+
+    /// A publication that renamed before the batch was cancelled must still be
+    /// rolled back: the shared gate makes the canceller wait for the in-flight
+    /// commit, so no renamed byte is missed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_publication_renamed_before_cancellation_is_observed() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+        let work_dir = root.join("Works").join(WORK_REF);
+        std::fs::create_dir_all(&work_dir).expect("work dir");
+        let readme = work_dir.join("README.md");
+        std::fs::write(&readme, "ORIGINAL\n").expect("seed readme");
+        let entered = crate::content::suspend_after_rename(&readme);
+
+        let essay = Arc::new(
+            nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+                .with_workspace_executor(Some(executor)),
+        );
+        let handle = tokio::spawn(async move {
+            essay
+                .run(serde_json::json!({
+                    "creator_id": CREATOR,
+                    "work_id": WORK_ID,
+                    "work_ref": WORK_REF,
+                    "title": "Cancelled Rename",
+                }))
+                .await
+        });
+
+        // The publication renamed README and is suspended under the gate.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tokio::task::spawn_blocking(move || {
+                entered.recv_timeout(std::time::Duration::from_secs(10))
+            }),
+        )
+        .await
+        .expect("the publication must reach its post-rename point")
+        .expect("join the suspension probe")
+        .expect("the publication reports entering");
+
+        handle.abort();
+        assert!(
+            handle
+                .await
+                .expect_err("the abort cancels the run")
+                .is_cancelled(),
+            "the task is cancelled, not completed"
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(&readme).expect("read readme"),
+            "ORIGINAL\n",
+            "the renamed-but-cancelled write is rolled back"
+        );
+        assert!(
+            !work_dir.join("Outlines").exists() && !work_dir.join("Logs").exists(),
+            "no later artifact and no created directory survives"
+        );
+
+        // Explicit guarantee: the dropped batch future never ran its release, so
+        // the Work lock is left to its TTL. Clean it up for the fixture.
+        let holder = nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+            .await
+            .expect("holder read")
+            .expect("the cancelled batch's holder is left to its TTL");
+        assert!(
+            holder.starts_with("cli:tool:fs_write:"),
+            "the batch's own holder: {holder}"
+        );
+        nexus_local_db::release_runtime_lock(&pool, CREATOR, WORK_ID, &holder)
+            .await
+            .expect("release the cancelled batch's lock");
     }
 
     /// The production shape: a home carrying the CLI selection, an engine pool

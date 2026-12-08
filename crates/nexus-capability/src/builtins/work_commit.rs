@@ -358,7 +358,8 @@ pub async fn commit_work_bytes(
 /// Returns how many artifacts landed. A refusal carries the landed prefix so a
 /// caller can undo exactly the writes that changed the tree, and `progress`
 /// reports the same prefix while the batch is still running, so a cancelled
-/// caller reads it without a return value.
+/// caller reads it without a return value. `replace` false publishes only when
+/// a target does not exist yet (the Novel scaffold's idempotent writes).
 ///
 /// # Errors
 /// Propagates the executor's refusal for the first artifact it refuses;
@@ -369,6 +370,7 @@ pub async fn commit_work_bytes_batch(
     work_ref: &str,
     artifacts: Vec<(PathBuf, String)>,
     progress: WorkArtifactBatchProgress,
+    replace: bool,
 ) -> Result<usize, WorkArtifactBatchError> {
     executor
         .commit_work_artifact_batch(WorkArtifactBatchInput {
@@ -379,6 +381,7 @@ pub async fn commit_work_bytes_batch(
                 .map(|(rel_child, content)| WorkArtifactBatchEntry {
                     rel_child: rel_child.to_string_lossy().into_owned(),
                     content,
+                    replace,
                 })
                 .collect(),
             progress,
@@ -971,6 +974,7 @@ mod tests {
                 (PathBuf::from("README.md"), "# Demo\n".to_string()),
             ],
             WorkArtifactBatchProgress::new(),
+            true,
         )
         .await
         .expect("the default batch falls back to per-file commits");
@@ -1008,6 +1012,7 @@ mod tests {
             "demo",
             Vec::new(),
             WorkArtifactBatchProgress::new(),
+            true,
         )
         .await
         .expect("an empty batch is a no-op");

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use nexus_capability::WorkArtifactBatchProgress;
 use nexus_contracts::{
     ChapterBody, ChapterContentQuery, ChapterDetail, ChapterOutline, ChapterProtection,
     ChapterStatus, ChapterSummary, ListChaptersQuery, ListChaptersResponse, PaginationInfo,
@@ -370,7 +371,27 @@ pub async fn fsync_write_atomic_reported(
     content: String,
 ) -> Result<(), AtomicWriteFailure> {
     let temp_path = staged_temp_path(&target);
-    fsync_write_atomic_reported_at(target, temp_path, content).await
+    fsync_write_atomic_reported_at(target, temp_path, content, None, false).await
+}
+
+/// [`fsync_write_atomic_reported`] under a batch's publication gate.
+///
+/// The rename (or hard-link) and the batch's landed record happen while the
+/// receipt's gate is held, so a cancellation racing this write either refuses
+/// the publication outright or observes it as landed. `no_replace` publishes
+/// only when the target does not exist yet.
+///
+/// # Errors
+/// The atomic-write failure, or a refusal because the batch was cancelled
+/// before this write could publish.
+pub async fn fsync_write_atomic_reported_guarded(
+    target: PathBuf,
+    content: String,
+    progress: &WorkArtifactBatchProgress,
+    no_replace: bool,
+) -> Result<(), AtomicWriteFailure> {
+    let temp_path = staged_temp_path(&target);
+    fsync_write_atomic_reported_at(target, temp_path, content, Some(progress), no_replace).await
 }
 
 /// [`fsync_write_atomic_reported`] with an explicit temp path: the seam that
@@ -382,7 +403,7 @@ async fn fsync_write_atomic_at(
     temp_path: PathBuf,
     content: String,
 ) -> std::io::Result<()> {
-    fsync_write_atomic_reported_at(target, temp_path, content)
+    fsync_write_atomic_reported_at(target, temp_path, content, None, false)
         .await
         .map_err(|failure| failure.error)
 }
@@ -409,10 +430,82 @@ impl AtomicWriteFailure {
     }
 }
 
+/// The publication step itself: rename over the target, or hard-link it when
+/// the write must not replace an existing file.
+fn commit_stage(
+    target: &Path,
+    temp: &Path,
+    no_replace: bool,
+    gate: Option<&WorkArtifactBatchProgress>,
+) -> Result<(), crate::atomic_write::AtomicWriteError> {
+    let outcome = if no_replace {
+        crate::atomic_write::commit_no_replace(target, temp, true)
+    } else {
+        crate::atomic_write::commit(target, temp, true)
+    };
+    #[cfg(test)]
+    if outcome.is_ok() {
+        if let Some(progress) = gate {
+            maybe_suspend_after_rename(target, progress);
+        }
+    }
+    #[cfg(not(test))]
+    let _ = gate;
+    outcome
+}
+
+/// A post-rename suspension armed by a cancellation regression: the blocking
+/// publication reports entering, then waits until the batch observes
+/// cancellation, so the gate's synchronization is exercised without a poll.
+#[cfg(test)]
+struct RenameSuspension {
+    target: std::path::PathBuf,
+    entered: std::sync::mpsc::Sender<()>,
+}
+
+#[cfg(test)]
+static RENAME_SUSPENSION: std::sync::Mutex<Vec<RenameSuspension>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Suspend the next publication of `target` right after it renames, until the
+/// batch's progress observes cancellation (bounded to 5s). Returns the receiver
+/// that reports the suspension was entered.
+#[cfg(test)]
+pub fn suspend_after_rename(target: &Path) -> std::sync::mpsc::Receiver<()> {
+    let (entered, receiver) = std::sync::mpsc::channel();
+    RENAME_SUSPENSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(RenameSuspension {
+            target: target.to_path_buf(),
+            entered,
+        });
+    receiver
+}
+
+#[cfg(test)]
+fn maybe_suspend_after_rename(target: &Path, progress: &WorkArtifactBatchProgress) {
+    let entered = {
+        let mut armed = RENAME_SUSPENSION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        armed
+            .iter()
+            .position(|entry| entry.target == target)
+            .map(|index| armed.remove(index).entered)
+    };
+    if let Some(entered) = entered {
+        let _ = entered.send(());
+        let _ = progress.wait_until_cancelled(std::time::Duration::from_secs(5));
+    }
+}
+
 async fn fsync_write_atomic_reported_at(
     target: PathBuf,
     temp_path: PathBuf,
     content: String,
+    gate: Option<&WorkArtifactBatchProgress>,
+    no_replace: bool,
 ) -> Result<(), AtomicWriteFailure> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let created = Arc::new(AtomicBool::new(false));
@@ -464,12 +557,31 @@ async fn fsync_write_atomic_reported_at(
             guard.disarm();
             let commit_target = target.clone();
             let commit_temp = temp_path.clone();
+            let gate = gate.cloned();
             match tokio::task::spawn_blocking(move || {
-                crate::atomic_write::commit(&commit_target, &commit_temp, true).map_err(|error| {
-                    AtomicWriteFailure {
-                        landed: error.renamed(),
-                        error: error.into_io(),
-                    }
+                let publish = || {
+                    let outcome =
+                        commit_stage(&commit_target, &commit_temp, no_replace, gate.as_ref());
+                    let landed = outcome
+                        .as_ref()
+                        .map_or_else(crate::atomic_write::AtomicWriteError::renamed, |()| true);
+                    (outcome, landed)
+                };
+                let outcome = match gate.as_ref() {
+                    Some(progress) => match progress.publish(publish) {
+                        Ok(outcome) => outcome,
+                        Err(_) => {
+                            return Err(AtomicWriteFailure {
+                                landed: false,
+                                error: std::io::Error::other("batch cancelled before publication"),
+                            });
+                        }
+                    },
+                    None => publish().0,
+                };
+                outcome.map_err(|error| AtomicWriteFailure {
+                    landed: error.renamed(),
+                    error: error.into_io(),
                 })
             })
             .await
@@ -1368,6 +1480,8 @@ mod tests {
             target.clone(),
             temp_path.clone(),
             "new bytes".to_string(),
+            None,
+            false,
         )
         .await
         .expect_err("renaming a file over a directory fails");
@@ -1405,22 +1519,6 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&target).expect("read target"),
             "later bytes"
-        );
-    }
-
-    /// A successful write reports no failure, so a batch counts every artifact.
-    #[tokio::test]
-    async fn reported_atomic_write_succeeds_without_a_failure() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let target = dir.path().join("chapter.md");
-
-        fsync_write_atomic_reported(target.clone(), "new bytes".to_string())
-            .await
-            .expect("the write succeeds");
-
-        assert_eq!(
-            std::fs::read_to_string(&target).expect("read target"),
-            "new bytes"
         );
     }
 

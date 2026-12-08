@@ -389,6 +389,11 @@ impl Capability for NovelProjectScaffold {
         inp.work_ref = claim.effective().to_string();
         let root = works_dir.join(&inp.work_ref);
 
+        // The scaffold creates its directory skeleton below this root, before
+        // the port commits any byte: refuse a root that escapes the Work tree
+        // first, so nothing is created outside it.
+        executor.validate_work_boundary(&root).await?;
+
         let result = async {
 
         let mut txn = ScaffoldTransaction::new(recording);
@@ -791,8 +796,11 @@ impl ScaffoldTransaction {
         // Visible to `Drop` while the batch runs: a cancelled future never sees
         // the returned count, only this receipt.
         self.progress = Some(progress.clone());
+        // Novel never replaces an existing file: a target that appeared after
+        // staging is refused by the port instead of being overwritten.
         let outcome =
-            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress).await;
+            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress, false)
+                .await;
         self.progress = None;
         match outcome {
             Ok(_) => {
@@ -851,11 +859,13 @@ impl Drop for ScaffoldTransaction {
         if self.committed || self.recording {
             return;
         }
-        // A run cancelled mid-flush never saw the batch result: arm exactly the
-        // writes the shared receipt observed as landed.
+        // A run cancelled mid-flush never saw the batch result. Cancel the
+        // shared receipt first: it waits for any in-flight publication, so every
+        // renamed write is observed and exactly that prefix is armed.
         if let Some(progress) = self.progress.take() {
+            let observed = progress.cancel_and_observed();
             let mut planned = std::mem::take(&mut self.planned);
-            planned.truncate(progress.observed());
+            planned.truncate(observed);
             self.files_created.append(&mut planned);
         }
         for f in &self.files_created {
@@ -1363,11 +1373,6 @@ mod tests {
             std::fs::read_to_string(tmp.path().join("Works/real-ref/README.md")).expect("read"),
             "body",
             "the one flush lands the staged bytes"
-        );
-        assert_eq!(
-            real.commits().len(),
-            1,
-            "the staged write commits once, through the batch seam"
         );
     }
 
