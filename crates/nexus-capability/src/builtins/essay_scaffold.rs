@@ -931,6 +931,175 @@ mod tests {
         assert!(!published.get(), "the later publication never runs");
     }
 
+    /// A custom executor that publishes and confirms the first artifact, then
+    /// holds the landed gate with a second publication past the settlement
+    /// deadline before refusing with an unrecorded count.
+    struct ConfirmedPrefixThenHold {
+        root: PathBuf,
+        release: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        held: Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
+        receipt: Arc<std::sync::Mutex<Option<WorkArtifactBatchProgress>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl WorkspaceExecutor for ConfirmedPrefixThenHold {
+        fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+            Ok(self.root.clone())
+        }
+
+        async fn open(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkArtifactCommitInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkArtifactCommitOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact_batch(
+            &self,
+            batch: crate::WorkArtifactBatchInput,
+        ) -> Result<usize, crate::WorkArtifactBatchError> {
+            let progress = batch.progress.clone();
+            let work_dir = Path::new(&batch.workspace_root)
+                .join("Works")
+                .join(&batch.work_ref);
+            progress
+                .publish(
+                    || {
+                        std::fs::create_dir_all(&work_dir).expect("work dir");
+                        std::fs::write(work_dir.join("README.md"), "confirmed prefix\n")
+                            .expect("first artifact");
+                        ((), true)
+                    },
+                    || {},
+                )
+                .expect("the first publication is not cancelled yet");
+            let release = self
+                .release
+                .lock()
+                .expect("release receiver")
+                .take()
+                .expect("one release receiver");
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let holder = progress.clone();
+            let held = std::thread::spawn(move || {
+                let _ = holder.publish(
+                    || {
+                        let _ = entered_tx.send(());
+                        let _ = release.recv_timeout(std::time::Duration::from_secs(10));
+                        ((), true)
+                    },
+                    || {},
+                );
+            });
+            entered_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the second publication holds the gate");
+            *self.held.lock().expect("held handle") = Some(held);
+            *self.receipt.lock().expect("receipt") = Some(progress);
+            // The refusal loses the prefix count: only the receipt's confirmed
+            // landing can keep the first artifact in rollback.
+            Err(crate::WorkArtifactBatchError {
+                landed: 0,
+                error: CapabilityError::Forbidden("injected after the confirmed prefix".into()),
+            })
+        }
+    }
+
+    /// A gate held past the deadline must not drop the prefix already
+    /// confirmed: the first artifact stays in rollback, only the in-flight one
+    /// is best-effort.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_held_gate_keeps_the_confirmed_prefix_in_rollback() {
+        use tempfile::TempDir;
+
+        let tmp = TempDir::new().expect("tmpdir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace dir");
+        let work_ref = "essay-confirmed";
+        let work_dir = root.join("Works").join(work_ref);
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let held = Arc::new(std::sync::Mutex::new(None));
+        let receipt = Arc::new(std::sync::Mutex::new(None));
+        let executor: Arc<dyn WorkspaceExecutor> = Arc::new(ConfirmedPrefixThenHold {
+            root: root.clone(),
+            release: std::sync::Mutex::new(Some(release_rx)),
+            held: Arc::clone(&held),
+            receipt: Arc::clone(&receipt),
+        });
+        let cap = EssayProjectScaffold {
+            pool: None,
+            works_root: root.join("Works"),
+            executor: Some(executor),
+        };
+
+        let started = std::time::Instant::now();
+        let err = cap
+            .run(serde_json::json!({
+                "creator_id": "creator_test",
+                "work_id": "wrk_essay_confirmed",
+                "work_ref": work_ref,
+                "title": "Confirmed Essay",
+            }))
+            .await
+            .expect_err("the injected refusal fails the scaffold");
+        let elapsed = started.elapsed();
+        assert!(matches!(err, CapabilityError::Forbidden(_)));
+        assert!(
+            elapsed < crate::PUBLICATION_SETTLEMENT_TIMEOUT * 3,
+            "the settlement is bounded: {elapsed:?}"
+        );
+        assert!(
+            !work_dir.join("README.md").exists(),
+            "the confirmed first artifact is rolled back even though the gate was held"
+        );
+
+        release_tx.send(()).expect("release the held publication");
+        held.lock()
+            .expect("held handle")
+            .take()
+            .expect("the held publication")
+            .join()
+            .expect("join the held publication");
+
+        let progress = receipt
+            .lock()
+            .expect("receipt")
+            .clone()
+            .expect("the batch handed its receipt over");
+        assert!(progress.is_cancelled(), "the flush cancelled the receipt");
+        let published = std::cell::Cell::new(false);
+        assert!(
+            progress
+                .publish(
+                    || {
+                        published.set(true);
+                        ((), true)
+                    },
+                    || {},
+                )
+                .is_err(),
+            "a new publication is refused"
+        );
+        assert!(!published.get(), "the new publication never runs");
+    }
+
     #[tokio::test]
     async fn scaffold_creates_directory_tree() {
         use tempfile::TempDir;
