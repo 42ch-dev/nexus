@@ -734,4 +734,56 @@ describe('useApplyStrategy', () => {
     });
     expect(result.current.apply.application?.kind).toBe('refused');
   });
+
+  it('refreshes the applied read when the applied approval is already current', async () => {
+    let listed = [approvalRow('apr_live')];
+    let applied = appliedStatus({ newest_approval: approvalRow('apr_live') });
+    clientBox.listStrategyApprovals.mockImplementation(async () => ({ items: listed }));
+    clientBox.getStrategyApplied.mockImplementation(async () => applied);
+    clientBox.applyStrategy.mockImplementation(async () => {
+      // Another approval landed since the mounted read: the recovery copy says
+      // to refresh/recheck, so both reads must actually refetch.
+      listed = [approvalRow('apr_new'), approvalRow('apr_live')];
+      applied = appliedStatus({ newest_approval: approvalRow('apr_new') });
+      throw new NexusClientError(409, 'already_applied', 'approval apr_live is already current', {
+        code: 'apply_refused',
+        reason: 'already_applied',
+        apply_id: 'apl_1',
+        approval_id: 'apr_live',
+      });
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { result } = renderHook(
+      () => ({
+        apply: useApplyStrategy('preset-a'),
+        approvals: useStrategyApprovals('preset-a', true),
+        applied: useStrategyApplied('preset-a', true),
+      }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+
+    await waitFor(() =>
+      expect(result.current.applied.data?.newest_approval?.approval_id).toBe('apr_live'),
+    );
+
+    await act(async () => {
+      await result.current.apply.apply({ content_hash: 'a'.repeat(64) }).catch(() => {});
+    });
+
+    await waitFor(() => {
+      expect(result.current.applied.data?.newest_approval?.approval_id).toBe('apr_new');
+      expect(result.current.approvals.data?.items.map((row) => row.approval_id)).toEqual([
+        'apr_new',
+        'apr_live',
+      ]);
+    });
+    expect(result.current.apply.application?.kind).toBe('refused');
+  });
 });
