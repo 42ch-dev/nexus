@@ -106,6 +106,23 @@ function patternItems(requiredSlot: boolean) {
   ];
 }
 
+/** A later edit: same wiring plus one more state, so the document content — not its revision — moves. */
+function editedResponse() {
+  const base = nestedResponse();
+  return {
+    ...base,
+    new_revision: 2,
+    document: {
+      ...base.document,
+      revision: 2,
+      nodes: [
+        ...base.document.nodes,
+        { id: 'extra-state', kind: 'outer_state', effect_class: 'pure' },
+      ],
+    },
+  };
+}
+
 function nestedResponse(bind: Record<string, unknown> = {}) {
   return {
     new_revision: 1,
@@ -226,6 +243,55 @@ describe('StrategyCanvas — compose path (flag on)', () => {
       'Bind slot topic on prompt-step before approval.',
     );
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+  });
+
+  it('drops stale trajectory markers from the graph but keeps them in the disclosure', async () => {
+    let composeCalls = 0;
+    useHandlers(
+      http.get(CANDIDATE_PATH, () => HttpResponse.json(SEED)),
+      http.get(PATTERNS_PATH, () =>
+        HttpResponse.json({ items: patternItems(false), pagination: { limit: 100, has_more: false } }),
+      ),
+      http.post(COMPOSE_PATH, () => {
+        composeCalls += 1;
+        return HttpResponse.json(composeCalls === 1 ? nestedResponse() : editedResponse());
+      }),
+      http.post(SIMULATE_PATH, () =>
+        HttpResponse.json(
+          simulationTrajectory({ nodes_visited: ['done', 'draft', 'prompt-step-slot', 'routing'] }),
+        ),
+      ),
+    );
+
+    const canvasNodes = () =>
+      (shellProps.current.nodes as Array<{ data: Record<string, unknown> }> | undefined) ?? [];
+    const markedNodes = () =>
+      canvasNodes().filter(
+        (node) => node.data.simulated || node.data.branchNotExplored || node.data.notReached,
+      );
+
+    renderCanvas();
+    fireEvent.click(await screen.findByTestId('strategy-add-pattern'));
+    fireEvent.click(await screen.findByTestId('pattern-option-prompt-step'));
+    fireEvent.click(screen.getByTestId('pattern-nest'));
+    await waitFor(() => expect(composeCalls).toBe(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
+    await waitFor(() => expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument());
+    await waitFor(() => expect(markedNodes().length).toBeGreaterThan(0));
+    expect(shellProps.current.summaryText).toContain('Simulated nodes:');
+
+    // Edit the simulated candidate: the retained trajectory no longer describes this graph.
+    fireEvent.click(screen.getByTestId('strategy-add-pattern'));
+    fireEvent.click(await screen.findByTestId('pattern-option-prompt-step'));
+    fireEvent.click(screen.getByTestId('pattern-nest'));
+    await waitFor(() => expect(composeCalls).toBe(2));
+
+    await waitFor(() => expect(screen.getByTestId('approve-stale')).toBeInTheDocument());
+    expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument();
+    expect(markedNodes()).toEqual([]);
+    expect(shellProps.current.summaryText).toContain('Not simulated.');
+    expect(shellProps.current.summaryText).not.toContain('Simulated nodes:');
   });
 
   it('approves through the real route and renders the frozen snapshot', async () => {

@@ -243,12 +243,18 @@ fn a_judged_node_refuses_more_than_one_default_edge() {
             {"id": "j->j", "from": "judge", "to": "judge", "kind": "default"}
         ]"#,
     );
+    let error = simulate_document(&two).unwrap_err();
     assert_eq!(
-        simulate_document(&two).unwrap_err(),
+        error,
         SimulationError::JudgeBranch {
             node: "judge".into(),
             count: 2
         }
+    );
+    assert_eq!(
+        error.to_string(),
+        "judge node `judge` declares 2 walkable `default` edges; at most one is allowed",
+        "the refusal states the maximum, not a requirement to keep a default"
     );
 }
 

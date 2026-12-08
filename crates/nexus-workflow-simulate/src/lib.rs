@@ -44,7 +44,7 @@ pub enum SimulationError {
     /// A judged node may declare at most one walkable `default` edge; never guess a branch.
     /// Zero is allowed (a go/nogo judge with no fallback), more than one is ambiguous.
     #[error(
-        "judge node `{node}` declares {count} walkable `default` edges; exactly one is required"
+        "judge node `{node}` declares {count} walkable `default` edges; at most one is allowed"
     )]
     JudgeBranch { node: String, count: usize },
     /// The trajectory contract revision cannot be represented by the generated schema const.
