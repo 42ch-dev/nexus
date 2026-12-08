@@ -4293,6 +4293,9 @@ impl OrchestrationEngine for GraphFlowEngine {
         let session = graph_flow::Session::new_from_task(session_id.clone(), "");
         session.context.set("_session_id", session_id.clone())?;
         session.context.set("_creator_id", key.creator_id.clone())?;
+        // A session id is not a run correlation id; the wrapper `Context`
+        // exposes no caller value, so this path always mints its own.
+        crate::tasks::ensure_run_id(&session.context)?;
         if let Some(store) = &self.state.workflow_store {
             let (source, preset_version) = self.resolve_source_identity(&key.preset_id)?;
             let descriptor = RunDescriptorV1 {
@@ -5040,7 +5043,7 @@ mod tests {
             .expect("run context")
             .get("_run_id")
             .expect("run id stamped on a durable run");
-        assert!(!run_id.is_empty(), "run id must not be empty");
+        assert!(run_id.starts_with("run_"), "run id form: {run_id}");
         run_id
     }
 
@@ -5120,6 +5123,27 @@ mod tests {
             .await
             .expect("admit_schedule_run_with_input");
         assert_run_id_stamped(&engine, &run).await;
+    }
+
+    /// I-000628 AC1: the trait `new_session` durable path stamps `_run_id` on
+    /// the persisted root.
+    #[tokio::test]
+    async fn new_session_stamps_run_id() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _pool) = durable_engine(&db).await;
+
+        let session = engine
+            .new_session(
+                SessionKey {
+                    creator_id: "alice".to_string(),
+                    preset_id: "novel-writing".to_string(),
+                    instance_id: "new-session-run-id".to_string(),
+                },
+                Context::new(),
+            )
+            .await
+            .expect("new_session");
+        assert_run_id_stamped(&engine, &session).await;
     }
 
     /// v1.195 P0-T6: the applied-version marker distinguishes a LEGACY run
