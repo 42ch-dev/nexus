@@ -149,7 +149,17 @@ async fn inner_graph_runs_to_completion_and_exports_output() {
 /// Test that `spawn_child_session` and `get_context` work via the trait.
 #[tokio::test]
 async fn spawn_child_and_get_context() {
+    use graph_flow::SessionStorage as _;
+
     let storage = Arc::new(graph_flow::InMemorySessionStorage::new());
+    // The spawn validates that its parent session exists.
+    storage
+        .save(graph_flow::Session::new_from_task(
+            "parent-1".to_string(),
+            "",
+        ))
+        .await
+        .expect("persist parent session");
     let engine = Arc::new(GraphFlowEngine::new_with_storage(
         storage,
         nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(

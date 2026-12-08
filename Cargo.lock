@@ -3929,6 +3929,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "nexus-config-metadata",
+ "nexus-contracts",
  "serde",
  "serde_json",
  "tempfile",

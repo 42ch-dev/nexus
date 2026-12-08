@@ -12,6 +12,8 @@ pub mod active_context;
 pub mod config_lock;
 pub mod device_id;
 pub mod strategy_intake;
+/// Shared ACP run/capability-call trace writer (`acp/runs/<run_id>/trace.jsonl`).
+pub mod trace;
 
 pub use active_context::MemoryProviderConfig;
 
@@ -562,6 +564,29 @@ pub fn acp_run_trace_file(home: &Path, run_id: &str) -> PathBuf {
     acp_run_dir(home, run_id).join("trace.jsonl")
 }
 
+/// `$NEXUS_HOME/acp/runs/` where `nexus_home` is the ALREADY-resolved
+/// `~/.nexus42` root.
+///
+/// The `*_from_home` helpers above take the user's home and append
+/// `.nexus42`; this family takes the nexus root itself so a caller that
+/// already owns `engine.nexus_home` never doubles the segment.
+#[must_use]
+pub fn acp_runs_dir_at_nexus_home(nexus_home: &Path) -> PathBuf {
+    nexus_home.join("acp").join("runs")
+}
+
+/// `$NEXUS_HOME/acp/runs/<run_id>/` — caller passes the resolved nexus root.
+#[must_use]
+pub fn acp_run_dir_at_nexus_home(nexus_home: &Path, run_id: &str) -> PathBuf {
+    acp_runs_dir_at_nexus_home(nexus_home).join(run_id)
+}
+
+/// `$NEXUS_HOME/acp/runs/<run_id>/trace.jsonl` for a resolved nexus root.
+#[must_use]
+pub fn acp_run_trace_file_at_nexus_home(nexus_home: &Path, run_id: &str) -> PathBuf {
+    acp_run_dir_at_nexus_home(nexus_home, run_id).join("trace.jsonl")
+}
+
 /// Validate that a workspace-relative `path` is safe to use.
 ///
 /// Rejects:
@@ -608,14 +633,22 @@ pub fn validate_workspace_path_safe(path: &str) -> std::result::Result<(), Strin
     Ok(())
 }
 
-/// Validate that a user-supplied run/capability-call ID is safe to use in a file path.
+/// Validate that a user-supplied run/capability-call ID is safe to use as a
+/// single path component under any platform.
 ///
-/// Rejects empty strings, path separators (`/`, `\`), traversal sequences (`..`),
-/// and control characters.
+/// Rejects empty strings, path separators (`/`, `\`), drive/UNC/alternate-stream
+/// prefixes (`:`), traversal sequences (`..`), control characters, and any value
+/// that is not exactly one ordinary path component (absolute paths, roots,
+/// prefixes) — so `Path::join(root, id)` can never discard or escape the
+/// trusted root, even on Windows where `C:foo` is a drive-relative prefix.
+///
+/// Generated ids (`run_<32 hex>`, `cap_<32 hex>`) and ordinary user ids
+/// (`my-run.1`) stay valid.
 ///
 /// # Errors
 ///
-/// Returns `Err` if the ID is empty, contains `/`, `\`, `..`, or control characters.
+/// Returns `Err` if the ID is empty, is not one normal path component, or
+/// contains `:`, `/`, `\`, `..`, or control characters.
 pub fn validate_run_id_safe(id: &str) -> std::result::Result<(), String> {
     if id.is_empty() {
         return Err("run_id must not be empty".to_string());
@@ -626,15 +659,40 @@ pub fn validate_run_id_safe(id: &str) -> std::result::Result<(), String> {
                 "run_id contains path separator: {id:?} — rejected for safety"
             ));
         }
+        // Windows drive/UNC/alternate-stream prefixes (`C:foo`, `C:\foo`) and
+        // any path prefix would let `join` replace the trusted root.
+        if ch == ':' {
+            return Err(format!(
+                "run_id contains a path prefix/colon: {id:?} — rejected for safety"
+            ));
+        }
+        if char::is_control(ch) {
+            return Err(format!(
+                "run_id contains control characters: {id:?} — rejected for safety"
+            ));
+        }
+    }
+    if id == "." {
+        return Err("run_id must not be '.'".to_string());
     }
     if id.contains("..") {
         return Err(format!(
             "run_id contains '..': {id:?} — rejected for safety"
         ));
     }
-    if id.chars().any(char::is_control) {
+    if std::path::Path::new(id).is_absolute() {
         return Err(format!(
-            "run_id contains control characters: {id:?} — rejected for safety"
+            "run_id must be a relative component: {id:?} — rejected for safety"
+        ));
+    }
+    let mut components = std::path::Path::new(id).components();
+    let one_normal = matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    );
+    if !one_normal {
+        return Err(format!(
+            "run_id must be a single ordinary path component: {id:?} — rejected for safety"
         ));
     }
     Ok(())
@@ -975,6 +1033,50 @@ mod tests {
             acp_run_trace_file(&home, "run_abc"),
             PathBuf::from("/fake/home/.nexus42/acp/runs/run_abc/trace.jsonl")
         );
+    }
+
+    /// The nexus-root family never appends a second `.nexus42` segment.
+    #[test]
+    fn acp_run_trace_file_at_nexus_home_layout() {
+        let nexus_home = PathBuf::from("/fake/home/.nexus42");
+        assert_eq!(
+            acp_run_trace_file_at_nexus_home(&nexus_home, "run_abc"),
+            PathBuf::from("/fake/home/.nexus42/acp/runs/run_abc/trace.jsonl")
+        );
+    }
+
+    #[test]
+    fn validate_run_id_safe_rejects_cross_platform_escapes() {
+        for id in [
+            "C:foo",
+            "C:\\foo",
+            "C:",
+            "/foo",
+            "\\foo",
+            "\\\\server\\share",
+            "//server/share",
+            "..",
+            "../escape",
+            "a/b",
+            "a\\b",
+            "with\u{7f}control",
+        ] {
+            assert!(
+                validate_run_id_safe(id).is_err(),
+                "{id:?} must be rejected as a path escape"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_run_id_safe_keeps_ordinary_ids() {
+        for id in [
+            "run_0123456789abcdef0123456789abcdef",
+            "cap_0123456789abcdef0123456789abcdef",
+            "custom-run.1_x",
+        ] {
+            assert!(validate_run_id_safe(id).is_ok(), "{id:?} must stay valid");
+        }
     }
 
     #[test]
