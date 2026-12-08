@@ -76,12 +76,17 @@ pub enum TaskExecError {
     InvalidInput(String),
 }
 
+/// Mint a run-level correlation id (`run_<uuid32>`).
+pub(crate) fn generate_run_id() -> NexusRunId {
+    trace_writer::generate_run_id()
+}
+
 /// Stamp `_run_id` on a session context, preserving a supplied value so
 /// nested sessions stay under one run.
 pub(crate) fn ensure_run_id(context: &graph_flow::Context) -> Result<(), graph_flow::GraphError> {
     let existing: String = context.get("_run_id").unwrap_or_default();
     if existing.is_empty() {
-        context.set("_run_id", trace_writer::generate_run_id().0)?;
+        context.set("_run_id", generate_run_id().0)?;
     }
     Ok(())
 }
@@ -130,9 +135,10 @@ struct CapabilityCallTrace {
     call_id: NexusCapabilityCallId,
     run_id: Option<NexusRunId>,
     trace_home: Option<PathBuf>,
-    /// Handle of the queued start write, consumed by the unique terminal so
-    /// the start line always precedes the finish line.
-    start_write: Option<tokio::task::JoinHandle<()>>,
+    /// Completion signal of the queued start write. Cloned by `finish` and by
+    /// the Drop cleanup task, so either path can wait for the start line
+    /// before submitting the single terminal.
+    start_done: Option<tokio::sync::watch::Receiver<bool>>,
     /// True once a terminal event has been claimed (normal finish or Drop), so
     /// a call never produces two terminal events.
     finished: bool,
@@ -152,6 +158,43 @@ fn terminal_event(
         error: None,
         timestamp: chrono::Utc::now().to_rfc3339(),
     })
+}
+
+/// Queue the start event and return its completion signal.
+///
+/// The blocking write sends completion after the append, so `finish` and the
+/// Drop cleanup task can both wait for the start line even if they race.
+fn spawn_start_write(
+    trace_home: &Path,
+    run_id: &NexusRunId,
+    event: NexusTraceEvent,
+) -> Option<tokio::sync::watch::Receiver<bool>> {
+    let (done_tx, done_rx) = tokio::sync::watch::channel(false);
+    let home = trace_home.to_path_buf();
+    let run_id = run_id.clone();
+    let write = move || {
+        if trace_writer::append_trace_event_at_nexus_home(&home, &run_id, &event).is_err() {
+            tracing::warn!(code = "invalid_run_id", "capability trace event rejected");
+        }
+        let _ = done_tx.send(true);
+    };
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn_blocking(write);
+        Some(done_rx)
+    } else {
+        write();
+        None
+    }
+}
+
+/// Wait until the queued start write has completed (or its task is gone).
+async fn wait_for_start(wait: Option<tokio::sync::watch::Receiver<bool>>) {
+    let Some(mut receiver) = wait else {
+        return;
+    };
+    if !*receiver.borrow() {
+        let _ = receiver.changed().await;
+    }
 }
 
 /// Queue one event on Tokio's blocking pool and return its handle.
@@ -214,12 +257,12 @@ impl CapabilityCallTrace {
             call_id,
             run_id: traced.then_some(NexusRunId(run_id)),
             trace_home: traced.then_some(PathBuf::from(trace_home)),
-            start_write: None,
+            start_done: None,
             finished: false,
         };
 
         if let (Some(run_id), Some(trace_home)) = (&trace.run_id, &trace.trace_home) {
-            trace.start_write = spawn_trace_write(
+            trace.start_done = spawn_start_write(
                 trace_home,
                 run_id,
                 NexusTraceEvent::CapabilityCallStarted(NexusCapabilityCallStarted {
@@ -247,21 +290,30 @@ impl CapabilityCallTrace {
         if self.finished {
             return;
         }
-        // Claim the terminal slot BEFORE awaiting: a finish future dropped
-        // mid-write must not let Drop emit a second terminal event.
-        self.finished = true;
         let (Some(run_id), Some(trace_home)) = (&self.run_id, &self.trace_home) else {
+            self.finished = true;
             return;
         };
         let (run_id, trace_home) = (run_id.clone(), trace_home.clone());
-        if let Some(start) = self.start_write.take() {
-            let _ = start.await;
+
+        // Wait for the start line BEFORE claiming the terminal: if this future
+        // is dropped inside this await, Drop still observes `finished == false`
+        // and emits the one ordered terminal itself.
+        wait_for_start(self.start_done.clone()).await;
+        if self.finished {
+            return;
         }
-        if let Some(handle) = spawn_trace_write(
+
+        // Submit the terminal, then claim the slot with no await in between: a
+        // drop after submission keeps the queued terminal and Drop stays
+        // silent.
+        let terminal = spawn_trace_write(
             &trace_home,
             &run_id,
             terminal_event(&run_id, &self.call_id, status.clone()),
-        ) {
+        );
+        self.finished = true;
+        if let Some(handle) = terminal {
             let _ = handle.await;
         }
     }
@@ -285,7 +337,7 @@ impl Drop for CapabilityCallTrace {
             return;
         }
         self.finished = true;
-        let start_write = self.start_write.take();
+        let start_done = self.start_done.clone();
         let (Some(run_id), Some(trace_home)) = (&self.run_id, &self.trace_home) else {
             return;
         };
@@ -295,9 +347,7 @@ impl Drop for CapabilityCallTrace {
         let (run_id, trace_home, call_id) =
             (run_id.clone(), trace_home.clone(), self.call_id.clone());
         runtime.spawn(async move {
-            if let Some(start) = start_write {
-                let _ = start.await;
-            }
+            wait_for_start(start_done).await;
             let event = terminal_event(&run_id, &call_id, NexusTraceStatus::Failed);
             let _ = tokio::task::spawn_blocking(move || {
                 let _ =
@@ -4677,6 +4727,79 @@ mod tests {
             "not-found shape preserved: {err}"
         );
         assert_no_trace_state(&ctx, dir.path());
+    }
+
+    /// I-000628 PR #893: a normal finish cancelled while it awaits the start
+    /// write leaves the terminal to Drop; exactly one ordered terminal lands.
+    #[tokio::test(flavor = "current_thread")]
+    async fn finish_cancelled_while_awaiting_start_emits_one_terminal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let run_id = "run_00000000000000000000000000000009";
+        let home = dir.path().to_path_buf();
+        let (done_tx, done_rx) = tokio::sync::watch::channel(false);
+
+        // Simulate the queued start that has not completed yet.
+        let start_event = NexusTraceEvent::CapabilityCallStarted(NexusCapabilityCallStarted {
+            schema_version: 1,
+            run_id: NexusRunId(run_id.to_string()),
+            capability_call_id: NexusCapabilityCallId("cap_cancelfinish000000000000000001".into()),
+            capability_name: "judge.rule".to_string(),
+            session_id: None,
+            task_id: None,
+            worker_request_id: None,
+            timestamp: chrono::Utc::now().to_rfc3339(),
+        });
+        trace_writer::append_trace_event_at_nexus_home(
+            &home,
+            &NexusRunId(run_id.to_string()),
+            &start_event,
+        )
+        .expect("start line");
+
+        let mut trace = CapabilityCallTrace {
+            call_id: NexusCapabilityCallId("cap_cancelfinish000000000000000001".into()),
+            run_id: Some(NexusRunId(run_id.to_string())),
+            trace_home: Some(home.clone()),
+            start_done: Some(done_rx),
+            finished: false,
+        };
+
+        {
+            let finish = trace.finish(&NexusTraceStatus::Completed);
+            futures_util::pin_mut!(finish);
+            assert!(
+                futures_util::poll!(finish.as_mut()).is_pending(),
+                "finish must park until the start write completes"
+            );
+        } // cancelled here: Drop now owns the single terminal
+
+        // Complete the start write, then let the trace drop schedule cleanup.
+        done_tx.send(true).expect("signal start completion");
+        drop(trace);
+
+        let trace_path = trace_file(&home, run_id);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline {
+            let lines =
+                std::fs::read_to_string(&trace_path).map_or(0, |content| content.lines().count());
+            if lines >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+
+        let events = read_trace_events(&trace_path);
+        assert_eq!(events.len(), 2, "start then exactly one terminal");
+        assert!(matches!(
+            events[0],
+            NexusTraceEvent::CapabilityCallStarted(_)
+        ));
+        match &events[1] {
+            NexusTraceEvent::CapabilityCallFinished(finished) => {
+                assert_eq!(finished.status, NexusTraceStatus::Failed);
+            }
+            other => panic!("expected one terminal event, got {other:?}"),
+        }
     }
 
     /// I-000628 PR #893: a capability future dropped after its start event
