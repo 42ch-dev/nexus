@@ -2239,8 +2239,36 @@ impl EngineSharedState {
         session_mut
             .context
             .set("_parent_session_id", params.parent_session_id.clone())?;
-        // `initial_context` is caller-supplied: mint the run id when absent and
-        // bind/clear the trace-home marker from the trusted engine root only.
+        // `initial_context` is caller-supplied. Inherit run correlation from
+        // the persisted parent when the caller did not bring it, then let the
+        // trusted sanitizer below decide the trace home — a caller-supplied
+        // home can never win.
+        if let Ok(Some(parent_session)) = self.storage.get(&params.parent_session_id).await {
+            let child_run_id: String = session_mut.context.get("_run_id").unwrap_or_default();
+            if child_run_id.is_empty() {
+                if let Some(run_id) = parent_session.context.get::<String>("_run_id") {
+                    session_mut.context.set("_run_id", run_id)?;
+                }
+            }
+            let child_has_home = session_mut
+                .context
+                .get::<serde_json::Value>(crate::tasks::TRACE_HOME_KEY)
+                .is_some();
+            let inherited_home = if child_has_home {
+                None
+            } else {
+                parent_session
+                    .context
+                    .get::<serde_json::Value>(crate::tasks::TRACE_HOME_KEY)
+            };
+            if let Some(home) = inherited_home {
+                session_mut
+                    .context
+                    .set(crate::tasks::TRACE_HOME_KEY, home)?;
+            }
+        }
+        // Mint the run id when still absent and bind/clear the trace-home
+        // marker from the trusted engine root only.
         self.seed_run_identity(&session_mut.context)?;
 
         if let Some(store) = &self.workflow_store {
@@ -5147,6 +5175,57 @@ mod tests {
                 .as_deref(),
             home.path().to_str(),
             "a forged trace home must be replaced by the trusted one"
+        );
+    }
+
+    /// I-000628 PR #893: a direct spawn with an empty context inherits the
+    /// parent's run id (and the trusted home marker) from the persisted parent.
+    #[tokio::test]
+    async fn direct_spawn_inherits_parent_run_identity() {
+        let home = tempfile::TempDir::new().unwrap();
+        let mut engine = test_engine();
+        engine.set_nexus_home(home.path().to_path_buf());
+
+        let root_graph = Arc::new(
+            graph_flow::GraphBuilder::new("inherit-root")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("root graph"),
+        );
+        let parent = engine
+            .start_session("novel-writing", root_graph)
+            .await
+            .expect("start parent");
+        let parent_ctx = engine.get_context(&parent).await.expect("parent context");
+        let parent_run_id: String = parent_ctx.get("_run_id").expect("parent run id");
+
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("inherit-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent.0.clone(),
+                inner_graph: inner,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+        let child_ctx = engine.get_context(&child).await.expect("child context");
+        assert_eq!(
+            child_ctx.get::<String>("_run_id").as_deref(),
+            Some(parent_run_id.as_str()),
+            "a direct spawn must inherit the parent's run id"
+        );
+        assert_eq!(
+            child_ctx
+                .get::<String>(crate::tasks::TRACE_HOME_KEY)
+                .as_deref(),
+            home.path().to_str(),
+            "the trusted home marker follows the engine, not the caller"
         );
     }
 
