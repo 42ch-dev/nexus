@@ -353,7 +353,7 @@
       "targetsEmpty": "No approval exists yet. Approve a candidate to create the snapshot Apply installs.",
       "rollbackNote": "Applying this earlier approval rolls production back to it. Apply history is append-only — no apply row is deleted.",
       "refusal": {
-        "alreadyApplied": "This approval is already the running identity. To roll back, select an earlier, superseded approval in this Apply target list; a newer approval moves production forward.",
+        "alreadyApplied": "This approval is already the applied identity. Refresh or recheck the applied document, or open the compose/approval view to choose another valid snapshot.",
         "hashChanged": "This frozen snapshot is damaged: its document no longer hashes to the identity the approval recorded, so it cannot be applied. Edit the candidate, re-simulate and approve a new snapshot, then apply it.",
         "approvalNotFound": "This approval no longer exists. Reload the approval list and choose another.",
         "approvalStrategyMismatch": "This approval belongs to another strategy. Reload the approval list and choose one from this strategy.",
