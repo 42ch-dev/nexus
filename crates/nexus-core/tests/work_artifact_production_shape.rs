@@ -1081,9 +1081,22 @@ async fn a_cancelled_flush_rolls_back_the_published_prefix() {
             .await
     });
 
-    reached.notified().await;
+    // Bounded: a batch path that never publishes (or a scaffold that fails
+    // before its flush) must fail the test instead of hanging it.
+    if tokio::time::timeout(std::time::Duration::from_secs(10), reached.notified())
+        .await
+        .is_err()
+    {
+        handle.abort();
+        let _ = handle.await;
+        panic!("the interrupted batch never published its first artifact");
+    }
     handle.abort();
-    let _ = handle.await;
+    match handle.await {
+        Err(join) if join.is_cancelled() => {}
+        Err(join) => panic!("the interrupted scaffold task failed: {join}"),
+        Ok(result) => panic!("the interrupted batch returned instead of suspending: {result:?}"),
+    }
 
     assert_eq!(
         std::fs::read_to_string(work_dir.join("README.md")).expect("read readme"),
