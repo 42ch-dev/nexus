@@ -174,18 +174,6 @@ export function StrategyCanvas({ presetId, onApproveCandidate }: StrategyCanvasP
     strategyState.setForm((prev) => ({ ...prev, [field]: value }));
   }
 
-  function handleSimulate() {
-    setApproveOpen(true);
-    if (simulation.status === 'running') return;
-    if (!document) {
-      void simulation.runStrategy(presetId);
-      return;
-    }
-    if (simulation.status !== 'ready' || !simulation.describesDocument(document)) {
-      void simulation.run(document);
-    }
-  }
-
   function handleApprove() {
     application.dismissApplication();
     setApplyTargetId(null);
@@ -341,6 +329,15 @@ export function StrategyCanvas({ presetId, onApproveCandidate }: StrategyCanvasP
       <StrategyAppliedState state="never-applied" onOpenCompose={() => setComposeByUser(true)} />
     );
   }
+
+  // Defined past the no-document early returns, so it only ever walks the document on screen.
+  const handleSimulate = () => {
+    setApproveOpen(true);
+    if (simulation.status === 'running') return;
+    if (simulation.status !== 'ready' || !simulation.describesDocument(document)) {
+      void simulation.run(document);
+    }
+  };
 
   const parsed = strategyState.parsed;
   const problems = parsed?.problems ?? [];

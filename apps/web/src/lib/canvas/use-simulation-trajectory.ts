@@ -7,18 +7,14 @@
  * the creator re-runs). `ir_content_hash` in the trajectory is the server's
  * recomputation, recorded for display only.
  *
- * The server's `revision` and `content_hash` cannot carry that identity: the
- * IR route emits them as constants, so two fetches of a changed document look
- * identical. The client compares the document itself instead, canonically
- * serialised with sorted object keys (the server's canonical-JSON spirit).
- *
- * A fetched (installed-preset) document has no live candidate prop, so
- * `runStrategy` re-reads it and compares the same identity itself: unchanged
- * keeps the trajectory in hand, moved marks it stale and walks it again.
+ * `revision` and `content_hash` are display fields, not identity, so the client
+ * compares the document itself: canonically serialised with sorted object keys
+ * (the server's canonical-JSON spirit). Without a candidate there is nothing to
+ * compare a snapshot against, so no staleness is claimed.
  *
  * One walk runs at a time (a click while one is pending is a no-op), the
- * identity is taken before the request is issued, and a failed read or walk
- * keeps the snapshot in hand: only the error is new.
+ * identity is taken before the request is issued, and a failed walk keeps the
+ * snapshot in hand: only the error is new.
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
 
@@ -70,7 +66,6 @@ export interface SimulationState {
    */
   describesDocument: (doc: WorkflowDocument) => boolean;
   run: (candidate: WorkflowDocument) => Promise<void>;
-  runStrategy: (strategyId: string) => Promise<void>;
   reset: () => void;
 }
 
@@ -79,7 +74,6 @@ export function useSimulationTrajectory(
 ): SimulationState {
   const client = useNexusClient();
   const [snapshot, setSnapshot] = useState<SimulationSnapshot | null>(null);
-  const [movedOn, setMovedOn] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [isRunning, setIsRunning] = useState(false);
 
@@ -89,33 +83,23 @@ export function useSimulationTrajectory(
     [snapshot],
   );
 
-  const isStale = useMemo(() => {
-    if (!snapshot) return false;
-    if (!candidate) return movedOn;
-    return !sameDocument(snapshot, candidate);
-  }, [candidate, snapshot, movedOn]);
-
-  const simulate = useCallback(
-    async (doc: WorkflowDocument) => {
-      const identity = identityOf(doc);
-      const trajectory = await client.simulateStrategy(doc.id, { document: doc });
-      setSnapshot({ trajectory, identity });
-      setMovedOn(false);
-    },
-    [client],
+  const isStale = useMemo(
+    () => (snapshot && candidate ? !sameDocument(snapshot, candidate) : false),
+    [candidate, snapshot],
   );
 
   const inFlight = useRef(false);
 
-  const walk = useCallback(
-    async (load: () => Promise<WorkflowDocument | null>) => {
+  const run = useCallback(
+    async (doc: WorkflowDocument) => {
       if (inFlight.current) return;
       inFlight.current = true;
       setIsRunning(true);
       setError(null);
       try {
-        const doc = await load();
-        if (doc) await simulate(doc);
+        const identity = identityOf(doc);
+        const trajectory = await client.simulateStrategy(doc.id, { document: doc });
+        setSnapshot({ trajectory, identity });
       } catch (caught) {
         setError(caught);
       } finally {
@@ -123,31 +107,11 @@ export function useSimulationTrajectory(
         setIsRunning(false);
       }
     },
-    [simulate],
-  );
-
-  const run = useCallback(
-    (doc: WorkflowDocument) => walk(() => Promise.resolve(doc)),
-    [walk],
-  );
-
-  const runStrategy = useCallback(
-    (strategyId: string) =>
-      walk(async () => {
-        const doc = await client.getStrategyWorkflowIr(strategyId);
-        if (snapshot && sameDocument(snapshot, doc)) {
-          setMovedOn(false);
-          return null;
-        }
-        if (snapshot) setMovedOn(true);
-        return doc;
-      }),
-    [client, walk, snapshot],
+    [client],
   );
 
   const reset = useCallback(() => {
     setSnapshot(null);
-    setMovedOn(false);
     setError(null);
   }, []);
 
@@ -168,7 +132,6 @@ export function useSimulationTrajectory(
     error,
     describesDocument,
     run,
-    runStrategy,
     reset,
   };
 }
