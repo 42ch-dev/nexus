@@ -31,9 +31,11 @@ What a strategy simulation reports, what it refuses to claim, and where the disc
   exactly one level and listed in `collapsed_nodes`; a target the closure also reaches stays
   explored. A bare `linear` edge from an `llm_judge` is neither a declared outcome nor a fallback,
   so the walk refuses the document deterministically instead of following or collapsing it: either
-  choice would report a closure the document never declared. A collapsed node is **not expanded**: its
-  successors are neither walked nor named. `collapsed_nodes` and `nodes_visited` are therefore
-  disjoint. Traversal is a set walk, so cycles and joins terminate without revisiting a node.
+  choice would report a closure the document never declared. The refusal names the judged node and
+  the unlabeled target and asks for a `default` fallback or a routing `label` outcome. A collapsed
+  node is **not expanded**: its successors are neither walked nor named. `collapsed_nodes` and
+  `nodes_visited` are therefore disjoint. Traversal is a set walk, so cycles and joins terminate
+  without revisiting a node.
 - No provider is called. A trajectory carries no cost, no latency and no output.
 - Waits are derived from the explored and collapsed sets: a `manual_wait` node, or a state whose
   `exit_when` is `manual`, yields `reason: manual` with the node id. So a wait on an alternate-only

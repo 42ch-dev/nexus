@@ -458,19 +458,25 @@ fn a_labeled_linear_edge_from_a_judge_is_a_declared_outcome() {
 /// A bare `linear` edge from a judge carries no declared semantics: it is neither the fallback the
 /// closure follows nor an outcome it may collapse. Following it would invent a default and
 /// collapsing it would invent an outcome, both silently reporting a closure the document never
-/// declared. The walk therefore refuses deterministically; `count: 0` states that no walkable
-/// edge was found for the judged node.
+/// declared. The walk therefore refuses deterministically, naming the judged node and the unlabeled
+/// target and asking for a `default` fallback or a routing `label` outcome.
 #[test]
 fn a_bare_linear_edge_from_a_judge_is_refused() {
     let bare_only =
         judge_with_defaults(r#"[{"id": "j->d", "from": "judge", "to": "done", "kind": "linear"}]"#);
 
+    let error = simulate_document(&bare_only).unwrap_err();
     assert_eq!(
-        simulate_document(&bare_only).unwrap_err(),
-        SimulationError::JudgeBranch {
+        error,
+        SimulationError::UnlabeledJudgeLinear {
             node: "judge".into(),
-            count: 0
+            target: "done".into()
         }
+    );
+    assert_eq!(
+        error.to_string(),
+        "judge node `judge` has an unlabeled `linear` edge to `done`; use `default` for the fallback branch or add a routing `label` for a declared outcome",
+        "the refusal names the source, the unlabeled target and both repairs"
     );
 }
 
@@ -485,9 +491,9 @@ fn a_bare_linear_edge_from_a_judge_is_refused_even_with_a_default() {
 
     assert_eq!(
         simulate_document(&bare_and_default).unwrap_err(),
-        SimulationError::JudgeBranch {
+        SimulationError::UnlabeledJudgeLinear {
             node: "judge".into(),
-            count: 0
+            target: "judge".into()
         },
         "the refusal depends on the bare edge, never on whether a default is also present"
     );

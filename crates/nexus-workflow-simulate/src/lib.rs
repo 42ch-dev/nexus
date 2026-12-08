@@ -41,14 +41,19 @@ pub enum SimulationError {
     /// The declared entry is not a node of this document.
     #[error("entry node `{0}` is not declared")]
     EntryNotFound(String),
-    /// A judged node may declare at most one walkable `default` edge; never guess a branch.
-    /// Zero is allowed (a go/nogo judge with no fallback), more than one is ambiguous. A bare
-    /// `linear` edge from a judged node is refused with `count: 0`: it is neither a followable
-    /// `default` nor a declared outcome, and following or collapsing it would invent semantics.
+    /// A judged node may declare at most one walkable `default` edge; more than one is ambiguous.
+    /// Zero is allowed (a go/nogo judge with no fallback).
     #[error(
         "judge node `{node}` declares {count} walkable `default` edges; at most one is allowed"
     )]
     JudgeBranch { node: String, count: usize },
+    /// A bare `linear` edge from a judged node is undeclared routing: it is neither the fallback
+    /// the walk follows nor an outcome it may collapse. Following it would invent a default and
+    /// collapsing it would invent an outcome, so the walk refuses and names the repair.
+    #[error(
+        "judge node `{node}` has an unlabeled `linear` edge to `{target}`; use `default` for the fallback branch or add a routing `label` for a declared outcome"
+    )]
+    UnlabeledJudgeLinear { node: String, target: String },
     /// The trajectory contract revision cannot be represented by the generated schema const.
     #[error("trajectory schema_version {0} is not the schema const")]
     SchemaVersion(i64),
@@ -63,8 +68,9 @@ pub enum SimulationError {
 ///
 /// Returns [`SimulationError`] when the entry is undeclared, a judged node declares more than one
 /// walkable `default` edge into this document or a bare `linear` outgoing edge whose semantics the
-/// walk refuses to guess, the trajectory contract revision cannot be represented by the generated
-/// schema const, or the canonical content hash cannot be computed.
+/// walk refuses to guess (the refusal names the judged node and the unlabeled target), the
+/// trajectory contract revision cannot be represented by the generated schema const, or the
+/// canonical content hash cannot be computed.
 pub fn simulate_document(
     document: &WorkflowDocument,
 ) -> Result<SimulationTrajectory, SimulationError> {
@@ -188,14 +194,14 @@ fn successors<'a>(
     }
     // A bare `linear` edge from a judge is semantically undeclared: the walk may neither follow it
     // (that would invent a fallback) nor collapse it (that would invent an outcome). Refusing keeps
-    // the reported closure honest instead of silently truncating it.
-    if outgoing
+    // the reported closure honest instead of silently truncating it, and names the edge to repair.
+    if let Some(edge) = outgoing
         .iter()
-        .any(|edge| edge.kind == WorkflowEdgeKind::Linear && edge.label.is_none())
+        .find(|edge| edge.kind == WorkflowEdgeKind::Linear && edge.label.is_none())
     {
-        return Err(SimulationError::JudgeBranch {
+        return Err(SimulationError::UnlabeledJudgeLinear {
             node: node.id.clone(),
-            count: 0,
+            target: edge.to.clone(),
         });
     }
     let mut defaults: Vec<&'a str> = Vec::new();

@@ -372,11 +372,11 @@ describe('simulation markers — structural projection nodes', () => {
     expect(collapsed.branchNotExplored).toBeUndefined();
   });
 
-  it('never badges a containment child slot while the real outer slot stays classified', () => {
+  function containmentGraph(expandedSlots?: ReadonlySet<string>) {
     const patterns: SlotPatternSummary[] = [
       { id: 'prompt-step', version: '1.0.0', effect_class: 'external', slots: [] },
     ];
-    const graph = buildStrategyGraphFromIr(
+    return buildStrategyGraphFromIr(
       candidateDocument({
         entry: 'draft',
         nodes: [
@@ -401,27 +401,29 @@ describe('simulation markers — structural projection nodes', () => {
         ],
       }),
       {
-        expandedSlots: new Set(['collect']),
+        expandedSlots,
         patterns,
         containment: new Map([['collect/judge', 'collect']]),
       },
     );
+  }
+
+  const structuralTrajectory = simulationTrajectory({
+    nodes_visited: ['collect', 'collect/judge', 'draft', 'done'],
+    collapsed_nodes: [],
+    predicted_waits: [{ reason: 'manual', subject: 'collect/judge' }],
+  });
+
+  it('never badges an expanded containment child slot while the real outer slot stays classified', () => {
+    const graph = containmentGraph(new Set(['collect']));
 
     const child = graph.nodes.find((node) => node.id === 'collect/judge')!;
     expect(child.parentId).toBe('collect');
     expect(child.data.simulationStructuralProjection).toBe(true);
 
     const byId = new Map(
-      applyTrajectoryOverlay(
-        graph.nodes,
-        simulationTrajectory({
-          nodes_visited: ['collect', 'draft', 'done'],
-          collapsed_nodes: [],
-          predicted_waits: [{ reason: 'manual', subject: 'collect/judge' }],
-        }),
-      ).map((node) => [node.id, node.data]),
+      applyTrajectoryOverlay(graph.nodes, structuralTrajectory).map((node) => [node.id, node.data]),
     );
-
     const childData = byId.get('collect/judge')!;
     expect(childData.simulated).toBeUndefined();
     expect(childData.predictedWait).toBeUndefined();
@@ -429,6 +431,26 @@ describe('simulation markers — structural projection nodes', () => {
     expect(childData.notReached).toBeUndefined();
 
     // The parent slot is a real, walked IR node: it keeps its classification.
+    expect(byId.get('collect')?.simulated).toBe(true);
+  });
+
+  it('never badges a hidden containment child while the collapsed parent keeps its marker', () => {
+    const graph = containmentGraph();
+
+    const child = graph.nodes.find((node) => node.id === 'collect/judge')!;
+    expect(child.hidden).toBe(true);
+    expect(child.data.simulationStructuralProjection).toBe(true);
+
+    // The trajectory names and waits on the hidden child; the parent is collapsed, not expanded.
+    const byId = new Map(
+      applyTrajectoryOverlay(graph.nodes, structuralTrajectory).map((node) => [node.id, node.data]),
+    );
+    const childData = byId.get('collect/judge')!;
+    expect(childData.simulated).toBeUndefined();
+    expect(childData.predictedWait).toBeUndefined();
+    expect(childData.branchNotExplored).toBeUndefined();
+    expect(childData.notReached).toBeUndefined();
+
     expect(byId.get('collect')?.simulated).toBe(true);
   });
 });

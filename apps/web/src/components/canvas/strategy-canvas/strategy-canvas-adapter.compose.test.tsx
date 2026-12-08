@@ -127,6 +127,21 @@ describe('createStrategyCanvasAdapter — compose branch', () => {
     // badge it, while the parent slot is a real walked node and keeps its marker.
     expect(nodes.find((node) => node.id === 'collect/judge')?.data.simulated).toBeUndefined();
     expect(nodes.find((node) => node.id === 'collect')?.data.simulated).toBe(true);
+
+    // Collapsed parent: the child is emitted hidden and must stay unclassified there too.
+    const collapsed = adapter.projectGraph({
+      revision: 0,
+      activeSession: null,
+      trajectory: simulationTrajectory({
+        nodes_visited: ['collect', 'collect/judge', 'done', 'draft', 'routing'],
+      }),
+      document,
+      containment: new Map([['collect/judge', 'collect']]),
+    });
+    const hiddenChild = collapsed.nodes.find((node) => node.id === 'collect/judge')!;
+    expect(hiddenChild.hidden).toBe(true);
+    expect(hiddenChild.data.simulated).toBeUndefined();
+    expect(collapsed.nodes.find((node) => node.id === 'collect')?.data.simulated).toBe(true);
   });
 
   it('projects the document it is given, with no YAML fallback to fall back to', () => {

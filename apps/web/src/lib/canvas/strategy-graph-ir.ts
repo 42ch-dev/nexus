@@ -203,6 +203,9 @@ export function buildStrategyGraphFromIr(
       isGroup: expanded || innerGraphNameOf(node) !== undefined,
       description: node.ui?.description ?? undefined,
       ...(node.converge ? { convergeStrategy: node.converge.strategy } : {}),
+      // A contained slot whose parent is not expanded is emitted hidden so the canvas can later
+      // reveal it; it is presentation chrome, never an overlay-classifiable walk member.
+      ...(hidden ? { simulationStructuralProjection: true } : {}),
       ...(isSlot
         ? {
             patternId: node.pattern?.registry_id ?? '',
