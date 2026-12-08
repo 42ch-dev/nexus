@@ -205,57 +205,44 @@ describe('applyRefusalMessage', () => {
     );
   });
 
-  it('chooses the registry recovery without forwarding the path or OS error', () => {
+  const INVALID_RECORD_COPY =
+    "The frozen snapshot's pins are invalid. Select another valid snapshot, or edit the candidate, re-simulate and approve a new one.";
+
+  it.each([
+    'pattern registry /home/creator/patterns: permission denied',
+    'pattern registry \\\\fileserver\\patterns\\My Pins: access denied',
+    'pattern registry /Users/creator/My Patterns: unreadable',
+  ])('chooses the registry recovery without forwarding detail: %s', (pinDetail) => {
     const error = new NexusClientError(422, 'invalid_input', 'refused', {
       code: 'apply_refused',
       reason: 'approval_pins_unverifiable',
       approval_id: 'apr_123',
-      pin_detail: 'pattern registry /home/creator/patterns: permission denied',
+      pin_detail: pinDetail,
     });
     const message = applyRefusalMessage(error);
     expect(message).toBe(
       'The pattern registry is unreadable. Restore registry access, then retry applying this snapshot.',
     );
-    expect(message).not.toContain('/home/creator/patterns');
-    expect(message).not.toContain('permission denied');
+    expect(message).not.toContain(pinDetail);
+    expect(message).not.toMatch(/[\u005c/]/);
   });
 
-  it('sends an invalid frozen pin record to another snapshot instead of access repair', () => {
+  it.each([
+    'the recorded pins do not decode: expected value',
+    'the recorded pins do not decode: /home/creator/secret/pins.json is malformed',
+    'the recorded pins do not decode: \\\\fileserver\\patterns\\My Pins\\pins.json is malformed',
+    'the approval recorded pins [registry-cleanup@1.0.0=aaa] but the document pins [registry-cleanup@1.0.0=bbb]',
+  ])('drops the free-form invalid-record detail: %s', (pinDetail) => {
     const error = new NexusClientError(422, 'invalid_input', 'refused', {
       code: 'apply_refused',
       reason: 'approval_pins_unverifiable',
       approval_id: 'apr_123',
-      pin_detail: 'the recorded pins do not decode: expected value',
-    });
-    expect(applyRefusalMessage(error)).toBe(
-      "The frozen snapshot's pins are invalid: the recorded pins do not decode: expected value. Select another valid snapshot, or edit the candidate, re-simulate and approve a new one.",
-    );
-  });
-
-  it('keeps a damaged record with a registry-named package on the invalid-record path', () => {
-    const detail =
-      'the approval recorded pins [registry-cleanup@1.0.0=aaa] but the document pins [registry-cleanup@1.0.0=bbb]';
-    const error = new NexusClientError(422, 'invalid_input', 'refused', {
-      code: 'apply_refused',
-      reason: 'approval_pins_unverifiable',
-      approval_id: 'apr_123',
-      pin_detail: detail,
-    });
-    expect(applyRefusalMessage(error)).toBe(
-      `The frozen snapshot's pins are invalid: ${detail}. Select another valid snapshot, or edit the candidate, re-simulate and approve a new one.`,
-    );
-  });
-
-  it('redacts absolute paths from an invalid-record detail', () => {
-    const error = new NexusClientError(422, 'invalid_input', 'refused', {
-      code: 'apply_refused',
-      reason: 'approval_pins_unverifiable',
-      approval_id: 'apr_123',
-      pin_detail: 'the recorded pins do not decode: /home/creator/secret/pins.json is malformed',
+      pin_detail: pinDetail,
     });
     const message = applyRefusalMessage(error);
-    expect(message).toContain('[path] is malformed');
-    expect(message).not.toContain('/home/creator/secret');
+    expect(message).toBe(INVALID_RECORD_COPY);
+    expect(message).not.toContain(pinDetail);
+    expect(message).not.toMatch(/[\u005c/]/);
   });
 
   it('keeps the message of an untyped (transport) failure', () => {
