@@ -302,6 +302,7 @@
       "stale": "轨迹已过期：候选在此次模拟后发生了变化。请重新模拟后再批准。",
       "simulationLevel": "模拟级别",
       "level": {
+        "reachability": "仅可达性；未探索判断分支",
         "judgeBranchReachability": "判断分支可达性：探索默认/线性闭包；指向闭包之外的已声明判断结果各进入一层并标记为折叠，同时落在闭包上的目标仍算已探索",
         "unsupported": "{{level}} —— 当前应用版本不认识该级别，轨迹按不受支持处理"
       },
@@ -313,6 +314,7 @@
       "collapsedNodesCount_other": "折叠的仅备选节点：{{count}} 个（仅进入一层，不展开）",
       "collapsedNodesEmpty": "没有折叠节点：已探索判断节点的所有已声明结果都回到已探索闭包内",
       "collapsedNodesExpand": "展开折叠节点 id",
+      "collapsedNodesUnavailable": "该轨迹版本不提供折叠覆盖信息，因此不会对折叠节点作出任何判断。",
       "effectSummary": "效果摘要",
       "effectFence": "最坏情况效果围栏：{{effect}} —— 是围栏，不是预测。",
       "predictedWaits": "等待点",

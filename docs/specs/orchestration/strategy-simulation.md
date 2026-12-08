@@ -12,7 +12,7 @@ What a strategy simulation reports, what it refuses to claim, and where the disc
 |---|---|
 | Which states are reachable from the entry node | What any node would output |
 | Where the graph can stop and wait (statically) | Whether a wait's signal will actually fire |
-| The worst effect class that can escape, rolled up across nests | What a real judge branch would decide |
+| The maximum declared `effect_class` over explored nodes and collapsed nodes themselves (a collapsed node is not expanded, so no nested body or successor beyond it is included) | What a real judge branch would decide |
 | Which declared judge outcomes are entered one level deep | Which outcome a judge would actually pick |
 | Whether two runs of the same document produce identical bytes | Whether the graph is useful |
 
@@ -70,12 +70,12 @@ signal-conditioned waits. None of them is implied by this document.
   `external` reach no port. A simulator that ever needs to dispatch must do it through a registry that
   is fresh per call; a shared registry would make the isolation claim untestable (see
   `.agents/knowledge/architecture-patterns/isolation-tests-need-observable-difference.md`).
-- **The effect rollup is a fence, not a forecast.** `effect_summary` is the maximum over the explored
-  closure and the collapsed set, plus nested children, under the total order `pure < read <
-  write_candidate < external`, taken from the generated enum's `Ord`. A deferred
-  (`defer_until_apply`) nest contributes its declared class and its body is not walked. An effect
-  that only happens on a collapsed node is reported from that node's own class; anything deeper is
-  not, because the branch is not expanded.
+- **The effect rollup is a fence, not a forecast.** `effect_summary` is the maximum declared
+  `effect_class` over the nodes in the explored closure and in the collapsed set, under the total
+  order `pure < read < write_candidate < external`, taken from the generated enum's `Ord`. A
+  collapsed node contributes only its own declared class: it is not expanded, so nothing reachable
+  through it is counted. A deferred (`defer_until_apply`) nest likewise contributes its declared
+  class and its body is not walked.
 - **The wait list is not exhaustive.** Waits on collapsed nodes are predicted, but a wait reachable
   only *through* a collapsed node is never predicted; the disclosure's bound note states that
   one-level cutoff. Within both sets the list over-reports: a wait the run would never reach is

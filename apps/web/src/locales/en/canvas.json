@@ -307,6 +307,7 @@
       "stale": "Stale trajectory: the candidate changed after this simulation. Re-run Simulate before approving.",
       "simulationLevel": "Simulation level",
       "level": {
+        "reachability": "Reachability only; judge branches not explored",
         "judgeBranchReachability": "Judge branch reachability: the default/linear closure is explored; a declared judge outcome that leads outside it is entered one level and marked collapsed, while a target that is also on the closure stays explored",
         "unsupported": "{{level}} — this app version does not know this level, so the trajectory is treated as unsupported"
       },
@@ -321,6 +322,7 @@
       "collapsedNodesCount_other": "Collapsed alternate-only: {{count}} nodes (entered one level, not expanded)",
       "collapsedNodesEmpty": "No collapsed nodes: every declared judge outcome of the explored judges led back into the explored closure",
       "collapsedNodesExpand": "Show collapsed node ids",
+      "collapsedNodesUnavailable": "Collapse coverage is unavailable for this trajectory version, so no claim is made about collapsed nodes.",
       "effectSummary": "Effect summary",
       "effectFence": "Worst-case effect fence: {{effect}} — a fence, not a forecast.",
       "predictedWaits": "Wait points",
