@@ -673,6 +673,19 @@ pub struct EngineSharedState {
     trace_home: std::sync::RwLock<Option<std::path::PathBuf>>,
 }
 
+/// One unresolved ancestor in a run-id lineage walk.
+struct UnresolvedLineage {
+    session_id: String,
+    parent: Option<String>,
+}
+
+/// The parent pointer a context declares, if any.
+fn parent_session_id_of(context: &graph_flow::Context) -> Option<String> {
+    context
+        .get::<String>("_parent_session_id")
+        .filter(|parent| !parent.is_empty())
+}
+
 impl EngineSharedState {
     /// Create empty shared state with the given storage.
     pub fn new(storage: Arc<dyn SessionStorage>) -> Self {
@@ -763,37 +776,108 @@ impl EngineSharedState {
             self.run_ids
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(session_id.to_string(), run_id);
+                .entry(session_id.to_string())
+                // An existing live identity is never overwritten by a later
+                // admission attempt.
+                .or_insert(run_id);
         }
     }
 
-    /// Rewrite a context's `_run_id` from the registry.
-    ///
-    /// A registered session keeps exactly its trusted id. A session with no
-    /// registered identity (a restored pre-existing row, or a caller-fabricated
-    /// one) mints a fresh id and registers it — a context value is never
-    /// adopted, so it cannot forge another run. Returns whether the context
-    /// changed.
-    fn enforce_registered_run_id(
-        &self,
-        session_id: &str,
-        context: &graph_flow::Context,
-    ) -> Result<bool, graph_flow::GraphError> {
-        if let Some(run_id) = self.registered_run_id(session_id) {
-            let current: String = context.get("_run_id").unwrap_or_default();
-            if current == run_id {
-                return Ok(false);
-            }
-            context.set("_run_id", run_id)?;
-            return Ok(true);
-        }
-        let minted = crate::tasks::generate_run_id().0;
-        context.set("_run_id", minted.clone())?;
+    /// Register an explicit session → run-id mapping, keeping any existing one.
+    fn register_run_id(&self, session_id: &str, run_id: &str) {
         self.run_ids
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(session_id.to_string(), minted);
-        Ok(true)
+            .entry(session_id.to_string())
+            .or_insert_with(|| run_id.to_string());
+    }
+
+    /// Whether a persisted row is a valid v1 run that may be mutated.
+    ///
+    /// Engines without a workflow store (in-memory) have no legacy-v0 concept,
+    /// so their rows are treated as valid. A store row must report
+    /// `execution_version >= 1` to be touched.
+    async fn is_valid_v1_row(&self, session_id: &str) -> Result<bool, graph_flow::GraphError> {
+        let Some(store) = &self.workflow_store else {
+            return Ok(true);
+        };
+        match store
+            .load_run(&SessionId(session_id.to_string()))
+            .await
+            .map_err(|error| {
+                graph_flow::GraphError::StorageError(format!(
+                    "run identity: load '{session_id}': {error}"
+                ))
+            })? {
+            Some(record) => Ok(record.execution_version >= 1),
+            None => Ok(false),
+        }
+    }
+
+    /// Resolve (or mint) the trusted run id for a session.
+    ///
+    /// Registry-first. An unregistered session follows `_parent_session_id`
+    /// through the SAME resolution, so a restored child inherits the identity
+    /// established for its restored root instead of minting a separate one. The
+    /// walk is bounded (a cyclic/broken chain starts a fresh lineage). A new
+    /// lineage id is registered for every resolved session; an unregistered
+    /// parent row is rewritten and persisted only when it is a valid v1 run
+    /// (legacy v0 rows stay untouched). No context value is ever adopted.
+    async fn trusted_run_id_for(
+        &self,
+        session_id: &str,
+        context: &graph_flow::Context,
+    ) -> Result<String, graph_flow::GraphError> {
+        if let Some(run_id) = self.registered_run_id(session_id) {
+            return Ok(run_id);
+        }
+
+        // Walk up from the requested session, collecting unregistered
+        // ancestors until a registered one (or a lineage root) is found.
+        let mut chain = vec![UnresolvedLineage {
+            session_id: session_id.to_string(),
+            parent: parent_session_id_of(context),
+        }];
+        let mut inherited: Option<String> = None;
+        for _ in 0..8 {
+            let Some(parent) = chain.last().and_then(|entry| entry.parent.clone()) else {
+                break;
+            };
+            if parent == session_id || chain.iter().any(|entry| entry.session_id == parent) {
+                break;
+            }
+            if let Some(run_id) = self.registered_run_id(&parent) {
+                inherited = Some(run_id);
+                break;
+            }
+            let Some(parent_session) = self.storage.get(&parent).await? else {
+                break;
+            };
+            chain.push(UnresolvedLineage {
+                session_id: parent,
+                parent: parent_session_id_of(&parent_session.context),
+            });
+        }
+
+        let lineage_id = inherited.unwrap_or_else(|| crate::tasks::generate_run_id().0);
+
+        // Register the whole unregistered lineage bottom-up; persist an
+        // ancestor rewrite only when that row is a valid v1 run.
+        for entry in chain.iter().rev() {
+            self.register_run_id(&entry.session_id, &lineage_id);
+            if entry.session_id == session_id {
+                continue;
+            }
+            let Some(parent_session) = self.storage.get(&entry.session_id).await? else {
+                continue;
+            };
+            let current: String = parent_session.context.get("_run_id").unwrap_or_default();
+            if current != lineage_id && self.is_valid_v1_row(&entry.session_id).await? {
+                parent_session.context.set("_run_id", lineage_id.clone())?;
+                self.storage.save(parent_session).await?;
+            }
+        }
+        Ok(lineage_id)
     }
 
     /// Sanitize a persisted session's trusted trace identity at a step
@@ -821,9 +905,18 @@ impl EngineSharedState {
         let trusted = self.trusted_nexus_home();
         let mut changed = crate::tasks::sanitize_trace_home(&session.context, trusted.as_deref())
             .map_err(EngineError::GraphFlow)?;
-        changed |= self
-            .enforce_registered_run_id(&session_id.0, &session.context)
+        let trusted_run_id = self
+            .trusted_run_id_for(&session_id.0, &session.context)
+            .await
             .map_err(EngineError::GraphFlow)?;
+        let current_run_id: String = session.context.get("_run_id").unwrap_or_default();
+        if current_run_id != trusted_run_id {
+            session
+                .context
+                .set("_run_id", trusted_run_id)
+                .map_err(EngineError::GraphFlow)?;
+            changed = true;
+        }
         if !changed {
             return Ok(false);
         }
@@ -2318,39 +2411,20 @@ impl EngineSharedState {
         session_mut
             .context
             .set("_parent_session_id", params.parent_session_id.clone())?;
-        // Run identity is engine authority: a child ALWAYS takes the parent's
-        // registered run id (falling back to the persisted parent context)
-        // over anything in `initial_context`, so a caller can neither forge
-        // another run's file nor detach the child by supplying one. A storage
-        // failure propagates; a genuinely absent parent was handled above and
-        // lets the engine mint a fresh id.
-        let parent_run_id = match self.registered_run_id(&params.parent_session_id) {
-            Some(run_id) => Some(run_id),
-            None => match self
-                .storage
-                .get(&params.parent_session_id)
-                .await
-                .map_err(EngineError::GraphFlow)?
-            {
-                Some(parent_session) => parent_session
-                    .context
-                    .get::<String>("_run_id")
-                    .filter(|run_id| !run_id.is_empty()),
-                None => None,
-            },
+        // Run identity is engine authority: the parent's REGISTRY entry is the
+        // only source. When the parent has none (unknown/restored), a fresh
+        // lineage id is minted and registered for it — a persisted or
+        // caller-supplied context value is never adopted.
+        let parent_run_id = if let Some(run_id) = self.registered_run_id(&params.parent_session_id)
+        {
+            run_id
+        } else {
+            let minted = crate::tasks::generate_run_id().0;
+            self.register_run_id(&params.parent_session_id, &minted);
+            minted
         };
-        match parent_run_id {
-            Some(run_id) => {
-                session_mut.context.set("_run_id", run_id)?;
-            }
-            None => {
-                // No trusted parent identity: discard any caller value and mint
-                // one below.
-                session_mut.context.remove("_run_id");
-            }
-        }
+        session_mut.context.set("_run_id", parent_run_id)?;
         self.seed_run_identity(&session_mut.context)?;
-        self.register_context_run_id(&child_session_id, &session_mut.context);
 
         if let Some(store) = &self.workflow_store {
             let root_record = store
@@ -2393,6 +2467,9 @@ impl EngineSharedState {
         } else {
             self.storage.save(session_mut.clone()).await?;
         }
+        // Register only after the child row persisted: a failed admission must
+        // not claim an identity.
+        self.register_context_run_id(&child_session_id, &session_mut.context);
 
         self.register_cancellation(&SessionId(child_session_id.clone()));
 
@@ -2914,8 +2991,7 @@ impl OrchestrationEngine for EngineProxy {
         // is honored; without one the marker is cleared (tracing disabled)
         // instead of being inherited from any context.
         self.state.seed_run_identity(&session.context)?;
-        self.state
-            .register_context_run_id(&session_id, &session.context);
+        let seeded_run_id: String = session.context.get("_run_id").unwrap_or_default();
         if self.state.workflow_store.is_some() {
             return Err(EngineError::GraphFlow(graph_flow::GraphError::StorageError(
                 "start_session_with_graph cannot create a recoverable run without a preset descriptor"
@@ -2923,6 +2999,9 @@ impl OrchestrationEngine for EngineProxy {
             )));
         }
         self.state.storage.save(session).await?;
+        // Register only after the row persisted (a duplicate/conflict save
+        // keeps any existing live identity untouched).
+        self.state.register_run_id(&session_id, &seeded_run_id);
         let runner = Arc::new(graph_flow::FlowRunner::new(
             graph,
             self.state.storage.clone(),
@@ -3986,8 +4065,6 @@ impl GraphFlowEngine {
             let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
             session.context.set("_session_id", session_id.clone())?;
             self.seed_run_identity(&session.context)?;
-            self.state
-                .register_context_run_id(&session_id, &session.context);
             if !creator_id.is_empty() {
                 session.context.set("_creator_id", creator_id.to_string())?;
             }
@@ -4003,6 +4080,8 @@ impl GraphFlowEngine {
                     &RunStateV1::default(),
                 )
                 .await?;
+            self.state
+                .register_context_run_id(&session_id, &session.context);
             let sid = SessionId(session_id.clone());
             self.register_cancellation(&sid);
             let runner = Arc::new(FlowRunner::new(graph, self.state.storage.clone()));
@@ -4150,8 +4229,6 @@ impl GraphFlowEngine {
                 graph_flow::Session::new_from_task(session_id.to_string(), &start_task_id);
             session.context.set("_session_id", session_id.to_string())?;
             self.seed_run_identity(&session.context)?;
-            self.state
-                .register_context_run_id(session_id, &session.context);
             if !creator_id.is_empty() {
                 session.context.set("_creator_id", creator_id.to_string())?;
             }
@@ -4175,6 +4252,8 @@ impl GraphFlowEngine {
                     &RunStateV1::default(),
                 )
                 .await?;
+            self.state
+                .register_context_run_id(session_id, &session.context);
             let sid = SessionId(session_id.to_string());
             self.register_cancellation(&sid);
             let runner = Arc::new(FlowRunner::new(graph, self.state.storage.clone()));
@@ -4276,8 +4355,6 @@ impl GraphFlowEngine {
         let session = graph_flow::Session::new_from_task(session_id.to_string(), &start_task_id);
         session.context.set("_session_id", session_id.to_string())?;
         self.seed_run_identity(&session.context)?;
-        self.state
-            .register_context_run_id(session_id, &session.context);
         if !creator_id.is_empty() {
             session.context.set("_creator_id", creator_id.to_string())?;
         }
@@ -4308,6 +4385,8 @@ impl GraphFlowEngine {
                 admission_gate.as_ref(),
             )
             .await?;
+        self.state
+            .register_context_run_id(session_id, &session.context);
         let sid = SessionId(session_id.to_string());
         self.register_cancellation(&sid);
         let runner = Arc::new(FlowRunner::new(graph, self.state.storage.clone()));
@@ -4369,8 +4448,7 @@ impl GraphFlowEngine {
         let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
         session.context.set("_session_id", session_id.clone())?;
         self.seed_run_identity(&session.context)?;
-        self.state
-            .register_context_run_id(&session_id, &session.context);
+        let seeded_run_id: String = session.context.get("_run_id").unwrap_or_default();
         if let Some(creator_id) = creator_id {
             session.context.set("_creator_id", creator_id.to_string())?;
         }
@@ -4407,6 +4485,8 @@ impl GraphFlowEngine {
         } else {
             self.state.storage.save(session).await?;
         }
+        // Register only after persistence succeeded.
+        self.state.register_run_id(&session_id, &seeded_run_id);
 
         let runner = Arc::new(FlowRunner::new(graph, self.state.storage.clone()));
         self.state
@@ -4511,8 +4591,7 @@ impl OrchestrationEngine for GraphFlowEngine {
         // `Context` exposes no caller-set values, so this path always mints
         // its run id (and the trusted-home marker when one is configured).
         self.seed_run_identity(&session.context)?;
-        self.state
-            .register_context_run_id(&session_id, &session.context);
+        let seeded_run_id: String = session.context.get("_run_id").unwrap_or_default();
         if let Some(store) = &self.state.workflow_store {
             let (source, preset_version) = self.resolve_source_identity(&key.preset_id)?;
             let descriptor = RunDescriptorV1 {
@@ -4544,6 +4623,9 @@ impl OrchestrationEngine for GraphFlowEngine {
         } else {
             self.state.storage.save(session).await?;
         }
+        // Register only after persistence succeeded; a duplicate/conflict keeps
+        // any existing live identity untouched.
+        self.state.register_run_id(&session_id, &seeded_run_id);
 
         let summary = SessionSummary {
             session_id: SessionId(session_id.clone()),
@@ -5566,63 +5648,184 @@ mod tests {
         assert_eq!(execution_version, 0, "the legacy row stays v0");
     }
 
-    /// A parent-context read failure while inheriting the run id must
-    /// propagate; the spawn must not fall back to a fresh, detached id.
-    struct FailingParentReadStorage {
-        inner: Arc<dyn SessionStorage>,
-        fail_id: String,
-    }
-
-    #[async_trait]
-    impl SessionStorage for FailingParentReadStorage {
-        async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
-            self.inner.save(session).await
-        }
-
-        async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
-            if id == self.fail_id {
-                return Err(graph_flow::GraphError::StorageError(
-                    "injected parent read failure".to_string(),
-                ));
-            }
-            self.inner.get(id).await
-        }
-
-        async fn delete(&self, id: &str) -> graph_flow::Result<()> {
-            self.inner.delete(id).await
-        }
-    }
-
+    /// I-000628 PR #893: a spawn never adopts a persisted parent context run
+    /// id. With no registry entry the engine mints a lineage id (ignoring the
+    /// forged row value) and registers it for the parent too.
     #[tokio::test]
-    async fn spawn_propagates_parent_context_read_failure() {
-        let inner: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
-        let storage: Arc<dyn SessionStorage> = Arc::new(FailingParentReadStorage {
-            inner,
-            fail_id: "parent-read-fail".to_string(),
-        });
-        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
-            CapabilityRegistry::with_builtins(),
-        ));
-        let engine = GraphFlowEngine::new_with_storage(storage, caps);
-        let inner_graph = Arc::new(
-            graph_flow::GraphBuilder::new("read-fail-child")
+    async fn unregistered_parent_context_cannot_forge_run_id() {
+        let engine = test_engine();
+        let forged = "run_forgedparentcontext00000000001";
+        let parent_id = "unregistered-parent".to_string();
+        let parent_session = graph_flow::Session::new_from_task(parent_id.clone(), "");
+        parent_session
+            .context
+            .set("_run_id", forged)
+            .expect("forge parent run id");
+        engine
+            .state
+            .storage
+            .save(parent_session)
+            .await
+            .expect("persist unregistered parent");
+
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("unregistered-parent-child")
                 .add_task(Arc::new(crate::tasks::ManualWaitTask))
                 .build()
                 .expect("child graph"),
         );
-
-        let err = engine
+        let child = engine
             .state
             .spawn_child_session_internal(ChildSessionParams {
-                parent_session_id: "parent-read-fail".to_string(),
-                inner_graph,
+                parent_session_id: parent_id.clone(),
+                inner_graph: inner,
                 initial_context: graph_flow::Context::new(),
             })
             .await
-            .expect_err("a parent read failure must propagate");
-        assert!(
-            err.to_string().contains("injected parent read failure"),
-            "the storage error must surface: {err}"
+            .expect("spawn child");
+
+        let child_run_id: String = engine
+            .get_context(&child)
+            .await
+            .expect("child context")
+            .get("_run_id")
+            .expect("child run id");
+        assert_ne!(child_run_id, forged, "the persisted value is never adopted");
+        assert_eq!(
+            engine.state.registered_run_id(&parent_id).as_deref(),
+            Some(child_run_id.as_str()),
+            "the minted lineage id is registered for the parent"
+        );
+    }
+
+    /// I-000628 PR #893: a restored child resolves its parent through the
+    /// registry/lineage and inherits the SAME new correlation id as the
+    /// restored root instead of minting a separate one.
+    #[tokio::test]
+    async fn restored_child_inherits_parent_lineage_id() {
+        let storage: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
+        let caps = || {
+            nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+                CapabilityRegistry::with_builtins(),
+            ))
+        };
+        let first = GraphFlowEngine::new_with_storage(storage.clone(), caps());
+
+        let root_graph = Arc::new(
+            graph_flow::GraphBuilder::new("lineage-root")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("root graph"),
+        );
+        let root = first
+            .start_session("novel-writing", root_graph)
+            .await
+            .expect("start root");
+        let child_graph = Arc::new(
+            graph_flow::GraphBuilder::new("lineage-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let child = first
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: root.0.clone(),
+                inner_graph: child_graph.clone(),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+        let root_run_id_before: String = first
+            .get_context(&root)
+            .await
+            .expect("root context")
+            .get("_run_id")
+            .expect("root run id");
+        drop(first);
+
+        // Restored child carries a forged id but points at its real parent.
+        let forged = "run_restoredchildforged000000000001";
+        let stored_child = storage
+            .get(&child.0)
+            .await
+            .expect("get child")
+            .expect("child exists");
+        stored_child
+            .context
+            .set("_run_id", forged)
+            .expect("forge child run id");
+        stored_child
+            .context
+            .set("_parent_session_id", root.0.clone())
+            .expect("child parent pointer");
+        storage.save(stored_child).await.expect("persist child");
+
+        let second = GraphFlowEngine::new_with_storage(storage.clone(), caps());
+        second.state.runners.write().await.insert(
+            child.0.clone(),
+            Arc::new(graph_flow::FlowRunner::new(child_graph, storage.clone())),
+        );
+        second.run_step(&child).await.expect("child step runs");
+
+        let child_run_id: String = second
+            .get_context(&child)
+            .await
+            .expect("child context")
+            .get("_run_id")
+            .expect("child run id");
+        let root_run_id: String = second
+            .get_context(&root)
+            .await
+            .expect("root context")
+            .get("_run_id")
+            .expect("root run id");
+        assert_ne!(child_run_id, forged, "the forged value never wins");
+        assert_eq!(
+            child_run_id, root_run_id,
+            "the restored child shares the restored root's new correlation id"
+        );
+        assert_ne!(
+            root_run_id, root_run_id_before,
+            "the registry was empty, so the restored lineage starts a new id"
+        );
+    }
+
+    /// I-000628 PR #893: a duplicate admission that fails to persist does not
+    /// insert or overwrite the live registry identity.
+    #[tokio::test]
+    async fn failed_duplicate_admission_preserves_registry_identity() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _pool) = durable_engine(&db).await;
+        let key = SessionKey {
+            creator_id: "alice".to_string(),
+            preset_id: "novel-writing".to_string(),
+            instance_id: "duplicate-admission".to_string(),
+        };
+        let session = engine
+            .new_session(key.clone(), Context::new())
+            .await
+            .expect("first admission");
+        let live_run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("session context")
+            .get("_run_id")
+            .expect("registered run id");
+        assert_eq!(
+            engine.state.registered_run_id(&session.0).as_deref(),
+            Some(live_run_id.as_str())
+        );
+
+        // Same session id: persistence must fail and leave the mapping alone.
+        engine
+            .new_session(key, Context::new())
+            .await
+            .expect_err("a duplicate admission cannot re-create the row");
+        assert_eq!(
+            engine.state.registered_run_id(&session.0).as_deref(),
+            Some(live_run_id.as_str()),
+            "the live identity is preserved"
         );
     }
 
