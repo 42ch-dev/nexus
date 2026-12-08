@@ -2459,15 +2459,8 @@ impl EngineSharedState {
         session_mut
             .context
             .set("_parent_session_id", params.parent_session_id.clone())?;
-        // Run identity is engine authority: the parent's REGISTRY entry is the
-        // only source. Publish the parent/child entries (tracked) BEFORE the
-        // single child save and write the winning child id into the context
-        // first, so the persisted row already carries it — no fallible write is
-        // needed after publication. A failed spawn rolls back only the entries
-        // this call inserted.
-        // Resolve and validate the persisted parent BEFORE any registry
-        // mutation: no mapping may be published for a parent that fails
-        // existence/v1 authority, and this step performs no writes.
+        // Run identity is engine authority. Resolve and validate the persisted
+        // parent BEFORE any registry mutation; only then establish lineage.
         let parent_descriptor = if let Some(store) = &self.workflow_store {
             let root_record = store
                 .load_run(&SessionId(params.parent_session_id.clone()))
@@ -2476,7 +2469,8 @@ impl EngineSharedState {
             if root_record.execution_version < 1 {
                 return Err(EngineError::GraphFlow(
                     graph_flow::GraphError::StorageError(format!(
-                        "spawn_child_session '{}': parent run is a legacy v0 row                          (no v1 authority)",
+                        "spawn_child_session '{}': parent run is a legacy v0 row \
+                         (no v1 authority)",
                         params.parent_session_id
                     )),
                 ));
@@ -2489,20 +2483,31 @@ impl EngineSharedState {
                 )))
             })?)
         } else {
+            // Non-durable: the parent session must still exist.
+            if self
+                .storage
+                .get(&params.parent_session_id)
+                .await
+                .map_err(EngineError::GraphFlow)?
+                .is_none()
+            {
+                return Err(EngineError::SessionNotFound(
+                    params.parent_session_id.clone(),
+                ));
+            }
             None
         };
 
-        // The parent is proven valid: establish its trusted lineage id. This
-        // mapping is now trusted and MUST remain even if the child admission
-        // fails/cancels, because concurrent spawns may already use it.
-        let parent_run_id = if let Some(run_id) = self.registered_run_id(&params.parent_session_id)
-        {
-            run_id
-        } else {
-            let minted = crate::tasks::generate_run_id().0;
-            self.register_run_id_tracked(&params.parent_session_id, &minted)
-                .0
-        };
+        // The parent is proven valid. Resolve its trusted lineage id through
+        // the same authoritative route restoration uses — registry, then
+        // durable descriptor / private spawn edge — instead of minting a fresh
+        // id for an unregistered parent. This mapping is now trusted and MUST
+        // remain even if the child admission fails/cancels, because concurrent
+        // spawns may already use it.
+        let parent_run_id = self
+            .trusted_run_id_for(&params.parent_session_id)
+            .await
+            .map_err(EngineError::GraphFlow)?;
 
         // Stage the child mapping with tracked ownership and put the actual
         // winner into the context BEFORE the single child save.
@@ -5427,6 +5432,15 @@ mod tests {
         let home = tempfile::TempDir::new().unwrap();
         let mut engine = test_engine();
         engine.set_nexus_home(home.path().to_path_buf());
+        engine
+            .state
+            .storage
+            .save(graph_flow::Session::new_from_task(
+                "parent-1".to_string(),
+                "",
+            ))
+            .await
+            .expect("persist parent");
 
         let inner = Arc::new(
             graph_flow::GraphBuilder::new("spawn-trusted-home")
@@ -6118,6 +6132,152 @@ mod tests {
         async fn delete(&self, id: &str) -> graph_flow::Result<()> {
             self.inner.delete(id).await
         }
+    }
+
+    /// A grandchild spawned through an unregistered intermediate still resolves
+    /// the registered root's lineage id via the private spawn edges.
+    #[tokio::test]
+    async fn grandchild_spawn_inherits_root_id_through_unregistered_intermediate() {
+        let engine = test_engine();
+        let root = engine
+            .start_session(
+                "novel-writing",
+                Arc::new(
+                    graph_flow::GraphBuilder::new("lineage-root-three")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("root graph"),
+                ),
+            )
+            .await
+            .expect("start root");
+        let root_run_id: String = engine
+            .get_context(&root)
+            .await
+            .expect("root context")
+            .get("_run_id")
+            .expect("root id");
+        let intermediate = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: root.0.clone(),
+                inner_graph: Arc::new(
+                    graph_flow::GraphBuilder::new("lineage-middle")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("middle graph"),
+                ),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn intermediate");
+        // Simulate a restart of the registry for the intermediate only.
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&intermediate.0);
+
+        let grandchild = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: intermediate.0.clone(),
+                inner_graph: Arc::new(
+                    graph_flow::GraphBuilder::new("lineage-leaf")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("leaf graph"),
+                ),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn grandchild");
+        assert_eq!(
+            engine
+                .get_context(&grandchild)
+                .await
+                .expect("grandchild context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(root_run_id.as_str()),
+            "the grandchild inherits the registered root lineage id"
+        );
+        assert_eq!(
+            engine.state.registered_run_id(&intermediate.0).as_deref(),
+            Some(root_run_id.as_str()),
+            "the intermediate is registered with the resolved lineage id"
+        );
+    }
+
+    /// Without a workflow store a missing parent session still refuses the
+    /// spawn and publishes no mapping.
+    #[tokio::test]
+    async fn no_store_missing_parent_errors_without_mapping() {
+        let engine = test_engine();
+        let err = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: "missing-nostore-parent".to_string(),
+                inner_graph: Arc::new(
+                    graph_flow::GraphBuilder::new("missing-nostore-child")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("child graph"),
+                ),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect_err("a missing parent refuses the spawn");
+        assert!(
+            err.to_string().contains("missing-nostore-parent"),
+            "the refusal names the missing parent: {err}"
+        );
+        assert!(
+            engine
+                .state
+                .registered_run_id("missing-nostore-parent")
+                .is_none(),
+            "no mapping is published for a missing parent"
+        );
+    }
+
+    /// Without a workflow store, a valid parent still establishes lineage via
+    /// the registry/private-edge route.
+    #[tokio::test]
+    async fn no_store_valid_parent_lineage_works() {
+        let engine = test_engine();
+        let parent_id = "valid-nostore-parent".to_string();
+        engine
+            .state
+            .storage
+            .save(graph_flow::Session::new_from_task(parent_id.clone(), ""))
+            .await
+            .expect("persist parent");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent_id.clone(),
+                inner_graph: Arc::new(
+                    graph_flow::GraphBuilder::new("valid-nostore-child")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("child graph"),
+                ),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+        let child_run_id: String = engine
+            .get_context(&child)
+            .await
+            .expect("child context")
+            .get("_run_id")
+            .expect("child id");
+        assert_eq!(
+            engine.state.registered_run_id(&parent_id).as_deref(),
+            Some(child_run_id.as_str())
+        );
     }
 
     /// Two spawns racing on one parent: the first validates and publishes the
@@ -6815,6 +6975,15 @@ mod tests {
     #[tokio::test]
     async fn spawn_child_without_trusted_home_removes_marker() {
         let engine = test_engine();
+        engine
+            .state
+            .storage
+            .save(graph_flow::Session::new_from_task(
+                "parent-1".to_string(),
+                "",
+            ))
+            .await
+            .expect("persist parent");
         let inner = Arc::new(
             graph_flow::GraphBuilder::new("spawn-untrusted-home")
                 .add_task(Arc::new(crate::tasks::ManualWaitTask))
