@@ -86,6 +86,40 @@ pub(crate) fn ensure_run_id(context: &graph_flow::Context) -> Result<(), graph_f
     Ok(())
 }
 
+/// Overwrite (or clear) the trace-home marker from the trusted engine root.
+///
+/// A caller- or restored-row-supplied value is never preserved: with a trusted
+/// home the marker is rewritten to it, without one the marker is removed, so
+/// tracing fails closed instead of redirecting writes. Returns whether the
+/// context changed.
+pub(crate) fn sanitize_trace_home(
+    context: &graph_flow::Context,
+    trusted_home: Option<&Path>,
+) -> Result<bool, graph_flow::GraphError> {
+    let expected = trusted_home.and_then(Path::to_str).unwrap_or_default();
+    let current: String = context.get(TRACE_HOME_KEY).unwrap_or_default();
+    if current == expected {
+        return Ok(false);
+    }
+    if expected.is_empty() {
+        context.remove(TRACE_HOME_KEY);
+    } else {
+        context.set(TRACE_HOME_KEY, expected)?;
+    }
+    Ok(true)
+}
+
+/// Seed run correlation on a new context: mint `_run_id` (preserving a
+/// supplied one) and bind the trace home to the trusted engine root only.
+pub(crate) fn seed_run_identity(
+    context: &graph_flow::Context,
+    trusted_home: Option<&Path>,
+) -> Result<(), graph_flow::GraphError> {
+    ensure_run_id(context)?;
+    sanitize_trace_home(context, trusted_home)?;
+    Ok(())
+}
+
 /// Trace context for one `CapabilityTask::run` invocation.
 struct CapabilityCallTrace {
     call_id: NexusCapabilityCallId,
@@ -221,13 +255,6 @@ impl CapabilityTask {
         context: &graph_flow::Context,
         input: Value,
     ) -> Result<(TaskResult, NexusTraceStatus), graph_flow::GraphError> {
-        // A capability invocation may perform an external effect (capability
-        // calls can trigger provider/prompt/host activity). Mark the step as
-        // having performed a potentially-external effect so a failed
-        // post-effect `commit_transition` can persist an interrupted
-        // disposition rather than blindly rewinding (Important 3).
-        context.set(crate::engine::EXTERNAL_EFFECT_MARKER, true)?;
-
         match cap.run(input).await {
             Ok(output) => {
                 context.set("_capability_output", output)?;
@@ -297,6 +324,10 @@ impl Task for CapabilityTask {
                 )));
             }
         };
+
+        // A resolved invocation may perform an external effect even if the
+        // trace start below fails, so the step is marked BEFORE any trace work.
+        context.set(crate::engine::EXTERNAL_EFFECT_MARKER, true)?;
 
         let started_at = chrono::Utc::now().to_rfc3339();
         let trace = CapabilityCallTrace::start(&context, &name, &started_at).await?;
@@ -4416,6 +4447,12 @@ mod tests {
             ctx.get::<String>("_capability_error").as_deref(),
             Some("cancelled")
         );
+        // The effect marker is set after resolution and before trace work, so
+        // a resolved invocation carries it even when the call is cancelled.
+        assert_eq!(
+            ctx.get::<bool>(crate::engine::EXTERNAL_EFFECT_MARKER),
+            Some(true)
+        );
 
         let call_id: String = ctx
             .get("_last_capability_call_id")
@@ -4445,6 +4482,11 @@ mod tests {
         assert!(
             !nexus_home.join("acp").exists(),
             "a non-invocation must not create a trace file"
+        );
+        assert!(
+            ctx.get::<bool>(crate::engine::EXTERNAL_EFFECT_MARKER)
+                .is_none(),
+            "a non-invocation must not mark an external effect"
         );
     }
 
