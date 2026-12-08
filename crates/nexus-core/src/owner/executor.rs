@@ -416,6 +416,38 @@ mod tests {
     const WORK_ID: &str = "wrk_seam";
     const WORK_REF: &str = "demo";
 
+    /// Record every `works.runtime_lock_holder` transition in this fixture's
+    /// isolated database, so a batch test observes the real acquire/release
+    /// sequence at the production executor boundary.
+    async fn record_lock_transitions(pool: &sqlx::SqlitePool) {
+        for sql in [
+            "CREATE TABLE lock_transitions (
+                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                 old_holder TEXT,
+                 new_holder TEXT
+             )",
+            "CREATE TRIGGER record_lock_transition
+             AFTER UPDATE OF runtime_lock_holder ON works
+             WHEN OLD.runtime_lock_holder IS NOT NEW.runtime_lock_holder
+             BEGIN
+                 INSERT INTO lock_transitions (old_holder, new_holder)
+                 VALUES (OLD.runtime_lock_holder, NEW.runtime_lock_holder);
+             END",
+        ] {
+            sqlx::query(sql)
+                .execute(pool)
+                .await
+                .expect("lock transition recorder");
+        }
+    }
+
+    async fn lock_transitions(pool: &sqlx::SqlitePool) -> Vec<(Option<String>, Option<String>)> {
+        sqlx::query_as("SELECT old_holder, new_holder FROM lock_transitions ORDER BY seq")
+            .fetch_all(pool)
+            .await
+            .expect("lock transitions")
+    }
+
     /// The shape a scaffold builtin holds: the orchestration trait handle,
     /// received at construction, never a `nexus_core` type.
     struct BuiltinLikeCaller {
@@ -577,10 +609,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn commit_work_artifact_batch_commits_every_artifact() {
+    async fn commit_work_artifact_batch_acquires_and_releases_the_work_lock_once() {
         let home = tempfile::tempdir().expect("temp home");
         let workspace = tempfile::tempdir().expect("temp workspace");
         let (pool, executor) = seam(home.path(), workspace.path()).await;
+        record_lock_transitions(&pool).await;
 
         executor
             .commit_work_artifact_batch(WorkArtifactBatchInput {
@@ -590,6 +623,10 @@ mod tests {
                     WorkArtifactBatchEntry {
                         rel_child: "Body/chapter-01.md".to_string(),
                         content: "# Chapter 1\n".to_string(),
+                    },
+                    WorkArtifactBatchEntry {
+                        rel_child: "Body/chapter-02.md".to_string(),
+                        content: "# Chapter 2\n".to_string(),
                     },
                     WorkArtifactBatchEntry {
                         rel_child: "README.md".to_string(),
@@ -602,6 +639,7 @@ mod tests {
 
         for (rel, expected) in [
             ("Body/chapter-01.md", "# Chapter 1\n"),
+            ("Body/chapter-02.md", "# Chapter 2\n"),
             ("README.md", "# Demo\n"),
         ] {
             assert_eq!(
@@ -610,6 +648,28 @@ mod tests {
                 expected
             );
         }
+
+        // The database itself reports one acquire (`NULL → holder`) followed by
+        // one release of that same holder. A per-file dispatch would log a
+        // cycle per artifact.
+        let transitions = lock_transitions(&pool).await;
+        assert_eq!(
+            transitions.len(),
+            2,
+            "exactly one acquire and one release: {transitions:?}"
+        );
+        let (old, new) = &transitions[0];
+        assert!(old.is_none(), "the batch starts unheld: {transitions:?}");
+        let held = new.as_deref().expect("the first transition takes a holder");
+        assert!(
+            held.starts_with("cli:tool:fs_write:"),
+            "the batch's own holder: {held}"
+        );
+        assert_eq!(
+            transitions[1],
+            (Some(held.to_string()), None),
+            "the release clears the holder the batch acquired"
+        );
         assert_eq!(
             nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
                 .await

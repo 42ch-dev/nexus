@@ -230,10 +230,6 @@ pub(crate) trait WorkArtifactPort {
 pub(crate) struct FsWorkArtifactPort {
     pool: SqlitePool,
     nexus_home: PathBuf,
-    /// Runtime-lock acquisitions this port performed; a batch test reads it to
-    /// prove one acquire covers every artifact.
-    #[cfg(test)]
-    lock_acquires: std::sync::atomic::AtomicUsize,
 }
 
 /// Reconcile admits only an absolute workspace root.
@@ -301,12 +297,7 @@ fn check_works_boundary(
 impl FsWorkArtifactPort {
     /// Build the adapter for one dispatch.
     pub(crate) const fn new(pool: SqlitePool, nexus_home: PathBuf) -> Self {
-        Self {
-            pool,
-            nexus_home,
-            #[cfg(test)]
-            lock_acquires: std::sync::atomic::AtomicUsize::new(0),
-        }
+        Self { pool, nexus_home }
     }
 
     /// Refuse a child that is absolute or walks out of `Works/<work_ref>/`.
@@ -390,18 +381,7 @@ impl FsWorkArtifactPort {
         creator_id: &str,
         work_id: &str,
     ) -> Result<WorkLock, NexusApiError> {
-        let lock = WorkLock::acquire(&self.pool, creator_id, work_id, "tool:fs_write").await?;
-        #[cfg(test)]
-        self.lock_acquires
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(lock)
-    }
-
-    /// Runtime-lock acquisitions this port performed.
-    #[cfg(test)]
-    fn lock_acquires(&self) -> usize {
-        self.lock_acquires
-            .load(std::sync::atomic::Ordering::Relaxed)
+        WorkLock::acquire(&self.pool, creator_id, work_id, "tool:fs_write").await
     }
 
     /// Write every artifact under an already-held lock, in batch order.
@@ -796,6 +776,60 @@ mod tests {
             .expect("holder read")
     }
 
+    /// Record every `works.runtime_lock_holder` transition in this fixture's
+    /// isolated database, so a batch test observes the real acquire/release
+    /// sequence instead of a helper-local count.
+    async fn record_lock_transitions(pool: &SqlitePool) {
+        for sql in [
+            "CREATE TABLE lock_transitions (
+                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                 old_holder TEXT,
+                 new_holder TEXT
+             )",
+            "CREATE TRIGGER record_lock_transition
+             AFTER UPDATE OF runtime_lock_holder ON works
+             WHEN OLD.runtime_lock_holder IS NOT NEW.runtime_lock_holder
+             BEGIN
+                 INSERT INTO lock_transitions (old_holder, new_holder)
+                 VALUES (OLD.runtime_lock_holder, NEW.runtime_lock_holder);
+             END",
+        ] {
+            sqlx::query(sql)
+                .execute(pool)
+                .await
+                .expect("lock transition recorder");
+        }
+    }
+
+    async fn lock_transitions(pool: &SqlitePool) -> Vec<(Option<String>, Option<String>)> {
+        sqlx::query_as("SELECT old_holder, new_holder FROM lock_transitions ORDER BY seq")
+            .fetch_all(pool)
+            .await
+            .expect("lock transitions")
+    }
+
+    /// Exactly one acquire (`NULL → holder`) followed by one release
+    /// (`holder → NULL`) of that same holder.
+    fn assert_one_lock_cycle(transitions: &[(Option<String>, Option<String>)]) {
+        assert_eq!(
+            transitions.len(),
+            2,
+            "exactly one acquire and one release: {transitions:?}"
+        );
+        let (old, new) = &transitions[0];
+        assert!(old.is_none(), "the cycle starts unheld: {transitions:?}");
+        let holder = new.as_deref().expect("the first transition takes a holder");
+        assert!(
+            holder.starts_with("cli:tool:fs_write:"),
+            "the batch's own holder: {holder}"
+        );
+        assert_eq!(
+            transitions[1],
+            (Some(holder.to_string()), None),
+            "the release clears the holder the batch acquired"
+        );
+    }
+
     fn entry_names(dir: &Path) -> Vec<String> {
         std::fs::read_dir(dir)
             .expect("read_dir")
@@ -1133,6 +1167,7 @@ mod tests {
     #[tokio::test]
     async fn commit_batch_writes_every_artifact_under_one_lock() {
         let fixture = fixture(true).await;
+        record_lock_transitions(&fixture.pool).await;
         let artifacts = vec![
             (PathBuf::from("Stories/ch1.md"), "# One\n".to_string()),
             (PathBuf::from("Stories/ch2.md"), "# Two\n".to_string()),
@@ -1157,17 +1192,14 @@ mod tests {
             );
         }
         assert_eq!(holder(&fixture.pool).await, None, "the lock is released");
-        assert_eq!(
-            fixture.port.lock_acquires(),
-            1,
-            "one acquire covers the whole batch"
-        );
+        assert_one_lock_cycle(&lock_transitions(&fixture.pool).await);
     }
 
     #[tokio::test]
     async fn commit_batch_with_no_artifacts_writes_nothing_and_acquires_no_lock() {
         // No works row: an empty batch must not even resolve the Work.
         let fixture = fixture(false).await;
+        record_lock_transitions(&fixture.pool).await;
 
         fixture
             .port
@@ -1176,12 +1208,16 @@ mod tests {
             .expect("an empty batch is a no-op");
 
         assert!(!fixture.workspace.path().join("Works").exists());
-        assert_eq!(fixture.port.lock_acquires(), 0, "no lock is acquired");
+        assert!(
+            lock_transitions(&fixture.pool).await.is_empty(),
+            "no holder transition is recorded"
+        );
     }
 
     #[tokio::test]
     async fn commit_batch_refuses_an_invalid_later_child_before_any_write() {
         let fixture = fixture(true).await;
+        record_lock_transitions(&fixture.pool).await;
         let absolute_child = fixture.workspace.path().join("outside.md");
 
         for invalid in [PathBuf::from("../sibling/ch2.md"), absolute_child.clone()] {
@@ -1208,10 +1244,9 @@ mod tests {
             "no byte of the valid prefix is written"
         );
         assert!(!absolute_child.exists(), "no absolute child is written");
-        assert_eq!(
-            fixture.port.lock_acquires(),
-            0,
-            "the shape refusal precedes the lock"
+        assert!(
+            lock_transitions(&fixture.pool).await.is_empty(),
+            "the shape refusal precedes the lock, so no holder transition is recorded"
         );
         assert_eq!(holder(&fixture.pool).await, None);
     }
@@ -1219,6 +1254,7 @@ mod tests {
     #[tokio::test]
     async fn commit_batch_releases_the_lock_when_a_later_write_fails() {
         let fixture = fixture(true).await;
+        record_lock_transitions(&fixture.pool).await;
         std::fs::create_dir_all(fixture.workspace.path().join("Works/demo")).expect("work dir");
         std::fs::write(fixture.workspace.path().join("Works/demo/Stories"), b"file")
             .expect("blocking file");
@@ -1250,7 +1286,7 @@ mod tests {
             None,
             "the lock is released on the error path"
         );
-        assert_eq!(fixture.port.lock_acquires(), 1);
+        assert_one_lock_cycle(&lock_transitions(&fixture.pool).await);
     }
 
     #[tokio::test]
@@ -1267,6 +1303,9 @@ mod tests {
         )
         .await
         .expect("schedule lock");
+        // Recording starts after the schedule holder exists, so the batch's own
+        // lock activity is all this log can show.
+        record_lock_transitions(&fixture.pool).await;
         let artifacts = vec![
             (PathBuf::from("Stories/ch1.md"), "# One\n".to_string()),
             (PathBuf::from("README.md"), "# Demo\n".to_string()),
@@ -1288,9 +1327,8 @@ mod tests {
             Some(schedule_holder.as_str()),
             "the schedule holder is neither re-acquired nor released"
         );
-        assert_eq!(
-            fixture.port.lock_acquires(),
-            0,
+        assert!(
+            lock_transitions(&fixture.pool).await.is_empty(),
             "the schedule holder is written under, never acquired"
         );
     }
@@ -1299,6 +1337,7 @@ mod tests {
     #[tokio::test]
     async fn commit_batch_refuses_a_symlink_escape_and_releases_the_lock() {
         let fixture = fixture(true).await;
+        record_lock_transitions(&fixture.pool).await;
         let outside = tempfile::tempdir().expect("outside dir");
         std::fs::create_dir_all(fixture.workspace.path().join("Works/demo")).expect("work dir");
         std::os::unix::fs::symlink(
@@ -1332,7 +1371,7 @@ mod tests {
             None,
             "the lock is released on the refusal path"
         );
-        assert_eq!(fixture.port.lock_acquires(), 1);
+        assert_one_lock_cycle(&lock_transitions(&fixture.pool).await);
     }
 
     #[tokio::test]
