@@ -45,10 +45,9 @@ export interface ApproveDisclosureProps {
   isStale?: boolean;
   /**
    * The retained snapshot was walked from a document other than the one this
-   * surface displays (the applied view displays the applied graph while
-   * Simulate walks the installed preset). `isStale` cannot carry this: the hook
-   * compares its own candidate, not the displayed document. While it holds, the
-   * trajectory is disclosed as stale and Approve stays disabled.
+   * surface displays (a Compose edit or a newer apply replaced it). While it
+   * holds, the trajectory is disclosed as stale, Approve stays disabled, and
+   * the re-run control is offered.
    */
   trajectoryMismatch?: boolean;
   trajectory: SimulationTrajectory | null;
@@ -312,7 +311,9 @@ export function ApproveDisclosure({
                     ))}
                   </ul>
                 ) : null}
-                {hasCollapsedCoverage && trajectory.stubbed_judges.length > 0 ? (
+                {hasCollapsedCoverage &&
+                collapsedNodes.length > 0 &&
+                trajectory.stubbed_judges.length > 0 ? (
                   <p
                     data-testid="approve-predicted-waits-bound"
                     className="mt-1 text-label-12 text-gray-700"
@@ -582,7 +583,9 @@ export function ApproveDisclosure({
         ) : null}
 
         <div className="mt-4 flex justify-end gap-2">
-          {onRun && status !== 'ready' && status !== 'running' ? (
+          {onRun &&
+          status !== 'running' &&
+          (status !== 'ready' || trajectoryMismatch) ? (
             <button
               type="button"
               onClick={onRun}

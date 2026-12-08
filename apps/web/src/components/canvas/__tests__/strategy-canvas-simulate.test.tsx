@@ -1,9 +1,10 @@
 /**
  *
  * The disclosure is only useful if a creator can open it from the open
- * strategy. One action must resolve the installed preset as its candidate IR,
- * run the static walk, and open the existing disclosure with the real
- * trajectory; a failed IR read or walk lands on the same failed state.
+ * strategy. One action must walk the document the surface displays — the
+ * applied document, or the compose working document when composing — and open
+ * the existing disclosure with the real trajectory; a refused walk lands on the
+ * same failed state.
  */
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
@@ -12,11 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StrategyCanvas } from '@/components/canvas/strategy-canvas';
 import { BrowserClient } from '@/lib/nexus';
 import { useHandlers } from '@/test/msw-server';
-import {
-  candidateDocument,
-  servedIrDocument,
-  simulationTrajectory,
-} from '@/test/simulation-fixture';
+import { candidateDocument, simulationTrajectory } from '@/test/simulation-fixture';
 import { renderInApp } from '@/test/test-providers';
 
 const applied = vi.hoisted(() => ({ current: undefined as unknown }));
@@ -100,7 +97,6 @@ vi.mock('@/components/canvas/idea-input', () => ({
 }));
 
 const STRATEGY_ID = 'novel-writing';
-const IR_PATH = `/v1/daemon/strategies/${STRATEGY_ID}/workflow-ir`;
 const SIMULATE_PATH = `/v1/daemon/strategies/${STRATEGY_ID}/simulate`;
 
 function renderCanvas(onApproveCandidate?: () => void) {
@@ -116,16 +112,13 @@ afterEach(() => {
 });
 
 describe('StrategyCanvas — Simulate action', () => {
-  it('reads the strategy IR, walks it, and opens the disclosure with the trajectory', async () => {
-    const requests: { ir: number; simulateBody: unknown } = { ir: 0, simulateBody: null };
-    const document = servedIrDocument({ id: STRATEGY_ID });
+  it('walks the applied document and opens the disclosure with the trajectory', async () => {
+    const appliedDocument = candidateDocument({ id: STRATEGY_ID });
+    applied.current = appliedDocument;
+    const simulateBodies: unknown[] = [];
     useHandlers(
-      http.get(IR_PATH, () => {
-        requests.ir += 1;
-        return HttpResponse.json(document);
-      }),
       http.post(SIMULATE_PATH, async ({ request }) => {
-        requests.simulateBody = await request.json();
+        simulateBodies.push(await request.json());
         return HttpResponse.json(simulationTrajectory());
       }),
     );
@@ -134,8 +127,7 @@ describe('StrategyCanvas — Simulate action', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
 
     await waitFor(() => expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument());
-    expect(requests.ir).toBe(1);
-    expect(requests.simulateBody).toMatchObject({ document: { id: STRATEGY_ID } });
+    expect(simulateBodies).toEqual([{ document: appliedDocument }]);
     expect(screen.getByTestId('approve-simulation-level')).toHaveTextContent(
       'Judge branch reachability',
     );
@@ -145,12 +137,12 @@ describe('StrategyCanvas — Simulate action', () => {
     expect(screen.getByTestId('approve-no-output-preview')).toBeInTheDocument();
   });
 
-  it('uses the existing failed state when the IR read is refused', async () => {
+  it('uses the existing failed state when the walk is refused', async () => {
     useHandlers(
-      http.get(IR_PATH, () =>
+      http.post(SIMULATE_PATH, () =>
         HttpResponse.json(
-          { error: { code: 'not_found', message: 'Preset is not installed' } },
-          { status: 404 },
+          { error: { code: 'invalid_input', message: 'Document is not simulatable' } },
+          { status: 400 },
         ),
       ),
     );
@@ -162,17 +154,9 @@ describe('StrategyCanvas — Simulate action', () => {
     expect(screen.queryByTestId('approve-simulation-level')).not.toBeInTheDocument();
   });
 
-  it('re-opens a fresh preset trajectory without walking it again', async () => {
-    const irDocument = servedIrDocument({ id: STRATEGY_ID });
+  it('re-opens a fresh trajectory without walking it again', async () => {
     const simulate = vi.fn(() => HttpResponse.json(simulationTrajectory()));
-    let irReads = 0;
-    useHandlers(
-      http.get(IR_PATH, () => {
-        irReads += 1;
-        return HttpResponse.json(irDocument);
-      }),
-      http.post(SIMULATE_PATH, simulate),
-    );
+    useHandlers(http.post(SIMULATE_PATH, simulate));
 
     renderCanvas();
     fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
@@ -180,28 +164,26 @@ describe('StrategyCanvas — Simulate action', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
     fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
-    await waitFor(() => expect(irReads).toBe(2));
+    await waitFor(() => expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument());
 
     expect(simulate).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument();
     expect(screen.queryByTestId('approve-stale')).not.toBeInTheDocument();
   });
 
-  it('shows no coverage markers when the applied graph is not the installed preset', async () => {
+  it('walks the applied document the surface displays, not the installed preset', async () => {
     const base = candidateDocument({ id: STRATEGY_ID });
-    applied.current = candidateDocument({
+    const appliedDocument = candidateDocument({
       id: STRATEGY_ID,
-      nodes: [
-        ...base.nodes,
-        { id: 'applied-only', kind: 'outer_state', effect_class: 'pure' },
-      ],
+      nodes: [...base.nodes, { id: 'applied-only', kind: 'outer_state', effect_class: 'pure' }],
     });
+    applied.current = appliedDocument;
 
+    const simulateBodies: unknown[] = [];
     useHandlers(
-      http.get(IR_PATH, () => HttpResponse.json(servedIrDocument({ id: STRATEGY_ID }))),
-      http.post(SIMULATE_PATH, () =>
-        HttpResponse.json(simulationTrajectory({ collapsed_nodes: [] })),
-      ),
+      http.post(SIMULATE_PATH, async ({ request }) => {
+        simulateBodies.push(await request.json());
+        return HttpResponse.json(simulationTrajectory({ collapsed_nodes: [] }));
+      }),
     );
 
     renderCanvas(() => {});
@@ -211,35 +193,31 @@ describe('StrategyCanvas — Simulate action', () => {
       expect((shellProps.current.nodes as unknown[] | undefined)?.length).toBeGreaterThan(0),
     );
 
+    // The POST body is the displayed applied document, not a fetched installed preset.
+    expect(simulateBodies).toEqual([{ document: appliedDocument }]);
+
     const nodes = shellProps.current.nodes as Array<{
       id: string;
       data: Record<string, unknown>;
     }>;
     expect(nodes.map((node) => node.id)).toContain('applied-only');
+    // Coverage markers describe the document that was walked.
     expect(
-      nodes.filter(
-        (node) =>
-          node.data.simulated === true ||
-          node.data.branchNotExplored === true ||
-          node.data.notReached === true,
-      ),
-    ).toEqual([]);
-    expect(shellProps.current.summaryText).toContain('Not simulated.');
-    expect(shellProps.current.summaryText).not.toContain('Simulated nodes:');
+      nodes
+        .filter((node) => node.data.simulated === true)
+        .map((node) => node.id)
+        .sort(),
+    ).toEqual(['done', 'draft', 'routing']);
+    expect(shellProps.current.summaryText).toContain('Simulated nodes:');
 
-    // The disclosure keeps the walked trajectory even though the graph is another document, but
-    // it must not present it as current: stale alert shown, Approve disabled.
-    expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument();
-    expect(screen.getByTestId('approve-stubbed-judges')).toBeInTheDocument();
-    expect(screen.getByTestId('approve-stale')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    // The trajectory matches the displayed document, so it is current and approvable.
+    expect(screen.queryByTestId('approve-stale')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
   });
 
-  it('re-walks an installed preset whose IR moved on between opens', async () => {
-    let irDocument = servedIrDocument({ id: STRATEGY_ID });
+  it('re-walks the displayed document when the applied document moved on between opens', async () => {
     const walkedEntries: string[] = [];
     useHandlers(
-      http.get(IR_PATH, () => HttpResponse.json(irDocument)),
       http.post(SIMULATE_PATH, async ({ request }) => {
         const body = (await request.json()) as { document: { entry: string } };
         walkedEntries.push(body.document.entry);
@@ -252,10 +230,8 @@ describe('StrategyCanvas — Simulate action', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
     await waitFor(() => expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
-    irDocument = servedIrDocument({ id: STRATEGY_ID, entry: 'routing' });
-    // The applied view displays this same current preset, so the re-walk describes it.
     applied.current = candidateDocument({ id: STRATEGY_ID, entry: 'routing' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
     fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
 
     await waitFor(() => expect(screen.getByTestId('approve-stale')).toBeInTheDocument());
@@ -267,54 +243,30 @@ describe('StrategyCanvas — Simulate action', () => {
     expect(walkedEntries).toEqual(['draft', 'routing']);
   });
 
-  it('re-opens a fresh candidate trajectory without walking it again', async () => {
-    const simulate = vi.fn(() => HttpResponse.json(simulationTrajectory()));
-    useHandlers(http.post(SIMULATE_PATH, simulate));
-
-    renderInApp(
-      <StrategyCanvas
-        presetId={STRATEGY_ID}
-        candidate={candidateDocument({ id: STRATEGY_ID, revision: 1 })}
-      />,
-      { client: new BrowserClient() },
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
-    await waitFor(() => expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
-    await waitFor(() => expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument());
-
-    expect(simulate).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId('approve-stale')).not.toBeInTheDocument();
-  });
-
-  it('re-runs a stale trajectory instead of offering a dead control', async () => {
+  it('keeps a trajectory walked from a previous applied document stale and unapprovable', async () => {
+    applied.current = candidateDocument({ id: STRATEGY_ID });
     const simulate = vi.fn(() => HttpResponse.json(simulationTrajectory()));
     useHandlers(http.post(SIMULATE_PATH, simulate));
 
     const { rerender } = renderInApp(
-      <StrategyCanvas
-        presetId={STRATEGY_ID}
-        candidate={candidateDocument({ id: STRATEGY_ID, revision: 1 })}
-      />,
+      <StrategyCanvas presetId={STRATEGY_ID} onApproveCandidate={() => {}} />,
       { client: new BrowserClient() },
     );
     fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
-    await waitFor(() => expect(simulate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
 
-    rerender(
-      <StrategyCanvas
-        presetId={STRATEGY_ID}
-        candidate={candidateDocument({ id: STRATEGY_ID, entry: 'routing' })}
-      />,
-    );
-    await waitFor(() => expect(screen.getByTestId('approve-stale')).toBeInTheDocument());
-
-    // The applied view displays the new candidate too, so the re-walk describes it.
+    // A newer apply lands: the retained snapshot describes the superseded document.
     applied.current = candidateDocument({ id: STRATEGY_ID, entry: 'routing' });
+    rerender(<StrategyCanvas presetId={STRATEGY_ID} onApproveCandidate={() => {}} />);
+
+    expect(screen.getByTestId('approve-stale')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+
+    // Re-running walks the displayed document and the mismatch clears.
     fireEvent.click(screen.getByRole('button', { name: 'Run simulation' }));
     await waitFor(() => expect(simulate).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByTestId('approve-stale')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
   });
 });

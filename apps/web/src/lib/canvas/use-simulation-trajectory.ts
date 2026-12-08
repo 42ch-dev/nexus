@@ -66,8 +66,7 @@ export interface SimulationState {
   error: unknown;
   /**
    * Does the retained snapshot describe this document? The canonical identity comparison the
-   * staleness flag uses, exposed for a caller that displays a different document than the one it
-   * simulated (the applied view reads its graph from the current apply).
+   * staleness flag uses, exposed for a caller that guards its own display against a moved document.
    */
   describesDocument: (doc: WorkflowDocument) => boolean;
   run: (candidate: WorkflowDocument) => Promise<void>;
