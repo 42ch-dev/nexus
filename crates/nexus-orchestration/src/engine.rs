@@ -5262,8 +5262,11 @@ mod tests {
     async fn root_session_capability_call_writes_trace_file() {
         let db = tempfile::NamedTempFile::new().unwrap();
         let home = tempfile::TempDir::new().unwrap();
+        // Production shape: `engine.nexus_home` is already `<user_home>/.nexus42`.
+        let nexus_home = home.path().join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).unwrap();
         let (mut engine, _pool) = durable_engine(&db).await;
-        engine.set_nexus_home(home.path().to_path_buf());
+        engine.set_nexus_home(nexus_home.clone());
 
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("trace-root")
@@ -5289,8 +5292,20 @@ mod tests {
             .expect("run context")
             .get("_run_id")
             .expect("run id stamped");
-        let trace_path = nexus_home_layout::acp_run_trace_file(home.path(), &run_id);
+        // Explicit expected path (never recomputed with the helper under
+        // test): exactly one `.nexus42` segment.
+        let trace_path = home
+            .path()
+            .join(".nexus42")
+            .join("acp")
+            .join("runs")
+            .join(&run_id)
+            .join("trace.jsonl");
         let content = std::fs::read_to_string(&trace_path).expect("trace file written");
+        assert!(
+            !nexus_home.join(".nexus42").exists(),
+            "the nexus root must not be doubled"
+        );
         let lines: Vec<&str> = content.lines().collect();
         assert_eq!(lines.len(), 2, "start and finish events: {content}");
         let started: serde_json::Value = serde_json::from_str(lines[0]).expect("start line");

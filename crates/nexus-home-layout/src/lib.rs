@@ -564,6 +564,29 @@ pub fn acp_run_trace_file(home: &Path, run_id: &str) -> PathBuf {
     acp_run_dir(home, run_id).join("trace.jsonl")
 }
 
+/// `$NEXUS_HOME/acp/runs/` where `nexus_home` is the ALREADY-resolved
+/// `~/.nexus42` root.
+///
+/// The `*_from_home` helpers above take the user's home and append
+/// `.nexus42`; this family takes the nexus root itself so a caller that
+/// already owns `engine.nexus_home` never doubles the segment.
+#[must_use]
+pub fn acp_runs_dir_at_nexus_home(nexus_home: &Path) -> PathBuf {
+    nexus_home.join("acp").join("runs")
+}
+
+/// `$NEXUS_HOME/acp/runs/<run_id>/` — caller passes the resolved nexus root.
+#[must_use]
+pub fn acp_run_dir_at_nexus_home(nexus_home: &Path, run_id: &str) -> PathBuf {
+    acp_runs_dir_at_nexus_home(nexus_home).join(run_id)
+}
+
+/// `$NEXUS_HOME/acp/runs/<run_id>/trace.jsonl` for a resolved nexus root.
+#[must_use]
+pub fn acp_run_trace_file_at_nexus_home(nexus_home: &Path, run_id: &str) -> PathBuf {
+    acp_run_dir_at_nexus_home(nexus_home, run_id).join("trace.jsonl")
+}
+
 /// Validate that a workspace-relative `path` is safe to use.
 ///
 /// Rejects:
@@ -975,6 +998,16 @@ mod tests {
         let home = PathBuf::from("/fake/home");
         assert_eq!(
             acp_run_trace_file(&home, "run_abc"),
+            PathBuf::from("/fake/home/.nexus42/acp/runs/run_abc/trace.jsonl")
+        );
+    }
+
+    /// The nexus-root family never appends a second `.nexus42` segment.
+    #[test]
+    fn acp_run_trace_file_at_nexus_home_layout() {
+        let nexus_home = PathBuf::from("/fake/home/.nexus42");
+        assert_eq!(
+            acp_run_trace_file_at_nexus_home(&nexus_home, "run_abc"),
             PathBuf::from("/fake/home/.nexus42/acp/runs/run_abc/trace.jsonl")
         );
     }

@@ -4,17 +4,24 @@
 //! through this module, so the per-run file location, JSONL shape, size limit
 //! and flushing behavior live in exactly one place.
 //!
-//! The writer derives the trace file itself from the **trusted** nexus home
-//! root ([`crate::acp_run_trace_file`]) and validates the run id
-//! ([`validate_run_id_safe`]) before touching the filesystem. Callers never
-//! supply a raw trace path, so a context-supplied path can never redirect a
-//! trace write.
+//! Two entrypoints share one validated writer:
+//!
+//! - [`append_trace_event`] takes the **user home** and derives
+//!   `$HOME/.nexus42/acp/runs/<run_id>/trace.jsonl` (the CLI shape).
+//! - [`append_trace_event_at_nexus_home`] takes the **already-resolved nexus
+//!   root** (`~/.nexus42`, i.e. `engine.nexus_home`) and derives
+//!   `$NEXUS_HOME/acp/runs/<run_id>/trace.jsonl` — without appending a second
+//!   `.nexus42` segment.
+//!
+//! Both validate the run id ([`validate_run_id_safe`]) before touching the
+//! filesystem and derive the path themselves. Callers never supply a raw trace
+//! path, so a context-supplied path can never redirect a trace write.
 //!
 //! Appends are best-effort: I/O failures are logged and swallowed, matching
 //! the CLI's non-fatal contract. Events are serialized as one JSON object plus
 //! a newline in a single write, then flushed.
 
-use crate::{acp_run_trace_file, validate_run_id_safe};
+use crate::{acp_run_trace_file, acp_run_trace_file_at_nexus_home, validate_run_id_safe};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -100,13 +107,51 @@ pub fn generate_capability_call_id() -> NexusCapabilityCallId {
     NexusCapabilityCallId(format!("cap_{}", uuid::Uuid::new_v4().simple()))
 }
 
-/// Append a trace event to the run's JSONL file under the trusted home root.
+/// Append one event at an already-derived per-run trace path.
+///
+/// Shared by both public entrypoints (user-home and nexus-root shapes) so the
+/// validated run id, singleton writer, single JSON+newline write and flush
+/// behavior cannot drift between them. Trace write failures are logged and
+/// swallowed.
+fn append_at_path(trace_file: &Path, event: &NexusTraceEvent) {
+    let mut guard = TRACE_WRITER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    let needs_reopen = guard
+        .as_ref()
+        .is_none_or(|w| w.path.as_path() != trace_file);
+
+    if needs_reopen {
+        match TraceWriter::open(trace_file) {
+            Ok(w) => *guard = Some(w),
+            Err(e) => {
+                warn!("failed to open trace file: {e}");
+                return;
+            }
+        }
+    }
+
+    if let Some(writer) = guard.as_mut() {
+        if let Err(e) = writer.write_event(event) {
+            warn!("failed to write trace event: {e}");
+        }
+    }
+}
+
+/// Append a trace event to the run's JSONL file under the user's home
+/// directory (`$HOME/.nexus42/...`).
 ///
 /// Uses a process-wide buffered singleton writer to avoid per-event
 /// open/close overhead. Concurrent writes are serialized via a mutex.
 /// The trace path is derived from `home` + `run_id`; callers cannot pass an
 /// arbitrary file path. Trace write failures are non-fatal — logs a warning
 /// and returns `Ok(())`.
+///
+/// Callers that already hold the resolved `~/.nexus42` root (the orchestration
+/// runtime's `engine.nexus_home`) must use
+/// [`append_trace_event_at_nexus_home`] instead; passing that root here would
+/// append a second `.nexus42` segment.
 ///
 /// # Errors
 ///
@@ -117,32 +162,32 @@ pub fn append_trace_event(
     event: &NexusTraceEvent,
 ) -> Result<(), String> {
     validate_run_id_safe(&run_id.0)?;
+    append_at_path(&acp_run_trace_file(home, &run_id.0), event);
+    Ok(())
+}
 
-    let trace_file = acp_run_trace_file(home, &run_id.0);
-
-    let mut guard = TRACE_WRITER
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-    let needs_reopen = guard.as_ref().is_none_or(|w| w.path != trace_file);
-
-    if needs_reopen {
-        match TraceWriter::open(&trace_file) {
-            Ok(w) => *guard = Some(w),
-            Err(e) => {
-                warn!("failed to open trace file: {e}");
-                return Ok(());
-            }
-        }
-    }
-
-    if let Some(writer) = guard.as_mut() {
-        if let Err(e) = writer.write_event(event) {
-            warn!("failed to write trace event: {e}");
-        }
-    }
-    drop(guard);
-
+/// Append a trace event under the resolved nexus root (`~/.nexus42`).
+///
+/// Canonical runtime entrypoint: `nexus_home` is already the nexus root
+/// (`engine.nexus_home`), so the file is
+/// `$NEXUS_HOME/acp/runs/<run_id>/trace.jsonl` with no extra
+/// `.nexus42` segment. Shares the validated run id, singleton writer,
+/// single JSON+newline write and flush behavior with
+/// [`append_trace_event`].
+///
+/// # Errors
+///
+/// Returns `Err` only if the run ID fails path-safety validation.
+pub fn append_trace_event_at_nexus_home(
+    nexus_home: &Path,
+    run_id: &NexusRunId,
+    event: &NexusTraceEvent,
+) -> Result<(), String> {
+    validate_run_id_safe(&run_id.0)?;
+    append_at_path(
+        &acp_run_trace_file_at_nexus_home(nexus_home, &run_id.0),
+        event,
+    );
     Ok(())
 }
 
@@ -317,6 +362,52 @@ mod tests {
         assert_eq!(other_lines.len(), 1, "other run has exactly its own event");
         let parsed: serde_json::Value = serde_json::from_str(other_lines[0]).unwrap();
         assert_eq!(parsed["run_id"], other_run_id.0);
+    }
+
+    /// The nexus-root entrypoint writes one level under the given root; the
+    /// production shape (`<tmp>/.nexus42`) must not produce a nested
+    /// `.nexus42` directory.
+    #[test]
+    fn append_at_nexus_home_writes_single_level_path() {
+        let _lock = trace_lock();
+        reset_trace_writer();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let nexus_home = tmp.path().join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).unwrap();
+        let run_id = NexusRunId("run_nexusroot00000000000000000001".to_string());
+        let event = NexusTraceEvent::RunStarted(NexusRunStarted {
+            schema_version: 1,
+            run_id: run_id.clone(),
+            entrypoint: "orchestration.run".to_string(),
+            agent_id: None,
+            cwd: None,
+            pid: None,
+            timestamp: now_rfc3339(),
+        });
+
+        append_trace_event_at_nexus_home(&nexus_home, &run_id, &event).unwrap();
+        flush_trace_writer();
+
+        // Expected path is an explicit join: never recomputed with a helper
+        // under test.
+        let expected = tmp
+            .path()
+            .join(".nexus42")
+            .join("acp")
+            .join("runs")
+            .join(&run_id.0)
+            .join("trace.jsonl");
+        assert!(
+            expected.is_file(),
+            "trace must exist at {}",
+            expected.display()
+        );
+        let content = std::fs::read_to_string(&expected).unwrap();
+        assert_eq!(content.lines().count(), 1);
+        assert!(
+            !nexus_home.join(".nexus42").exists(),
+            "the nexus root must not be doubled"
+        );
     }
 
     #[test]

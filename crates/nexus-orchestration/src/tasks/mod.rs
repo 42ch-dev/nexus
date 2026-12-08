@@ -10,9 +10,11 @@
 //!   preserved when a caller supplies one, and copied into nested child
 //!   sessions so every capability call of a run correlates under one id.
 //! - Root creation also seeds the hidden `__trace_home` marker with the
-//!   engine's trusted nexus home — the only input the trace writer needs.
-//!   Without a trusted home the marker is absent and capability tracing is
-//!   disabled for the run (documented, never silently "configured").
+//!   engine's trusted nexus home (`engine.nexus_home`, already `~/.nexus42`) —
+//!   the only input the trace writer needs. Without a trusted home the marker
+//!   is absent and capability tracing is disabled for the run (documented,
+//!   never silently "configured"). The marker is filtered out of the nested
+//!   Handlebars payload, so preset templates can never render it.
 //! - Each `CapabilityTask::run` invocation mints a fresh `cap_<uuid32>` call
 //!   id, records it as `_last_capability_call_id`, and records the fixed
 //!   `{id, name, started_at}` metadata under `_capability_call` — including
@@ -53,9 +55,12 @@ use thiserror::Error;
 
 /// Hidden context key carrying the trusted nexus home root for trace writes.
 ///
-/// A double-underscore key is excluded from `build_context_json`, so it never
-/// reaches template/expression bindings. Only a trusted engine home is ever
-/// written here; the shared trace writer derives the per-run file from it.
+/// A double-underscore key is excluded from every rendered context surface
+/// (`build_context_json` for expressions, which drops all `__` keys, and
+/// `build_nested_payload` for Handlebars templates, which drops exactly this
+/// key), so it never reaches a prompt or output. Only a trusted engine home is
+/// ever written here; the shared trace writer derives the per-run file from
+/// it via the nexus-root entrypoint.
 pub(crate) const TRACE_HOME_KEY: &str = "__trace_home";
 
 /// Errors from Task execution.
@@ -173,7 +178,10 @@ async fn emit_trace_event(trace_home: &Path, run_id: &NexusRunId, event: NexusTr
     let run_id = run_id.clone();
     let write = move || {
         // Best-effort by contract: the writer logs and swallows I/O failures.
-        let _ = trace_writer::append_trace_event(&home, &run_id, &event);
+        // `__trace_home` is the resolved nexus root (`engine.nexus_home`), so
+        // the path is `$NEXUS_HOME/acp/runs/<run_id>/trace.jsonl` — never a
+        // second `.nexus42` segment.
+        let _ = trace_writer::append_trace_event_at_nexus_home(&home, &run_id, &event);
     };
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => {
@@ -1801,6 +1809,35 @@ fn synthetic_registry_output() -> serde_json::Value {
 /// V1.56 P3: also exposes `__registry_refresh_output` as a nested
 /// `registry_refresh` object and `__workspace_state` as a nested
 /// `workspace` object when the runtime has populated those context keys.
+/// Internal context keys (`__`-prefixed) carry engine wiring — raw state
+/// blobs, the trusted trace home — and are never rendered into the expression
+/// context.
+fn is_hidden_context_key(key: &str) -> bool {
+    key.starts_with("__")
+}
+
+/// The context's data map with internal keys removed. Expression payloads
+/// (`build_context_json`) drop every `__` key; the nested template payload
+/// (`build_nested_payload`) has its own narrow, documented filter.
+fn expression_context_entries(
+    context: &graph_flow::Context,
+) -> serde_json::Map<String, serde_json::Value> {
+    let Ok(serialized) = serde_json::to_value(context) else {
+        return serde_json::Map::new();
+    };
+    serialized
+        .as_object()
+        .and_then(|obj| obj.get("data"))
+        .and_then(|d| d.as_object())
+        .map(|data| {
+            data.iter()
+                .filter(|(key, _)| !is_hidden_context_key(key))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn build_context_json(context: &graph_flow::Context) -> serde_json::Value {
     // Known orchestration keys that expressions may reference.
     let known_keys = [
@@ -1823,23 +1860,11 @@ fn build_context_json(context: &graph_flow::Context) -> serde_json::Value {
         }
     }
 
-    // M-003: also include all user-set context values.
-    // We serialize the full context data map and merge.
-    if let Ok(serialized) = serde_json::to_value(context) {
-        if let Some(data) = serialized
-            .as_object()
-            .and_then(|obj| obj.get("data"))
-            .and_then(|d| d.as_object())
-        {
-            for (key, value) in data {
-                // Skip internal/hidden keys (start with double underscore).
-                if key.starts_with("__") {
-                    continue;
-                }
-                if !map.contains_key(key) {
-                    map.insert(key.clone(), value.clone());
-                }
-            }
+    // M-003: also include all user-set context values (internal `__` keys
+    // are filtered out by the shared render filter).
+    for (key, value) in expression_context_entries(context) {
+        if !map.contains_key(&key) {
+            map.insert(key, value);
         }
     }
 
@@ -2927,6 +2952,12 @@ fn build_nested_payload(context: &graph_flow::Context) -> serde_json::Value {
 
     let mut root = serde_json::Map::new();
     for (key, value) in &data {
+        // Only the trusted trace home is removed from the Handlebars payload:
+        // a prompt is a rendered surface and must never receive the host's
+        // nexus root. Other `__` keys keep their pre-existing payload shape.
+        if key == TRACE_HOME_KEY {
+            continue;
+        }
         insert_nested(&mut root, key, value.clone());
     }
     serde_json::Value::Object(root)
@@ -4116,7 +4147,18 @@ mod tests {
             .collect()
     }
 
-    /// Capability context with a trusted trace home and a run id.
+    /// Explicit per-run trace path:
+    /// `<nexus_home>/acp/runs/<run_id>/trace.jsonl`. Deliberately not
+    /// recomputed with the helper under test.
+    fn trace_file(nexus_home: &std::path::Path, run_id: &str) -> std::path::PathBuf {
+        nexus_home
+            .join("acp")
+            .join("runs")
+            .join(run_id)
+            .join("trace.jsonl")
+    }
+
+    /// Capability context with a trusted nexus home and a run id.
     fn traced_context(
         home: &std::path::Path,
         run_id: &str,
@@ -4162,7 +4204,7 @@ mod tests {
             .as_str()
             .is_some_and(|started_at| !started_at.is_empty()));
 
-        let events = read_trace_events(&nexus_home_layout::acp_run_trace_file(dir.path(), run_id));
+        let events = read_trace_events(&trace_file(dir.path(), run_id));
         assert_eq!(events.len(), 2, "one start and one finish event");
         match &events[0] {
             NexusTraceEvent::CapabilityCallStarted(started) => {
@@ -4220,7 +4262,7 @@ mod tests {
         let call_id: String = ctx
             .get("_last_capability_call_id")
             .expect("call id recorded on a failed call");
-        let events = read_trace_events(&nexus_home_layout::acp_run_trace_file(dir.path(), run_id));
+        let events = read_trace_events(&trace_file(dir.path(), run_id));
         assert_eq!(events.len(), 2, "a failed call is started and finished");
         match &events[1] {
             NexusTraceEvent::CapabilityCallFinished(finished) => {
@@ -4281,7 +4323,7 @@ mod tests {
         let call_id: String = ctx
             .get("_last_capability_call_id")
             .expect("call id recorded on a cancelled call");
-        let events = read_trace_events(&nexus_home_layout::acp_run_trace_file(dir.path(), run_id));
+        let events = read_trace_events(&trace_file(dir.path(), run_id));
         assert_eq!(events.len(), 2, "a cancelled call is started and finished");
         match &events[1] {
             NexusTraceEvent::CapabilityCallFinished(finished) => {
@@ -4330,6 +4372,108 @@ mod tests {
         );
     }
 
+    /// I-000628 PR #893: the nested template payload drops exactly the
+    /// trusted trace home; other internal keys keep their pre-existing shape
+    /// and normal user keys stay renderable.
+    #[test]
+    fn nested_payload_excludes_only_the_trace_home() {
+        let ctx = graph_flow::Context::new();
+        ctx.set(TRACE_HOME_KEY, "/trusted/nexus42").unwrap();
+        ctx.set("__workspace_state", serde_json::json!({ "status": "open" }))
+            .unwrap();
+        ctx.set("core_context.version", "42").unwrap();
+        ctx.set("preset.input.work_id", "wrk_1").unwrap();
+
+        let payload = build_nested_payload(&ctx);
+        assert_eq!(payload["core_context"]["version"], "42");
+        assert_eq!(payload["preset"]["input"]["work_id"], "wrk_1");
+        assert_eq!(
+            payload["__workspace_state"]["status"], "open",
+            "non-trace internal keys keep their pre-existing payload shape"
+        );
+        let serialized = payload.to_string();
+        assert!(!serialized.contains("/trusted/nexus42"));
+        assert!(!serialized.contains("__trace_home"));
+    }
+
+    /// I-000628 PR #893: a real `EnterAction::Capability` render proves the
+    /// trusted home never enters a capability request while a normal key still
+    /// renders. The second action references the filtered key, so strict
+    /// rendering refuses the request instead of substituting the host path.
+    #[tokio::test]
+    async fn capability_enter_action_never_renders_trusted_trace_home() {
+        use nexus_preset::manifest::EnterAction;
+
+        struct NoopCapability;
+
+        #[async_trait]
+        impl nexus_capability::Capability for NoopCapability {
+            fn name(&self) -> &'static str {
+                "test.noop"
+            }
+            fn input_schema(&self) -> &'static str {
+                "{}"
+            }
+            fn output_schema(&self) -> &'static str {
+                "{}"
+            }
+            async fn run(&self, _input: Value) -> Result<Value, CapabilityError> {
+                Ok(serde_json::json!({ "ok": true }))
+            }
+        }
+
+        let state_def = nexus_preset::manifest::StateDefinition {
+            id: "rendering".into(),
+            description: None,
+            enter: vec![
+                EnterAction::Capability {
+                    name: "test.noop".into(),
+                    args: Some(serde_json::json!({
+                        "workId": "{{preset.input.work_id}}"
+                    })),
+                },
+                EnterAction::Capability {
+                    name: "test.noop".into(),
+                    args: Some(serde_json::json!({
+                        "leak": "{{__trace_home}}"
+                    })),
+                },
+            ],
+            exit_when: None,
+            next: None,
+            terminal: true,
+            context_update: None,
+            merge: None,
+            converge: None,
+            timeout_ms: None,
+            on_timeout: None,
+        };
+        let task = StateCompositeTask::from_manifest(&state_def).with_registry(Arc::new(
+            CapabilityRegistry::with_capabilities(vec![Box::new(NoopCapability)]),
+        ));
+
+        let ctx = graph_flow::Context::new();
+        ctx.set("_creator_id", "ctr_test").unwrap();
+        ctx.set("_session_id", "sess_test").unwrap();
+        ctx.set("preset.input.work_id", "wrk_rendered_123").unwrap();
+        ctx.set(TRACE_HOME_KEY, "/trusted/nexus42").unwrap();
+
+        let err = task
+            .run(ctx.clone())
+            .await
+            .expect_err("the trusted home must not render into a request");
+        assert!(
+            err.to_string().contains("{{__trace_home}}"),
+            "strict rendering must refuse the filtered key: {err}"
+        );
+
+        // The first action's request still rendered normally and carries no
+        // host path.
+        let input: Value = ctx.get("_capability_input").unwrap_or(Value::Null);
+        assert_eq!(input["workId"], "wrk_rendered_123");
+        assert!(!input.to_string().contains("/trusted/nexus42"));
+    }
+
     /// I-000628 security: a context-supplied `_trace_file` never redirects a
     /// trace write; only the trusted home the engine threaded is used.
     #[tokio::test]
@@ -4355,7 +4499,7 @@ mod tests {
             !arbitrary.exists(),
             "an arbitrary context path must never receive trace events"
         );
-        let events = read_trace_events(&nexus_home_layout::acp_run_trace_file(dir.path(), run_id));
+        let events = read_trace_events(&trace_file(dir.path(), run_id));
         assert_eq!(events.len(), 2, "events go to the derived trusted path");
     }
 
