@@ -47,8 +47,9 @@ static TRACE_WRITERS: LazyLock<Mutex<HashMap<PathBuf, TraceWriter>>> =
 
 /// Maximum number of cached writers (one per concurrent run path).
 ///
-/// The map is process-lifetime; reaching this bound clears it, dropping each
-/// handle (flushing it) and letting the next append reopen in append mode.
+/// The map is process-lifetime. At the bound a NEW path uses a temporary
+/// writer (written, flushed, dropped, not cached); already-cached writers are
+/// never evicted, so active runs keep their handles.
 const TRACE_WRITER_CACHE_LIMIT: usize = 64;
 
 /// Maximum trace file size in bytes (10 MB). When the file exceeds this
@@ -86,19 +87,31 @@ impl TraceWriter {
             (file, existing_size)
         };
 
+        // Cache identity is the file the OS resolved, not the requested
+        // spelling: on a case-insensitive filesystem twocase aliases of one
+        // file must share one writer (and one cap accounting).
+        let identity =
+            std::fs::canonicalize(trace_file).unwrap_or_else(|_| trace_file.to_path_buf());
+
         Ok(Self {
             writer: BufWriter::new(file),
-            path: trace_file.to_path_buf(),
+            path: identity,
             bytes_written,
         })
     }
 
+    /// Reopen an oversized file empty while keeping append semantics.
+    ///
+    /// The handle stays opened with `.append(true)` and the existing bytes are
+    /// removed with `set_len(0)`; a truncate-open handle would not be the same
+    /// append-mode writer every later line relies on.
     fn open_truncated(trace_file: &Path) -> std::io::Result<std::fs::File> {
-        std::fs::OpenOptions::new()
+        let file = std::fs::OpenOptions::new()
             .create(true)
-            .write(true)
-            .truncate(true)
-            .open(trace_file)
+            .append(true)
+            .open(trace_file)?;
+        file.set_len(0)?;
+        Ok(file)
     }
 
     /// Write one JSON object plus a newline and flush.
@@ -177,28 +190,36 @@ fn append_at_path(trace_file: &Path, line: &[u8]) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-    if !writers.contains_key(trace_file) {
-        if writers.len() >= TRACE_WRITER_CACHE_LIMIT {
-            // Bounded process-lifetime cache: dropping flushes and the next
-            // append reopens the path in append mode.
-            writers.clear();
-        }
-        match TraceWriter::open(trace_file) {
-            Ok(writer) => {
-                writers.insert(trace_file.to_path_buf(), writer);
-            }
-            Err(e) => {
-                warn!("failed to open trace file: {e}");
-                return;
-            }
-        }
-    }
+    // Identity key: canonical when the file already exists, else the requested
+    // path (the new writer's canonical identity is used for the insert).
+    let lookup = std::fs::canonicalize(trace_file).unwrap_or_else(|_| trace_file.to_path_buf());
 
-    if let Some(writer) = writers.get_mut(trace_file) {
-        if let Err(e) = writer.write_event(line) {
+    if let Some(writer) = writers.get_mut(&lookup) {
+        let write_result = writer.write_event(line);
+        drop(writers);
+        if let Err(e) = write_result {
             warn!("failed to write trace event: {e}");
         }
+        return;
     }
+
+    match TraceWriter::open(trace_file) {
+        Ok(mut writer) => {
+            if let Err(e) = writer.write_event(line) {
+                warn!("failed to write trace event: {e}");
+            }
+            if writers.len() < TRACE_WRITER_CACHE_LIMIT {
+                let identity = writer.path.clone();
+                writers.insert(identity, writer);
+            }
+            // At the bound the writer is temporary: written and flushed above,
+            // then dropped here. Existing cached writers stay untouched.
+        }
+        Err(e) => {
+            warn!("failed to open trace file: {e}");
+        }
+    }
+    drop(writers);
 }
 
 /// Append a trace event to the run's JSONL file under the user's home
@@ -428,6 +449,113 @@ mod tests {
         assert_eq!(other_lines.len(), 1, "other run has exactly its own event");
         let parsed: serde_json::Value = serde_json::from_str(other_lines[0]).unwrap();
         assert_eq!(parsed["run_id"], other_run_id.0);
+    }
+
+    /// At the cache bound a new path uses a temporary writer: its event is
+    /// still written, and already-cached writers are not evicted or reopened.
+    #[test]
+    fn cache_limit_uses_temporary_writer_without_evicting_active_runs() {
+        let _lock = trace_lock();
+        reset_trace_writer();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let nexus_home = tmp.path().join(".nexus42");
+        let run_id = |index: usize| NexusRunId(format!("run_cache{index:08}0000000000000000000"));
+        let event = |id: &NexusRunId| {
+            NexusTraceEvent::RunStarted(NexusRunStarted {
+                schema_version: 1,
+                run_id: id.clone(),
+                entrypoint: "orchestration.run".to_string(),
+                agent_id: None,
+                cwd: None,
+                pid: None,
+                timestamp: now_rfc3339(),
+            })
+        };
+        let path = |id: &NexusRunId| {
+            nexus_home
+                .join("acp")
+                .join("runs")
+                .join(&id.0)
+                .join("trace.jsonl")
+        };
+
+        // Fill the cache exactly.
+        for index in 0..TRACE_WRITER_CACHE_LIMIT {
+            let id = run_id(index);
+            append_trace_event_at_nexus_home(&nexus_home, &id, &event(&id)).unwrap();
+        }
+        let first = run_id(0);
+        // Cached writer still active.
+        append_trace_event_at_nexus_home(&nexus_home, &first, &event(&first)).unwrap();
+        // One past the bound: temporary writer, must still write.
+        let overflow = run_id(TRACE_WRITER_CACHE_LIMIT);
+        append_trace_event_at_nexus_home(&nexus_home, &overflow, &event(&overflow)).unwrap();
+        // The first writer is still cached and keeps appending.
+        append_trace_event_at_nexus_home(&nexus_home, &first, &event(&first)).unwrap();
+        flush_trace_writer();
+
+        let first_lines = std::fs::read_to_string(path(&first)).unwrap();
+        assert_eq!(
+            first_lines.lines().count(),
+            3,
+            "a cached writer must survive the bound and keep its handle"
+        );
+        let overflow_lines = std::fs::read_to_string(path(&overflow)).unwrap();
+        assert_eq!(
+            overflow_lines.lines().count(),
+            1,
+            "the temporary writer still writes its event"
+        );
+        for index in 0..TRACE_WRITER_CACHE_LIMIT {
+            assert!(
+                path(&run_id(index)).is_file(),
+                "every cached run keeps its file"
+            );
+        }
+    }
+
+    /// Where the filesystem is case-insensitive, two case aliases of the home
+    /// root resolve to one file identity and therefore one writer.
+    #[test]
+    fn case_alias_home_shares_one_trace_file() {
+        let _lock = trace_lock();
+        reset_trace_writer();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let lower = tmp.path().join("nexus_home");
+        std::fs::create_dir_all(&lower).unwrap();
+        let upper = tmp.path().join("NEXUS_HOME");
+        if !upper.exists() {
+            // Case-sensitive filesystem: the aliases are different files, so
+            // the sharing contract cannot be exercised here.
+            return;
+        }
+
+        let run_id = NexusRunId("run_casealias0000000000000000001".to_string());
+        let event = NexusTraceEvent::RunStarted(NexusRunStarted {
+            schema_version: 1,
+            run_id: run_id.clone(),
+            entrypoint: "orchestration.run".to_string(),
+            agent_id: None,
+            cwd: None,
+            pid: None,
+            timestamp: now_rfc3339(),
+        });
+
+        append_trace_event_at_nexus_home(&lower, &run_id, &event).unwrap();
+        append_trace_event_at_nexus_home(&upper, &run_id, &event).unwrap();
+        flush_trace_writer();
+
+        let trace_path = lower
+            .join("acp")
+            .join("runs")
+            .join(&run_id.0)
+            .join("trace.jsonl");
+        let content = std::fs::read_to_string(&trace_path).unwrap();
+        assert_eq!(
+            content.lines().count(),
+            2,
+            "both aliases must append through the same canonical writer"
+        );
     }
 
     /// Two runs appending alternately keep independent file handles: neither

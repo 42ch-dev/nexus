@@ -2239,32 +2239,24 @@ impl EngineSharedState {
         session_mut
             .context
             .set("_parent_session_id", params.parent_session_id.clone())?;
-        // `initial_context` is caller-supplied. Inherit run correlation from
-        // the persisted parent when the caller did not bring it, then let the
-        // trusted sanitizer below decide the trace home — a caller-supplied
-        // home can never win.
-        if let Ok(Some(parent_session)) = self.storage.get(&params.parent_session_id).await {
-            let child_run_id: String = session_mut.context.get("_run_id").unwrap_or_default();
-            if child_run_id.is_empty() {
+        // `initial_context` is caller-supplied. Inherit the parent's run id
+        // only when the child carries none; a storage/decode failure must
+        // propagate (minting a fresh id would silently detach the child from
+        // its run), while a genuinely absent parent or absent parent run id
+        // falls through to the engine-minted id below.
+        let child_run_id: String = session_mut.context.get("_run_id").unwrap_or_default();
+        if child_run_id.is_empty() {
+            if let Some(parent_session) = self
+                .storage
+                .get(&params.parent_session_id)
+                .await
+                .map_err(EngineError::GraphFlow)?
+            {
                 if let Some(run_id) = parent_session.context.get::<String>("_run_id") {
-                    session_mut.context.set("_run_id", run_id)?;
+                    if !run_id.is_empty() {
+                        session_mut.context.set("_run_id", run_id)?;
+                    }
                 }
-            }
-            let child_has_home = session_mut
-                .context
-                .get::<serde_json::Value>(crate::tasks::TRACE_HOME_KEY)
-                .is_some();
-            let inherited_home = if child_has_home {
-                None
-            } else {
-                parent_session
-                    .context
-                    .get::<serde_json::Value>(crate::tasks::TRACE_HOME_KEY)
-            };
-            if let Some(home) = inherited_home {
-                session_mut
-                    .context
-                    .set(crate::tasks::TRACE_HOME_KEY, home)?;
             }
         }
         // Mint the run id when still absent and bind/clear the trace-home
@@ -5175,6 +5167,66 @@ mod tests {
                 .as_deref(),
             home.path().to_str(),
             "a forged trace home must be replaced by the trusted one"
+        );
+    }
+
+    /// A parent-context read failure while inheriting the run id must
+    /// propagate; the spawn must not fall back to a fresh, detached id.
+    struct FailingParentReadStorage {
+        inner: Arc<dyn SessionStorage>,
+        fail_id: String,
+    }
+
+    #[async_trait]
+    impl SessionStorage for FailingParentReadStorage {
+        async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+            self.inner.save(session).await
+        }
+
+        async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+            if id == self.fail_id {
+                return Err(graph_flow::GraphError::StorageError(
+                    "injected parent read failure".to_string(),
+                ));
+            }
+            self.inner.get(id).await
+        }
+
+        async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+            self.inner.delete(id).await
+        }
+    }
+
+    #[tokio::test]
+    async fn spawn_propagates_parent_context_read_failure() {
+        let inner: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
+        let storage: Arc<dyn SessionStorage> = Arc::new(FailingParentReadStorage {
+            inner,
+            fail_id: "parent-read-fail".to_string(),
+        });
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = GraphFlowEngine::new_with_storage(storage, caps);
+        let inner_graph = Arc::new(
+            graph_flow::GraphBuilder::new("read-fail-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+
+        let err = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: "parent-read-fail".to_string(),
+                inner_graph,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect_err("a parent read failure must propagate");
+        assert!(
+            err.to_string().contains("injected parent read failure"),
+            "the storage error must surface: {err}"
         );
     }
 
