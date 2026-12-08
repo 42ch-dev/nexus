@@ -362,7 +362,7 @@ fn a_collapsed_judge_is_stubbed_without_walking_its_outcomes() {
         "edges": [
             {"id": "route->done", "from": "route", "to": "done", "kind": "default"},
             {"id": "route->review", "from": "route", "to": "review", "kind": "nogo"},
-            {"id": "review->deep", "from": "review", "to": "deep", "kind": "linear"}
+            {"id": "review->deep", "from": "review", "to": "deep", "kind": "nogo"}
         ],
         "nests": [], "assets": [], "signals": [], "roles": [],
         "effect_summary": "pure", "provenance": {"source": "compose"}

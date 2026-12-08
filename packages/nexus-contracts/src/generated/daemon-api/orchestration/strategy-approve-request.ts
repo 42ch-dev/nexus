@@ -50,7 +50,7 @@ export interface NexusSimulationTrajectory {
    */
   effect_summary: "pure" | "read" | "write_candidate" | "external";
   /**
-   * Node ids of `exit_when.kind: llm_judge` states the walk named but never evaluated: judges on the explored closure (their declared `default` edge, when present, was followed without a model call) and collapsed nodes that are themselves judges (entered one level, never expanded). A judge with no `default` edge is still stubbed here; only its declared outcomes are entered, one level deep.
+   * Node ids of `exit_when.kind: llm_judge` states the walk named but never evaluated: judges on the explored closure (their declared `default` edge, when present, was followed without a model call) and collapsed nodes that are themselves judges (entered one level, never expanded). A judge with no `default` edge is still stubbed here; on the explored closure its declared outcomes are entered one level deep, while a collapsed judge's outcomes are never entered.
    */
   stubbed_judges: string[];
 }
