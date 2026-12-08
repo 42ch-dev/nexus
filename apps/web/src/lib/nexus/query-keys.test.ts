@@ -8,9 +8,8 @@ describe('queryKeys', () => {
     const charB = 'char-b';
     const query = { cursor: 'c1' };
 
-    it('builds list/detail/bindings keys with the character id before any query object', () => {
+    it('builds list/bindings keys with the character id before any query object', () => {
       expect(queryKeys.characters.list(query)).toEqual(['characters', 'list', query]);
-      expect(queryKeys.characters.detail(charA)).toEqual(['characters', 'detail', charA]);
       expect(queryKeys.characters.bindings.list(charA, query)).toEqual([
         'characters',
         'bindings',
@@ -18,18 +17,10 @@ describe('queryKeys', () => {
         charA,
         query,
       ]);
-      expect(queryKeys.characters.bindings.detail(charA, 'b1')).toEqual([
-        'characters',
-        'bindings',
-        'detail',
-        charA,
-        'b1',
-      ]);
     });
 
     it('produces different keys for different character ids on every family', () => {
       const families: Array<[string, (id: string) => readonly unknown[]]> = [
-        ['detail', (id) => queryKeys.characters.detail(id)],
         ['bindings.list', (id) => queryKeys.characters.bindings.list(id, query)],
         ['memory.pendingList', (id) => queryKeys.characters.memory.pendingList(id, query)],
         ['memory.count', (id) => queryKeys.characters.memory.count(id, {})],
