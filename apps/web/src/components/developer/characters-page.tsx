@@ -12,7 +12,7 @@
  * Markup pattern follows `sessions-page.tsx`: app wiring (queries, router
  * reads, i18n copy) in this file, presentational pieces from `@/components/ui`.
  */
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -915,8 +915,16 @@ function TomSection({ character }: { character: CharacterDetail['character'] }) 
   );
 }
 
-const isStaleConflict = (error: unknown) =>
-  error instanceof NexusClientError && error.status === 409;
+/**
+ * Only a refused `expected_revision` is a stale edit. The same 409 also carries
+ * role contention (`character_busy`), which says nothing about the row's
+ * revision and must not evict or relabel the draft.
+ */
+const isRevisionConflict = (error: unknown) => {
+  if (!(error instanceof NexusClientError) || error.status !== 409) return false;
+  const details = error.details as { conflict_code?: unknown } | null | undefined;
+  return details?.conflict_code === 'knowledge_revision_conflict';
+};
 
 function audienceFor(value: string, characterId: string) {
   return value === 'author-only'
@@ -937,6 +945,7 @@ function audienceFor(value: string, characterId: string) {
 function KnowledgeEditForm({
   characterId,
   detail,
+  liveRevision,
   saving,
   error,
   onSave,
@@ -944,6 +953,8 @@ function KnowledgeEditForm({
 }: {
   characterId: string;
   detail: KnowledgeEntryDetail;
+  /** The revision currently on the server; `detail` keeps the seeded text. */
+  liveRevision: number;
   saving: boolean;
   error: unknown;
   onSave: (request: UpdateKnowledgeEntryRequest) => void;
@@ -951,8 +962,8 @@ function KnowledgeEditForm({
 }) {
   const { t } = useTranslation('characters');
   const [seededRevision] = useState(detail.item.revision);
-  const isStale = detail.item.revision !== seededRevision;
-  const conflict = isStaleConflict(error);
+  const isStale = liveRevision !== seededRevision;
+  const conflict = isRevisionConflict(error);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1035,22 +1046,37 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   });
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The draft's own copy of the detail. Holding it here keeps an open form
+  // rendered when the cached row is evicted underneath it (revision conflict),
+  // so the typed text and the refusal stay on screen.
+  const [openDetail, setOpenDetail] = useState<KnowledgeEntryDetail | null>(null);
   const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
   const detail = useQuery({
     queryKey: detailKey,
     queryFn: () => client.getCharacterKnowledge(characterId, editingId!),
     enabled: editingId !== null,
   });
+  useEffect(() => {
+    if (editingId && detail.data) setOpenDetail(detail.data);
+  }, [editingId, detail.data]);
 
   const patch = useMutation({
     mutationFn: (request: UpdateKnowledgeEntryRequest) =>
       client.patchCharacterKnowledge(characterId, editingId!, request),
-    onSuccess: (saved) => {
-      // Seed the reopened editor from the saved row: the pre-patch cache would
-      // render stale text and seed the stale revision.
+    onSuccess: async (saved) => {
+      // A detail read started before the save would land after it and overwrite
+      // the saved row; cancel it before seeding the cache.
+      await qc.cancelQueries({ queryKey: detailKey });
       qc.setQueryData(detailKey, saved);
+      setOpenDetail(null);
       setEditingId(null);
       void qc.invalidateQueries({ queryKey: queryKeys.characters.knowledge.lists() });
+    },
+    onError: (error) => {
+      // Evict at the refusal, not at session end: the Artifacts panel can be
+      // closed (unmounting this section) or the entry switched without a close
+      // handler running, and the evicted row must never seed another save.
+      if (isRevisionConflict(error)) qc.removeQueries({ queryKey: detailKey });
     },
   });
   const remove = useMutation({
@@ -1102,16 +1128,10 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   };
 
   // A mutation error belongs to the edit session that produced it: opening or
-  // closing the editor starts a clean one. A refused stale save also leaves the
-  // cached row behind the server, so the next open must read the server row
-  // instead of repeating the rejected revision.
-  const discardConflictedDetail = () => {
-    if (isStaleConflict(patch.error)) qc.removeQueries({ queryKey: detailKey });
-  };
-
+  // closing the editor starts a clean one.
   const closeEdit = () => {
-    discardConflictedDetail();
     patch.reset();
+    setOpenDetail(null);
     setEditingId(null);
   };
 
@@ -1120,8 +1140,8 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
       closeEdit();
       return;
     }
-    discardConflictedDetail();
     patch.reset();
+    setOpenDetail(null);
     setEditingId(entryId);
   };
 
@@ -1185,23 +1205,30 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
         )}
 
         {editingId &&
-          (detail.isError ? (
-            <p role="alert" className="text-copy-13 text-red-700">
-              {t('knowledge.error')}
-            </p>
-          ) : !detail.data ? (
-            <LoadingState label={t('knowledge.editLoading')} />
-          ) : (
-            <KnowledgeEditForm
-              key={detail.data.item.entry_id}
-              characterId={characterId}
-              detail={detail.data}
-              saving={patch.isPending}
-              error={patch.error}
-              onSave={(request) => patch.mutate(request)}
-              onCancel={closeEdit}
-            />
-          ))}
+          (() => {
+            const formDetail = detail.data ?? openDetail;
+            if (formDetail) {
+              return (
+                <KnowledgeEditForm
+                  key={formDetail.item.entry_id}
+                  characterId={characterId}
+                  detail={formDetail}
+                  liveRevision={detail.data?.item.revision ?? formDetail.item.revision}
+                  saving={patch.isPending}
+                  error={patch.error}
+                  onSave={(request) => patch.mutate(request)}
+                  onCancel={closeEdit}
+                />
+              );
+            }
+            return detail.isError ? (
+              <p role="alert" className="text-copy-13 text-red-700">
+                {t('knowledge.error')}
+              </p>
+            ) : (
+              <LoadingState label={t('knowledge.editLoading')} />
+            );
+          })()}
 
         <form
           onSubmit={submitCreate}

@@ -524,6 +524,16 @@ describe('CharactersPage', () => {
           HttpResponse.json({ items, pagination: PAGINATION }),
         );
 
+      // Production defaults (`apps/web/src/main.tsx`): a reopened detail is
+      // fresh within `staleTime`, so the cache decides what the form shows.
+      const productionQueryClient = () =>
+        new QueryClient({
+          defaultOptions: {
+            queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 15_000 },
+            mutations: { retry: false },
+          },
+        });
+
       it('lists knowledge entries for the character', async () => {
         useArtifactsPage([knowledgeList([entry])]);
 
@@ -661,12 +671,7 @@ describe('CharactersPage', () => {
         // Production defaults: `staleTime` keeps the detail fresh across a
         // cancel/reopen, so no refetch is guaranteed and the form must render
         // from the cache rather than wait for one.
-        const queryClient = new QueryClient({
-          defaultOptions: {
-            queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 15_000 },
-            mutations: { retry: false },
-          },
-        });
+        const queryClient = productionQueryClient();
         const user = userEvent.setup();
         await openArtifacts(user, queryClient);
 
@@ -722,7 +727,14 @@ describe('CharactersPage', () => {
             saves.push(body);
             if (body.expected_revision !== stored.revision) {
               return HttpResponse.json(
-                { success: false, error: { code: 'owner_busy', message: 'revision mismatch' } },
+                {
+                  success: false,
+                  error: {
+                    code: 'owner_busy',
+                    message: 'revision mismatch',
+                    details: { conflict_code: 'knowledge_revision_conflict' },
+                  },
+                },
                 { status: 409 },
               );
             }
@@ -735,12 +747,7 @@ describe('CharactersPage', () => {
           }),
         ]);
 
-        const queryClient = new QueryClient({
-          defaultOptions: {
-            queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 15_000 },
-            mutations: { retry: false },
-          },
-        });
+        const queryClient = productionQueryClient();
         const user = userEvent.setup();
         await openArtifacts(user, queryClient);
 
@@ -769,6 +776,202 @@ describe('CharactersPage', () => {
         await user.clear(nameInput);
         await user.type(nameInput, 'Mira Vale');
         await user.click(within(form).getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(saves).toHaveLength(2));
+        expect(saves[1]).toEqual({
+          expected_revision: 4,
+          canonical_name: 'Mira Vale',
+          summary: 'the harbor pilot',
+        });
+      });
+
+      it('keeps the cached draft when the 409 is character_busy role contention', async () => {
+        let detailCalls = 0;
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, () => {
+            detailCalls += 1;
+            return HttpResponse.json({ item: entry, summary: 'the harbor pilot' });
+          }),
+          http.patch(detailUrl, () =>
+            HttpResponse.json(
+              {
+                success: false,
+                error: {
+                  code: 'owner_busy',
+                  message: 'character is held by another writer',
+                  details: { conflict_code: 'character_busy' },
+                },
+              },
+              { status: 409 },
+            ),
+          ),
+        ]);
+
+        const queryClient = productionQueryClient();
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        const form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+
+        await screen.findByText('Could not update the entry.');
+        expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
+
+        await user.click(within(form).getByRole('button', { name: 'Cancel' }));
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+
+        const reopened = screen.getByRole('form', { name: 'Edit entry' });
+        expect(within(reopened).getByLabelText('Canonical name')).toHaveValue('Mira');
+        expect(detailCalls).toBe(1);
+      });
+
+      it('keeps the saved revision when an earlier detail read resolves after the save', async () => {
+        let detailCalls = 0;
+        let releaseLateRead: (() => void) | null = null;
+        let stored: Record<string, unknown> = { ...entry };
+        const saves: Record<string, unknown>[] = [];
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, async () => {
+            detailCalls += 1;
+            // Captured at request time: this read still returns the pre-save row.
+            const body = { item: stored, summary: 'the harbor pilot' };
+            if (detailCalls === 2) {
+              await new Promise<void>((resolve) => {
+                releaseLateRead = resolve;
+              });
+            }
+            return HttpResponse.json(body);
+          }),
+          http.patch(detailUrl, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            saves.push(body);
+            stored = {
+              ...stored,
+              revision: (stored.revision as number) + 1,
+              canonical_name: String(body.canonical_name),
+            };
+            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
+          }),
+        ]);
+
+        const detailKey = queryKeys.characters.knowledge.detail(characterId, entryId);
+        const queryClient = productionQueryClient();
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        const form = await screen.findByRole('form', { name: 'Edit entry' });
+        const nameInput = await within(form).findByLabelText('Canonical name');
+        await user.clear(nameInput);
+        await user.type(nameInput, 'Mira Vell');
+
+        void queryClient.refetchQueries({ queryKey: queryKeys.characters.knowledge.details() });
+        await waitFor(() => expect(releaseLateRead).not.toBeNull());
+
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+
+        // The save has settled only once the form is gone: it closes in the same
+        // commit that seeds the cache with the PATCH response. Releasing earlier
+        // would let the stale read win the write and still pass.
+        await waitFor(() =>
+          expect(screen.queryByRole('form', { name: 'Edit entry' })).toBeNull(),
+        );
+        expect(saves).toHaveLength(1);
+
+        releaseLateRead!();
+        await waitFor(() => expect(queryClient.isFetching({ queryKey: detailKey })).toBe(0));
+        expect(
+          queryClient.getQueryData<{ item: { revision: number } }>(detailKey)?.item.revision,
+        ).toBe(4);
+
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        const reopened = screen.getByRole('form', { name: 'Edit entry' });
+        expect(within(reopened).getByLabelText('Canonical name')).toHaveValue('Mira Vell');
+        expect(detailCalls).toBe(2);
+
+        const secondName = within(reopened).getByLabelText('Canonical name');
+        await user.clear(secondName);
+        await user.type(secondName, 'Mira Vale');
+        await user.click(within(reopened).getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(saves).toHaveLength(2));
+        expect(saves[1]).toEqual({
+          expected_revision: 4,
+          canonical_name: 'Mira Vale',
+          summary: 'the harbor pilot',
+        });
+      });
+
+      it('reloads the server row after a conflict once the Artifacts panel is reopened', async () => {
+        let stored: Record<string, unknown> = { ...entry };
+        const saves: Record<string, unknown>[] = [];
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, () =>
+            HttpResponse.json({ item: stored, summary: 'the harbor pilot' }),
+          ),
+          http.patch(detailUrl, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            saves.push(body);
+            if (body.expected_revision !== stored.revision) {
+              return HttpResponse.json(
+                {
+                  success: false,
+                  error: {
+                    code: 'owner_busy',
+                    message: 'revision mismatch',
+                    details: { conflict_code: 'knowledge_revision_conflict' },
+                  },
+                },
+                { status: 409 },
+              );
+            }
+            stored = {
+              ...stored,
+              revision: (stored.revision as number) + 1,
+              canonical_name: String(body.canonical_name),
+            };
+            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
+          }),
+        ]);
+
+        const queryClient = productionQueryClient();
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        const form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira');
+
+        stored = { ...stored, revision: 4, canonical_name: 'Mira Renamed' };
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+        await screen.findByText(/changed before your save was applied/);
+
+        // Closing the panel unmounts the whole section: no close handler runs.
+        await user.click(screen.getByRole('button', { name: 'Artifacts' }));
+        await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit entry' })).toBeNull());
+
+        await user.click(screen.getByRole('button', { name: 'Artifacts' }));
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+
+        const reopened = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(reopened).findByDisplayValue('Mira Renamed');
+
+        const nameInput = within(reopened).getByLabelText('Canonical name');
+        await user.clear(nameInput);
+        await user.type(nameInput, 'Mira Vale');
+        await user.click(within(reopened).getByRole('button', { name: 'Save' }));
 
         await waitFor(() => expect(saves).toHaveLength(2));
         expect(saves[1]).toEqual({
@@ -834,7 +1037,11 @@ describe('CharactersPage', () => {
             return HttpResponse.json(
               {
                 success: false,
-                error: { code: 'owner_busy', message: 'revision mismatch: expected 3, stored 4' },
+                error: {
+                  code: 'owner_busy',
+                  message: 'revision mismatch: expected 3, stored 4',
+                  details: { conflict_code: 'knowledge_revision_conflict' },
+                },
               },
               { status: 409 },
             );
