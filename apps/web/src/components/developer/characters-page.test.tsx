@@ -1255,6 +1255,102 @@ describe('CharactersPage', () => {
         expect(saves).toHaveLength(1);
       });
 
+      it('keeps the current session error when an older session fails late', async () => {
+        const entryBId = 'kne_33333333333333333333333333333333';
+        const entryB = {
+          ...entry,
+          entry_id: entryBId,
+          canonical_name: 'Neri',
+          holder_entry_id: 'hld_33333333333333333333333333333333',
+          revision: 2,
+        };
+        const detailUrlA = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        const detailUrlB = `/v1/daemon/characters/${characterId}/knowledge/${entryBId}`;
+        const releasesA: Array<() => void> = [];
+        const releasesB: Array<() => void> = [];
+        useArtifactsPage([
+          knowledgeList([entry, entryB]),
+          http.get(detailUrlA, () =>
+            HttpResponse.json({ item: entry, summary: 'the harbor pilot' }),
+          ),
+          http.get(detailUrlB, () =>
+            HttpResponse.json({ item: entryB, summary: 'the ferry hand' }),
+          ),
+          http.patch(detailUrlA, async ({ request }) => {
+            await request.json();
+            await new Promise<void>((resolve) => {
+              releasesA.push(resolve);
+            });
+            return HttpResponse.json(
+              {
+                success: false,
+                error: {
+                  code: 'owner_busy',
+                  message: 'revision mismatch',
+                  details: { conflict_code: 'knowledge_revision_conflict' },
+                },
+              },
+              { status: 409 },
+            );
+          }),
+          http.patch(detailUrlB, async ({ request }) => {
+            await request.json();
+            await new Promise<void>((resolve) => {
+              releasesB.push(resolve);
+            });
+            return HttpResponse.json(
+              { success: false, error: { code: 'internal', message: 'write failed' } },
+              { status: 500 },
+            );
+          }),
+        ]);
+
+        const queryClient = productionQueryClient();
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        const rowA = (await screen.findByText('Mira')).closest('li') as HTMLElement | null;
+        const rowB = screen.getByText('Neri').closest('li') as HTMLElement | null;
+        if (!rowA || !rowB) throw new Error('knowledge rows missing');
+
+        await user.click(within(rowA).getByRole('button', { name: 'Edit' }));
+        const formA = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(formA).findByDisplayValue('Mira');
+        await user.click(within(formA).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(releasesA).toHaveLength(1));
+
+        // The editor moves to B while A's save is still on the wire.
+        await user.click(within(rowB).getByRole('button', { name: 'Edit' }));
+        const formB = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(formB).findByDisplayValue('Neri');
+        await user.click(within(formB).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(releasesB).toHaveLength(1));
+
+        releasesB[0]();
+        await within(formB).findByText('Could not update the entry.');
+
+        // The older session's refusal must not erase B's own error. Wait for A's
+        // settlement itself (mutation idle + its detail row evicted) before
+        // reading B, so a slow callback cannot make this pass by accident.
+        const detailKeyA = queryKeys.characters.knowledge.detail(characterId, entryId);
+        releasesA[0]();
+        await waitFor(() => expect(queryClient.getQueryData(detailKeyA)).toBeUndefined());
+        await waitFor(() =>
+          expect(
+            queryClient.getMutationCache().getAll().some((m) => m.state.status === 'pending'),
+          ).toBe(false),
+        );
+        await within(formB).findByText('Could not update the entry.');
+        expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
+        expect(within(formB).getByLabelText('Canonical name')).toHaveValue('Neri');
+
+        // Switching back to A opens a new session: the old alert is not replayed.
+        await user.click(within(rowA).getByRole('button', { name: 'Edit' }));
+        const formA2 = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(formA2).findByDisplayValue('Mira');
+        expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
+      });
+
       it('deletes an entry with the list revision as a query member', async () => {
         let deletedUrl = '';
         useArtifactsPage([
