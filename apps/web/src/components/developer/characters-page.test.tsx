@@ -744,6 +744,9 @@ describe('CharactersPage', () => {
         const reopened = await screen.findByRole('form', { name: 'Edit entry' });
         await within(reopened).findByDisplayValue('Mira');
         expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
+        // The blocked copy explains the refusal; it does not claim a background edit.
+        await within(reopened).findByText(/revision was refused by the server/);
+        expect(screen.queryByText(/changed elsewhere while you were editing/)).toBeNull();
         // A workspace-wide invalidation must not synthesize an empty lifecycle.
         await act(async () => {
           await queryClient.invalidateQueries();
@@ -1178,6 +1181,76 @@ describe('CharactersPage', () => {
         // The old success seeds the row but must not close this new session.
         await within(form).findByText(/changed elsewhere while you were editing/);
         expect(screen.getByRole('form', { name: 'Edit entry' })).toBe(form);
+        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vale');
+        expect(saves).toHaveLength(1);
+      });
+
+      it('keeps a newer draft clean when an older session is refused', async () => {
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        const releases: Array<() => void> = [];
+        let stored: Record<string, unknown> = { ...entry };
+        const saves: Record<string, unknown>[] = [];
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, () =>
+            HttpResponse.json({ item: stored, summary: 'the harbor pilot' }),
+          ),
+          http.patch(detailUrl, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            saves.push(body);
+            await new Promise<void>((resolve) => {
+              releases.push(resolve);
+            });
+            return HttpResponse.json(
+              {
+                success: false,
+                error: {
+                  code: 'owner_busy',
+                  message: 'revision mismatch',
+                  details: { conflict_code: 'knowledge_revision_conflict' },
+                },
+              },
+              { status: 409 },
+            );
+          }),
+        ]);
+
+        const queryClient = productionQueryClient();
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        let form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(releases).toHaveLength(1));
+
+        // The server row moves on while that save is still gated; reopening the
+        // entry loads the newer revision as a fresh session.
+        await user.click(within(form).getByRole('button', { name: 'Cancel' }));
+        stored = { ...stored, revision: 4, canonical_name: 'Mira Renamed' };
+        // Drop the cached row so the reopen loads the newer server revision.
+        queryClient.removeQueries({
+          queryKey: queryKeys.characters.knowledge.detail(characterId, entryId),
+        });
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira Renamed');
+        const nameInput = within(form).getByLabelText('Canonical name');
+        await user.clear(nameInput);
+        await user.type(nameInput, 'Mira Vale');
+
+        releases[0]();
+
+        // The old refusal belongs to the old session: no alert, no blocked copy,
+        // and the rejected revision (3) is below this draft's seed (4).
+        await waitFor(() =>
+          expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled(),
+        );
+        expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
+        expect(screen.queryByText(/revision was refused by the server/)).toBeNull();
+        expect(screen.queryByText(/changed elsewhere while you were editing/)).toBeNull();
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vale');
         expect(saves).toHaveLength(1);
       });
