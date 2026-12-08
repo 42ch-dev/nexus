@@ -861,6 +861,7 @@ describe('CharactersPage', () => {
           }),
         ]);
 
+        const detailKey = queryKeys.characters.knowledge.detail(characterId, entryId);
         const queryClient = productionQueryClient();
         const user = userEvent.setup();
         await openArtifacts(user, queryClient);
@@ -876,16 +877,20 @@ describe('CharactersPage', () => {
         await waitFor(() => expect(releaseLateRead).not.toBeNull());
 
         await user.click(within(form).getByRole('button', { name: 'Save' }));
-        await waitFor(() => expect(saves).toHaveLength(1));
+
+        // The save has settled only once the form is gone: it closes in the same
+        // commit that seeds the cache with the PATCH response. Releasing earlier
+        // would let the stale read win the write and still pass.
+        await waitFor(() =>
+          expect(screen.queryByRole('form', { name: 'Edit entry' })).toBeNull(),
+        );
+        expect(saves).toHaveLength(1);
 
         releaseLateRead!();
-        await waitFor(() =>
-          expect(
-            queryClient.isFetching({
-              queryKey: queryKeys.characters.knowledge.detail(characterId, entryId),
-            }),
-          ).toBe(0),
-        );
+        await waitFor(() => expect(queryClient.isFetching({ queryKey: detailKey })).toBe(0));
+        expect(
+          queryClient.getQueryData<{ item: { revision: number } }>(detailKey)?.item.revision,
+        ).toBe(4);
 
         await user.click(screen.getByRole('button', { name: 'Edit' }));
         const reopened = screen.getByRole('form', { name: 'Edit entry' });
