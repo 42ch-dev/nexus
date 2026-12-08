@@ -3490,7 +3490,17 @@ mod tests {
     /// binding still works.
     #[tokio::test]
     async fn inner_graph_output_binding_cannot_read_internal_trace_home() {
+        use graph_flow::SessionStorage as _;
+
         let storage = Arc::new(graph_flow::InMemorySessionStorage::new());
+        // The spawn validates that its parent session exists.
+        storage
+            .save(graph_flow::Session::new_from_task(
+                "parent-1".to_string(),
+                "",
+            ))
+            .await
+            .expect("persist parent session");
         let engine = Arc::new(crate::GraphFlowEngine::new_with_storage(
             storage,
             nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
