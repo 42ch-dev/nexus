@@ -816,28 +816,6 @@ impl EngineSharedState {
         }
     }
 
-    /// Whether a persisted row is a valid v1 run that may be mutated.
-    ///
-    /// Engines without a workflow store (in-memory) have no legacy-v0 concept,
-    /// so their rows are treated as valid. A store row must report
-    /// `execution_version >= 1` to be touched.
-    async fn is_valid_v1_row(&self, session_id: &str) -> Result<bool, graph_flow::GraphError> {
-        let Some(store) = &self.workflow_store else {
-            return Ok(true);
-        };
-        match store
-            .load_run(&SessionId(session_id.to_string()))
-            .await
-            .map_err(|error| {
-                graph_flow::GraphError::StorageError(format!(
-                    "run identity: load '{session_id}': {error}"
-                ))
-            })? {
-            Some(record) => Ok(record.execution_version >= 1),
-            None => Ok(false),
-        }
-    }
-
     /// The engine-authoritative parent of a session.
     ///
     /// Durable v1 rows use their frozen `RunDescriptorV1.parent_session_id`
@@ -884,18 +862,16 @@ impl EngineSharedState {
     /// parent edge (descriptor for durable v1 rows, in-memory spawn edge
     /// otherwise) so a restored child inherits the identity established for its
     /// restored root instead of minting a separate one. The walk is bounded (a
-    /// cyclic chain starts a fresh lineage). A new lineage id is registered for
-    /// every resolved session; an unregistered ancestor row is rewritten and
-    /// persisted only when it is a valid v1 run (legacy v0 rows stay untouched).
-    /// No context value — including `_parent_session_id` — is ever adopted.
+    /// cyclic chain starts a fresh lineage). Every visited session is registered
+    /// in memory with the ACTUAL winning id; ancestors are never loaded/saved
+    /// here — each row corrects itself at its own step boundary, so a
+    /// waiting/non-v1 ancestor cannot block this step. No context value —
+    /// including `_parent_session_id` — is ever adopted.
     async fn trusted_run_id_for(&self, session_id: &str) -> Result<String, graph_flow::GraphError> {
         if let Some(run_id) = self.registered_run_id(session_id) {
             return Ok(run_id);
         }
 
-        // Walk up from the requested session until a registered ancestor (or
-        // the lineage root) is found. The registered ancestor itself joins the
-        // chain so its stored context is corrected to the winning id too.
         let mut chain = vec![session_id.to_string()];
         let mut inherited: Option<String> = None;
         for _ in 0..8 {
@@ -910,29 +886,17 @@ impl EngineSharedState {
             }
             if let Some(run_id) = self.registered_run_id(&parent) {
                 inherited = Some(run_id);
-                chain.push(parent);
                 break;
             }
             chain.push(parent);
         }
 
         // Resolve bottom-up, propagating the ACTUAL winner at every level: a
-        // concurrent/existing registration wins over this restoration's
-        // candidate, and descendants inherit that exact id.
+        // pre-existing registration wins over this restoration's candidate, and
+        // descendants inherit that exact id. Nothing is persisted for ancestors.
         let mut resolved = inherited.unwrap_or_else(|| crate::tasks::generate_run_id().0);
         for entry in chain.iter().rev() {
             resolved = self.register_run_id(entry, &resolved);
-            if entry == session_id {
-                continue;
-            }
-            let Some(parent_session) = self.storage.get(entry).await? else {
-                continue;
-            };
-            let current: String = parent_session.context.get("_run_id").unwrap_or_default();
-            if current != resolved && self.is_valid_v1_row(entry).await? {
-                parent_session.context.set("_run_id", resolved.clone())?;
-                self.storage.save(parent_session).await?;
-            }
         }
         Ok(resolved)
     }
@@ -2469,24 +2433,28 @@ impl EngineSharedState {
             .context
             .set("_parent_session_id", params.parent_session_id.clone())?;
         // Run identity is engine authority: the parent's REGISTRY entry is the
-        // only source. When the parent has none (unknown/restored), a fresh
-        // lineage id is minted and registered for it — a persisted or
-        // caller-supplied context value is never adopted.
-        // Stage the lineage id locally: nothing is published until the parent
-        // is validated and the child row persisted, so a failed spawn leaves no
-        // stale mapping.
-        let staged_parent_run_id =
+        // only source. Publish the parent/child entries (tracked) BEFORE the
+        // single child save and write the winning child id into the context
+        // first, so the persisted row already carries it — no fallible write is
+        // needed after publication. A failed spawn rolls back only the entries
+        // this call inserted.
+        let (parent_run_id, parent_published) =
             if let Some(run_id) = self.registered_run_id(&params.parent_session_id) {
-                session_mut.context.set("_run_id", run_id)?;
-                None
+                (run_id, false)
             } else {
                 let minted = crate::tasks::generate_run_id().0;
-                session_mut.context.set("_run_id", minted.clone())?;
-                Some(minted)
+                let (winner, published) =
+                    self.register_run_id_tracked(&params.parent_session_id, &minted);
+                (winner, published)
             };
-        self.seed_run_identity(&session_mut.context)?;
+        let (child_run_id, child_published) =
+            self.register_run_id_tracked(&child_session_id, &parent_run_id);
+        session_mut.context.set("_run_id", child_run_id.clone())?;
 
-        if let Some(store) = &self.workflow_store {
+        let outcome: Result<SessionId, EngineError> = async {
+            self.seed_run_identity(&session_mut.context)?;
+
+            if let Some(store) = &self.workflow_store {
             let root_record = store
                 .load_run(&SessionId(params.parent_session_id.clone()))
                 .await?
@@ -2662,54 +2630,15 @@ impl EngineSharedState {
                 .push(child_checkpoint);
         }
 
-        // Publish lineage only after the parent was validated and the child row
-        // persisted. The child adopts whichever id actually won in the registry
-        // (a concurrent registration is never overwritten).
-        let child_seed_id: String = session_mut.context.get("_run_id").unwrap_or_default();
-        let (winning_child_id, parent_published, child_published) =
-            if let Some(staged) = staged_parent_run_id {
-                let (winning_parent, parent_published) =
-                    self.register_run_id_tracked(&params.parent_session_id, &staged);
-                if winning_parent != child_seed_id {
-                    session_mut.context.set("_run_id", winning_parent.clone())?;
-                }
-                let (child_id, child_published) =
-                    self.register_run_id_tracked(&child_session_id, &winning_parent);
-                (child_id, parent_published, child_published)
-            } else {
-                let (child_id, child_published) =
-                    self.register_run_id_tracked(&child_session_id, &child_seed_id);
-                (child_id, false, child_published)
-            };
-
-        if winning_child_id != child_seed_id {
-            // A concurrent registration won: reflect it on the persisted child.
-            // This is the last fallible write; on failure only mappings THIS
-            // spawn published are rolled back (a pre-existing winner stays).
-            let corrected = async {
-                let Some(stored) = self.storage.get(&child_session_id).await? else {
-                    return Ok(());
-                };
-                stored.context.set("_run_id", winning_child_id.clone())?;
-                self.storage.save(stored).await
-            }
-            .await;
-            if let Err(error) = corrected {
-                if child_published {
-                    self.remove_run_id_if(&child_session_id, &winning_child_id);
-                }
-                if parent_published {
-                    self.remove_run_id_if(&params.parent_session_id, &child_seed_id);
-                }
-                return Err(error.into());
-            }
-        }
         self.parent_edges
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(child_session_id.clone(), params.parent_session_id.clone());
 
-        let runner = Arc::new(FlowRunner::new(params.inner_graph, self.storage.clone()));
+        let runner = Arc::new(FlowRunner::new(
+            params.inner_graph.clone(),
+            self.storage.clone(),
+        ));
         self.runners
             .write()
             .await
@@ -2723,7 +2652,21 @@ impl EngineSharedState {
             current_task_id: Some(start_task_id),
         });
 
-        Ok(SessionId(child_session_id))
+        Ok(SessionId(child_session_id.clone()))
+        }
+        .await;
+
+        if outcome.is_err() {
+            // Roll back only mappings this spawn inserted; a pre-existing or
+            // concurrently winning mapping is never removed.
+            if child_published {
+                self.remove_run_id_if(&child_session_id, &child_run_id);
+            }
+            if parent_published {
+                self.remove_run_id_if(&params.parent_session_id, &parent_run_id);
+            }
+        }
+        outcome
     }
 
     /// Return a persisted child session id for the given parent + inner graph
@@ -6051,6 +5994,25 @@ mod tests {
             .expect("child context")
             .get("_run_id")
             .expect("child id");
+        assert_ne!(child_run_id, "run_forgedchilddurable000000000001");
+        assert_ne!(
+            child_run_id, old_root_run_id,
+            "a registry reset starts a new lineage id"
+        );
+        // The ancestor row is NOT saved by the child step; it corrects itself
+        // at its own boundary.
+        assert_eq!(
+            engine
+                .get_context(&root)
+                .await
+                .expect("root context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(old_root_run_id.as_str()),
+            "the child step must not rewrite the ancestor row"
+        );
+
+        engine.run_step(&root).await.expect("root step runs");
         let root_run_id: String = engine
             .get_context(&root)
             .await
@@ -6059,58 +6021,39 @@ mod tests {
             .expect("root id");
         assert_eq!(
             child_run_id, root_run_id,
-            "a legitimate descriptor child inherits the root lineage id"
-        );
-        assert_ne!(child_run_id, "run_forgedchilddurable000000000001");
-        assert_ne!(
-            root_run_id, old_root_run_id,
-            "a registry reset starts a new lineage id"
+            "the root adopts the same lineage id at its own boundary"
         );
     }
 
-    /// Storage that runs a hook on the first child save and fails every later
-    /// child save — exercising a post-publication spawn failure.
+    /// Hook invoked while a child save is in flight.
     type SaveHook = Arc<dyn Fn() + Send + Sync>;
 
-    struct PostPublishFailStorage {
+    /// Storage that runs a hook on the child save and then fails that save.
+    struct RaceAndFailStorage {
         inner: Arc<dyn SessionStorage>,
-        on_first_child_save: Arc<std::sync::Mutex<Option<SaveHook>>>,
-        child_saves: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+        on_child_save: Arc<std::sync::Mutex<Option<SaveHook>>>,
         seen_child: Arc<std::sync::Mutex<Option<String>>>,
     }
 
     #[async_trait]
-    impl SessionStorage for PostPublishFailStorage {
+    impl SessionStorage for RaceAndFailStorage {
         async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
             if session.id.contains(":child:") {
-                let id = session.id.clone();
                 *self
                     .seen_child
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id.clone());
-                let count = {
-                    let mut saves = self
-                        .child_saves
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let entry = saves.entry(id).or_insert(0);
-                    *entry += 1;
-                    *entry
-                };
-                if count == 1 {
-                    let hook = self
-                        .on_first_child_save
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .clone();
-                    if let Some(hook) = hook {
-                        hook();
-                    }
-                } else {
-                    return Err(graph_flow::GraphError::StorageError(
-                        "injected post-publication child save failure".to_string(),
-                    ));
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.id.clone());
+                let hook = self
+                    .on_child_save
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                if let Some(hook) = hook {
+                    hook();
                 }
+                return Err(graph_flow::GraphError::StorageError(
+                    "injected child save failure".to_string(),
+                ));
             }
             self.inner.save(session).await
         }
@@ -6124,11 +6067,10 @@ mod tests {
         }
     }
 
-    /// A spawn that loses the lineage race and then fails its post-publication
-    /// child rewrite rolls back only its own mapping; the pre-existing winner
-    /// stays.
+    /// A spawn that loses the lineage race and then fails its child save rolls
+    /// back only its own mapping; the pre-existing winner survives.
     #[tokio::test]
-    async fn failed_post_publication_write_rolls_back_only_own_mapping() {
+    async fn failed_spawn_rolls_back_own_mapping_but_keeps_concurrent_winner() {
         let inner: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
         let parent_id = "lineage-race-parent".to_string();
         inner
@@ -6137,10 +6079,9 @@ mod tests {
             .expect("persist unregistered parent");
 
         let hook: Arc<std::sync::Mutex<Option<SaveHook>>> = Arc::new(std::sync::Mutex::new(None));
-        let storage = Arc::new(PostPublishFailStorage {
+        let storage = Arc::new(RaceAndFailStorage {
             inner,
-            on_first_child_save: hook.clone(),
-            child_saves: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            on_child_save: hook.clone(),
             seen_child: Arc::new(std::sync::Mutex::new(None)),
         });
         let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
@@ -6148,18 +6089,21 @@ mod tests {
         ));
         let engine = Arc::new(GraphFlowEngine::new_with_storage(storage.clone(), caps));
 
-        // The "concurrent" winner registers the parent between staging and
-        // publication.
-        let winner = "run_preexistingwinner0000000000001".to_string();
-        let winner_for_hook = winner.clone();
+        // A "concurrent" writer claims the parent with a different winner while
+        // this spawn's child save is in flight (after publication).
+        let winner = "run_concurrentwinner0000000000001".to_string();
         let engine_for_hook = engine.clone();
         let parent_for_hook = parent_id.clone();
+        let winner_for_hook = winner.clone();
         *hook
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(move || {
             engine_for_hook
                 .state
-                .register_run_id(&parent_for_hook, &winner_for_hook);
+                .run_ids
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(parent_for_hook.clone(), winner_for_hook.clone());
         }));
 
         let inner_graph = Arc::new(
@@ -6176,17 +6120,13 @@ mod tests {
                 initial_context: graph_flow::Context::new(),
             })
             .await
-            .expect_err("the injected post-publication save failure refuses the spawn");
-        assert!(
-            err.to_string()
-                .contains("injected post-publication child save failure"),
-            "the injected failure must surface: {err}"
-        );
+            .expect_err("the injected child save failure refuses the spawn");
+        assert!(err.to_string().contains("injected child save failure"));
 
         assert_eq!(
             engine.state.registered_run_id(&parent_id).as_deref(),
             Some(winner.as_str()),
-            "the pre-existing winner mapping is never rolled back"
+            "the concurrent winner mapping survives the rollback"
         );
         let child_id = storage
             .seen_child
@@ -6196,7 +6136,55 @@ mod tests {
             .expect("child save observed");
         assert!(
             engine.state.registered_run_id(&child_id).is_none(),
-            "only the mapping this spawn published is rolled back"
+            "the mapping this spawn published is rolled back"
+        );
+    }
+
+    /// A registered parent winner is written into the child context BEFORE the
+    /// single persistence, so the stored row already carries it.
+    #[tokio::test]
+    async fn spawn_persists_child_context_with_registered_parent_winner() {
+        let inner: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
+        let parent_id = "pre-registered-parent".to_string();
+        inner
+            .save(graph_flow::Session::new_from_task(parent_id.clone(), ""))
+            .await
+            .expect("persist parent");
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = GraphFlowEngine::new_with_storage(inner.clone(), caps);
+        let winner = "run_preregisteredwinner00000000001";
+        engine.state.register_run_id(&parent_id, winner);
+
+        let child_graph = Arc::new(
+            graph_flow::GraphBuilder::new("winner-context-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent_id.clone(),
+                inner_graph: child_graph,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+        let stored = inner
+            .get(&child.0)
+            .await
+            .expect("get child")
+            .expect("child persisted");
+        assert_eq!(
+            stored.context.get::<String>("_run_id").as_deref(),
+            Some(winner),
+            "the persisted child context carries the registry winner"
+        );
+        assert_eq!(
+            engine.state.registered_run_id(&child.0).as_deref(),
+            Some(winner)
         );
     }
 
@@ -6389,8 +6377,8 @@ mod tests {
             .expect("root id");
         assert_eq!(child_run_id, winner);
         assert_eq!(
-            root_run_id, winner,
-            "the ancestor context adopts the winner"
+            root_run_id, candidate,
+            "the child step must not save the already-registered ancestor"
         );
         assert_eq!(
             engine.state.registered_run_id(&child.0).as_deref(),
@@ -6411,6 +6399,114 @@ mod tests {
                 .join(candidate)
                 .exists(),
             "the restoration candidate never receives a trace"
+        );
+
+        engine.run_step(&root).await.expect("root step runs");
+        assert_eq!(
+            engine
+                .get_context(&root)
+                .await
+                .expect("root context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(winner),
+            "the ancestor adopts the same winner at its own boundary"
+        );
+    }
+
+    /// I-000628 PR #893: a waiting-for-input ancestor must not block a child
+    /// step — lineage resolution never saves ancestors.
+    #[tokio::test]
+    async fn waiting_ancestor_does_not_block_child_step() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, pool) = durable_engine(&db).await;
+        let root = engine
+            .start_session(
+                "novel-writing",
+                Arc::new(
+                    graph_flow::GraphBuilder::new("waiting-root")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("root graph"),
+                ),
+            )
+            .await
+            .expect("start root");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: root.0.clone(),
+                inner_graph: Arc::new(
+                    graph_flow::GraphBuilder::new("waiting-child")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("child graph"),
+                ),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        let root_run_id_before: String = engine
+            .get_context(&root)
+            .await
+            .expect("root context")
+            .get("_run_id")
+            .expect("root id");
+        sqlx::query(
+            "UPDATE orchestration_sessions SET status = 'waiting_for_input' \
+             WHERE session_id = ?",
+        )
+        .bind(&root.0)
+        .execute(&*pool)
+        .await
+        .expect("park the ancestor");
+
+        engine
+            .run_step(&child)
+            .await
+            .expect("the child step must not be blocked by a waiting ancestor");
+
+        let root_status: String =
+            sqlx::query_scalar("SELECT status FROM orchestration_sessions WHERE session_id = ?")
+                .bind(&root.0)
+                .fetch_one(&*pool)
+                .await
+                .expect("read root status");
+        assert_eq!(
+            root_status, "waiting_for_input",
+            "the ancestor row keeps its status"
+        );
+        assert_eq!(
+            engine
+                .get_context(&root)
+                .await
+                .expect("root context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(root_run_id_before.as_str()),
+            "the ancestor context is not rewritten by the child step"
+        );
+        assert!(
+            engine
+                .get_context(&child)
+                .await
+                .expect("child context")
+                .get::<String>("_run_id")
+                .is_some(),
+            "the child still gets a lineage id"
         );
     }
 
