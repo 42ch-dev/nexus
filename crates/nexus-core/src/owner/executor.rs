@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nexus_capability::{CapabilityError, WorkspaceExecutor};
+use nexus_capability::{CapabilityError, WorkArtifactBatchInput, WorkspaceExecutor};
 use nexus_contracts::local::orchestration::{
     WorkArtifactCommitInput, WorkArtifactCommitOutput, WorkspaceCommitInput, WorkspaceCommitOutput,
     WorkspaceOpenInput, WorkspaceOpenOutput, WorkspaceOpenSnapshot,
@@ -121,6 +121,35 @@ impl WorkspaceCommitExecutor {
             WorkArtifactBinding::Recording(port) => {
                 port.commit(write).await.map_err(map_port_error)
             }
+            WorkArtifactBinding::Unbound => Err(CapabilityError::InputInvalid(
+                "work artifact commit not wired".into(),
+            )),
+        }
+    }
+
+    /// Commit a batch of Work artifact writes through the selected port.
+    ///
+    /// The production port resolves the Work and acquires its runtime lock
+    /// once for the whole batch; the recording port keeps recording each write
+    /// and lands nothing.
+    async fn commit_batch_into_selected_port(
+        &self,
+        workspace_root: &Path,
+        work_ref: &str,
+        artifacts: Vec<(PathBuf, String)>,
+    ) -> Result<(), CapabilityError> {
+        match &self.work_artifact {
+            WorkArtifactBinding::Filesystem(nexus_home) => {
+                let pool = self.session_manager.pool();
+                FsWorkArtifactPort::new((*pool).clone(), nexus_home.clone())
+                    .commit_batch(workspace_root, work_ref, artifacts)
+                    .await
+                    .map_err(map_port_error)
+            }
+            WorkArtifactBinding::Recording(port) => port
+                .commit_batch(workspace_root, work_ref, artifacts)
+                .await
+                .map_err(map_port_error),
             WorkArtifactBinding::Unbound => Err(CapabilityError::InputInvalid(
                 "work artifact commit not wired".into(),
             )),
@@ -287,40 +316,9 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
                 "work artifact commit not wired".into(),
             ));
         }
-        let Ok(canonical_root) = Path::new(&self.canonical_workspace_root).canonicalize() else {
-            return Err(CapabilityError::Internal(
-                "workspace root does not resolve".into(),
-            ));
-        };
-        let input_root = Path::new(&input.workspace_root);
-        let requested_root = if input_root.is_absolute() {
-            input_root.to_path_buf()
-        } else {
-            canonical_root.join(input_root)
-        };
-        let Ok(requested_root) = requested_root.canonicalize() else {
-            return Err(CapabilityError::Forbidden(format!(
-                "workspace root '{}' is not this executor's workspace root",
-                input.workspace_root
-            )));
-        };
-        if requested_root != canonical_root {
-            return Err(CapabilityError::Forbidden(format!(
-                "workspace root '{}' is not this executor's workspace root",
-                input.workspace_root
-            )));
-        }
-        let rel_child = Path::new(&input.rel_child);
-        if rel_child.is_absolute()
-            || rel_child
-                .components()
-                .any(|component| matches!(component, Component::ParentDir))
-        {
-            return Err(CapabilityError::InputInvalid(format!(
-                "rel_child '{}' must be a relative path below Works/<work_ref>/",
-                input.rel_child
-            )));
-        }
+        let requested_root =
+            requested_workspace_root(&self.canonical_workspace_root, &input.workspace_root)?;
+        let rel_child = validate_rel_child(&input.rel_child)?;
         self.commit_into_selected_port(WorkArtifactWrite {
             workspace_root: &requested_root,
             work_ref: &input.work_ref,
@@ -330,11 +328,86 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
         .await?;
         Ok(WorkArtifactCommitOutput { committed: true })
     }
+
+    async fn commit_work_artifact_batch(
+        &self,
+        batch: WorkArtifactBatchInput,
+    ) -> Result<(), CapabilityError> {
+        if matches!(self.work_artifact, WorkArtifactBinding::Unbound) {
+            return Err(CapabilityError::InputInvalid(
+                "work artifact commit not wired".into(),
+            ));
+        }
+        let WorkArtifactBatchInput {
+            workspace_root,
+            work_ref,
+            artifacts,
+        } = batch;
+        let requested_root =
+            requested_workspace_root(&self.canonical_workspace_root, &workspace_root)?;
+        let mut staged = Vec::with_capacity(artifacts.len());
+        for artifact in artifacts {
+            validate_rel_child(&artifact.rel_child)?;
+            staged.push((PathBuf::from(artifact.rel_child), artifact.content));
+        }
+        self.commit_batch_into_selected_port(&requested_root, &work_ref, staged)
+            .await
+    }
+}
+
+/// The one workspace root a Work artifact commit addresses.
+///
+/// A relative root resolves against the executor's own root; the result must
+/// canonicalize to that root, so a foreign or escaping root is refused before
+/// any child or byte is considered.
+fn requested_workspace_root(
+    canonical_workspace_root: &str,
+    workspace_root: &str,
+) -> Result<PathBuf, CapabilityError> {
+    let Ok(canonical_root) = Path::new(canonical_workspace_root).canonicalize() else {
+        return Err(CapabilityError::Internal(
+            "workspace root does not resolve".into(),
+        ));
+    };
+    let input_root = Path::new(workspace_root);
+    let requested_root = if input_root.is_absolute() {
+        input_root.to_path_buf()
+    } else {
+        canonical_root.join(input_root)
+    };
+    let Ok(requested_root) = requested_root.canonicalize() else {
+        return Err(CapabilityError::Forbidden(format!(
+            "workspace root '{workspace_root}' is not this executor's workspace root"
+        )));
+    };
+    if requested_root != canonical_root {
+        return Err(CapabilityError::Forbidden(format!(
+            "workspace root '{workspace_root}' is not this executor's workspace root"
+        )));
+    }
+    Ok(requested_root)
+}
+
+/// Refuse a child that is absolute or walks out of `Works/<work_ref>/`.
+fn validate_rel_child(rel_child: &str) -> Result<&Path, CapabilityError> {
+    let rel_child = Path::new(rel_child);
+    if rel_child.is_absolute()
+        || rel_child
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(CapabilityError::InputInvalid(format!(
+            "rel_child '{}' must be a relative path below Works/<work_ref>/",
+            rel_child.display()
+        )));
+    }
+    Ok(rel_child)
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use nexus_capability::WorkArtifactBatchEntry;
     use nexus_local_db::works;
 
     use super::*;
@@ -500,6 +573,101 @@ mod tests {
         assert!(
             !unrelated.path().join("leak.md").exists(),
             "nothing may be written outside the Work tree"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_work_artifact_batch_commits_every_artifact() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+
+        executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: workspace.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                artifacts: vec![
+                    WorkArtifactBatchEntry {
+                        rel_child: "Body/chapter-01.md".to_string(),
+                        content: "# Chapter 1\n".to_string(),
+                    },
+                    WorkArtifactBatchEntry {
+                        rel_child: "README.md".to_string(),
+                        content: "# Demo\n".to_string(),
+                    },
+                ],
+            })
+            .await
+            .expect("batch commit");
+
+        for (rel, expected) in [
+            ("Body/chapter-01.md", "# Chapter 1\n"),
+            ("README.md", "# Demo\n"),
+        ] {
+            assert_eq!(
+                std::fs::read_to_string(workspace.path().join("Works/demo").join(rel))
+                    .expect("read"),
+                expected
+            );
+        }
+        assert_eq!(
+            nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read"),
+            None,
+            "the batch releases the lock"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_work_artifact_batch_refuses_a_foreign_root_and_an_invalid_child() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let unrelated = tempfile::tempdir().expect("unrelated directory");
+        let (_pool, executor) = seam(home.path(), workspace.path()).await;
+        let entry = WorkArtifactBatchEntry {
+            rel_child: "Body/chapter-01.md".to_string(),
+            content: "# Leak\n".to_string(),
+        };
+
+        let err = executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: unrelated.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                artifacts: vec![entry.clone()],
+            })
+            .await
+            .expect_err("a foreign workspace root must be refused");
+        assert!(
+            matches!(err, CapabilityError::Forbidden(_)),
+            "expected the confinement refusal, got: {err}"
+        );
+
+        let err = executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: workspace.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                artifacts: vec![
+                    entry,
+                    WorkArtifactBatchEntry {
+                        rel_child: "../sibling/chapter-02.md".to_string(),
+                        content: "# Leak\n".to_string(),
+                    },
+                ],
+            })
+            .await
+            .expect_err("a parent-relative child must be refused");
+        assert!(
+            matches!(err, CapabilityError::InputInvalid(_)),
+            "expected the shape refusal, got: {err}"
+        );
+        assert!(
+            !unrelated.path().join("Works").exists(),
+            "nothing may be created in the foreign root"
+        );
+        assert!(
+            !workspace.path().join("Works").exists(),
+            "no child before the refused one is written"
         );
     }
 

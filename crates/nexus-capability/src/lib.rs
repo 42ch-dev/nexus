@@ -224,6 +224,29 @@ pub trait DaemonToolDispatch: Send + Sync {
     ) -> Result<serde_json::Value, CapabilityError>;
 }
 
+/// One staged artifact byte write in a [`WorkspaceExecutor::commit_work_artifact_batch`].
+#[derive(Debug, Clone)]
+pub struct WorkArtifactBatchEntry {
+    /// Artifact path below `Works/<work_ref>/`.
+    pub rel_child: String,
+    /// Bytes to commit.
+    pub content: String,
+}
+
+/// A batch of Work artifact writes for ONE Work and ONE workspace root.
+///
+/// Naming both once makes a mixed batch unrepresentable, so the production
+/// executor can resolve the Work and acquire its runtime lock exactly once.
+#[derive(Debug, Clone)]
+pub struct WorkArtifactBatchInput {
+    /// The workspace whose `Works/` tree owns every artifact.
+    pub workspace_root: String,
+    /// The Work directory name (or Work id) every artifact belongs to.
+    pub work_ref: String,
+    /// The staged writes, in commit order.
+    pub artifacts: Vec<WorkArtifactBatchEntry>,
+}
+
 /// Provider trait for production workspace open/commit (v1.188 P3).
 #[async_trait]
 pub trait WorkspaceExecutor: Send + Sync {
@@ -288,6 +311,42 @@ pub trait WorkspaceExecutor: Send + Sync {
         Err(CapabilityError::InputInvalid(
             "work artifact commit not wired".into(),
         ))
+    }
+
+    /// Commit several artifacts of ONE Work under a single lock cycle.
+    ///
+    /// The production executor resolves the Work and acquires its runtime lock
+    /// once for the whole batch instead of once per artifact; an existing
+    /// `daemon:schedule:<id>` holder is written under, never re-acquired.
+    ///
+    /// Default falls back to one [`Self::commit_work_artifact`] per artifact,
+    /// so an executor that does not batch keeps its per-file behavior. An
+    /// empty batch commits nothing and touches no lock.
+    ///
+    /// # Errors
+    /// The same refusals as [`Self::commit_work_artifact`], for the first
+    /// artifact that refuses; nothing after it is committed.
+    async fn commit_work_artifact_batch(
+        &self,
+        batch: WorkArtifactBatchInput,
+    ) -> Result<(), CapabilityError> {
+        let WorkArtifactBatchInput {
+            workspace_root,
+            work_ref,
+            artifacts,
+        } = batch;
+        for artifact in artifacts {
+            self.commit_work_artifact(
+                nexus_contracts::local::orchestration::WorkArtifactCommitInput {
+                    workspace_root: workspace_root.clone(),
+                    work_ref: work_ref.clone(),
+                    rel_child: artifact.rel_child,
+                    content: artifact.content,
+                },
+            )
+            .await?;
+        }
+        Ok(())
     }
 }
 
