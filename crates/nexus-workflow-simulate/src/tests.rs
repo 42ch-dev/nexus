@@ -342,6 +342,53 @@ fn alternate_only_nodes_contribute_waits_and_the_effect_summary() {
 }
 
 #[test]
+fn a_collapsed_judge_is_stubbed_without_walking_its_outcomes() {
+    let document = document(
+        r#"{
+        "ir_version": 0,
+        "id": "collapsed-judge",
+        "version": 1,
+        "revision": 0,
+        "state": "candidate",
+        "meta": {"description": "alternate judge", "kind": "creator", "run_intents": [], "requires_capabilities": []},
+        "entry": "route",
+        "terminal": ["done"],
+        "nodes": [
+            {"id": "route", "kind": "outer_state", "effect_class": "pure", "exit_when": {"kind": "llm_judge"}},
+            {"id": "review", "kind": "outer_state", "effect_class": "pure", "exit_when": {"kind": "llm_judge"}},
+            {"id": "deep", "kind": "outer_state", "effect_class": "write_candidate"},
+            {"id": "done", "kind": "terminal", "effect_class": "pure"}
+        ],
+        "edges": [
+            {"id": "route->done", "from": "route", "to": "done", "kind": "default"},
+            {"id": "route->review", "from": "route", "to": "review", "kind": "nogo"},
+            {"id": "review->deep", "from": "review", "to": "deep", "kind": "nogo"}
+        ],
+        "nests": [], "assets": [], "signals": [], "roles": [],
+        "effect_summary": "pure", "provenance": {"source": "compose"}
+    }"#,
+    );
+
+    let trajectory = simulate(&document);
+
+    assert_eq!(trajectory.nodes_visited, ["done", "route"]);
+    assert_eq!(
+        trajectory.collapsed_nodes,
+        ["review"],
+        "the alternate judge is entered one level, not expanded"
+    );
+    assert_eq!(
+        trajectory.stubbed_judges,
+        ["review", "route"],
+        "a collapsed judge is named but never evaluated, so it is stubbed like a walked one"
+    );
+    assert!(
+        !trajectory.nodes_visited.iter().any(|node| node == "deep"),
+        "the collapsed judge's own outcomes are not walked"
+    );
+}
+
+#[test]
 fn cycles_and_joins_terminate_without_revisiting_a_node() {
     let trajectory = simulate(&document(BRANCHED));
 

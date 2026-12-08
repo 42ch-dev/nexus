@@ -9,7 +9,10 @@
  * `simulated` for the explored closure, `branchNotExplored` for a node entered
  * one level through a non-default judge outcome, and `notReached` for the rest.
  * A collapsed node is absent from `nodes_visited` by design, so absence there
- * must never be read as unreached.
+ * must never be read as unreached. The same holds for structural projection
+ * nodes (inner steps, containment children): only an exact id match classifies
+ * them. A synthetic slot binding row is never classified: its stateId is a
+ * binding name, not an IR node id.
  *
  * The contract (`schema_version 2`) always carries `collapsed_nodes`. A payload
  * without it is out-of-contract runtime data, not "zero collapsed nodes": its
@@ -36,14 +39,20 @@ export function applyTrajectoryOverlay(
   const collapsed = trajectory.collapsed_nodes ? new Set(trajectory.collapsed_nodes) : null;
 
   return nodes.map((node) => {
-    // Structural projection chrome (inner steps, slot rows, containment child slots) is not what
-    // the walk names; classifying it would badge it from an unrelated id or as unreached.
-    if (node.data.simulationStructuralProjection === true) return node;
+    // A synthetic binding row borrows a slot name as its stateId, not an IR node id: never
+    // classify it, even when the name collides with a real node id.
+    if (node.data.slotBindingRow !== undefined) return node;
     const { stateId } = node.data;
     const predictedWait = waitByNode.get(stateId);
     const isExplored = explored.has(stateId);
     const isCollapsed = collapsed !== null && !isExplored && collapsed.has(stateId);
-    const notReached = collapsed !== null && !isExplored && !isCollapsed;
+    // Structural projection nodes are not ordinary outer-walk members, so absence from the
+    // explored closure is not evidence of unreached. Exact ids still classify them.
+    const notReached =
+      node.data.simulationUnreachedNotInferable !== true &&
+      collapsed !== null &&
+      !isExplored &&
+      !isCollapsed;
     return {
       ...node,
       data: {

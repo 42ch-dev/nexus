@@ -2,18 +2,15 @@
  * Strategy simulation coverage fixture — presentational acceptance for I-000416.
  *
  * The Studio section mirrors the App's three static-walk markers and the
- * Approve disclosure's Simulation coverage block, so the light/dark gallery is
- * the visual acceptance surface. No `@xyflow/react`, contracts, daemon or model
- * call is involved.
+ * Approve disclosure's Simulation coverage block. The gallery is the visual
+ * acceptance surface, but this suite asserts rendered structure only: jsdom
+ * does not load Tailwind, so a `.dark` class here would prove nothing about
+ * theme-specific color.
  */
 import { render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { CanvasSurfacesFixtures } from '@/fixtures/canvas-surfaces-fixtures';
-
-afterEach(() => {
-  document.documentElement.classList.remove('dark');
-});
 
 describe('Canvas surfaces — strategy simulation coverage', () => {
   it('renders the explored, collapsed and not-reached markers together', () => {
@@ -47,14 +44,5 @@ describe('Canvas surfaces — strategy simulation coverage', () => {
     expect(coverage).toHaveTextContent('declared-class estimate over explored and collapsed nodes');
     expect(coverage).toHaveTextContent('effects beyond a collapsed node are not included');
     expect(coverage).toHaveTextContent('One-level bound');
-  });
-
-  it('renders the same markers under the dark theme', () => {
-    document.documentElement.classList.add('dark');
-    render(<CanvasSurfacesFixtures />);
-
-    expect(screen.getByTestId('canvas-sim-marker-explored')).toBeInTheDocument();
-    expect(screen.getByTestId('canvas-sim-marker-collapsed')).toBeInTheDocument();
-    expect(screen.getByTestId('canvas-sim-marker-not-reached')).toBeInTheDocument();
   });
 });

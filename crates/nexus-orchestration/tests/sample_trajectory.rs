@@ -1,7 +1,9 @@
 //! End-to-end Simulate evidence over the repository's `game-narrative` sample.
 //!
 //! `routing` is an `llm_judge` with a declared `default` edge, so the walk proves the judge stub
-//! and the whole route payload shape without a model call, a provider or an engine.
+//! and the whole route payload shape without a model call, a provider or an engine. Its
+//! `scheduled_sweep` alternate lane is itself an `llm_judge`: the walk names it one level deep but
+//! never evaluates it, so it is stubbed too.
 //!
 //! The IR is the sample's golden candidate IR rather than a copy: `import_preset_bundle` produces
 //! it from the shipped bundle and `crates/nexus-preset/tests/workflow_ir_round_trip.rs` fails when
@@ -37,7 +39,11 @@ fn the_sample_trajectory_walks_the_declared_default_judge_branch() {
         ["scheduled_sweep"],
         "the conditional lane is entered one level and marked collapsed"
     );
-    assert_eq!(trajectory.stubbed_judges, ["routing"]);
+    assert_eq!(
+        trajectory.stubbed_judges,
+        ["routing", "scheduled_sweep"],
+        "the collapsed alternate lane is itself a judge: named one level, never evaluated"
+    );
     assert!(
         trajectory.predicted_waits.is_empty(),
         "the sample declares a force_transition signal only, never a pause"

@@ -67,10 +67,11 @@ export interface StrategyNodeData extends Record<string, unknown> {
   /** A slot-binding child row of an expanded slot. */
   slotBindingRow?: SlotBindingRow;
   /**
-   * Structural projection chrome (an inner step or a slot-subtree child). The trajectory walk
-   * names IR node ids and never this projected subtree, so the overlay must leave it unclassified.
+   * Structural projection node (an inner step or a containment child). It is not an ordinary
+   * outer-walk member, so its absence from the explored closure is not evidence of unreached.
+   * The overlay still classifies it from an exact trajectory id.
    */
-  simulationStructuralProjection?: boolean;
+  simulationUnreachedNotInferable?: boolean;
   /** Static-simulation overlay: the explored closure reached this node. */
   simulated?: boolean;
   /** Slot expand/collapse toggle, patched on by the adapter (compose path only). */
@@ -200,7 +201,7 @@ export function buildStrategyGraph(parsed: ParsedPreset): StrategyGraph {
             isTerminal: false,
             isInitial: false,
             isGroup: false,
-            simulationStructuralProjection: true,
+            simulationUnreachedNotInferable: true,
           },
           parentId: state.id,
           extent: 'parent',

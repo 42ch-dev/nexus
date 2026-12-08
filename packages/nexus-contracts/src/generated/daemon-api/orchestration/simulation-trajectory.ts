@@ -17,7 +17,7 @@ export interface SimulationTrajectory {
    */
   ir_content_hash: string;
   /**
-   * Open string naming how deeply the walk explored the graph. `judge_branch_reachability` is the only value emitted: the default/linear closure is explored (each `llm_judge` follows its single declared `default` edge when it has one and is listed in `stubbed_judges`), and a declared non-default judge outcome whose target is not already on that closure is entered exactly one level and listed in `collapsed_nodes` without being expanded (a `go`, `nogo` or `conditional` edge, or a `linear` edge carrying a routing `label`; a bare `linear` edge is not an outcome). A target the closure also reaches counts as explored, so not every declared outcome collapses. No provider is called. Consumers MUST treat an unknown value as a newer, unsupported level instead of failing deserialization or assuming a known one.
+   * Open string naming how deeply the walk explored the graph. `judge_branch_reachability` is the only value emitted: the default/linear closure is explored (each `llm_judge` follows its single declared `default` edge when it has one and is listed in `stubbed_judges`), and a declared non-default judge outcome whose target is not already on that closure is entered exactly one level and listed in `collapsed_nodes` without being expanded (a `go`, `nogo` or `conditional` edge, or a `linear` edge carrying a routing `label`; a bare `linear` edge is not an outcome). A target the closure also reaches counts as explored, so not every declared outcome collapses. A collapsed target that is itself an `llm_judge` is also listed in `stubbed_judges`: it is named one level but never evaluated. No provider is called. Consumers MUST treat an unknown value as a newer, unsupported level instead of failing deserialization or assuming a known one.
    */
   simulation_level: string;
   /**
@@ -37,7 +37,7 @@ export interface SimulationTrajectory {
    */
   effect_summary: "pure" | "read" | "write_candidate" | "external";
   /**
-   * Node ids visited through an `exit_when.kind: llm_judge` that was never evaluated: its declared `default` edge, when it has one, was followed without a model call. A judge with no `default` edge is still stubbed here; only its declared outcomes are entered, one level deep.
+   * Node ids of `exit_when.kind: llm_judge` states the walk named but never evaluated: judges on the explored closure (their declared `default` edge, when present, was followed without a model call) and collapsed nodes that are themselves judges (entered one level, never expanded). A judge with no `default` edge is still stubbed here; on the explored closure its declared outcomes are entered one level deep, while a collapsed judge's outcomes are never entered.
    */
   stubbed_judges: string[];
 }
