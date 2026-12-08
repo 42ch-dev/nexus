@@ -17,11 +17,17 @@
 //! filesystem and derive the path themselves. Callers never supply a raw trace
 //! path, so a context-supplied path can never redirect a trace write.
 //!
+//! Writers are cached per trace path under one process-wide mutex, so
+//! concurrent runs never evict or reopen each other's file handle. The cache is
+//! process-lifetime; it is cleared by [`flush_trace_writer`] and bounded by a
+//! small fixed entry count (a cleared entry simply reopens in append mode).
+//!
 //! Appends are best-effort: I/O failures are logged and swallowed, matching
 //! the CLI's non-fatal contract. Events are serialized as one JSON object plus
 //! a newline in a single write, then flushed.
 
 use crate::{acp_run_trace_file, acp_run_trace_file_at_nexus_home, validate_run_id_safe};
+use std::collections::HashMap;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -31,12 +37,19 @@ pub use nexus_contracts::local::acp_runtime::trace::{
     NexusCapabilityCallId, NexusRunId, NexusTraceEvent,
 };
 
-/// Process-wide singleton trace writer.
+/// Process-wide per-path trace writers.
 ///
-/// Holds an optional `TraceWriter` behind a mutex. The first trace event
-/// for a given run creates the writer; subsequent events reuse it. The
-/// mutex serializes concurrent writes within the same process.
-static TRACE_WRITER: LazyLock<Mutex<Option<TraceWriter>>> = LazyLock::new(|| Mutex::new(None));
+/// One open `TraceWriter` per trace file, behind a single mutex that serializes
+/// concurrent writes. Concurrent runs therefore keep independent handles and
+/// never reopen/stat each other's paths.
+static TRACE_WRITERS: LazyLock<Mutex<HashMap<PathBuf, TraceWriter>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Maximum number of cached writers (one per concurrent run path).
+///
+/// The map is process-lifetime; reaching this bound clears it, dropping each
+/// handle (flushing it) and letting the next append reopen in append mode.
+const TRACE_WRITER_CACHE_LIMIT: usize = 64;
 
 /// Maximum trace file size in bytes (10 MB). When the file exceeds this
 /// limit it is truncated and writing starts from the beginning.
@@ -131,7 +144,10 @@ pub fn generate_capability_call_id() -> NexusCapabilityCallId {
 /// Returns `None` only when the event cannot be encoded (never expected for
 /// the fixed trace DTOs); the caller drops the event in that case.
 fn serialize_event(event: &NexusTraceEvent) -> Option<Vec<u8>> {
-    let mut line = serde_json::to_vec(event).ok()?;
+    let Ok(mut line) = serde_json::to_vec(event) else {
+        warn!(code = "trace_event_serialize_failed", "trace event dropped");
+        return None;
+    };
     line.push(b'\n');
     Some(line)
 }
@@ -150,20 +166,27 @@ fn append_at_path(trace_file: &Path, line: &[u8]) {
     #[allow(clippy::cast_possible_truncation)]
     let line_len = line.len() as u64;
     if line_len > TRACE_FILE_SIZE_LIMIT {
+        warn!(
+            code = "oversized_trace_event",
+            "trace event exceeds the size cap and was dropped"
+        );
         return;
     }
 
-    let mut guard = TRACE_WRITER
+    let mut writers = TRACE_WRITERS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-    let needs_reopen = guard
-        .as_ref()
-        .is_none_or(|w| w.path.as_path() != trace_file);
-
-    if needs_reopen {
+    if !writers.contains_key(trace_file) {
+        if writers.len() >= TRACE_WRITER_CACHE_LIMIT {
+            // Bounded process-lifetime cache: dropping flushes and the next
+            // append reopens the path in append mode.
+            writers.clear();
+        }
         match TraceWriter::open(trace_file) {
-            Ok(w) => *guard = Some(w),
+            Ok(writer) => {
+                writers.insert(trace_file.to_path_buf(), writer);
+            }
             Err(e) => {
                 warn!("failed to open trace file: {e}");
                 return;
@@ -171,7 +194,7 @@ fn append_at_path(trace_file: &Path, line: &[u8]) {
         }
     }
 
-    if let Some(writer) = guard.as_mut() {
+    if let Some(writer) = writers.get_mut(trace_file) {
         if let Err(e) = writer.write_event(line) {
             warn!("failed to write trace event: {e}");
         }
@@ -239,10 +262,10 @@ pub fn append_trace_event_at_nexus_home(
 /// Call this at the end of a CLI run to ensure all buffered data is
 /// written and the file handle is released. Safe to call multiple times.
 pub fn flush_trace_writer() {
-    let mut guard = TRACE_WRITER
+    let mut writers = TRACE_WRITERS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *guard = None;
+    writers.clear();
 }
 
 #[cfg(test)]
@@ -270,10 +293,10 @@ mod tests {
 
     /// Reset the singleton trace writer so each test starts clean.
     fn reset_trace_writer() {
-        let mut guard = TRACE_WRITER
+        let mut writers = TRACE_WRITERS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard = None;
+        writers.clear();
     }
 
     #[test]
@@ -356,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn singleton_writer_reuses_file_handle() {
+    fn writer_cache_reuses_file_handle() {
         let _lock = trace_lock();
         reset_trace_writer();
         let tmp = tempfile::TempDir::new().unwrap();
@@ -405,6 +428,51 @@ mod tests {
         assert_eq!(other_lines.len(), 1, "other run has exactly its own event");
         let parsed: serde_json::Value = serde_json::from_str(other_lines[0]).unwrap();
         assert_eq!(parsed["run_id"], other_run_id.0);
+    }
+
+    /// Two runs appending alternately keep independent file handles: neither
+    /// path reopens or evicts the other, and both files keep all their events.
+    #[test]
+    fn per_path_writers_do_not_evict_concurrent_runs() {
+        let _lock = trace_lock();
+        reset_trace_writer();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let nexus_home = tmp.path().join(".nexus42");
+        let run_a = NexusRunId("run_concurrent000000000000000000a".to_string());
+        let run_b = NexusRunId("run_concurrent000000000000000000b".to_string());
+        let event = |run_id: &NexusRunId| {
+            NexusTraceEvent::RunStarted(NexusRunStarted {
+                schema_version: 1,
+                run_id: run_id.clone(),
+                entrypoint: "orchestration.run".to_string(),
+                agent_id: None,
+                cwd: None,
+                pid: None,
+                timestamp: now_rfc3339(),
+            })
+        };
+
+        append_trace_event_at_nexus_home(&nexus_home, &run_a, &event(&run_a)).unwrap();
+        append_trace_event_at_nexus_home(&nexus_home, &run_b, &event(&run_b)).unwrap();
+        append_trace_event_at_nexus_home(&nexus_home, &run_a, &event(&run_a)).unwrap();
+        flush_trace_writer();
+
+        let path_a = nexus_home
+            .join("acp")
+            .join("runs")
+            .join(&run_a.0)
+            .join("trace.jsonl");
+        let path_b = nexus_home
+            .join("acp")
+            .join("runs")
+            .join(&run_b.0)
+            .join("trace.jsonl");
+        let a = std::fs::read_to_string(&path_a).unwrap();
+        let b = std::fs::read_to_string(&path_b).unwrap();
+        assert_eq!(a.lines().count(), 2, "run A keeps both events");
+        assert_eq!(b.lines().count(), 1, "run B keeps its own event");
+        assert!(a.lines().all(|line| line.contains(&run_a.0)));
+        assert!(b.lines().all(|line| line.contains(&run_b.0)));
     }
 
     /// The nexus-root entrypoint writes one level under the given root; the
