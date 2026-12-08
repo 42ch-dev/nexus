@@ -21,7 +21,8 @@
 //!
 //! Trace records carry fixed metadata only (ids, capability name, timestamps);
 //! capability input/output and error text are never written. Unavailable
-//! orchestration task/worker ids stay `None`.
+//! orchestration task/worker ids stay `None`, and the DTO's `session_id` — the
+//! ACP session identity, not the orchestration `_session_id` — stays `None`.
 //!
 //! `_run_id` also appears among `build_context_json`'s known keys
 //! (read-if-present), and that function forwards any user-set key not starting
@@ -146,7 +147,10 @@ impl CapabilityCallTrace {
                     run_id: run_id.clone(),
                     capability_call_id: trace.call_id.clone(),
                     capability_name: capability_name.to_string(),
-                    session_id: context.get("_session_id"),
+                    // The DTO field is the ACP session identity, which this
+                    // layer neither owns nor knows at call time; the
+                    // orchestration `_session_id` must not be mislabelled.
+                    session_id: None,
                     task_id: None,
                     worker_request_id: None,
                     timestamp: started_at.to_string(),
@@ -4143,7 +4147,10 @@ mod tests {
                 assert_eq!(started.capability_call_id.0, call_id);
                 assert_eq!(started.capability_name, "judge.rule");
                 assert_eq!(started.run_id.0, "run_00000000000000000000000000000001");
-                assert_eq!(started.session_id.as_deref(), Some("sess-1"));
+                assert!(
+                    started.session_id.is_none(),
+                    "orchestration _session_id must not be traced as an ACP session id"
+                );
                 assert!(started.task_id.is_none());
                 assert!(started.worker_request_id.is_none());
             }

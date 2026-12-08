@@ -3790,6 +3790,7 @@ impl GraphFlowEngine {
             let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
             let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
             session.context.set("_session_id", session_id.clone())?;
+            crate::tasks::ensure_run_id(&session.context)?;
             if !creator_id.is_empty() {
                 session.context.set("_creator_id", creator_id.to_string())?;
             }
@@ -3951,6 +3952,7 @@ impl GraphFlowEngine {
             let session =
                 graph_flow::Session::new_from_task(session_id.to_string(), &start_task_id);
             session.context.set("_session_id", session_id.to_string())?;
+            crate::tasks::ensure_run_id(&session.context)?;
             if !creator_id.is_empty() {
                 session.context.set("_creator_id", creator_id.to_string())?;
             }
@@ -4074,6 +4076,7 @@ impl GraphFlowEngine {
         let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
         let session = graph_flow::Session::new_from_task(session_id.to_string(), &start_task_id);
         session.context.set("_session_id", session_id.to_string())?;
+        crate::tasks::ensure_run_id(&session.context)?;
         if !creator_id.is_empty() {
             session.context.set("_creator_id", creator_id.to_string())?;
         }
@@ -4998,6 +5001,125 @@ mod tests {
             minted_run_id.starts_with("run_"),
             "run id form: {minted_run_id}"
         );
+    }
+
+    /// Durable engine fixture: a real sqlite workflow store (the paths under
+    /// test persist through it) plus the loaded embedded preset.
+    async fn durable_engine(
+        db: &tempfile::NamedTempFile,
+    ) -> (GraphFlowEngine, Arc<sqlx::SqlitePool>) {
+        let guarded = nexus_local_db::init_engine_pool(db.path())
+            .await
+            .expect("open pool");
+        let pool = Arc::new(guarded.clone_pool());
+        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
+        let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let storage: Arc<dyn SessionStorage> = sqlite;
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        (
+            GraphFlowEngine::new_with_storage_and_workflow_store(storage, store, caps),
+            pool,
+        )
+    }
+
+    fn durable_graph(name: &str) -> Arc<Graph> {
+        Arc::new(
+            graph_flow::GraphBuilder::new(name)
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("durable test graph"),
+        )
+    }
+
+    async fn assert_run_id_stamped(engine: &GraphFlowEngine, session: &SessionId) -> String {
+        let run_id: String = engine
+            .get_context(session)
+            .await
+            .expect("run context")
+            .get("_run_id")
+            .expect("run id stamped on a durable run");
+        assert!(!run_id.is_empty(), "run id must not be empty");
+        run_id
+    }
+
+    /// I-000628 AC1: both durable preset-run entry points stamp `_run_id` on
+    /// the persisted root checkpoint.
+    #[tokio::test]
+    async fn durable_preset_run_paths_stamp_run_id() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _pool) = durable_engine(&db).await;
+        let loaded = nexus_preset::load_embedded_preset("novel-writing", &engine.current_caps())
+            .expect("embedded preset loads");
+
+        let run = engine
+            .start_preset_run(&loaded, "alice", None, None, durable_graph("durable-root"))
+            .await
+            .expect("start_preset_run");
+        assert_run_id_stamped(&engine, &run).await;
+
+        let input_run = engine
+            .start_preset_run_with_input(
+                "novel-writing:durable-input-run",
+                &loaded,
+                "alice",
+                None,
+                serde_json::Map::new(),
+                None,
+                HashMap::new(),
+                None,
+                None,
+                durable_graph("durable-input-root"),
+            )
+            .await
+            .expect("start_preset_run_with_input");
+        assert_run_id_stamped(&engine, &input_run).await;
+    }
+
+    /// I-000628 AC1: the schedule admission path stamps `_run_id` on the v1
+    /// run row created in the same claim transaction.
+    #[tokio::test]
+    async fn admit_schedule_run_path_stamps_run_id() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, pool) = durable_engine(&db).await;
+        let loaded = nexus_preset::load_embedded_preset("novel-writing", &engine.current_caps())
+            .expect("embedded preset loads");
+
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, execution_policy, \
+              concurrency_kind, current_core_context_version, created_at, updated_at) \
+             VALUES (?, ?, ?, 1, 'pending', 'driven_v1', 'serial', 0, 0, 0)",
+        )
+        .bind("sch-i-000628")
+        .bind("alice")
+        .bind("novel-writing")
+        .execute(&*pool)
+        .await
+        .expect("schedule row");
+
+        let run = engine
+            .admit_schedule_run_with_input(
+                "sch-i-000628",
+                "novel-writing:durable-admit-run",
+                &loaded,
+                "alice",
+                None,
+                serde_json::Map::new(),
+                None,
+                0,
+                0,
+                HashMap::new(),
+                None,
+                None,
+                None,
+                None,
+                durable_graph("durable-admit-root"),
+            )
+            .await
+            .expect("admit_schedule_run_with_input");
+        assert_run_id_stamped(&engine, &run).await;
     }
 
     /// v1.195 P0-T6: the applied-version marker distinguishes a LEGACY run
