@@ -238,11 +238,22 @@ pub struct WorkArtifactBatchEntry {
     pub replace: bool,
 }
 
+/// How long a cancellation may wait for in-flight publication workers before it
+/// settles with what has landed so far.
+///
+/// The wait is bounded so `Drop` never blocks indefinitely; a worker that
+/// outlives it has its temp cleanup left best-effort.
+pub const PUBLICATION_SETTLEMENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// State shared by a batch's publications and its caller.
 struct BatchProgressState {
     /// Artifacts whose bytes are in place. Held across a publication's rename
     /// and its landed record, so cancellation cannot land between the two.
     landed: std::sync::Mutex<usize>,
+    /// The same count, published the moment a publication records it and before
+    /// the gate is released, so a settlement that cannot take the gate still
+    /// reads every earlier landing instead of losing the confirmed prefix.
+    confirmed: std::sync::atomic::AtomicUsize,
     /// Set by the caller's cancellation, read by an in-flight publication.
     cancelled: std::sync::atomic::AtomicBool,
     /// Wakes a suspended publication when cancellation arrives. The blocking
@@ -290,6 +301,7 @@ impl Default for WorkArtifactBatchProgress {
         Self {
             state: std::sync::Arc::new(BatchProgressState {
                 landed: std::sync::Mutex::new(0),
+                confirmed: std::sync::atomic::AtomicUsize::new(0),
                 cancelled: std::sync::atomic::AtomicBool::new(false),
                 cancel_gate: (std::sync::Mutex::new(false), std::sync::Condvar::new()),
                 in_flight: std::sync::Mutex::new(0),
@@ -337,7 +349,12 @@ impl WorkArtifactBatchProgress {
     pub fn record(&self, landed: usize) {
         let mut current = self.lock_landed();
         *current = (*current).max(landed);
+        self.state
+            .confirmed
+            .store(*current, std::sync::atomic::Ordering::Release);
         drop(current);
+        // A bounded settlement may be waiting for this gate to release.
+        self.state.idle.notify_all();
     }
 
     /// The number of artifacts observed as landed so far.
@@ -386,8 +403,13 @@ impl WorkArtifactBatchProgress {
         let (value, did_land) = commit();
         if did_land {
             *landed += 1;
+            self.state
+                .confirmed
+                .store(*landed, std::sync::atomic::Ordering::Release);
         }
         drop(landed);
+        // A bounded settlement may be waiting for this gate to release.
+        self.state.idle.notify_all();
         Ok(value)
     }
 
@@ -411,13 +433,54 @@ impl WorkArtifactBatchProgress {
             self.state.cancel_gate.1.notify_all();
             drop(cancelled);
         }
-        // Every registered worker settles (and removes its own prepared temp)
-        // before the canceller observes the count.
-        self.wait_publications_idle();
-        let landed = self.lock_landed();
-        let observed = *landed;
-        drop(landed);
-        observed
+        // One deadline bounds both waits: registered workers settling (and
+        // removing their own prepared temps) and the final landed read.
+        let deadline = std::time::Instant::now() + PUBLICATION_SETTLEMENT_TIMEOUT;
+        let _ = self.wait_publications_idle_until(deadline);
+        self.observed_within(deadline)
+    }
+
+    /// The landed count, read without waiting past `deadline`.
+    ///
+    /// An active publication records before it releases this gate, so a
+    /// successful read is exact. If the gate is still held at the deadline, the
+    /// in-flight artifact cannot be observed, but every earlier landing already
+    /// published its count: this returns that confirmed prefix (never a lost
+    /// one) and leaves only the in-flight artifact's rollback best-effort. The
+    /// cancelled flag stays set, so no new publication can start.
+    #[must_use]
+    #[allow(clippy::significant_drop_tightening)] // the gate guard is the condvar mutex
+    fn observed_within(&self, deadline: std::time::Instant) -> usize {
+        loop {
+            match self.state.landed.try_lock() {
+                Ok(observed) => return *observed,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                    return *poisoned.into_inner();
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                    if remaining.is_zero() {
+                        // The gate holder may still land, but everything already
+                        // recorded is confirmed here.
+                        return self
+                            .state
+                            .confirmed
+                            .load(std::sync::atomic::Ordering::Acquire);
+                    }
+                    let in_flight = self
+                        .state
+                        .in_flight
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let (guard, _) = self
+                        .state
+                        .idle
+                        .wait_timeout(in_flight, remaining)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    drop(guard);
+                }
+            }
+        }
     }
 
     /// Wait until a cancellation is observed, bounded by `timeout`.
@@ -445,26 +508,43 @@ impl WorkArtifactBatchProgress {
         self.is_cancelled()
     }
 
-    /// Wait until no registered publication worker is in flight.
+    /// Wait up to `timeout` for every registered publication worker to settle.
     ///
     /// A worker removes its own prepared temp on every failure exit, so this is
     /// the settlement point a cancellation (or a test) uses before inspecting
-    /// the tree. Blocks the calling thread; there is no timeout by design,
-    /// because settling early could miss a worker's cleanup.
+    /// the tree. Returns whether every worker settled inside the bound. A
+    /// timeout is deliberate: `Drop` must never block indefinitely on a worker
+    /// that cannot finish, and a timed-out worker's temp cleanup is then
+    /// best-effort. An active publication records its landed count before it
+    /// releases the gate, so the count read afterwards is still consistent; a
+    /// queued worker sees cancellation and refuses.
+    #[must_use]
+    pub fn wait_publications_idle(&self, timeout: std::time::Duration) -> bool {
+        self.wait_publications_idle_until(std::time::Instant::now() + timeout)
+    }
+
+    /// [`Self::wait_publications_idle`] against a shared deadline.
+    #[must_use]
     #[allow(clippy::significant_drop_tightening)]
-    pub fn wait_publications_idle(&self) {
+    fn wait_publications_idle_until(&self, deadline: std::time::Instant) -> bool {
         let mut in_flight = self
             .state
             .in_flight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         while *in_flight > 0 {
-            in_flight = self
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let (guard, _) = self
                 .state
                 .idle
-                .wait(in_flight)
+                .wait_timeout(in_flight, remaining)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            in_flight = guard;
         }
+        true
     }
 
     /// Register a publication worker before it is handed to a blocking pool.
@@ -508,6 +588,18 @@ pub struct WorkArtifactBatchInput {
     pub artifacts: Vec<WorkArtifactBatchEntry>,
     /// Shared landed progress, updated as each artifact is known to be in place.
     pub progress: WorkArtifactBatchProgress,
+}
+
+/// A refused single artifact write and whether it had already landed.
+///
+/// A durability failure after the publication (rename or hard-link) leaves the
+/// bytes in place, and a batch that counts landed writes must see that.
+#[derive(Debug)]
+pub struct WorkArtifactWriteError {
+    /// The bytes are already in place despite the refusal.
+    pub landed: bool,
+    /// The refusal to report.
+    pub error: CapabilityError,
 }
 
 /// A failed batch commit and how many of its artifacts had already landed.
@@ -590,6 +682,26 @@ pub trait WorkspaceExecutor: Send + Sync {
         ))
     }
 
+    /// Commit one artifact and report whether the refusal already published it.
+    ///
+    /// The default wraps [`Self::commit_work_artifact`], which cannot tell, so it
+    /// never reports landed bytes; the production executor overrides this with
+    /// the port's reported write stage.
+    async fn commit_work_artifact_reported(
+        &self,
+        input: nexus_contracts::local::orchestration::WorkArtifactCommitInput,
+    ) -> Result<
+        nexus_contracts::local::orchestration::WorkArtifactCommitOutput,
+        WorkArtifactWriteError,
+    > {
+        self.commit_work_artifact(input)
+            .await
+            .map_err(|error| WorkArtifactWriteError {
+                landed: false,
+                error,
+            })
+    }
+
     /// Validate that `target` (a path below `work_root` = `Works/<work_ref>/`)
     /// resolves inside this executor's own `Works/` boundary, before a scaffold
     /// creates anything there.
@@ -645,18 +757,50 @@ pub trait WorkspaceExecutor: Send + Sync {
         } = batch;
         let mut landed = 0;
         for artifact in artifacts {
-            self.commit_work_artifact(
-                nexus_contracts::local::orchestration::WorkArtifactCommitInput {
-                    workspace_root: workspace_root.clone(),
-                    work_ref: work_ref.clone(),
-                    rel_child: artifact.rel_child,
-                    content: artifact.content,
-                },
-            )
-            .await
-            .map_err(|error| WorkArtifactBatchError { landed, error })?;
-            landed += 1;
-            progress.record(landed);
+            if !artifact.replace {
+                // The default has no atomic no-replace publication: this exact
+                // target check is a best-effort boundary for a custom executor,
+                // not the production hard-link guarantee.
+                let target = std::path::Path::new(&workspace_root)
+                    .join("Works")
+                    .join(&work_ref)
+                    .join(&artifact.rel_child);
+                if std::fs::symlink_metadata(&target).is_ok() {
+                    return Err(WorkArtifactBatchError {
+                        landed,
+                        error: CapabilityError::Forbidden(format!(
+                            "file: '{}' already exists",
+                            target.display()
+                        )),
+                    });
+                }
+            }
+            match self
+                .commit_work_artifact_reported(
+                    nexus_contracts::local::orchestration::WorkArtifactCommitInput {
+                        workspace_root: workspace_root.clone(),
+                        work_ref: work_ref.clone(),
+                        rel_child: artifact.rel_child,
+                        content: artifact.content,
+                    },
+                )
+                .await
+            {
+                Ok(_) => {
+                    landed += 1;
+                    progress.record(landed);
+                }
+                Err(failure) => {
+                    if failure.landed {
+                        landed += 1;
+                        progress.record(landed);
+                    }
+                    return Err(WorkArtifactBatchError {
+                        landed,
+                        error: failure.error,
+                    });
+                }
+            }
         }
         Ok(landed)
     }

@@ -226,6 +226,16 @@ pub(crate) trait WorkArtifactPort {
     /// lookup, directory or write failure.
     async fn commit(&self, write: WorkArtifactWrite<'_>) -> Result<(), NexusApiError>;
 
+    /// Commit one artifact and report whether the refusal already published it.
+    ///
+    /// A post-rename durability failure leaves the bytes in place, and a batch
+    /// that counts landed writes must see that. The default wraps
+    /// [`Self::commit`], which cannot tell, so it never reports landed bytes;
+    /// the filesystem port overrides this with its write stage.
+    async fn commit_reported(&self, write: WorkArtifactWrite<'_>) -> Result<(), WriteRefusal> {
+        self.commit(write).await.map_err(WriteRefusal::before_write)
+    }
+
     /// Commit several artifacts of ONE Work and ONE workspace root under a
     /// single lock cycle.
     ///
@@ -252,17 +262,45 @@ pub(crate) trait WorkArtifactPort {
         progress: &WorkArtifactBatchProgress,
     ) -> Result<usize, BatchCommitError> {
         let mut landed = 0;
-        for (rel_child, content, _policy) in artifacts {
-            self.commit(WorkArtifactWrite {
-                workspace_root,
-                work_ref,
-                rel_child: &rel_child,
-                content,
-            })
-            .await
-            .map_err(|error| BatchCommitError { landed, error })?;
-            landed += 1;
-            progress.record(landed);
+        for (rel_child, content, policy) in artifacts {
+            if policy == OverwritePolicy::NoReplace {
+                // The default has no atomic no-replace publication: this exact
+                // target check is a best-effort boundary for a custom executor,
+                // not the production hard-link guarantee.
+                let target = workspace_root.join("Works").join(work_ref).join(&rel_child);
+                if std::fs::symlink_metadata(&target).is_ok() {
+                    return Err(BatchCommitError {
+                        landed,
+                        error: NexusApiError::Forbidden {
+                            resource: format!("file: '{}' already exists", target.display()),
+                        },
+                    });
+                }
+            }
+            match self
+                .commit_reported(WorkArtifactWrite {
+                    workspace_root,
+                    work_ref,
+                    rel_child: &rel_child,
+                    content,
+                })
+                .await
+            {
+                Ok(()) => {
+                    landed += 1;
+                    progress.record(landed);
+                }
+                Err(refusal) => {
+                    if refusal.landed {
+                        landed += 1;
+                        progress.record(landed);
+                    }
+                    return Err(BatchCommitError {
+                        landed,
+                        error: refusal.error,
+                    });
+                }
+            }
         }
         Ok(landed)
     }
@@ -662,20 +700,35 @@ impl FsWorkArtifactPort {
 
 impl WorkArtifactPort for FsWorkArtifactPort {
     async fn commit(&self, write: WorkArtifactWrite<'_>) -> Result<(), NexusApiError> {
-        Self::validate_rel_child(write.work_ref, write.rel_child)?;
-        let (creator_id, work_id) = self.resolve_work(write.work_ref).await?;
-        if self.schedule_holder_owns(&creator_id, &work_id).await? {
+        self.commit_reported(write)
+            .await
+            .map_err(NexusApiError::from)
+    }
+
+    async fn commit_reported(&self, write: WorkArtifactWrite<'_>) -> Result<(), WriteRefusal> {
+        Self::validate_rel_child(write.work_ref, write.rel_child)
+            .map_err(WriteRefusal::before_write)?;
+        let (creator_id, work_id) = self
+            .resolve_work(write.work_ref)
+            .await
+            .map_err(WriteRefusal::before_write)?;
+        if self
+            .schedule_holder_owns(&creator_id, &work_id)
+            .await
+            .map_err(WriteRefusal::before_write)?
+        {
             return self
                 .write_locked(write, OverwritePolicy::Replace, None)
-                .await
-                .map_err(NexusApiError::from);
+                .await;
         }
 
-        let lock = self.acquire_write_lock(&creator_id, &work_id).await?;
+        let lock = self
+            .acquire_write_lock(&creator_id, &work_id)
+            .await
+            .map_err(WriteRefusal::before_write)?;
         let result = self
             .write_locked(write, OverwritePolicy::Replace, None)
-            .await
-            .map_err(NexusApiError::from);
+            .await;
         lock.release().await;
         result
     }
@@ -1682,14 +1735,13 @@ mod tests {
             "no file appears after the cancellation"
         );
         let leftovers: Vec<String> = std::fs::read_dir(fixture.workspace.path().join("Works/demo"))
-            .map(|entries| {
+            .map_or_default(|entries| {
                 entries
                     .filter_map(Result::ok)
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
                     .filter(|name| name.starts_with(".nexus-atomic-"))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         assert!(
             leftovers.is_empty(),
             "the refused worker leaves no temp behind: {leftovers:?}"

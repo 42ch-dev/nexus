@@ -247,16 +247,23 @@ impl ScaffoldTransaction {
         let outcome =
             commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress, true)
                 .await;
-        self.progress = None;
         match outcome {
             Ok(_) => {
+                self.progress = None;
                 let planned = std::mem::take(&mut self.planned);
                 self.arm(planned);
                 Ok(())
             }
             Err(failure) => {
+                // Settle any worker the refusal left in flight before arming:
+                // it may have published after the batch reported its prefix.
+                let settled = self.progress.as_ref().map_or(
+                    failure.landed,
+                    WorkArtifactBatchProgress::cancel_and_observed,
+                );
+                self.progress = None;
                 let mut planned = std::mem::take(&mut self.planned);
-                planned.truncate(failure.landed);
+                planned.truncate(settled.max(failure.landed));
                 self.arm(planned);
                 Err(failure.error)
             }

@@ -1003,6 +1003,80 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_default_batch_counts_a_single_write_that_failed_after_publication() {
+        /// A custom executor that leaves the default batch in place and reports
+        /// its second artifact as refused after publication.
+        struct LandedFailure;
+
+        #[async_trait::async_trait]
+        impl WorkspaceExecutor for LandedFailure {
+            async fn open(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit_work_artifact_reported(
+                &self,
+                input: nexus_contracts::local::orchestration::WorkArtifactCommitInput,
+            ) -> Result<
+                nexus_contracts::local::orchestration::WorkArtifactCommitOutput,
+                crate::WorkArtifactWriteError,
+            > {
+                if input.rel_child == "AGENTS.md" {
+                    return Err(crate::WorkArtifactWriteError {
+                        landed: true,
+                        error: CapabilityError::Internal(
+                            "durability failed after publication".into(),
+                        ),
+                    });
+                }
+                Ok(
+                    nexus_contracts::local::orchestration::WorkArtifactCommitOutput {
+                        committed: true,
+                    },
+                )
+            }
+        }
+
+        let executor = LandedFailure;
+        let progress = WorkArtifactBatchProgress::new();
+        let error = commit_work_bytes_batch(
+            &executor,
+            Path::new("/unused"),
+            "demo",
+            vec![
+                (PathBuf::from("README.md"), "# One\n".to_string()),
+                (PathBuf::from("AGENTS.md"), "# Two\n".to_string()),
+            ],
+            progress.clone(),
+            true,
+        )
+        .await
+        .expect_err("the reported failure stops the default batch");
+
+        assert_eq!(
+            error.landed, 2,
+            "the failed write already published, so it is counted as landed"
+        );
+        assert_eq!(
+            progress.observed(),
+            2,
+            "the receipt advanced for the published failure"
+        );
+    }
+
+    #[tokio::test]
     async fn commit_work_bytes_batch_with_no_artifacts_commits_nothing() {
         let executor = RecordingExecutor::new();
 

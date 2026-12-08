@@ -12,7 +12,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nexus_capability::{
     CapabilityError, WorkArtifactBatchError, WorkArtifactBatchInput, WorkArtifactBatchProgress,
-    WorkspaceExecutor,
+    WorkArtifactWriteError, WorkspaceExecutor,
 };
 use nexus_contracts::local::orchestration::{
     WorkArtifactCommitInput, WorkArtifactCommitOutput, WorkspaceCommitInput, WorkspaceCommitOutput,
@@ -22,7 +22,7 @@ use nexus_home_layout;
 
 use super::work_artifact::{
     check_works_boundary, BatchCommitError, FsWorkArtifactPort, OverwritePolicy, RecordedMutation,
-    RecordingWorkArtifactPort, WorkArtifactPort, WorkArtifactWrite,
+    RecordingWorkArtifactPort, WorkArtifactPort, WorkArtifactWrite, WriteRefusal,
 };
 use crate::error::CoreError as NexusApiError;
 use crate::error::CoreResult;
@@ -130,6 +130,34 @@ impl WorkspaceCommitExecutor {
         }
     }
 
+    /// Commit one Work artifact through the selected port's reported seam.
+    async fn commit_into_selected_port_reported(
+        &self,
+        write: WorkArtifactWrite<'_>,
+    ) -> Result<(), WorkArtifactWriteError> {
+        match &self.work_artifact {
+            WorkArtifactBinding::Filesystem(nexus_home) => {
+                let pool = self.session_manager.pool();
+                FsWorkArtifactPort::new((*pool).clone(), nexus_home.clone())
+                    .commit_reported(write)
+                    .await
+                    .map_err(WriteRefusal::into_write_error)
+            }
+            WorkArtifactBinding::Recording(port) => {
+                port.commit(write)
+                    .await
+                    .map_err(|error| WorkArtifactWriteError {
+                        landed: false,
+                        error: map_port_error(error),
+                    })
+            }
+            WorkArtifactBinding::Unbound => Err(WorkArtifactWriteError {
+                landed: false,
+                error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
+            }),
+        }
+    }
+
     /// Commit a batch of Work artifact writes through the selected port.
     ///
     /// The production port resolves the Work and acquires its runtime lock
@@ -158,6 +186,16 @@ impl WorkspaceCommitExecutor {
                 landed: 0,
                 error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
             }),
+        }
+    }
+}
+
+impl WriteRefusal {
+    /// Map the port's refusal to the capability reported-write seam.
+    fn into_write_error(self) -> WorkArtifactWriteError {
+        WorkArtifactWriteError {
+            landed: self.landed,
+            error: map_port_error(self.error),
         }
     }
 }
@@ -334,6 +372,37 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
             requested_workspace_root(&self.canonical_workspace_root, &input.workspace_root)?;
         let rel_child = validate_rel_child(&input.rel_child)?;
         self.commit_into_selected_port(WorkArtifactWrite {
+            workspace_root: &requested_root,
+            work_ref: &input.work_ref,
+            rel_child,
+            content: input.content,
+        })
+        .await?;
+        Ok(WorkArtifactCommitOutput { committed: true })
+    }
+
+    async fn commit_work_artifact_reported(
+        &self,
+        input: WorkArtifactCommitInput,
+    ) -> Result<WorkArtifactCommitOutput, WorkArtifactWriteError> {
+        if matches!(self.work_artifact, WorkArtifactBinding::Unbound) {
+            return Err(WorkArtifactWriteError {
+                landed: false,
+                error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
+            });
+        }
+        let requested_root =
+            requested_workspace_root(&self.canonical_workspace_root, &input.workspace_root)
+                .map_err(|error| WorkArtifactWriteError {
+                    landed: false,
+                    error,
+                })?;
+        let rel_child =
+            validate_rel_child(&input.rel_child).map_err(|error| WorkArtifactWriteError {
+                landed: false,
+                error,
+            })?;
+        self.commit_into_selected_port_reported(WorkArtifactWrite {
             workspace_root: &requested_root,
             work_ref: &input.work_ref,
             rel_child,
@@ -1053,6 +1122,54 @@ mod tests {
                     .expect("release the cancelled batch's lock");
             }
         }
+    }
+
+    /// The production single-write reported seam sees a post-rename failure as
+    /// landed, so a default batch built on it cannot undercount.
+    #[tokio::test]
+    async fn the_reported_single_write_counts_a_failed_but_renamed_artifact() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+        let target = root.join("Works").join(WORK_REF).join("README.md");
+        std::fs::create_dir_all(target.parent().expect("target parent")).expect("work dir");
+        crate::content::inject_post_rename_failure(&target);
+
+        let refusal = executor
+            .commit_work_artifact_reported(WorkArtifactCommitInput {
+                workspace_root: workspace.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                rel_child: "README.md".to_string(),
+                content: "# new\n".to_string(),
+            })
+            .await
+            .expect_err("the injected post-rename failure refuses the single write");
+
+        assert!(
+            refusal.landed,
+            "the bytes are already in place, so the refusal is landed"
+        );
+        assert!(
+            matches!(refusal.error, CapabilityError::Internal(_)),
+            "expected the write refusal, got: {}",
+            refusal.error
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "# new\n",
+            "the injection fails after the publication"
+        );
+        assert_eq!(
+            nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read"),
+            None,
+            "the single write releases its lock"
+        );
     }
 
     /// A publication that renamed before the batch was cancelled must still be
