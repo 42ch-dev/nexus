@@ -626,14 +626,20 @@ describe('CharactersPage', () => {
         await user.type(firstName, 'Mira Vell');
         await user.click(within(form).getByRole('button', { name: 'Save' }));
 
-        await waitFor(() => expect(saves).toHaveLength(1));
+        // The save has settled only once the old form is gone: the close and
+        // the cache seed happen in the same commit. Clicking Edit earlier would
+        // close this draft instead of reopening the saved one.
+        await waitFor(() =>
+          expect(screen.queryByRole('form', { name: 'Edit entry' })).toBeNull(),
+        );
+        expect(saves).toHaveLength(1);
         expect(saves[0]).toEqual({
           expected_revision: 3,
           canonical_name: 'Mira Vell',
           summary: 'the harbor pilot',
         });
 
-        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
         form = screen.getByRole('form', { name: 'Edit entry' });
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vell');
         expect(detailCalls).toBe(1);
@@ -698,9 +704,15 @@ describe('CharactersPage', () => {
         await user.clear(nameInput);
         await user.type(nameInput, 'Mira Vell');
         await user.click(within(form).getByRole('button', { name: 'Save' }));
-        await waitFor(() => expect(saves).toHaveLength(1));
 
-        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        // Settle before reopening: the form disappearing proves the save's
+        // close + cache seed ran, not merely that MSW received the PATCH.
+        await waitFor(() =>
+          expect(screen.queryByRole('form', { name: 'Edit entry' })).toBeNull(),
+        );
+        expect(saves).toHaveLength(1);
+
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
         form = screen.getByRole('form', { name: 'Edit entry' });
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vell');
         expect(detailCalls).toBe(1);
