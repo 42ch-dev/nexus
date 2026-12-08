@@ -679,6 +679,33 @@ pub struct EngineSharedState {
     trace_home: std::sync::RwLock<Option<std::path::PathBuf>>,
 }
 
+/// Cancellation-safe owner of a spawn's child registry mapping.
+///
+/// Armed until the spawn succeeds; if the spawn returns an error or its future
+/// is dropped, Drop removes the child mapping this spawn inserted (never the
+/// validated parent mapping, and never a mapping a concurrent writer won).
+struct SpawnChildMappingGuard<'a> {
+    state: &'a EngineSharedState,
+    session_id: String,
+    run_id: String,
+    published: bool,
+    armed: bool,
+}
+
+impl SpawnChildMappingGuard<'_> {
+    const fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SpawnChildMappingGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed && self.published {
+            self.state.remove_run_id_if(&self.session_id, &self.run_id);
+        }
+    }
+}
+
 impl EngineSharedState {
     /// Create empty shared state with the given storage.
     pub fn new(storage: Arc<dyn SessionStorage>) -> Self {
@@ -2438,34 +2465,70 @@ impl EngineSharedState {
         // first, so the persisted row already carries it — no fallible write is
         // needed after publication. A failed spawn rolls back only the entries
         // this call inserted.
-        let (parent_run_id, parent_published) =
-            if let Some(run_id) = self.registered_run_id(&params.parent_session_id) {
-                (run_id, false)
-            } else {
-                let minted = crate::tasks::generate_run_id().0;
-                let (winner, published) =
-                    self.register_run_id_tracked(&params.parent_session_id, &minted);
-                (winner, published)
-            };
-        let (child_run_id, child_published) =
-            self.register_run_id_tracked(&child_session_id, &parent_run_id);
-        session_mut.context.set("_run_id", child_run_id.clone())?;
-
-        let outcome: Result<SessionId, EngineError> = async {
-            self.seed_run_identity(&session_mut.context)?;
-
-            if let Some(store) = &self.workflow_store {
+        // Resolve and validate the persisted parent BEFORE any registry
+        // mutation: no mapping may be published for a parent that fails
+        // existence/v1 authority, and this step performs no writes.
+        let parent_descriptor = if let Some(store) = &self.workflow_store {
             let root_record = store
                 .load_run(&SessionId(params.parent_session_id.clone()))
                 .await?
                 .ok_or_else(|| EngineError::SessionNotFound(params.parent_session_id.clone()))?;
-            let root_descriptor = root_record.descriptor.ok_or_else(|| {
+            if root_record.execution_version < 1 {
+                return Err(EngineError::GraphFlow(
+                    graph_flow::GraphError::StorageError(format!(
+                        "spawn_child_session '{}': parent run is a legacy v0 row                          (no v1 authority)",
+                        params.parent_session_id
+                    )),
+                ));
+            }
+            Some(root_record.descriptor.ok_or_else(|| {
                 EngineError::GraphFlow(graph_flow::GraphError::StorageError(format!(
                     "spawn_child_session '{}': parent has no v1 descriptor; \
                      cannot inherit trusted child identity",
                     params.parent_session_id
                 )))
-            })?;
+            })?)
+        } else {
+            None
+        };
+
+        // The parent is proven valid: establish its trusted lineage id. This
+        // mapping is now trusted and MUST remain even if the child admission
+        // fails/cancels, because concurrent spawns may already use it.
+        let parent_run_id = if let Some(run_id) = self.registered_run_id(&params.parent_session_id)
+        {
+            run_id
+        } else {
+            let minted = crate::tasks::generate_run_id().0;
+            self.register_run_id_tracked(&params.parent_session_id, &minted)
+                .0
+        };
+
+        // Stage the child mapping with tracked ownership and put the actual
+        // winner into the context BEFORE the single child save.
+        let (child_run_id, child_published) =
+            self.register_run_id_tracked(&child_session_id, &parent_run_id);
+        let mut mapping_guard = SpawnChildMappingGuard {
+            state: self,
+            session_id: child_session_id.clone(),
+            run_id: child_run_id.clone(),
+            published: child_published,
+            armed: true,
+        };
+        session_mut.context.set("_run_id", child_run_id.clone())?;
+
+        let outcome: Result<SessionId, EngineError> = async {
+            self.seed_run_identity(&session_mut.context)?;
+
+            if let Some(root_descriptor) = parent_descriptor {
+            let Some(store) = self.workflow_store.as_ref() else {
+                return Err(EngineError::GraphFlow(
+                    graph_flow::GraphError::StorageError(
+                        "spawn_child_session: parent descriptor requires a workflow store"
+                            .to_string(),
+                    ),
+                ));
+            };
             let child_descriptor = RunDescriptorV1 {
                 creator_id: root_descriptor.creator_id.clone(),
                 work_id: root_descriptor.work_id.clone(),
@@ -2652,20 +2715,12 @@ impl EngineSharedState {
             current_task_id: Some(start_task_id),
         });
 
+        mapping_guard.disarm();
         Ok(SessionId(child_session_id.clone()))
         }
         .await;
-
-        if outcome.is_err() {
-            // Roll back only mappings this spawn inserted; a pre-existing or
-            // concurrently winning mapping is never removed.
-            if child_published {
-                self.remove_run_id_if(&child_session_id, &child_run_id);
-            }
-            if parent_published {
-                self.remove_run_id_if(&params.parent_session_id, &parent_run_id);
-            }
-        }
+        // The guard (armed unless the block succeeded) removes only the child
+        // mapping this spawn inserted. The validated parent mapping stays.
         outcome
     }
 
@@ -6028,6 +6083,141 @@ mod tests {
     /// Hook invoked while a child save is in flight.
     type SaveHook = Arc<dyn Fn() + Send + Sync>;
 
+    /// Storage whose first child save parks until released, so a second spawn
+    /// can proceed while the first one is mid-admission.
+    struct GatedFirstChildSaveStorage {
+        inner: Arc<dyn SessionStorage>,
+        gate: Arc<tokio::sync::Semaphore>,
+        child_saves: Arc<std::sync::atomic::AtomicUsize>,
+        seen_child: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl SessionStorage for GatedFirstChildSaveStorage {
+        async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+            if session.id.contains(":child:") {
+                self.seen_child
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(session.id.clone());
+                let index = self
+                    .child_saves
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if index == 0 {
+                    // Park the first spawn until the test releases or aborts it.
+                    let _permit = self.gate.acquire().await;
+                }
+            }
+            self.inner.save(session).await
+        }
+
+        async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+            self.inner.get(id).await
+        }
+
+        async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+            self.inner.delete(id).await
+        }
+    }
+
+    /// Two spawns racing on one parent: the first validates and publishes the
+    /// parent mapping then parks; the second reads that mapping and succeeds;
+    /// aborting the first removes only its child mapping.
+    #[tokio::test]
+    async fn concurrent_spawns_share_published_parent_mapping() {
+        let inner: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
+        let parent_id = "concurrent-spawn-parent".to_string();
+        inner
+            .save(graph_flow::Session::new_from_task(parent_id.clone(), ""))
+            .await
+            .expect("persist parent");
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let child_saves = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen_child: Arc<std::sync::Mutex<Vec<String>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let storage = Arc::new(GatedFirstChildSaveStorage {
+            inner,
+            gate: gate.clone(),
+            child_saves: child_saves.clone(),
+            seen_child: seen_child.clone(),
+        });
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = Arc::new(GraphFlowEngine::new_with_storage(storage, caps));
+
+        let graph = |name: &str| {
+            Arc::new(
+                graph_flow::GraphBuilder::new(name)
+                    .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                    .build()
+                    .expect("child graph"),
+            )
+        };
+        let first = tokio::spawn({
+            let engine = engine.clone();
+            let parent_id = parent_id.clone();
+            let graph = graph("concurrent-child-a");
+            async move {
+                engine
+                    .state
+                    .spawn_child_session_internal(ChildSessionParams {
+                        parent_session_id: parent_id,
+                        inner_graph: graph,
+                        initial_context: graph_flow::Context::new(),
+                    })
+                    .await
+            }
+        });
+        for _ in 0..1000 {
+            if child_saves.load(std::sync::atomic::Ordering::SeqCst) >= 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let parent_run_id = engine
+            .state
+            .registered_run_id(&parent_id)
+            .expect("the validated parent mapping is published before the child save");
+
+        let second_child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent_id.clone(),
+                inner_graph: graph("concurrent-child-b"),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("the second spawn reuses the published parent mapping");
+        assert_eq!(
+            engine
+                .get_context(&second_child)
+                .await
+                .expect("second child context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(parent_run_id.as_str())
+        );
+
+        first.abort();
+        let _ = first.await;
+        let first_child_id = seen_child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .first()
+            .cloned()
+            .expect("first child save observed");
+        assert_eq!(
+            engine.state.registered_run_id(&parent_id).as_deref(),
+            Some(parent_run_id.as_str()),
+            "the validated parent mapping survives the cancelled spawn"
+        );
+        assert!(
+            engine.state.registered_run_id(&first_child_id).is_none(),
+            "the cancelled spawn drops only its own child mapping"
+        );
+    }
+
     /// Storage that runs a hook on the child save and then fails that save.
     struct RaceAndFailStorage {
         inner: Arc<dyn SessionStorage>,
@@ -6221,15 +6411,21 @@ mod tests {
     /// A spawn whose child row fails to persist must not publish the staged
     /// parent/child mappings.
     #[tokio::test]
-    async fn failed_child_admission_leaves_no_stale_lineage_mapping() {
+    async fn failed_child_admission_leaves_no_child_mapping() {
         struct FailingChildSaveStorage {
             inner: Arc<dyn SessionStorage>,
+            seen_child: Arc<std::sync::Mutex<Option<String>>>,
         }
 
         #[async_trait]
         impl SessionStorage for FailingChildSaveStorage {
             async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
                 if session.id.contains(":child:") {
+                    *self
+                        .seen_child
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(session.id.clone());
                     return Err(graph_flow::GraphError::StorageError(
                         "injected child save failure".to_string(),
                     ));
@@ -6253,7 +6449,13 @@ mod tests {
             .save(parent_session)
             .await
             .expect("persist unregistered parent");
-        let storage: Arc<dyn SessionStorage> = Arc::new(FailingChildSaveStorage { inner });
+        let seen_child: Arc<std::sync::Mutex<Option<String>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let storage = Arc::new(FailingChildSaveStorage {
+            inner,
+            seen_child: seen_child.clone(),
+        });
+        let storage: Arc<dyn SessionStorage> = storage;
         let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
             CapabilityRegistry::with_builtins(),
         ));
@@ -6275,8 +6477,17 @@ mod tests {
             .await
             .expect_err("the injected child save failure refuses the spawn");
         assert!(
-            engine.state.registered_run_id(&parent_id).is_none(),
-            "no staged parent mapping may survive a failed child admission"
+            engine.state.registered_run_id(&parent_id).is_some(),
+            "a validated parent mapping must remain after a failed child admission"
+        );
+        let child_id = seen_child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .expect("child save observed");
+        assert!(
+            engine.state.registered_run_id(&child_id).is_none(),
+            "the child mapping this spawn inserted is rolled back"
         );
     }
 
