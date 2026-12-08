@@ -982,7 +982,9 @@ function KnowledgeEditForm({
   const conflict = isRevisionConflict(error);
   // A refused revision stays refused until a genuinely newer detail is loaded.
   const blockedByRejection = seededRevision <= rejectedRevision;
-  const showStaleNotice = isStale || blockedByRejection;
+  // The refusal alert already carries the recovery instruction; the status
+  // line is for the non-conflict stale/blocked state only.
+  const showStaleNotice = !conflict && (isStale || blockedByRejection);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

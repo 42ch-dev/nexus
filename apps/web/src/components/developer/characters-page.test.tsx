@@ -671,6 +671,7 @@ describe('CharactersPage', () => {
         await queryClient.refetchQueries({ queryKey: queryKeys.characters.knowledge.details() });
 
         await screen.findByText(/changed elsewhere while you were editing/);
+        expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vell');
         // A frozen expected_revision must not be resubmitted.
         expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
@@ -723,6 +724,7 @@ describe('CharactersPage', () => {
 
         await user.click(within(form).getByRole('button', { name: 'Save' }));
         await screen.findByText(/changed before your save was applied/);
+        expect(screen.queryByText(/changed elsewhere while you were editing/)).toBeNull();
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira');
         expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
 
