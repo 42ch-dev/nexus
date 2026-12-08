@@ -325,6 +325,7 @@
       "collapsedNodesUnavailable": "Collapse coverage is unavailable for this trajectory version, so no claim is made about collapsed nodes.",
       "effectSummary": "Effect summary",
       "effectSummaryValue": "Declared effect summary: {{effect}} — a declared-class estimate over explored and collapsed nodes; effects beyond a collapsed node are not included.",
+      "effectSummaryNoCoverage": "Declared effect summary: {{effect}} — as supplied by this trajectory; collapse coverage is unavailable for this trajectory version, so the summary is not stated to include collapsed nodes.",
       "predictedWaits": "Wait points",
       "predictedWaitsLabel_one": "Predicted (static) waits: {{count}}",
       "predictedWaitsLabel_other": "Predicted (static) waits: {{count}}",

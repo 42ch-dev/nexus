@@ -103,8 +103,11 @@ const STRATEGY_ID = 'novel-writing';
 const IR_PATH = `/v1/daemon/strategies/${STRATEGY_ID}/workflow-ir`;
 const SIMULATE_PATH = `/v1/daemon/strategies/${STRATEGY_ID}/simulate`;
 
-function renderCanvas() {
-  renderInApp(<StrategyCanvas presetId={STRATEGY_ID} />, { client: new BrowserClient() });
+function renderCanvas(onApproveCandidate?: () => void) {
+  renderInApp(
+    <StrategyCanvas presetId={STRATEGY_ID} onApproveCandidate={onApproveCandidate} />,
+    { client: new BrowserClient() },
+  );
 }
 
 afterEach(() => {
@@ -201,7 +204,7 @@ describe('StrategyCanvas — Simulate action', () => {
       ),
     );
 
-    renderCanvas();
+    renderCanvas(() => {});
     fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
     await waitFor(() => expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument());
     await waitFor(() =>
@@ -224,9 +227,12 @@ describe('StrategyCanvas — Simulate action', () => {
     expect(shellProps.current.summaryText).toContain('Not simulated.');
     expect(shellProps.current.summaryText).not.toContain('Simulated nodes:');
 
-    // The disclosure keeps the walked trajectory even though the graph is another document.
+    // The disclosure keeps the walked trajectory even though the graph is another document, but
+    // it must not present it as current: stale alert shown, Approve disabled.
     expect(screen.getByTestId('approve-simulation-level')).toBeInTheDocument();
     expect(screen.getByTestId('approve-stubbed-judges')).toBeInTheDocument();
+    expect(screen.getByTestId('approve-stale')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
   });
 
   it('re-walks an installed preset whose IR moved on between opens', async () => {
@@ -248,6 +254,8 @@ describe('StrategyCanvas — Simulate action', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
     irDocument = servedIrDocument({ id: STRATEGY_ID, entry: 'routing' });
+    // The applied view displays this same current preset, so the re-walk describes it.
+    applied.current = candidateDocument({ id: STRATEGY_ID, entry: 'routing' });
     fireEvent.click(screen.getByRole('button', { name: 'Simulate…' }));
 
     await waitFor(() => expect(screen.getByTestId('approve-stale')).toBeInTheDocument());
@@ -303,6 +311,8 @@ describe('StrategyCanvas — Simulate action', () => {
     );
     await waitFor(() => expect(screen.getByTestId('approve-stale')).toBeInTheDocument());
 
+    // The applied view displays the new candidate too, so the re-walk describes it.
+    applied.current = candidateDocument({ id: STRATEGY_ID, entry: 'routing' });
     fireEvent.click(screen.getByRole('button', { name: 'Run simulation' }));
     await waitFor(() => expect(simulate).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByTestId('approve-stale')).not.toBeInTheDocument());
