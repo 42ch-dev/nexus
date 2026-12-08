@@ -96,15 +96,20 @@ pub(crate) fn sanitize_trace_home(
     context: &graph_flow::Context,
     trusted_home: Option<&Path>,
 ) -> Result<bool, graph_flow::GraphError> {
-    let expected = trusted_home.and_then(Path::to_str).unwrap_or_default();
-    let current: String = context.get(TRACE_HOME_KEY).unwrap_or_default();
-    if current == expected {
-        return Ok(false);
-    }
-    if expected.is_empty() {
-        context.remove(TRACE_HOME_KEY);
+    let expected = trusted_home.and_then(Path::to_str);
+    // Presence is read as a raw value: an empty string or a non-string marker
+    // is still a value that must be replaced/removed, not treated as absent.
+    let current = context.get::<serde_json::Value>(TRACE_HOME_KEY);
+    if let Some(home) = expected {
+        if current.as_ref().and_then(serde_json::Value::as_str) == Some(home) {
+            return Ok(false);
+        }
+        context.set(TRACE_HOME_KEY, home)?;
     } else {
-        context.set(TRACE_HOME_KEY, expected)?;
+        if current.is_none() {
+            return Ok(false);
+        }
+        context.remove(TRACE_HOME_KEY);
     }
     Ok(true)
 }
@@ -4284,6 +4289,37 @@ mod tests {
             .join("runs")
             .join(run_id)
             .join("trace.jsonl")
+    }
+
+    /// I-000628 PR #893: sanitizing is not fooled by empty or non-string
+    /// markers — they are removed without a trusted home and overwritten with
+    /// the exact trusted value otherwise.
+    #[test]
+    fn sanitize_trace_home_cleans_empty_and_non_string_markers() {
+        let empty = graph_flow::Context::new();
+        empty.set(TRACE_HOME_KEY, "").unwrap();
+        assert!(sanitize_trace_home(&empty, None).unwrap());
+        assert!(empty.get::<serde_json::Value>(TRACE_HOME_KEY).is_none());
+
+        let non_string = graph_flow::Context::new();
+        non_string.set(TRACE_HOME_KEY, 42).unwrap();
+        assert!(sanitize_trace_home(&non_string, None).unwrap());
+        assert!(non_string
+            .get::<serde_json::Value>(TRACE_HOME_KEY)
+            .is_none());
+
+        let trusted = Path::new("/trusted/nexus42");
+        let mismatch = graph_flow::Context::new();
+        mismatch.set(TRACE_HOME_KEY, "").unwrap();
+        assert!(sanitize_trace_home(&mismatch, Some(trusted)).unwrap());
+        assert_eq!(
+            mismatch.get::<String>(TRACE_HOME_KEY).as_deref(),
+            Some("/trusted/nexus42")
+        );
+
+        let matching = graph_flow::Context::new();
+        matching.set(TRACE_HOME_KEY, "/trusted/nexus42").unwrap();
+        assert!(!sanitize_trace_home(&matching, Some(trusted)).unwrap());
     }
 
     /// Capability context with a trusted nexus home and a run id.

@@ -2801,10 +2801,10 @@ impl OrchestrationEngine for EngineProxy {
         let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
         let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
         session.context.set("_session_id", session_id.clone())?;
-        // The shared state may still persist this session, but no trusted
-        // nexus home is available on this proxy path, so the trace marker is
-        // cleared (tracing disabled) rather than inherited from any context.
-        crate::tasks::seed_run_identity(&session.context, None)?;
+        // Seed through the shared state so the daemon-configured trusted home
+        // is honored; without one the marker is cleared (tracing disabled)
+        // instead of being inherited from any context.
+        self.state.seed_run_identity(&session.context)?;
         if self.state.workflow_store.is_some() {
             return Err(EngineError::GraphFlow(graph_flow::GraphError::StorageError(
                 "start_session_with_graph cannot create a recoverable run without a preset descriptor"
