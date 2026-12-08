@@ -548,12 +548,14 @@ mod tests {
         let case_insensitive = tmp.path().join("PROBE_CASE").exists();
 
         let alias = if case_insensitive {
+            eprintln!("case-insensitive filesystem: using a case alias for the identity test");
             tmp.path().join("NEXUS_HOME")
         } else {
             #[cfg(unix)]
             {
                 let alias = tmp.path().join("alias_home");
                 std::os::unix::fs::symlink(&real, &alias).expect("symlink alias");
+                eprintln!("case-sensitive filesystem: using a symlink alias for the identity test");
                 alias
             }
             #[cfg(not(unix))]
@@ -568,6 +570,11 @@ mod tests {
         assert!(
             alias.exists(),
             "the alias must resolve before the canonical-identity assertion"
+        );
+        assert_eq!(
+            std::fs::canonicalize(&alias).expect("canonical alias"),
+            std::fs::canonicalize(&real).expect("canonical real dir"),
+            "the alias must resolve to the same directory identity"
         );
 
         let run_id = NexusRunId("run_casealias0000000000000000001".to_string());
