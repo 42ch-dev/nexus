@@ -2162,6 +2162,7 @@ impl EngineSharedState {
         session_mut
             .context
             .set("_parent_session_id", params.parent_session_id.clone())?;
+        crate::tasks::ensure_run_id(&session_mut.context)?;
 
         if let Some(store) = &self.workflow_store {
             let root_record = store
@@ -4151,6 +4152,7 @@ impl GraphFlowEngine {
 
         let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
         session.context.set("_session_id", session_id.clone())?;
+        crate::tasks::ensure_run_id(&session.context)?;
         if let Some(creator_id) = creator_id {
             session.context.set("_creator_id", creator_id.to_string())?;
         }
@@ -4861,6 +4863,141 @@ mod tests {
             CapabilityRegistry::with_builtins(),
         ));
         GraphFlowEngine::new_with_storage(storage, caps)
+    }
+
+    /// I-000628: root session creation mints `_run_id`, each root gets its
+    /// own, and an inner-graph child inherits the run id and trace file.
+    #[tokio::test]
+    async fn start_session_stamps_run_id_and_children_inherit_it() {
+        use graph_flow::Task as _;
+
+        let engine = Arc::new(test_engine());
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("run-id-root")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("test graph"),
+        );
+        let session_id = engine
+            .start_session("novel-writing", graph.clone())
+            .await
+            .expect("start session");
+        let other_id = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start second session");
+
+        let ctx = engine.get_context(&session_id).await.expect("root context");
+        let run_id: String = ctx.get("_run_id").expect("run id stamped");
+        assert!(run_id.starts_with("run_"), "run id form: {run_id}");
+        let other_run_id: String = engine
+            .get_context(&other_id)
+            .await
+            .expect("second context")
+            .get("_run_id")
+            .expect("run id stamped on the second session");
+        assert_ne!(other_run_id, run_id, "each root run gets its own id");
+
+        ctx.set("_trace_file", "/tmp/i-000628-trace.jsonl")
+            .expect("set trace file");
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("run-id-inner")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("inner graph"),
+        );
+        let task = crate::tasks::InnerGraphTask::new(
+            engine.clone(),
+            inner.clone(),
+            "A",
+            "_session_id",
+            None,
+        );
+        task.run(ctx.clone()).await.expect("inner graph runs");
+
+        let child_id = engine
+            .attach_existing_child_session(&session_id.0, inner)
+            .await
+            .expect("attach child")
+            .expect("child session exists");
+        let child_ctx = engine.get_context(&child_id).await.expect("child context");
+        assert_eq!(
+            child_ctx.get::<String>("_run_id").as_deref(),
+            Some(run_id.as_str()),
+            "nested child must inherit the run id"
+        );
+        assert_eq!(
+            child_ctx.get::<String>("_trace_file").as_deref(),
+            Some("/tmp/i-000628-trace.jsonl"),
+            "nested child must inherit the trace file"
+        );
+    }
+
+    /// I-000628: spawning a child preserves a supplied `_run_id` and mints one
+    /// when the child context carries none.
+    #[tokio::test]
+    async fn spawn_child_session_preserves_or_mints_run_id() {
+        let engine = test_engine();
+        let parent_graph = Arc::new(
+            graph_flow::GraphBuilder::new("run-id-parent")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("test graph"),
+        );
+        let parent = engine
+            .start_session("novel-writing", parent_graph)
+            .await
+            .expect("start session");
+
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("run-id-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let supplied = graph_flow::Context::new();
+        supplied
+            .set("_run_id", "run_supplied0000000000000000000001")
+            .expect("set supplied run id");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent.0.clone(),
+                inner_graph: inner.clone(),
+                initial_context: supplied,
+            })
+            .await
+            .expect("spawn child");
+        assert_eq!(
+            engine
+                .get_context(&child)
+                .await
+                .expect("child context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some("run_supplied0000000000000000000001"),
+            "a supplied run id must be preserved"
+        );
+
+        let minted_child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent.0.clone(),
+                inner_graph: inner,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child without run id");
+        let minted_run_id: String = engine
+            .get_context(&minted_child)
+            .await
+            .expect("minted child context")
+            .get("_run_id")
+            .expect("run id minted");
+        assert!(
+            minted_run_id.starts_with("run_"),
+            "run id form: {minted_run_id}"
+        );
     }
 
     /// v1.195 P0-T6: the applied-version marker distinguishes a LEGACY run

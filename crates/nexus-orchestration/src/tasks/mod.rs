@@ -4,25 +4,45 @@
 //!
 //! # Trace correlation
 //!
-//! The work is tracked in I-000628, which also holds its acceptance. That work
-//! will introduce the context keys `_run_id`, `_last_capability_call_id` and
-//! `_trace_file`, and emit trace DTOs from
-//! `nexus-contracts::local::acp_runtime::trace`. No code path writes these keys
-//! or consumes them for tracing yet: `_run_id` appears among
-//! `build_context_json`'s known keys (read-if-present), and that function also
-//! forwards any user-set key not starting with `__`, so readers must not depend
-//! on them.
+//! I-000628 wires capability-call tracing into the runtime:
+//!
+//! - `_run_id` is minted when a root session is created (`run_<uuid32>`),
+//!   preserved when a caller supplies one, and copied into nested child
+//!   sessions together with `_trace_file` (when the parent carries it) so
+//!   every capability call of a run correlates under one id and one file.
+//! - Each `CapabilityTask::run` invocation mints a fresh `cap_<uuid32>` call
+//!   id, records it as `_last_capability_call_id`, and records the fixed
+//!   `{id, name, started_at}` metadata under `_capability_call` — including
+//!   invocations that fail.
+//! - When the context carries both `_run_id` and `_trace_file`, start/finish
+//!   events from `nexus-contracts::local::acp_runtime::trace` are appended to
+//!   that file as JSONL lines. Appends are best-effort: a write failure is
+//!   logged and never changes the task result.
+//!
+//! Trace records carry fixed metadata only (ids, capability name, timestamps);
+//! capability input/output and error text are never written. Unavailable
+//! orchestration task/worker ids stay `None`.
+//!
+//! `_run_id` also appears among `build_context_json`'s known keys
+//! (read-if-present), and that function forwards any user-set key not starting
+//! with `__`, so renderers must not depend on these keys.
 
 use crate::engine::OrchestrationEngine;
 use async_trait::async_trait;
 use graph_flow::{Graph, NextAction, Task, TaskResult};
 use nexus_capability::CapabilityRegistry;
 use nexus_capability::{CapabilityError, ToolPolicy};
+use nexus_contracts::local::acp_runtime::trace::{
+    NexusCapabilityCallFinished, NexusCapabilityCallId, NexusCapabilityCallStarted, NexusRunId,
+    NexusTraceEvent, NexusTraceStatus,
+};
 use nexus_preset::manifest::{ConvergeConfig, ConvergeStrategy};
 use nexus_preset::manifest::{EnterAction, ExitWhen, MergeKind, NextTarget, StateDefinition};
 use nexus_session_storage::SessionId;
 use serde_json::Value;
 use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -39,6 +59,122 @@ pub enum TaskExecError {
     InvalidInput(String),
 }
 
+/// Generate a run-level correlation id: `run_<uuid32>`.
+pub(crate) fn generate_run_id() -> NexusRunId {
+    NexusRunId(format!("run_{}", uuid::Uuid::new_v4().simple()))
+}
+
+/// Stamp `_run_id` on a session context, preserving a supplied value so
+/// nested sessions stay under one run.
+pub(crate) fn ensure_run_id(context: &graph_flow::Context) -> Result<(), graph_flow::GraphError> {
+    let existing: String = context.get("_run_id").unwrap_or_default();
+    if existing.is_empty() {
+        context.set("_run_id", generate_run_id().0)?;
+    }
+    Ok(())
+}
+
+fn generate_capability_call_id() -> NexusCapabilityCallId {
+    NexusCapabilityCallId(format!("cap_{}", uuid::Uuid::new_v4().simple()))
+}
+
+/// Append one JSONL trace line. Best-effort: a failure is logged and never
+/// propagated into the task result.
+fn append_trace_event(trace_file: &Path, event: &NexusTraceEvent) {
+    let Ok(line) = serde_json::to_string(event) else {
+        return;
+    };
+    let appended = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(trace_file)
+        .and_then(|mut file| {
+            file.write_all(line.as_bytes())?;
+            file.write_all(b"\n")
+        });
+    if let Err(e) = appended {
+        tracing::warn!(
+            trace_file = %trace_file.display(),
+            error = %e,
+            "capability trace append failed"
+        );
+    }
+}
+
+/// Trace context for one `CapabilityTask::run` invocation.
+struct CapabilityCallTrace {
+    call_id: NexusCapabilityCallId,
+    run_id: Option<NexusRunId>,
+    trace_file: Option<PathBuf>,
+}
+
+impl CapabilityCallTrace {
+    /// Mint the call id, record the context metadata, and emit the start
+    /// event when tracing is configured.
+    fn start(
+        context: &graph_flow::Context,
+        capability_name: &str,
+        started_at: &str,
+    ) -> Result<Self, graph_flow::GraphError> {
+        let call_id = generate_capability_call_id();
+        context.set("_last_capability_call_id", call_id.0.clone())?;
+        context.set(
+            "_capability_call",
+            serde_json::json!({
+                "id": call_id.0,
+                "name": capability_name,
+                "started_at": started_at,
+            }),
+        )?;
+
+        // Both keys are required: an event is only useful when it can name the
+        // run it belongs to and the file it goes to.
+        let run_id: String = context.get("_run_id").unwrap_or_default();
+        let trace_file: String = context.get("_trace_file").unwrap_or_default();
+        let traced = !run_id.is_empty() && !trace_file.is_empty();
+        let trace = Self {
+            call_id,
+            run_id: traced.then_some(NexusRunId(run_id)),
+            trace_file: traced.then(|| PathBuf::from(trace_file)),
+        };
+
+        if let (Some(run_id), Some(trace_file)) = (&trace.run_id, &trace.trace_file) {
+            append_trace_event(
+                trace_file,
+                &NexusTraceEvent::CapabilityCallStarted(NexusCapabilityCallStarted {
+                    schema_version: 1,
+                    run_id: run_id.clone(),
+                    capability_call_id: trace.call_id.clone(),
+                    capability_name: capability_name.to_string(),
+                    session_id: context.get("_session_id"),
+                    task_id: None,
+                    worker_request_id: None,
+                    timestamp: started_at.to_string(),
+                }),
+            );
+        }
+        Ok(trace)
+    }
+
+    /// Emit the finish event. The failure message is kept out of the trace.
+    fn finish(&self, status: &NexusTraceStatus) {
+        let (Some(run_id), Some(trace_file)) = (&self.run_id, &self.trace_file) else {
+            return;
+        };
+        append_trace_event(
+            trace_file,
+            &NexusTraceEvent::CapabilityCallFinished(NexusCapabilityCallFinished {
+                schema_version: 1,
+                run_id: run_id.clone(),
+                capability_call_id: self.call_id.clone(),
+                status: status.clone(),
+                error: None,
+                timestamp: chrono::Utc::now().to_rfc3339(),
+            }),
+        );
+    }
+}
+
 /// Resolves a capability by name, runs it, and stores the result.
 ///
 /// Input (via Context):
@@ -48,16 +184,16 @@ pub struct CapabilityTask {
     pub registry: std::sync::Arc<CapabilityRegistry>,
 }
 
-#[async_trait]
-impl Task for CapabilityTask {
-    fn id(&self) -> &'static str {
-        "capability_task"
-    }
-
-    async fn run(
+impl CapabilityTask {
+    /// Resolve and run the capability, mapping its outcome into the context.
+    ///
+    /// Returns the task result together with the trace status of the call:
+    /// the existing contract keeps a capability's own failure in an `Ok`
+    /// `TaskResult`, so the status cannot be derived from `Result` alone.
+    async fn execute(
         &self,
-        context: graph_flow::Context,
-    ) -> Result<TaskResult, graph_flow::GraphError> {
+        context: &graph_flow::Context,
+    ) -> Result<(TaskResult, NexusTraceStatus), graph_flow::GraphError> {
         let name: String = context.get("_capability_name").unwrap_or_default();
         let input: Value = context.get("_capability_input").unwrap_or(Value::Null);
 
@@ -70,10 +206,13 @@ impl Task for CapabilityTask {
             None if self.registry.is_reserved_only(&name) => {
                 let unavailable = CapabilityError::WorkerUnavailable;
                 context.set("_capability_error", format!("{unavailable}"))?;
-                return Ok(TaskResult::new_with_status(
-                    Some(format!("capability error: {unavailable}")),
-                    NextAction::Continue,
-                    Some(format!("capability '{name}' failed: {unavailable}")),
+                return Ok((
+                    TaskResult::new_with_status(
+                        Some(format!("capability error: {unavailable}")),
+                        NextAction::Continue,
+                        Some(format!("capability '{name}' failed: {unavailable}")),
+                    ),
+                    NexusTraceStatus::Failed,
                 ));
             }
             None => {
@@ -93,20 +232,51 @@ impl Task for CapabilityTask {
         match cap.run(input).await {
             Ok(output) => {
                 context.set("_capability_output", output)?;
-                Ok(TaskResult::new(
-                    Some("capability executed".to_string()),
-                    NextAction::Continue,
+                Ok((
+                    TaskResult::new(
+                        Some("capability executed".to_string()),
+                        NextAction::Continue,
+                    ),
+                    NexusTraceStatus::Completed,
                 ))
             }
             Err(e) => {
                 context.set("_capability_error", format!("{e}"))?;
-                Ok(TaskResult::new_with_status(
-                    Some(format!("capability error: {e}")),
-                    NextAction::Continue,
-                    Some(format!("capability '{name}' failed: {e}")),
+                Ok((
+                    TaskResult::new_with_status(
+                        Some(format!("capability error: {e}")),
+                        NextAction::Continue,
+                        Some(format!("capability '{name}' failed: {e}")),
+                    ),
+                    NexusTraceStatus::Failed,
                 ))
             }
         }
+    }
+}
+
+#[async_trait]
+impl Task for CapabilityTask {
+    fn id(&self) -> &'static str {
+        "capability_task"
+    }
+
+    async fn run(
+        &self,
+        context: graph_flow::Context,
+    ) -> Result<TaskResult, graph_flow::GraphError> {
+        let name: String = context.get("_capability_name").unwrap_or_default();
+        let started_at = chrono::Utc::now().to_rfc3339();
+        let trace = CapabilityCallTrace::start(&context, &name, &started_at)?;
+
+        let result = self.execute(&context).await;
+        let status = match &result {
+            Ok((_, status)) => status.clone(),
+            Err(_) => NexusTraceStatus::Failed,
+        };
+        trace.finish(&status);
+
+        result.map(|(task_result, _)| task_result)
     }
 }
 
@@ -271,6 +441,14 @@ impl Task for InnerGraphTask {
                         }
                     }
                 }
+            }
+        }
+
+        // Carry the run identity into the child so every capability call in a
+        // nested inner graph correlates under the same run and trace file.
+        for key in ["_run_id", "_trace_file"] {
+            if let Some(value) = context.get::<String>(key) {
+                child_ctx.set(key, value)?;
             }
         }
 
@@ -3912,6 +4090,160 @@ mod tests {
             .unwrap();
         let result = task.run(ctx).await;
         assert!(result.is_err());
+    }
+
+    /// Read back the JSONL trace lines as typed events.
+    fn read_trace_events(path: &std::path::Path) -> Vec<NexusTraceEvent> {
+        std::fs::read_to_string(path)
+            .expect("trace file readable")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("trace line is a trace event"))
+            .collect()
+    }
+
+    /// I-000628: one invocation records its call metadata and appends exactly
+    /// one start and one finish event to `_trace_file`.
+    #[tokio::test]
+    async fn capability_task_trace_records_start_and_finish() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let trace_file = dir.path().join("trace.jsonl");
+        let task = CapabilityTask {
+            registry: Arc::new(CapabilityRegistry::with_builtins()),
+        };
+        let ctx = graph_flow::Context::new();
+        ctx.set("_run_id", "run_00000000000000000000000000000001")
+            .unwrap();
+        ctx.set("_trace_file", trace_file.display().to_string())
+            .unwrap();
+        ctx.set("_session_id", "sess-1").unwrap();
+        ctx.set("_capability_name", "judge.rule").unwrap();
+        ctx.set(
+            "_capability_input",
+            serde_json::json!({ "rule": "always_true", "contextData": {} }),
+        )
+        .unwrap();
+
+        task.run(ctx.clone()).await.expect("capability runs");
+
+        let call_id: String = ctx
+            .get("_last_capability_call_id")
+            .expect("call id recorded");
+        assert!(call_id.starts_with("cap_"), "call id form: {call_id}");
+        let meta: serde_json::Value = ctx.get("_capability_call").expect("call metadata");
+        assert_eq!(meta["id"], call_id);
+        assert_eq!(meta["name"], "judge.rule");
+        assert!(meta["started_at"]
+            .as_str()
+            .is_some_and(|started_at| !started_at.is_empty()));
+
+        let events = read_trace_events(&trace_file);
+        assert_eq!(events.len(), 2, "one start and one finish event");
+        match &events[0] {
+            NexusTraceEvent::CapabilityCallStarted(started) => {
+                assert_eq!(started.capability_call_id.0, call_id);
+                assert_eq!(started.capability_name, "judge.rule");
+                assert_eq!(started.run_id.0, "run_00000000000000000000000000000001");
+                assert_eq!(started.session_id.as_deref(), Some("sess-1"));
+                assert!(started.task_id.is_none());
+                assert!(started.worker_request_id.is_none());
+            }
+            other => panic!("expected a start event, got {other:?}"),
+        }
+        match &events[1] {
+            NexusTraceEvent::CapabilityCallFinished(finished) => {
+                assert_eq!(finished.capability_call_id.0, call_id);
+                assert_eq!(finished.status, NexusTraceStatus::Completed);
+            }
+            other => panic!("expected a finish event, got {other:?}"),
+        }
+    }
+
+    /// I-000628: a failing capability call still records its id and finishes
+    /// with a `failed` status event.
+    #[tokio::test]
+    async fn capability_task_trace_marks_failed_call() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let trace_file = dir.path().join("trace.jsonl");
+        let task = CapabilityTask {
+            registry: Arc::new(CapabilityRegistry::with_builtins()),
+        };
+        let ctx = graph_flow::Context::new();
+        ctx.set("_run_id", "run_00000000000000000000000000000002")
+            .unwrap();
+        ctx.set("_trace_file", trace_file.display().to_string())
+            .unwrap();
+        ctx.set("_capability_name", "acp.prompt").unwrap();
+        ctx.set(
+            "_capability_input",
+            serde_json::json!({
+                "prompt": "hello",
+                "tool_policy": "deny_all",
+                "_session_id": "sess-2",
+            }),
+        )
+        .unwrap();
+
+        let result = task
+            .run(ctx.clone())
+            .await
+            .expect("failure is a task result");
+        assert!(matches!(result.next_action, NextAction::Continue));
+        assert!(
+            ctx.get::<String>("_capability_error").is_some(),
+            "the capability failure must still surface in the context"
+        );
+
+        let call_id: String = ctx
+            .get("_last_capability_call_id")
+            .expect("call id recorded on a failed call");
+        let events = read_trace_events(&trace_file);
+        assert_eq!(events.len(), 2, "a failed call is started and finished");
+        match &events[1] {
+            NexusTraceEvent::CapabilityCallFinished(finished) => {
+                assert_eq!(finished.capability_call_id.0, call_id);
+                assert_eq!(finished.status, NexusTraceStatus::Failed);
+            }
+            other => panic!("expected a finish event, got {other:?}"),
+        }
+    }
+
+    /// I-000628: every invocation mints a fresh call id.
+    #[tokio::test]
+    async fn capability_task_mints_unique_call_id_per_invocation() {
+        let task = CapabilityTask {
+            registry: Arc::new(CapabilityRegistry::with_builtins()),
+        };
+        let ctx = graph_flow::Context::new();
+        ctx.set("_capability_name", "workspace.open").unwrap();
+        ctx.set("_capability_input", serde_json::json!({})).unwrap();
+
+        task.run(ctx.clone()).await.expect("first call");
+        let first: String = ctx.get("_last_capability_call_id").expect("first id");
+        task.run(ctx.clone()).await.expect("second call");
+        let second: String = ctx.get("_last_capability_call_id").expect("second id");
+        assert_ne!(first, second, "call ids must be unique per invocation");
+    }
+
+    /// I-000628: without a run id there is nothing to correlate, so no trace
+    /// file is written even when `_trace_file` is set.
+    #[tokio::test]
+    async fn capability_task_without_run_id_writes_no_trace() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let trace_file = dir.path().join("trace.jsonl");
+        let task = CapabilityTask {
+            registry: Arc::new(CapabilityRegistry::with_builtins()),
+        };
+        let ctx = graph_flow::Context::new();
+        ctx.set("_trace_file", trace_file.display().to_string())
+            .unwrap();
+        ctx.set("_capability_name", "workspace.open").unwrap();
+        ctx.set("_capability_input", serde_json::json!({})).unwrap();
+
+        task.run(ctx).await.expect("capability runs");
+        assert!(
+            !trace_file.exists(),
+            "no trace write when the run id is unconfigured"
+        );
     }
 
     fn empty_session_cancels() -> std::sync::Arc<
