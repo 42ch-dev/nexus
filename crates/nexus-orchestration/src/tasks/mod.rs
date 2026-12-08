@@ -624,8 +624,20 @@ impl Task for InnerGraphTask {
             })?;
 
             // Try to read as nodes.<node_id>.text first, then as-is.
+            //
+            // The direct (un-namespaced) read is a raw context lookup chosen by
+            // the preset's `output_binding`, so reserved internal keys are not
+            // legal targets: a binding named `__trace_home` would otherwise
+            // copy the inherited trusted nexus root into `state.<state>.output`
+            // and re-expose it to templates. The namespaced `nodes.<binding>`
+            // lookup stays allowed — it names a child node output, not a
+            // parent context key.
             let node_key = format!("nodes.{binding}");
-            let direct: Option<String> = child_ctx.get(binding);
+            let direct: Option<String> = if is_hidden_context_key(binding) {
+                None
+            } else {
+                child_ctx.get(binding)
+            };
             let namespaced: Option<String> = child_ctx.get(&node_key);
             direct.or(namespaced).unwrap_or_default()
         } else {
@@ -3285,6 +3297,83 @@ mod tests {
         let ctx = graph_flow::Context::new();
         let result = task.run(ctx).await.unwrap();
         assert!(matches!(result.next_action, NextAction::WaitForInput));
+    }
+
+    /// Emits a node-namespaced output, then ends: the minimal child graph for
+    /// output-binding tests.
+    struct EmitNodeOutput;
+
+    #[async_trait]
+    impl Task for EmitNodeOutput {
+        fn id(&self) -> &'static str {
+            "n1"
+        }
+
+        async fn run(
+            &self,
+            context: graph_flow::Context,
+        ) -> Result<TaskResult, graph_flow::GraphError> {
+            context.set("nodes.n1.text", "child-output")?;
+            Ok(TaskResult::new(None, NextAction::End))
+        }
+    }
+
+    /// I-000628 PR #893: a preset cannot capture an inherited internal key
+    /// through a same-name direct `output_binding`; the namespaced node-output
+    /// binding still works.
+    #[tokio::test]
+    async fn inner_graph_output_binding_cannot_read_internal_trace_home() {
+        let storage = Arc::new(graph_flow::InMemorySessionStorage::new());
+        let engine = Arc::new(crate::GraphFlowEngine::new_with_storage(
+            storage,
+            nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+                CapabilityRegistry::with_builtins(),
+            )),
+        ));
+        let parent = graph_flow::Context::new();
+        parent.set("_session_id", "parent-1").unwrap();
+        parent.set(TRACE_HOME_KEY, "/trusted/nexus42").unwrap();
+
+        let leaking_inner = Arc::new(
+            graph_flow::GraphBuilder::new("inner-output-leak")
+                .add_task(Arc::new(EmitNodeOutput))
+                .build()
+                .expect("inner graph"),
+        );
+        let leaking = InnerGraphTask::new(
+            engine.clone(),
+            leaking_inner,
+            "A",
+            "_session_id",
+            Some(TRACE_HOME_KEY.to_string()),
+        );
+        leaking.run(parent.clone()).await.expect("inner graph runs");
+
+        let captured: String = parent.get("state.A.output").unwrap_or_default();
+        assert!(
+            captured.is_empty(),
+            "an internal key must not be readable through a direct binding, got {captured}"
+        );
+
+        let normal_inner = Arc::new(
+            graph_flow::GraphBuilder::new("inner-output-normal")
+                .add_task(Arc::new(EmitNodeOutput))
+                .build()
+                .expect("inner graph"),
+        );
+        let normal = InnerGraphTask::new(
+            engine.clone(),
+            normal_inner,
+            "B",
+            "_session_id",
+            Some("n1.text".to_string()),
+        );
+        normal.run(parent.clone()).await.expect("inner graph runs");
+        assert_eq!(
+            parent.get::<String>("state.B.output").as_deref(),
+            Some("child-output"),
+            "a namespaced node-output binding must keep working"
+        );
     }
 
     #[tokio::test]
