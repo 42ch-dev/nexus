@@ -234,7 +234,8 @@ export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
             // known about; the stale reads must recover on their own.
             if (
               details.reason === 'approval_not_found' ||
-              details.reason === 'approval_strategy_mismatch'
+              details.reason === 'approval_strategy_mismatch' ||
+              details.reason === 'already_applied'
             ) {
               void queryClient.invalidateQueries({
                 queryKey: queryKeys.strategies.approvals(target),
