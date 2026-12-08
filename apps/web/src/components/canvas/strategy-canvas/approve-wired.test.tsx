@@ -178,6 +178,20 @@ describe('applyRefusalMessage', () => {
     expect(message).not.toMatch(/re-?approve/i);
   });
 
+  it('treats pin_changed as content drift, not an access problem', () => {
+    const error = new NexusClientError(422, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'pin_changed',
+      package_id: 'prompt-step',
+      package_version: '1.0.0',
+      recorded_content_hash: 'aaa',
+      scanned_content_hash: 'bbb',
+    });
+    expect(applyRefusalMessage(error)).toBe(
+      'Pattern prompt-step@1.0.0 changed: recorded aaa, current bbb. Restore the original pinned content at the recorded hash, then retry applying this snapshot; or select another valid snapshot or a new candidate.',
+    );
+  });
+
   it('names the frozen snapshot as damaged and asks for a new candidate, never a blind re-approve', () => {
     const error = new NexusClientError(409, 'invalid_input', 'refused', {
       code: 'apply_refused',
