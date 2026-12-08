@@ -100,18 +100,23 @@ impl TraceWriter {
         })
     }
 
-    /// Reopen an oversized file empty while keeping append semantics.
+    /// Reopen an oversized file empty, returning an append handle for writes.
     ///
-    /// The handle stays opened with `.append(true)` and the existing bytes are
-    /// removed with `set_len(0)`; a truncate-open handle would not be the same
-    /// append-mode writer every later line relies on.
+    /// Windows rejects `set_len` on an append-only handle, so truncation goes
+    /// through a SEPARATE write+truncate handle that is dropped immediately;
+    /// the handle returned (and cached) is a fresh `.append(true)` one, which
+    /// every later line relies on.
     fn open_truncated(trace_file: &Path) -> std::io::Result<std::fs::File> {
-        let file = std::fs::OpenOptions::new()
+        // Separate truncating handle: write+truncate, dropped before returning.
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(trace_file)?;
+        std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(trace_file)?;
-        file.set_len(0)?;
-        Ok(file)
+            .open(trace_file)
     }
 
     /// Write one JSON object plus a newline and flush.
@@ -768,6 +773,54 @@ mod tests {
             after, before,
             "a dropped oversized event must not touch existing bytes"
         );
+    }
+
+    /// Truncation must hand back a working append handle: after a truncating
+    /// reopen, further events keep appending (this is the Windows-safe path —
+    /// an append-only handle cannot be shrunk with `set_len` there).
+    #[test]
+    fn truncation_reopens_append_handle_and_keeps_appending() {
+        let _lock = trace_lock();
+        reset_trace_writer();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let nexus_home = tmp.path().join(".nexus42");
+        let run_id = NexusRunId("run_truncreopen000000000000000001".to_string());
+        let trace_path = nexus_home
+            .join("acp")
+            .join("runs")
+            .join(&run_id.0)
+            .join("trace.jsonl");
+        std::fs::create_dir_all(trace_path.parent().unwrap()).unwrap();
+
+        #[allow(clippy::cast_possible_truncation)]
+        let oversize_len = (TRACE_FILE_SIZE_LIMIT + 1) as usize;
+        std::fs::write(&trace_path, vec![b'X'; oversize_len]).unwrap();
+
+        let event = NexusTraceEvent::RunStarted(NexusRunStarted {
+            schema_version: 1,
+            run_id: run_id.clone(),
+            entrypoint: "orchestration.run".to_string(),
+            agent_id: None,
+            cwd: None,
+            pid: None,
+            timestamp: now_rfc3339(),
+        });
+        append_trace_event_at_nexus_home(&nexus_home, &run_id, &event).unwrap();
+        append_trace_event_at_nexus_home(&nexus_home, &run_id, &event).unwrap();
+        flush_trace_writer();
+
+        let content = std::fs::read_to_string(&trace_path).unwrap();
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "the reopened append handle keeps writing: {content}"
+        );
+        for line in &lines {
+            let parsed: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(parsed["run_id"], run_id.0);
+        }
+        assert!(std::fs::metadata(&trace_path).unwrap().len() <= TRACE_FILE_SIZE_LIMIT);
     }
 
     /// Mid-run cap: a file that is already close to the limit must be
