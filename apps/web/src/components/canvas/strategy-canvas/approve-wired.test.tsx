@@ -296,6 +296,44 @@ describe('ApproveDisclosure — apply on an approved snapshot (compose path)', (
     expect(screen.getByTestId('apply-refused')).not.toHaveTextContent('already current');
   });
 
+  it('keeps the apply refusal visible when the approvals refetch returns empty', () => {
+    const error = new NexusClientError(409, 'already_applied', 'approval apr_live is already current', {
+      code: 'apply_refused',
+      reason: 'already_applied',
+      apply_id: 'apl_1',
+      approval_id: 'apr_live',
+    });
+    const base = {
+      open: true,
+      onOpenChange: () => {},
+      status: 'ready' as const,
+      trajectory: simulationTrajectory(),
+      error: null,
+      onApprove: () => {},
+      onApply: vi.fn(),
+      application: {
+        kind: 'refused' as const,
+        message: applyRefusalMessage(error),
+        copy: applyRefusalCopy(error),
+      },
+    };
+
+    const { rerender } = renderInApp(
+      <ApproveDisclosure {...base} approvals={[approvalRow()]} />,
+    );
+    expect(screen.getByTestId('apply-refused')).toHaveTextContent(
+      'already the applied identity',
+    );
+
+    rerender(<ApproveDisclosure {...base} approvals={[]} />);
+    expect(screen.getByTestId('apply-refused')).toHaveTextContent(
+      'already the applied identity',
+    );
+    expect(screen.getByTestId('apply-targets-empty')).toHaveTextContent(
+      'No approval exists yet',
+    );
+  });
+
   it('names the pending approval list as the reason Apply is unavailable', () => {
     renderDisclosure({ onApply: vi.fn(), approvals: null, approvalsError: null });
     expect(screen.getByTestId('apply-targets-pending')).toHaveTextContent(

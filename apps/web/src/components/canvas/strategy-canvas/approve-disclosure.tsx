@@ -449,16 +449,6 @@ export function ApproveDisclosure({
               </p>
             ) : null}
 
-            {application?.kind === 'refused' ? (
-              <p
-                data-testid="apply-refused"
-                role="alert"
-                className="rounded-card border border-amber-700 px-3 py-2 text-copy-13 text-gray-1000"
-              >
-                {application.copy ? t(application.copy.key, application.copy.params ?? {}) : application.message}
-              </p>
-            ) : null}
-
             {application?.kind === 'applied' ? (
               <div data-testid="apply-applied" className="flex flex-col gap-2">
                 <p className="rounded-card border border-teal-700 px-3 py-2 text-copy-13 text-gray-1000">
@@ -494,6 +484,19 @@ export function ApproveDisclosure({
               </div>
             ) : null}
           </div>
+        ) : null}
+
+        {/* An apply refusal stays visible even when the refetch empties the
+            target list: it is the actionable outcome of the action, not a
+            property of the current list. */}
+        {onApply && application?.kind === 'refused' ? (
+          <p
+            data-testid="apply-refused"
+            role="alert"
+            className="mt-3 rounded-card border border-amber-700 px-3 py-2 text-copy-13 text-gray-1000"
+          >
+            {application.copy ? t(application.copy.key, application.copy.params ?? {}) : application.message}
+          </p>
         ) : null}
 
         <div className="mt-4 flex justify-end gap-2">
