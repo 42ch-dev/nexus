@@ -12,15 +12,16 @@
  * Markup pattern follows `sessions-page.tsx`: app wiring (queries, router
  * reads, i18n copy) in this file, presentational pieces from `@/components/ui`.
  */
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AddKnowledgeEntryRequest,
   CaptureCharacterPendingReviewRequest,
   CharacterDetail,
   CharacterMemoryFragmentInfo,
+  KnowledgeEntryDetail,
   KnowledgeViewItem,
   UpdateKnowledgeEntryRequest,
 } from '@42ch/nexus-contracts';
@@ -34,6 +35,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { Textarea } from '@/components/ui/textarea';
 import { useNexusClient } from '@/lib/client-context';
 import { humanizeStatus, shortId } from '@/lib/format';
+import { NexusClientError } from '@/lib/nexus';
 import { queryKeys } from '@/lib/nexus/query-keys';
 
 /** `/characters` page entry — the registry's `load` target. */
@@ -913,6 +915,168 @@ function TomSection({ character }: { character: CharacterDetail['character'] }) 
   );
 }
 
+/**
+ * Save lifecycle for one knowledge entry, held in the query cache so closing
+ * the Artifacts panel (which unmounts the section) cannot forget that a save is
+ * still on the wire or that this entry's seeded revision was refused.
+ */
+interface KnowledgeSaveState {
+  inFlight: number;
+  /** Highest seeded revision the server refused as stale; -1 when none. */
+  rejectedRevision: number;
+}
+
+const EMPTY_SAVE_STATE: KnowledgeSaveState = { inFlight: 0, rejectedRevision: -1 };
+
+/**
+ * Edit sessions are opaque and module-scoped: a per-mount counter restarts at 0,
+ * so a settlement from an unmounted section could carry the same id as the
+ * remounted section's first session and close its fresh draft.
+ */
+let lastEditSessionId = 0;
+const allocateEditSessionId = () => {
+  lastEditSessionId += 1;
+  return lastEditSessionId;
+};
+
+/**
+ * Only a refused `expected_revision` is a stale edit. The same 409 also carries
+ * role contention (`character_busy`), which says nothing about the row's
+ * revision and must not evict or relabel the draft.
+ */
+const isRevisionConflict = (error: unknown) => {
+  if (!(error instanceof NexusClientError) || error.status !== 409) return false;
+  const details = error.details as { conflict_code?: unknown } | null | undefined;
+  return details?.conflict_code === 'knowledge_revision_conflict';
+};
+
+function audienceFor(value: string, characterId: string) {
+  return value === 'author-only'
+    ? ({ kind: 'author-only' } as const)
+    : value === 'character-private'
+      ? ({ kind: 'character-private', character_id: characterId } as const)
+      : ({ kind: 'shared' } as const);
+}
+
+/**
+ * Keyed by entry only: a background detail refetch (a revision the author never
+ * asked for) must not remount this form and drop typed text. `seededRevision`
+ * is the revision that seeded the visible text — the cached detail at mount, or
+ * the saved row after a patch — so a newer detail revision is a stale notice
+ * and the save keeps the seeded revision for the server CAS to refuse rather
+ * than silently overwriting the newer entry.
+ */
+function KnowledgeEditForm({
+  characterId,
+  detail,
+  liveRevision,
+  rejectedRevision,
+  saving,
+  error,
+  onSave,
+  onCancel,
+}: {
+  characterId: string;
+  detail: KnowledgeEntryDetail;
+  /** The revision currently on the server; `detail` keeps the seeded text. */
+  liveRevision: number;
+  /** Persisted refusal for this entry; a draft seeded at or below it cannot save. */
+  rejectedRevision: number;
+  saving: boolean;
+  error: unknown;
+  onSave: (request: UpdateKnowledgeEntryRequest) => void;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation('characters');
+  const [seededRevision] = useState(detail.item.revision);
+  const isStale = liveRevision !== seededRevision;
+  const conflict = isRevisionConflict(error);
+  // A refused revision stays refused until a genuinely newer detail is loaded.
+  const blockedByRejection = seededRevision <= rejectedRevision;
+  // The refusal alert already carries the recovery instruction; the status
+  // line is for the non-conflict states, and a blocked draft explains the
+  // refusal instead of claiming a background edit happened.
+  const statusNotice = conflict
+    ? null
+    : blockedByRejection
+      ? t('knowledge.editBlocked')
+      : isStale
+        ? t('knowledge.editStale')
+        : null;
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const readField = (name: string) => {
+      const value = fields.get(name);
+      return typeof value === 'string' ? value : '';
+    };
+    const canonical_name = readField('canonical_name').trim();
+    if (!canonical_name) return;
+    const summary = readField('summary').trim();
+    const audienceValue = readField('audience');
+    onSave({
+      expected_revision: seededRevision,
+      canonical_name,
+      summary: summary === '' ? null : summary,
+      ...(audienceValue ? { audience: audienceFor(audienceValue, characterId) } : {}),
+    });
+  };
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-3" aria-label={t('knowledge.editTitle')}>
+      <p className="text-copy-14 font-medium">{t('knowledge.editTitle')}</p>
+      {statusNotice && (
+        <p role="status" className="text-copy-13 text-amber-700">
+          {statusNotice}
+        </p>
+      )}
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="knowledge-edit-name">{t('knowledge.nameLabel')}</Label>
+        <Input
+          id="knowledge-edit-name"
+          name="canonical_name"
+          defaultValue={detail.item.canonical_name}
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="knowledge-edit-summary">{t('knowledge.summaryLabel')}</Label>
+        <Textarea id="knowledge-edit-summary" name="summary" defaultValue={detail.summary ?? ''} />
+      </div>
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="knowledge-edit-audience">{t('knowledge.audienceLabel')}</Label>
+        <Select id="knowledge-edit-audience" name="audience" defaultValue="">
+          <option value="">{t('knowledge.audienceKeep')}</option>
+          <option value="shared">{t('knowledge.audienceShared')}</option>
+          <option value="author-only">{t('knowledge.audienceAuthorOnly')}</option>
+          <option value="character-private">{t('knowledge.audienceCharacterPrivate')}</option>
+        </Select>
+      </div>
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          size="small"
+          disabled={saving || isStale || conflict || blockedByRejection}
+        >
+          {saving ? t('knowledge.saving') : t('knowledge.save')}
+        </Button>
+        <Button type="button" variant="tertiary" size="small" onClick={onCancel}>
+          {t('knowledge.cancel')}
+        </Button>
+        {conflict ? (
+          <p role="alert" className="text-copy-13 text-red-700">
+            {t('knowledge.editConflict')}
+          </p>
+        ) : error ? (
+          <p role="alert" className="text-copy-13 text-red-700">
+            {t('knowledge.editError')}
+          </p>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
 function KnowledgeSection({ character }: { character: CharacterDetail['character'] }) {
   const { t } = useTranslation('characters');
   const client = useNexusClient();
@@ -925,21 +1089,122 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   });
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The draft's own copy of the detail. Holding it here keeps an open form
+  // rendered when the cached row is evicted underneath it (revision conflict),
+  // so the typed text and the refusal stay on screen.
+  const [openDetail, setOpenDetail] = useState<KnowledgeEntryDetail | null>(null);
+  // Settling callbacks are not tied to the render they were born in: a save for
+  // entry A can land after the editor moved to another entry — or after a cancel
+  // and reopen of the same entry. Both the open entry and an edit-session id are
+  // latched in the same tick as the state change (never from render, never from
+  // a passive effect) so a settlement can tell its own session apart.
+  const editingRef = useRef<string | null>(null);
+  const sessionRef = useRef(0);
+  // Save lifecycle is cache data observed without fetching: the query has no
+  // queryFn and is disabled, so `setQueryData` (from this section or from one
+  // that already unmounted) is the only writer, and an invalidate/refetch can
+  // never commit a stale snapshot over a newer settlement.
+  const readSaveState = (entryId: string) =>
+    qc.getQueryData<KnowledgeSaveState>(queryKeys.characters.knowledge.saveState(characterId, entryId)) ??
+    EMPTY_SAVE_STATE;
+  const writeSaveState = (
+    entryId: string,
+    update: (state: KnowledgeSaveState) => KnowledgeSaveState,
+  ) => {
+    qc.setQueryData<KnowledgeSaveState>(
+      queryKeys.characters.knowledge.saveState(characterId, entryId),
+      update(readSaveState(entryId)),
+    );
+  };
+  const saveStateQuery = useQuery<KnowledgeSaveState>({
+    queryKey: queryKeys.characters.knowledge.saveState(characterId, editingId ?? ''),
+    queryFn: skipToken,
+    staleTime: Infinity,
+  });
+  const saveState = saveStateQuery.data ?? EMPTY_SAVE_STATE;
+  // A failure belongs to the execution that produced it, keyed by its edit
+  // session: a late settlement from an older session must neither replace nor
+  // clear the error of the session on screen.
+  const [failuresBySession, setFailuresBySession] = useState<
+    Record<number, { entryId: string; error: unknown }>
+  >({});
+  const openEntry = (entryId: string | null) => {
+    sessionRef.current = allocateEditSessionId();
+    editingRef.current = entryId;
+    setFailuresBySession({});
+    setEditingId(entryId);
+  };
+  const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
   const detail = useQuery({
-    queryKey: queryKeys.characters.knowledge.detail(characterId, editingId ?? ''),
+    queryKey: detailKey,
     queryFn: () => client.getCharacterKnowledge(characterId, editingId!),
     enabled: editingId !== null,
   });
+  useEffect(() => {
+    if (editingId && detail.data) setOpenDetail(detail.data);
+  }, [editingId, detail.data]);
+
+  useEffect(() => {
+    if (!editingId || !detail.data) return;
+    const key = queryKeys.characters.knowledge.saveState(characterId, editingId);
+    const cached = qc.getQueryData<KnowledgeSaveState>(key);
+    if (cached && cached.rejectedRevision >= 0 && detail.data.item.revision > cached.rejectedRevision) {
+      qc.setQueryData<KnowledgeSaveState>(key, { ...cached, rejectedRevision: -1 });
+    }
+  }, [characterId, detail.data, editingId, qc]);
 
   const patch = useMutation({
-    mutationFn: (request: UpdateKnowledgeEntryRequest) =>
-      client.patchCharacterKnowledge(characterId, editingId!, request),
-    onSuccess: () => {
-      void qc.invalidateQueries({
-        queryKey: queryKeys.characters.knowledge.detail(characterId, editingId ?? ''),
+    // The entry and the edit session travel with the request so a save that
+    // settles after the editor moved — to another entry or to a fresh draft of
+    // the same entry — cannot seed, close or evict the wrong session.
+    mutationFn: ({
+      entryId,
+      request,
+    }: {
+      entryId: string;
+      sessionId: number;
+      request: UpdateKnowledgeEntryRequest;
+    }) => client.patchCharacterKnowledge(characterId, entryId, request),
+    onMutate: ({ entryId, sessionId }) => {
+      setFailuresBySession((failures) => {
+        if (!(sessionId in failures)) return failures;
+        const rest = { ...failures };
+        delete rest[sessionId];
+        return rest;
       });
-      setEditingId(null);
+      writeSaveState(entryId, (state) => ({ ...state, inFlight: state.inFlight + 1 }));
+    },
+    onSettled: (_data, _error, { entryId }) => {
+      writeSaveState(entryId, (state) => ({
+        ...state,
+        inFlight: Math.max(0, state.inFlight - 1),
+      }));
+    },
+    onSuccess: async (saved, { entryId, sessionId }) => {
+      const savedKey = queryKeys.characters.knowledge.detail(characterId, entryId);
+      // A detail read started before the save would land after it and overwrite
+      // the saved row; cancel it before seeding the cache.
+      await qc.cancelQueries({ queryKey: savedKey });
+      qc.setQueryData(savedKey, saved);
+      // The seed still lands for the saved entry, so a newer draft of it sees
+      // the saved revision and flags itself stale instead of silently winning.
+      if (editingRef.current === entryId && sessionRef.current === sessionId) {
+        setOpenDetail(null);
+        openEntry(null);
+      }
       void qc.invalidateQueries({ queryKey: queryKeys.characters.knowledge.lists() });
+    },
+    onError: (error, { entryId, sessionId, request }) => {
+      setFailuresBySession((failures) => ({ ...failures, [sessionId]: { entryId, error } }));
+      // Evict at the refusal, not at session end: the Artifacts panel can be
+      // closed (unmounting this section) or the entry switched without a close
+      // handler running, and the evicted row must never seed another save.
+      if (!isRevisionConflict(error)) return;
+      writeSaveState(entryId, (state) => ({
+        ...state,
+        rejectedRevision: Math.max(state.rejectedRevision, request.expected_revision),
+      }));
+      qc.removeQueries({ queryKey: queryKeys.characters.knowledge.detail(characterId, entryId) });
     },
   });
   const remove = useMutation({
@@ -948,7 +1213,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
         expected_revision: entry.revision,
       }),
     onSuccess: (_data, entry) => {
-      setEditingId((current) => (current === entry.entry_id ? null : current));
+      if (editingRef.current === entry.entry_id) openEntry(null);
       void qc.invalidateQueries({
         queryKey: queryKeys.characters.knowledge.detail(characterId, entry.entry_id),
       });
@@ -966,13 +1231,6 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   const [createSummary, setCreateSummary] = useState('');
   const [createAudience, setCreateAudience] = useState('shared');
 
-  const audienceFor = (value: string) =>
-    value === 'author-only'
-      ? ({ kind: 'author-only' } as const)
-      : value === 'character-private'
-        ? ({ kind: 'character-private', character_id: characterId } as const)
-        : ({ kind: 'shared' } as const);
-
   const submitCreate = (event: FormEvent) => {
     event.preventDefault();
     const canonical_name = createName.trim();
@@ -985,7 +1243,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
         block_type: 'character',
         canonical_name,
         ...(summary ? { summary } : {}),
-        audience: audienceFor(createAudience),
+        audience: audienceFor(createAudience, characterId),
       },
       {
         onSuccess: () => {
@@ -997,25 +1255,22 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
     );
   };
 
-  const submitEdit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = detail.data;
-    if (!data) return;
-    const fields = new FormData(event.currentTarget);
-    const readField = (name: string) => {
-      const value = fields.get(name);
-      return typeof value === 'string' ? value : '';
-    };
-    const canonical_name = readField('canonical_name').trim();
-    if (!canonical_name) return;
-    const summary = readField('summary').trim();
-    const audienceValue = readField('audience');
-    patch.mutate({
-      expected_revision: data.item.revision,
-      canonical_name,
-      summary: summary === '' ? null : summary,
-      ...(audienceValue ? { audience: audienceFor(audienceValue) } : {}),
-    });
+  // A mutation error belongs to the edit session that produced it: opening or
+  // closing the editor starts a clean one.
+  const closeEdit = () => {
+    patch.reset();
+    setOpenDetail(null);
+    openEntry(null);
+  };
+
+  const toggleEdit = (entryId: string) => {
+    if (editingId === entryId) {
+      closeEdit();
+      return;
+    }
+    patch.reset();
+    setOpenDetail(null);
+    openEntry(entryId);
   };
 
   const items = knowledge.data?.items ?? [];
@@ -1053,7 +1308,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
                     type="button"
                     variant="tertiary"
                     size="small"
-                    onClick={() => setEditingId(editingId === entry.entry_id ? null : entry.entry_id)}
+                    onClick={() => toggleEdit(entry.entry_id)}
                   >
                     {t('knowledge.edit')}
                   </Button>
@@ -1078,62 +1333,41 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
         )}
 
         {editingId &&
-          (detail.isError ? (
-            <p role="alert" className="text-copy-13 text-red-700">
-              {t('knowledge.error')}
-            </p>
-          ) : !detail.data ? (
-            <LoadingState label={t('knowledge.editLoading')} />
-          ) : (
-            <form
-              key={`${detail.data.item.entry_id}:${detail.data.item.revision}`}
-              onSubmit={submitEdit}
-              className="flex flex-col gap-3"
-              aria-label={t('knowledge.editTitle')}
-            >
-              <p className="text-copy-14 font-medium">{t('knowledge.editTitle')}</p>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="knowledge-edit-name">{t('knowledge.nameLabel')}</Label>
-                <Input
-                  id="knowledge-edit-name"
-                  name="canonical_name"
-                  defaultValue={detail.data.item.canonical_name}
+          (() => {
+            const formDetail = detail.data ?? openDetail;
+            if (formDetail) {
+              // Only the session on screen may show its own failure.
+              const failure = failuresBySession[sessionRef.current];
+              const currentFailure =
+                failure && failure.entryId === formDetail.item.entry_id ? failure.error : null;
+              return (
+                <KnowledgeEditForm
+                  key={formDetail.item.entry_id}
+                  characterId={characterId}
+                  detail={formDetail}
+                  liveRevision={detail.data?.item.revision ?? formDetail.item.revision}
+                  saving={saveState.inFlight > 0}
+                  rejectedRevision={saveState.rejectedRevision}
+                  error={currentFailure}
+                  onSave={(request) =>
+                    patch.mutate({
+                      entryId: formDetail.item.entry_id,
+                      sessionId: sessionRef.current,
+                      request,
+                    })
+                  }
+                  onCancel={closeEdit}
                 />
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="knowledge-edit-summary">{t('knowledge.summaryLabel')}</Label>
-                <Textarea
-                  id="knowledge-edit-summary"
-                  name="summary"
-                  defaultValue={detail.data.summary ?? ''}
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="knowledge-edit-audience">{t('knowledge.audienceLabel')}</Label>
-                <Select id="knowledge-edit-audience" name="audience" defaultValue="">
-                  <option value="">{t('knowledge.audienceKeep')}</option>
-                  <option value="shared">{t('knowledge.audienceShared')}</option>
-                  <option value="author-only">{t('knowledge.audienceAuthorOnly')}</option>
-                  <option value="character-private">
-                    {t('knowledge.audienceCharacterPrivate')}
-                  </option>
-                </Select>
-              </div>
-              <div className="flex items-center gap-3">
-                <Button type="submit" size="small" disabled={patch.isPending}>
-                  {patch.isPending ? t('knowledge.saving') : t('knowledge.save')}
-                </Button>
-                <Button type="button" variant="tertiary" size="small" onClick={() => setEditingId(null)}>
-                  {t('knowledge.cancel')}
-                </Button>
-                {patch.isError && (
-                  <p role="alert" className="text-copy-13 text-red-700">
-                    {t('knowledge.editError')}
-                  </p>
-                )}
-              </div>
-            </form>
-          ))}
+              );
+            }
+            return detail.isError ? (
+              <p role="alert" className="text-copy-13 text-red-700">
+                {t('knowledge.editLoadError')}
+              </p>
+            ) : (
+              <LoadingState label={t('knowledge.editLoading')} />
+            );
+          })()}
 
         <form
           onSubmit={submitCreate}
