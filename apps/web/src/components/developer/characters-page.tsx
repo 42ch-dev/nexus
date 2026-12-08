@@ -926,9 +926,10 @@ function audienceFor(value: string, characterId: string) {
 /**
  * Keyed by entry only: a background detail refetch (a revision the author never
  * asked for) must not remount this form and drop typed text. `seededRevision`
- * is the revision the visible text came from, so a newer detail revision is a
- * stale notice and the save keeps the seeded revision for the server CAS to
- * refuse rather than silently overwriting the newer entry.
+ * is the revision that seeded the visible text — the cached detail at mount, or
+ * the saved row after a patch — so a newer detail revision is a stale notice
+ * and the save keeps the seeded revision for the server CAS to refuse rather
+ * than silently overwriting the newer entry.
  */
 function KnowledgeEditForm({
   characterId,
@@ -1031,8 +1032,9 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   });
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
   const detail = useQuery({
-    queryKey: queryKeys.characters.knowledge.detail(characterId, editingId ?? ''),
+    queryKey: detailKey,
     queryFn: () => client.getCharacterKnowledge(characterId, editingId!),
     enabled: editingId !== null,
   });
@@ -1040,10 +1042,10 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   const patch = useMutation({
     mutationFn: (request: UpdateKnowledgeEntryRequest) =>
       client.patchCharacterKnowledge(characterId, editingId!, request),
-    onSuccess: () => {
-      void qc.invalidateQueries({
-        queryKey: queryKeys.characters.knowledge.detail(characterId, editingId ?? ''),
-      });
+    onSuccess: (saved) => {
+      // Seed the reopened editor from the saved row: the pre-patch cache would
+      // render stale text and seed the stale revision.
+      qc.setQueryData(detailKey, saved);
       setEditingId(null);
       void qc.invalidateQueries({ queryKey: queryKeys.characters.knowledge.lists() });
     },
@@ -1172,7 +1174,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
             <p role="alert" className="text-copy-13 text-red-700">
               {t('knowledge.error')}
             </p>
-          ) : !detail.data || !detail.isFetchedAfterMount ? (
+          ) : !detail.data ? (
             <LoadingState label={t('knowledge.editLoading')} />
           ) : (
             <KnowledgeEditForm

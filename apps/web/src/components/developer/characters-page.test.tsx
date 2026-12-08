@@ -15,7 +15,7 @@
  */
 import { http, HttpResponse, type RequestHandler } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { QueryClient } from '@tanstack/react-query';
+import { QueryClient } from '@tanstack/react-query';
 
 import { CharactersPage } from '@/components/developer/characters-page';
 import { i18n } from '@/lib/i18n/config';
@@ -627,6 +627,77 @@ describe('CharactersPage', () => {
         await user.type(secondName, 'Mira Vale');
         await user.click(within(form).getByRole('button', { name: 'Save' }));
 
+        await waitFor(() => expect(saves).toHaveLength(2));
+        expect(saves[1]).toEqual({
+          expected_revision: 4,
+          canonical_name: 'Mira Vale',
+          summary: 'the harbor pilot',
+        });
+      });
+
+      it('renders a cached editor immediately inside staleTime and the saved text after a patch', async () => {
+        let detailCalls = 0;
+        let stored: Record<string, unknown> = { ...entry };
+        const saves: Record<string, unknown>[] = [];
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, () => {
+            detailCalls += 1;
+            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
+          }),
+          http.patch(detailUrl, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            saves.push(body);
+            stored = {
+              ...stored,
+              revision: (stored.revision as number) + 1,
+              canonical_name: String(body.canonical_name),
+            };
+            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
+          }),
+        ]);
+
+        // Production defaults: `staleTime` keeps the detail fresh across a
+        // cancel/reopen, so no refetch is guaranteed and the form must render
+        // from the cache rather than wait for one.
+        const queryClient = new QueryClient({
+          defaultOptions: {
+            queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 15_000 },
+            mutations: { retry: false },
+          },
+        });
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        let form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira');
+        expect(detailCalls).toBe(1);
+
+        await user.click(within(form).getByRole('button', { name: 'Cancel' }));
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+
+        form = screen.getByRole('form', { name: 'Edit entry' });
+        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira');
+        expect(detailCalls).toBe(1);
+
+        const nameInput = within(form).getByLabelText('Canonical name');
+        await user.clear(nameInput);
+        await user.type(nameInput, 'Mira Vell');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(saves).toHaveLength(1));
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        form = screen.getByRole('form', { name: 'Edit entry' });
+        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vell');
+        expect(detailCalls).toBe(1);
+
+        const secondName = within(form).getByLabelText('Canonical name');
+        await user.clear(secondName);
+        await user.type(secondName, 'Mira Vale');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
         await waitFor(() => expect(saves).toHaveLength(2));
         expect(saves[1]).toEqual({
           expected_revision: 4,
