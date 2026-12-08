@@ -128,6 +128,25 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     );
   });
 
+  it('renders a legacy schema_version 1 trajectory without collapsed_nodes', () => {
+    const legacy = {
+      ...simulationTrajectory(),
+      schema_version: 1,
+      simulation_level: 'reachability',
+    } as unknown as Record<string, unknown>;
+    delete legacy.collapsed_nodes;
+
+    renderDisclosure({ trajectory: legacy as never });
+
+    expect(screen.getByTestId('approve-simulation-level')).toHaveTextContent(
+      /does not know this level/i,
+    );
+    expect(screen.getByTestId('approve-collapsed-nodes')).toHaveTextContent(
+      'No collapsed nodes',
+    );
+    expect(screen.getByTestId('approve-stubbed-judges')).toBeInTheDocument();
+  });
+
   it('treats an unknown simulation_level as unsupported instead of assuming reachability', () => {
     renderDisclosure({
       trajectory: simulationTrajectory({ simulation_level: 'branch_explored' }),

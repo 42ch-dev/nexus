@@ -216,11 +216,16 @@ fn is_manual_wait(node: &WorkflowNode) -> bool {
 }
 
 /// A declared judge outcome: the lanes a judge selects between. `default` is the fallback the
-/// explored closure follows, `linear`/`depends_on` are not outcomes.
+/// explored closure follows, and `depends_on` is a graph dependency rather than an outcome.
+/// A labeled N-way route projects as a labeled `linear` edge, so it counts here; an unlabeled
+/// judge advance is projected as `default` by the importer, never as a bare `linear` edge.
 const fn is_judge_outcome(kind: WorkflowEdgeKind) -> bool {
     matches!(
         kind,
-        WorkflowEdgeKind::Go | WorkflowEdgeKind::Nogo | WorkflowEdgeKind::Conditional
+        WorkflowEdgeKind::Go
+            | WorkflowEdgeKind::Nogo
+            | WorkflowEdgeKind::Conditional
+            | WorkflowEdgeKind::Linear
     )
 }
 
