@@ -27,10 +27,10 @@ What a strategy simulation reports, what it refuses to claim, and where the disc
   with no fallback still yields a trajectory. A `default` edge to an undeclared node is discarded by
   the walk, never fabricated into a node.
 - Every declared non-default judge outcome (`go`, `nogo`, `conditional`) whose target is a declared
-  node is entered exactly one level and listed in `collapsed_nodes`. A collapsed node is **not
-  expanded**: its successors are neither walked nor named. `collapsed_nodes` and `nodes_visited` are
-  disjoint — a node reachable from both the closure and an alternate outcome counts as explored.
-  Traversal is a set walk, so cycles and joins terminate without revisiting a node.
+  node *outside the explored closure* is entered exactly one level and listed in `collapsed_nodes`;
+  a target the closure also reaches stays explored. A collapsed node is **not expanded**: its
+  successors are neither walked nor named. `collapsed_nodes` and `nodes_visited` are therefore
+  disjoint. Traversal is a set walk, so cycles and joins terminate without revisiting a node.
 - No provider is called. A trajectory carries no cost, no latency and no output.
 - Waits are derived from the explored and collapsed sets: a `manual_wait` node, or a state whose
   `exit_when` is `manual`, yields `reason: manual` with the node id. So a wait on an alternate-only

@@ -17,7 +17,10 @@ import type { NodeProps } from '@xyflow/react';
 import { renderInApp } from '@/test/test-providers';
 import { candidateDocument, simulationTrajectory } from '@/test/simulation-fixture';
 import type { StrategyNodeData } from '@/lib/canvas/strategy-graph';
-import { buildStrategyGraphFromIr } from '@/lib/canvas/strategy-graph-ir';
+import {
+  buildStrategyGraphFromIr,
+  type SlotPatternSummary,
+} from '@/lib/canvas/strategy-graph-ir';
 import {
   StrategyPatternSlotNode,
   StrategyStateNode,
@@ -243,5 +246,75 @@ describe('simulation markers — every real node variant', () => {
     renderInApp(<StrategyStateNode {...nodeProps({ notReached: true })} />);
 
     expect(screen.getByTestId('strategy-node-not-reached')).toHaveTextContent('Not reached (static)');
+  });
+});
+
+describe('simulation markers — synthetic slot binding rows', () => {
+  it('never classifies a binding row by its binding name, even when that name is a real node id', () => {
+    const document = candidateDocument({
+      entry: 'draft',
+      nodes: [
+        { id: 'draft', kind: 'outer_state', effect_class: 'pure' },
+        {
+          id: 'collect',
+          kind: 'pattern_slot',
+          effect_class: 'external',
+          pattern: { registry_id: 'prompt-step', version: '1.0.0' },
+          // `topic` also names a real IR node; `unrelated` names nothing.
+          bind: { topic: 'collision', unrelated: 'x' },
+        },
+        { id: 'topic', kind: 'outer_state', effect_class: 'pure', exit_when: { kind: 'manual' } },
+      ],
+      edges: [
+        { id: 'draft->collect', from: 'draft', to: 'collect', kind: 'linear' },
+        { id: 'collect->topic', from: 'collect', to: 'topic', kind: 'linear' },
+      ],
+      nests: [
+        {
+          id: 'collect-region',
+          parent_node: 'collect',
+          expansion: 'expand_in_candidate',
+          pin_policy: 'exact',
+          child: { kind: 'pattern', registry_id: 'prompt-step', version: '1.0.0' },
+        },
+      ],
+    });
+    const patterns: SlotPatternSummary[] = [
+      {
+        id: 'prompt-step',
+        version: '1.0.0',
+        effect_class: 'external',
+        slots: [{ name: 'topic', kind: 'string', required: false }],
+      },
+    ];
+
+    const graph = buildStrategyGraphFromIr(document, {
+      expandedSlots: new Set(['collect']),
+      patterns,
+    });
+    const overlaid = applyTrajectoryOverlay(
+      graph.nodes,
+      simulationTrajectory({
+        nodes_visited: ['collect', 'draft', 'topic'],
+        collapsed_nodes: [],
+        predicted_waits: [{ reason: 'manual', subject: 'topic' }],
+      }),
+    );
+    const byId = new Map(overlaid.map((node) => [node.id, node.data]));
+
+    const collisionRow = byId.get('collect::slot-row::topic')!;
+    expect(collisionRow.slotBindingRow?.name).toBe('topic');
+    expect(collisionRow.simulated).toBeUndefined();
+    expect(collisionRow.predictedWait).toBeUndefined();
+    expect(collisionRow.branchNotExplored).toBeUndefined();
+    expect(collisionRow.notReached).toBeUndefined();
+
+    const unreachedRow = byId.get('collect::slot-row::unrelated')!;
+    expect(unreachedRow.notReached).toBeUndefined();
+
+    // The real IR nodes still carry their own classification.
+    expect(byId.get('topic')?.simulated).toBe(true);
+    expect(byId.get('topic')?.predictedWait).toBe('manual');
+    expect(byId.get('collect')?.simulated).toBe(true);
   });
 });
