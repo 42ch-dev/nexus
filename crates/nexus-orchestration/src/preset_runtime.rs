@@ -62,60 +62,18 @@ pub fn build_outer_graph(
     manifest: &PresetManifest,
 ) -> Result<graph_flow::Graph, graph_flow::GraphError> {
     use crate::tasks::StateCompositeTask;
-    use std::collections::HashMap;
 
     let mut builder = graph_flow::GraphBuilder::new(&manifest.preset.id);
 
     let incoming_labeled = incoming_labeled_edge_counts(manifest);
-
-    let mut converge_predecessors: HashMap<&str, std::collections::HashSet<&str>> = HashMap::new();
-    for state in &manifest.states {
-        let pred_id = state.id.as_str();
-        let mut targets: Vec<&str> = Vec::new();
-        match &state.next {
-            Some(NextTarget::Linear(ref next_id)) => targets.push(next_id),
-            Some(NextTarget::GoNogo(ref go_nogo)) => {
-                targets.push(&go_nogo.go);
-                targets.push(&go_nogo.nogo);
-            }
-            Some(NextTarget::Labeled(ref edges)) => {
-                for edge in edges {
-                    targets.push(&edge.target);
-                }
-            }
-            Some(NextTarget::Conditional(ref cond)) => {
-                for rule in &cond.rules {
-                    targets.push(&rule.target);
-                }
-                targets.push(&cond.default);
-            }
-            Some(NextTarget::Branches(ref branches)) => {
-                for rule in &branches.branches {
-                    targets.push(&rule.target);
-                }
-                targets.push(&branches.default);
-            }
-            None => {}
-        }
-        for target in targets {
-            let is_converge = manifest
-                .states
-                .iter()
-                .any(|s| s.id == target && s.converge.is_some());
-            if is_converge {
-                converge_predecessors
-                    .entry(target)
-                    .or_default()
-                    .insert(pred_id);
-            }
-        }
-    }
+    let converge_predecessors = converge_predecessor_sets(manifest);
 
     for state in &manifest.states {
         let incoming = *incoming_labeled.get(state.id.as_str()).unwrap_or(&0);
-        let preds: std::collections::HashSet<String> = converge_predecessors
+        let preds = converge_predecessors
             .get(state.id.as_str())
-            .map_or_default(|hs| hs.iter().map(std::string::ToString::to_string).collect());
+            .cloned()
+            .unwrap_or_default();
         let task = StateCompositeTask::from_manifest(state)
             .with_expected_incoming(incoming)
             .with_converge_predecessors(preds);
@@ -177,7 +135,6 @@ pub fn build_wired_outer_graph(
     >,
 ) -> Result<graph_flow::Graph, graph_flow::GraphError> {
     use crate::tasks::StateCompositeTask;
-    use std::collections::HashMap;
 
     let mut builder = graph_flow::GraphBuilder::new(&loaded.id);
 
@@ -193,56 +150,14 @@ pub fn build_wired_outer_graph(
     // used by `validate_manifest` and `build_outer_graph`, keeping the
     // "loader accepts ⇔ runtime gates" parity invariant total.
     let incoming_labeled = incoming_labeled_edge_counts(&loaded.manifest);
-
-    let mut converge_predecessors: HashMap<&str, std::collections::HashSet<&str>> = HashMap::new();
-    for state in &loaded.manifest.states {
-        let pred_id = state.id.as_str();
-        let mut targets: Vec<&str> = Vec::new();
-        match &state.next {
-            Some(NextTarget::Linear(ref next_id)) => targets.push(next_id),
-            Some(NextTarget::GoNogo(ref go_nogo)) => {
-                targets.push(&go_nogo.go);
-                targets.push(&go_nogo.nogo);
-            }
-            Some(NextTarget::Labeled(ref edges)) => {
-                for edge in edges {
-                    targets.push(&edge.target);
-                }
-            }
-            Some(NextTarget::Conditional(ref cond)) => {
-                for rule in &cond.rules {
-                    targets.push(&rule.target);
-                }
-                targets.push(&cond.default);
-            }
-            Some(NextTarget::Branches(ref branches)) => {
-                for rule in &branches.branches {
-                    targets.push(&rule.target);
-                }
-                targets.push(&branches.default);
-            }
-            None => {}
-        }
-        for target in targets {
-            let is_converge = loaded
-                .manifest
-                .states
-                .iter()
-                .any(|s| s.id == target && s.converge.is_some());
-            if is_converge {
-                converge_predecessors
-                    .entry(target)
-                    .or_default()
-                    .insert(pred_id);
-            }
-        }
-    }
+    let converge_predecessors = converge_predecessor_sets(&loaded.manifest);
 
     for state in &loaded.manifest.states {
         let incoming = *incoming_labeled.get(state.id.as_str()).unwrap_or(&0);
-        let preds: std::collections::HashSet<String> = converge_predecessors
+        let preds = converge_predecessors
             .get(state.id.as_str())
-            .map_or_default(|hs| hs.iter().map(std::string::ToString::to_string).collect());
+            .cloned()
+            .unwrap_or_default();
         let mut task = StateCompositeTask::from_manifest(state)
             .with_resolved_template(&loaded.id)
             .with_expected_incoming(incoming)
@@ -2193,6 +2108,46 @@ states:
         let message = error.to_string();
         assert!(message.contains("assess"), "{message}");
         assert!(message.contains("prompts/missing-judge.md"), "{message}");
+    }
+
+    /// A copy of [`IR_JUDGE_UNRESOLVED`] whose judge names no template at all.
+    fn ir_judge_without_template() -> WorkflowDocument {
+        let mut document: serde_json::Value =
+            serde_json::from_str(IR_JUDGE_UNRESOLVED).expect("fixture is JSON");
+        document["nodes"][0]["exit_when"]["template"] = serde_json::Value::Null;
+        serde_json::from_value(document).expect("mutated fixture is a valid workflow document")
+    }
+
+    /// §8.2.1 `ir_unresolved_template`: a template-less `exit_when.llm_judge` has
+    /// no content to resolve, so both intake sources refuse it exactly as they
+    /// refuse a named template that resolves to nothing. Enabling the judge here
+    /// would hand it zero instructions.
+    #[test]
+    fn ir_refuses_a_judge_without_a_template() {
+        let caps = Arc::new(test_capability_registry());
+        let engine: Arc<dyn crate::engine::OrchestrationEngine> = Arc::new(UnreachableEngine);
+        let document = ir_judge_without_template();
+        for source in [IrTemplateSource::Embedded, IrTemplateSource::OwnSource] {
+            let Err(IrOuterGraphError::UnresolvedTemplate {
+                node,
+                template,
+                template_source,
+            }) = build_wired_outer_graph_from_ir(
+                &document,
+                source,
+                &engine,
+                &caps,
+                None,
+                None,
+                no_cancels(),
+            )
+            else {
+                panic!("{source:?}: a judge with no template is refused, not built");
+            };
+            assert_eq!(node, "assess", "the outer state is named");
+            assert_eq!(template, None, "no template path is reported as absent");
+            assert_eq!(template_source, source);
+        }
     }
 
     /// The applied path (`IrTemplateSource::OwnSource`) resolves no template:
