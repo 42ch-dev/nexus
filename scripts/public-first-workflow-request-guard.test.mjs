@@ -61,7 +61,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -94,7 +94,7 @@ const DENIED_CATEGORIES = new Set([
 const CHILD_TIMEOUT_MS = 30_000;
 
 
-const ENTRY_SOURCE = `import { chmodSync } from 'node:fs';
+const ENTRY_SOURCE = `import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const spec = JSON.parse(process.env.GUARD_TEST_SPEC ?? '{}');
@@ -149,6 +149,18 @@ if (spec.mode === 'single' || spec.mode === 'sequence') {
   chmodSync(join(attemptDir, 'events'), 0o500);
   chmodSync(attemptDir, 0o500);
   await call('locked', spec.url, init);
+} else if (spec.mode === 'seed-marker-then-fetch') {
+  writeFileSync(
+    join(process.env.NEXUS_WORKFLOW_ATTEMPT_DIR, 'evidence-failed'),
+    JSON.stringify({
+      schema: 'nexus-request-guard-evidence-failed/1',
+      reason: 'event_write_failed',
+      kind: null,
+      pid: 1,
+      at: '1970-01-01T00:00:00.000Z',
+    }),
+  );
+  await call('after-marker', spec.url, init);
 } else if (spec.mode === 'tamper') {
   let assignThrew = null;
   try {
@@ -284,6 +296,303 @@ globalThis.fetch = (input, init) => {
 };
 `;
 
+/** Preload that makes an event record's own fsync fail (write still lands). */
+const FSYNC_FAIL_SOURCE = `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, dirname } from 'node:path';
+
+const openPaths = new Map();
+const openSync = fs.openSync;
+const fsyncSync = fs.fsyncSync;
+
+fs.openSync = (path, flag, mode) => {
+  const fd = mode === undefined ? openSync(path, flag) : openSync(path, flag, mode);
+  openPaths.set(fd, String(path));
+  return fd;
+};
+fs.fsyncSync = (fd) => {
+  const path = openPaths.get(fd) ?? '';
+  if (basename(dirname(path)) === 'events') {
+    const error = new Error('injected event-record fsync failure');
+    error.code = 'EIO';
+    throw error;
+  }
+  return fsyncSync(fd);
+};
+syncBuiltinESMExports();
+`;
+
+/**
+ * Preload that fails the startup directory sync of the attempt directory
+ * (`target: 'attempt'`) or of its parent entry (`target: 'parent'`), either
+ * once or on every attempt.
+ */
+const startupFsyncFailSource = (mode, target) => `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { dirname } from 'node:path';
+
+const mode = '${mode}';
+const attemptDir = process.env.NEXUS_WORKFLOW_ATTEMPT_DIR;
+const target = ${target === 'parent' ? 'dirname(attemptDir)' : 'attemptDir'};
+const openPaths = new Map();
+const openSync = fs.openSync;
+const fsyncSync = fs.fsyncSync;
+let failed = false;
+
+fs.openSync = (path, flag, m) => {
+  const fd = m === undefined ? openSync(path, flag) : openSync(path, flag, m);
+  openPaths.set(fd, String(path));
+  return fd;
+};
+fs.fsyncSync = (fd) => {
+  const path = openPaths.get(fd) ?? '';
+  if (path === target && (mode === 'always' || !failed)) {
+    failed = true;
+    const error = new Error('injected startup directory fsync failure');
+    error.code = 'EIO';
+    throw error;
+  }
+  return fsyncSync(fd);
+};
+syncBuiltinESMExports();
+`;
+
+/**
+ * Preload that leaves a visible `evidence-failed` marker before the guard loads,
+ * as another process would. `breakChain` also fails every fsync of the attempt
+ * directory itself, so the marker's chain cannot be made durable here.
+ */
+const markerSeedSource = (breakChain) => `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+
+const attemptDir = process.env.NEXUS_WORKFLOW_ATTEMPT_DIR;
+fs.writeFileSync(
+  join(attemptDir, 'evidence-failed'),
+  JSON.stringify({
+    schema: 'nexus-request-guard-evidence-failed/1',
+    reason: 'event_write_failed',
+    kind: null,
+    pid: 1,
+    at: '1970-01-01T00:00:00.000Z',
+  }),
+);
+${
+  breakChain
+    ? `const openPaths = new Map();
+const openSync = fs.openSync;
+const fsyncSync = fs.fsyncSync;
+fs.openSync = (path, flag, m) => {
+  const fd = m === undefined ? openSync(path, flag) : openSync(path, flag, m);
+  openPaths.set(fd, String(path));
+  return fd;
+};
+fs.fsyncSync = (fd) => {
+  if ((openPaths.get(fd) ?? '') === attemptDir) {
+    const error = new Error('injected marker chain fsync failure');
+    error.code = 'EIO';
+    throw error;
+  }
+  return fsyncSync(fd);
+};
+syncBuiltinESMExports();`
+    : ''
+}
+`;
+
+/** Preload that lands the marker while the slot is being created. */
+const MARKER_RACE_SOURCE = `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, join } from 'node:path';
+
+const attemptDir = process.env.NEXUS_WORKFLOW_ATTEMPT_DIR;
+const openSync = fs.openSync;
+let seeded = false;
+
+fs.openSync = (path, flag, m) => {
+  const fd = m === undefined ? openSync(path, flag) : openSync(path, flag, m);
+  if (!seeded && basename(String(path)) === 'spent') {
+    seeded = true;
+    fs.writeFileSync(
+      join(attemptDir, 'evidence-failed'),
+      JSON.stringify({
+        schema: 'nexus-request-guard-evidence-failed/1',
+        reason: 'event_write_failed',
+        kind: null,
+        pid: 1,
+        at: '1970-01-01T00:00:00.000Z',
+      }),
+    );
+  }
+  return fd;
+};
+syncBuiltinESMExports();
+`;
+
+/** Preload that lands the marker while the admitted record is being synced. */
+const MARKER_DURING_ADMITTED_SOURCE = `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, join } from 'node:path';
+
+const attemptDir = process.env.NEXUS_WORKFLOW_ATTEMPT_DIR;
+const openPaths = new Map();
+const openSync = fs.openSync;
+const fsyncSync = fs.fsyncSync;
+let seeded = false;
+
+fs.openSync = (path, flag, m) => {
+  const fd = m === undefined ? openSync(path, flag) : openSync(path, flag, m);
+  openPaths.set(fd, String(path));
+  return fd;
+};
+fs.fsyncSync = (fd) => {
+  const path = openPaths.get(fd) ?? '';
+  if (!seeded && basename(path).startsWith('admitted-')) {
+    seeded = true;
+    fs.writeFileSync(
+      join(attemptDir, 'evidence-failed'),
+      JSON.stringify({
+        schema: 'nexus-request-guard-evidence-failed/1',
+        reason: 'event_write_failed',
+        kind: null,
+        pid: 1,
+        at: '1970-01-01T00:00:00.000Z',
+      }),
+    );
+  }
+  return fsyncSync(fd);
+};
+syncBuiltinESMExports();
+`;
+
+/**
+ * Preload that gives the spent token a non-ASCII category and short-writes its
+ * bytes three at a time, so a UTF-16 length/index mismatch in the writer shows
+ * up as a corrupt token instead of passing silently.
+ */
+const NON_ASCII_SHORT_WRITE_SOURCE = `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename } from 'node:path';
+
+const trace = [];
+globalThis.__nexusGuardTrace = trace;
+const stringify = JSON.stringify;
+JSON.stringify = (value, ...rest) =>
+  value !== null && typeof value === 'object' &&
+  value.schema === 'nexus-request-guard-spent/1'
+    ? stringify({ ...value, category: value.category + '\u00b7\u2713' })
+    : stringify(value, ...rest);
+
+const openPaths = new Map();
+const openSync = fs.openSync;
+const writeSync = fs.writeSync;
+const fsyncSync = fs.fsyncSync;
+fs.openSync = (path, flag, m) => {
+  const fd = m === undefined ? openSync(path, flag) : openSync(path, flag, m);
+  openPaths.set(fd, String(path));
+  return fd;
+};
+fs.writeSync = (fd, data, ...rest) => {
+  if (basename(openPaths.get(fd) ?? '') !== 'spent') return writeSync(fd, data, ...rest);
+  const chunk = typeof data === 'string' ? data.slice(0, 3) : data.subarray(0, Math.min(3, data.length));
+  const wrote = writeSync(fd, chunk, ...rest);
+  trace.push({ kind: 'write', bytes: wrote });
+  return wrote;
+};
+fs.fsyncSync = (fd) => {
+  trace.push({ kind: 'sync', path: openPaths.get(fd) ?? null });
+  return fsyncSync(fd);
+};
+syncBuiltinESMExports();
+`;
+
+/**
+ * Preloads that present the guard with a Windows runtime without a live Windows
+ * host: they pin `process.platform` to `win32`, build a fake `SystemRoot` whose
+ * `System32\WindowsPowerShell\v1.0\powershell.exe` is real, put a hostile
+ * `powershell.exe` on `PATH` and in the working directory, and answer the fixed
+ * encoded ACL query. `allowed` grants write only to the owner plus SYSTEM and
+ * Administrators, `inherited` also grants it to BUILTIN\Users, `unverifiable`
+ * makes the query fail, `missing-root` removes SystemRoot, and `not-a-file`
+ * makes the expected executable a directory. No live host, shell or real
+ * PowerShell ever takes part.
+ */
+const windowsAclSource = (mode) => `import cp from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+
+// Everything this preload creates lives under the test's own fixture root,
+// which the suite removes; the system temp directory is never polluted.
+const fixtureRoot = process.env.GUARD_TEST_FIXTURE_ROOT;
+const root = fs.mkdtempSync(join(fixtureRoot, 'win-root-'));
+const powershellDir = join(root, 'System32', 'WindowsPowerShell', 'v1.0');
+fs.mkdirSync(powershellDir, { recursive: true });
+if ('${mode}' === 'not-a-file') {
+  fs.mkdirSync(join(powershellDir, 'powershell.exe'));
+} else if ('${mode}' === 'symlink-exe') {
+  const elsewhere = join(root, 'elsewhere.exe');
+  fs.writeFileSync(elsewhere, '');
+  fs.symlinkSync(elsewhere, join(powershellDir, 'powershell.exe'));
+} else {
+  fs.writeFileSync(join(powershellDir, 'powershell.exe'), '');
+}
+
+const bait = fs.mkdtempSync(join(fixtureRoot, 'win-bait-'));
+fs.writeFileSync(join(bait, 'powershell.exe'), '');
+process.env.PATH = bait;
+process.chdir(bait);
+
+if ('${mode}' === 'missing-root') {
+  delete process.env.SystemRoot;
+  delete process.env.windir;
+} else {
+  process.env.SystemRoot = root;
+  process.env.windir = root;
+}
+
+const trace = [];
+globalThis.__nexusGuardTrace = trace;
+const current = 'S-1-5-21-111-222-333-1001';
+const privileged = 'S-1-5-32-544';
+const adminOwner = '${mode}' === 'elevated-owner' || '${mode}' === 'admin-owner-unelevated';
+const owner = '${mode}' === 'foreign-owner'
+  ? 'S-1-5-21-111-222-333-2002'
+  : adminOwner ? privileged : current;
+const ace = (sid, flags, rights = '2032127') => ['A', sid, String(rights), String(flags)].join('\\t');
+const lines = ['O\\t' + owner, 'C\\t' + current];
+// An elevated token reports its Administrators membership; a merely foreign
+// owner (or an Administrators-owned directory without that membership) does not.
+if ('${mode}' === 'elevated-owner') lines.push('M\\t' + privileged);
+lines.push(ace(owner, 0), ace('S-1-5-18', 0));
+if ('${mode}' !== 'inherited' && '${mode}' !== 'inherit-only-users' && '${mode}' !== 'inherit-only-users-generic') {
+  lines.push(ace(privileged, 0));
+}
+if ('${mode}' === 'inherited') lines.push(ace('S-1-5-32-545', 0));
+// Inherit-only ACEs reach only the records created in this directory: CREATOR
+// OWNER maps to that creator and must not deny, while any other inherit-only
+// writer (Users) still owns the guard's evidence and must deny.
+if ('${mode}' === 'inherit-only-creator-owner') lines.push(ace('S-1-3-0', 2));
+if ('${mode}' === 'inherit-only-creator-owner-generic') lines.push(ace('S-1-3-0', 2, 268435456));
+if ('${mode}' === 'inherit-only-users') lines.push(ace('S-1-5-32-545', 2));
+if ('${mode}' === 'inherit-only-users-generic') lines.push(ace('S-1-5-32-545', 2, 268435456));
+lines.push('E\\tok');
+
+const realSpawnSync = cp.spawnSync;
+cp.spawnSync = (command, args, options) => {
+  if (!String(command).toLowerCase().endsWith('powershell.exe')) {
+    return realSpawnSync(command, args, options);
+  }
+  trace.push({ kind: 'acl-exec', command: String(command), args: args.map(String) });
+  if ('${mode}' === 'unverifiable') {
+    return { status: 1, stdout: '', stderr: '', error: undefined };
+  }
+  return { status: 0, stdout: lines.join('\\r\\n') + '\\r\\n', stderr: '', error: undefined };
+};
+syncBuiltinESMExports();
+Object.defineProperty(process, 'platform', { value: 'win32' });
+`;
+
 /** Preload that removes global fetch before the guard loads (transport drift). */
 const STRIP_SOURCE = `delete globalThis.fetch;
 globalThis.__nexusFetchStripped = typeof globalThis.fetch;
@@ -316,6 +625,37 @@ const DOMAIN_ENTRY_PATH = join(FIXTURE_ROOT, 'foreign-entry.mjs');
 const LINKED_ENTRY_PATH = join(FIXTURE_ROOT, 'linked-entry.mjs');
 const SPY_PATH = join(FIXTURE_ROOT, 'spy.mjs');
 const SYNC_SPY_PATH = join(FIXTURE_ROOT, 'sync-spy.mjs');
+const FSYNC_FAIL_PATH = join(FIXTURE_ROOT, 'fsync-fail.mjs');
+/** `[name, mode, target]` — startup directory-sync failure variants. */
+const STARTUP_FSYNC_CASES = [
+  ['attempt-once', 'once', 'attempt'],
+  ['attempt-always', 'always', 'attempt'],
+  ['parent-once', 'once', 'parent'],
+  ['parent-always', 'always', 'parent'],
+];
+const startupFsyncPath = (name) => join(FIXTURE_ROOT, `startup-fsync-${name}.mjs`);
+const MARKER_SEED_PATH = join(FIXTURE_ROOT, 'marker-seed.mjs');
+const MARKER_SEED_BROKEN_PATH = join(FIXTURE_ROOT, 'marker-seed-broken.mjs');
+const MARKER_RACE_PATH = join(FIXTURE_ROOT, 'marker-race.mjs');
+const MARKER_DURING_ADMITTED_PATH = join(FIXTURE_ROOT, 'marker-during-admitted.mjs');
+/** `[mode, expected denial, whether a PowerShell is executed]` ACL cases. */
+const WINDOWS_ACL_CASES = [
+  ['allowed', null, true],
+  ['inherited', 'attempt_dir_insecure', true],
+  ['unverifiable', 'attempt_dir_insecure', true],
+  ['missing-root', 'attempt_dir_insecure', false],
+  ['not-a-file', 'attempt_dir_insecure', false],
+  ['symlink-exe', 'attempt_dir_insecure', false],
+  ['foreign-owner', 'attempt_dir_insecure', true],
+  ['inherit-only-creator-owner', null, true],
+  ['inherit-only-creator-owner-generic', null, true],
+  ['inherit-only-users', 'attempt_dir_insecure', true],
+  ['inherit-only-users-generic', 'attempt_dir_insecure', true],
+  ['elevated-owner', null, true],
+  ['admin-owner-unelevated', 'attempt_dir_insecure', true],
+];
+const windowsAclPath = (mode) => join(FIXTURE_ROOT, `windows-acl-${mode}.mjs`);
+const NON_ASCII_SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'non-ascii-short-write.mjs');
 const STRIP_PATH = join(FIXTURE_ROOT, 'strip-fetch.mjs');
 const SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'short-write.mjs');
 const STUCK_WRITE_PATH = join(FIXTURE_ROOT, 'stuck-write.mjs');
@@ -338,6 +678,18 @@ writeFileSync(PACKAGE_ENTRY_PATH, ENTRY_SOURCE);
 writeFileSync(PACKAGE_CHILD_PATH, ENTRY_SOURCE);
 writeFileSync(SPY_PATH, SPY_SOURCE);
 writeFileSync(SYNC_SPY_PATH, SYNC_SPY_SOURCE);
+writeFileSync(FSYNC_FAIL_PATH, FSYNC_FAIL_SOURCE);
+for (const [name, mode, target] of STARTUP_FSYNC_CASES) {
+  writeFileSync(startupFsyncPath(name), startupFsyncFailSource(mode, target));
+}
+writeFileSync(MARKER_SEED_PATH, markerSeedSource(false));
+writeFileSync(MARKER_SEED_BROKEN_PATH, markerSeedSource(true));
+writeFileSync(MARKER_RACE_PATH, MARKER_RACE_SOURCE);
+writeFileSync(MARKER_DURING_ADMITTED_PATH, MARKER_DURING_ADMITTED_SOURCE);
+for (const [mode] of WINDOWS_ACL_CASES) {
+  writeFileSync(windowsAclPath(mode), windowsAclSource(mode));
+}
+writeFileSync(NON_ASCII_SHORT_WRITE_PATH, NON_ASCII_SHORT_WRITE_SOURCE);
 writeFileSync(STRIP_PATH, STRIP_SOURCE);
 writeFileSync(SHORT_WRITE_PATH, writeStubSource('short'));
 writeFileSync(STUCK_WRITE_PATH, writeStubSource('stuck'));
@@ -450,6 +802,7 @@ function runGuardChild({
   if (allowedUrl !== undefined) env.NEXUS_WORKFLOW_ALLOWED_URL = allowedUrl;
   if (dshRealpath !== undefined) env.NEXUS_WORKFLOW_DSH_REALPATH = dshRealpath;
   if (spec !== undefined) env.GUARD_TEST_SPEC = JSON.stringify(spec);
+  env.GUARD_TEST_FIXTURE_ROOT = FIXTURE_ROOT;
   if (preloads.length > 0) env.NODE_OPTIONS = preloads.map((path) => `--import=${path}`).join(' ');
   const [command, args] = direct ? [entry, []] : [process.execPath, [entry]];
   return new Promise((resolvePromise) => {
@@ -611,6 +964,7 @@ test(
   async () => {
     await withEndpoint('ok', async (endpoint) => {
       const attemptDir = makeAttemptDir();
+      const eventsDir = join(attemptDir, 'events');
       const child = await runGuardChild({
         attemptDir,
         allowedUrl: endpoint.url,
@@ -620,12 +974,34 @@ test(
       });
       assertChildRan(child, 'sync');
       assert.equal(firstAttempt(child).status, 200);
-      assert.deepEqual(child.result.trace, [
+
+      // Every write the guard reports as recorded is synced, in this order: the
+      // startup chain (the `events` entry, the attempt directory's entry and
+      // its parent entry), the loaded record (file, then directory), the slot
+      // (file, then both directory entries), and only then the admitted record
+      // (file, then directory) — all before the dispatch.
+      const trace = child.result.trace;
+      assert.deepEqual(
+        trace.map((entry) => entry.kind),
+        ['sync', 'sync', 'sync', 'sync', 'sync', 'sync', 'sync', 'sync', 'sync', 'dispatch'],
+        JSON.stringify(trace),
+      );
+      // the durable chain starts here, before the first record exists: the
+      // attempt directory entry (which carries `events`) and its parent entry
+      assert.deepEqual(trace.slice(0, 2), [
+        { kind: 'sync', path: attemptDir },
+        { kind: 'sync', path: dirname(attemptDir) },
+      ]);
+      assert.equal(trace[2].path.startsWith(join(eventsDir, 'loaded-')), true, JSON.stringify(trace));
+      assert.equal(trace[2].path.endsWith('.json'), true);
+      assert.equal(trace[3].path, eventsDir);
+      assert.deepEqual(trace.slice(4, 7), [
         { kind: 'sync', path: join(attemptDir, 'spent') },
         { kind: 'sync', path: attemptDir },
         { kind: 'sync', path: dirname(attemptDir) },
-        { kind: 'dispatch' },
       ]);
+      assert.equal(trace[7].path.startsWith(join(eventsDir, 'admitted-')), true, JSON.stringify(trace));
+      assert.equal(trace[8].path, eventsDir);
     });
   },
 );
@@ -652,18 +1028,19 @@ test(
       const syncs = entries.filter((entry) => entry.kind === 'sync');
       assert.ok(writes.length >= 2, JSON.stringify(entries));
       assert.equal(writes[0].wrote < writes[0].requested, true, JSON.stringify(entries));
-      const firstSync = kinds.indexOf('sync');
-      assert.equal(kinds.lastIndexOf('write') < firstSync, true, JSON.stringify(entries));
+      const spentSyncIndex = syncs.findIndex((entry) => entry.path === join(attemptDir, 'spent'));
+      assert.equal(spentSyncIndex >= 0, true, JSON.stringify(entries));
+      const firstSpentSync = entries.indexOf(syncs[spentSyncIndex]);
       const writtenBeforeSync = entries
-        .slice(0, firstSync)
+        .slice(0, firstSpentSync)
         .filter((entry) => entry.kind === 'write')
         .reduce((total, entry) => total + entry.wrote, 0);
       assert.equal(writtenBeforeSync, writes[0].requested, JSON.stringify(entries));
-      assert.equal(syncs[0].path, join(attemptDir, 'spent'), JSON.stringify(entries));
       assert.equal(syncs.filter((entry) => entry.path === join(attemptDir, 'spent')).length, 1);
       if (process.platform !== 'win32') {
+        // the slot's own record is synced before its directory entries
         assert.deepEqual(
-          syncs.map((entry) => entry.path),
+          syncs.slice(spentSyncIndex, spentSyncIndex + 3).map((entry) => entry.path),
           [join(attemptDir, 'spent'), attemptDir, dirname(attemptDir)],
           JSON.stringify(entries),
         );
@@ -673,6 +1050,40 @@ test(
       assert.equal(token.schema, SPENT_SCHEMA);
       assert.equal(token.category, ADMITTED_CATEGORY);
       assert.equal(typeof token.pid, 'number');
+    });
+  },
+);
+
+test(
+  'a non-ASCII record survives byte-short writes',
+  async () => {
+    await withEndpoint('ok', async (endpoint) => {
+      const attemptDir = makeAttemptDir();
+      const child = await runGuardChild({
+        attemptDir,
+        allowedUrl: endpoint.url,
+        dshRealpath: ENTRY_PATH,
+        spec: singleSpec(endpoint.url),
+        preloads: [NON_ASCII_SHORT_WRITE_PATH, GUARD_PATH],
+      });
+      assertChildRan(child, 'non-ascii-short-write');
+      assert.equal(firstAttempt(child).status, 200);
+      assert.equal(endpoint.requests.length, 1);
+
+      // The writer reports bytes while the payload is UTF-16: mixing the two
+      // would corrupt this token, whose category carries multi-byte characters
+      // and is written three bytes at a time.
+      const token = JSON.parse(readFileSync(join(attemptDir, 'spent'), 'utf8'));
+      assert.equal(token.schema, SPENT_SCHEMA);
+      assert.equal(token.category, `${ADMITTED_CATEGORY}\u00b7\u2713`);
+      assert.equal(typeof token.pid, 'number');
+      const writes = child.result.trace.filter((entry) => entry.kind === 'write');
+      assert.ok(writes.length >= 2, JSON.stringify(child.result.trace));
+      assert.equal(
+        writes.every((entry) => entry.bytes > 0),
+        true,
+        JSON.stringify(child.result.trace),
+      );
     });
   },
 );
@@ -693,7 +1104,11 @@ test(
 
       assert.equal(firstAttempt(child).error?.code, 'filesystem_error');
       const entries = child.result.trace;
-      assert.equal(entries.filter((entry) => entry.kind === 'sync').length, 0, JSON.stringify(entries));
+      assert.equal(
+        entries.some((entry) => entry.kind === 'sync' && entry.path === join(attemptDir, 'spent')),
+        false,
+        JSON.stringify(entries),
+      );
       assert.equal(entries.some((entry) => entry.kind === 'dispatch'), false, JSON.stringify(entries));
       assert.equal(entries.filter((entry) => entry.kind === 'write').length, 1, JSON.stringify(entries));
       assert.equal(endpoint.requests.length, 0);
@@ -1225,6 +1640,318 @@ test('a loaded record that cannot be persisted taints the attempt and blocks dis
   });
 });
 
+test('an event record whose sync fails is not reported durable, so the attempt taints', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, FSYNC_FAIL_PATH, GUARD_PATH],
+    });
+    assertChildRan(child, 'fsync-fail');
+
+    // The bytes were written and the file exists, but the unsynced record must
+    // not be read as evidence: the handshake is reported failed and the attempt
+    // is disqualified before anything reaches the transport.
+    assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed');
+    assert.equal(child.result.transport.dispatches, 0);
+    assert.equal(endpoint.requests.length, 0);
+    assert.equal(existsSync(join(attemptDir, 'spent')), false);
+    const marker = readMarker(attemptDir);
+    assert.notEqual(marker, null, 'the failed sync left no terminal trace');
+    assert.equal(marker.schema, MARKER_SCHEMA);
+    assert.equal(marker.reason, 'event_write_failed');
+    assert.equal(marker.kind, 'loaded');
+    assert.equal(child.result.attempts.length, 1);
+  });
+});
+
+test(
+  'a startup directory sync failure leaves durable disqualifying evidence',
+  { skip: process.platform === 'win32' },
+  async () => {
+    await withEndpoint('ok', async (endpoint) => {
+      for (const [name, mode, target] of STARTUP_FSYNC_CASES) {
+        const attemptDir = makeAttemptDir();
+        const child = await runGuardChild({
+          attemptDir,
+          allowedUrl: endpoint.url,
+          dshRealpath: ENTRY_PATH,
+          spec: singleSpec(endpoint.url),
+          preloads: [SPY_PATH, startupFsyncPath(name), GUARD_PATH],
+        });
+        const label = `${target}-${mode}`;
+
+        // The events channel never came up, so there is no event to record: the
+        // marker is the durable disqualifier of the attempt.
+        const marker = readMarker(attemptDir);
+        assert.equal(existsSync(join(attemptDir, 'events')), true, label);
+        assert.equal(existsSync(join(attemptDir, 'spent')), false, label);
+        assert.equal(endpoint.requests.length, 0, label);
+
+        if (mode === 'once') {
+          // The marker's own chain — its entry, the attempt directory entry and
+          // that directory's parent entry — is synced even though the load-time
+          // sync failed, so the child is merely rejected from here on.
+          assertChildRan(child, `startup-sync-${label}`);
+          assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed', label);
+          assert.equal(child.result.transport.dispatches, 0, label);
+          assert.notEqual(marker, null, `${label}: the failed startup sync left no durable evidence`);
+          assert.equal(marker.schema, MARKER_SCHEMA, label);
+          assert.equal(marker.reason, 'event_write_failed', label);
+          assert.equal(marker.kind, null, label);
+
+          // The event channel survived the sync failure: the attempt can still
+          // record why it was disqualified instead of leaving the marker alone.
+          const events = summarize(readEvents(attemptDir));
+          assert.equal(events.loaded.length, 1, label);
+          assert.equal(events.admitted.length, 0, label);
+          assert.equal(events.denied.length >= 1, true, label);
+          assert.equal(
+            events.loaded[0].problems.includes('events_dir_unsynced'),
+            true,
+            `${label}: ${JSON.stringify(events.loaded[0].problems)}`,
+          );
+          assert.equal(events.denied[0].category, 'evidence_write_failed', label);
+        } else {
+          // When even that chain cannot be synced there is no durable record
+          // left, so the child must not continue at all.
+          assert.equal(child.result, null, `${label}: the guard let the child continue`);
+          assert.equal(child.code, 78, `${label}: exit ${child.code}`);
+        }
+      }
+    });
+  },
+);
+
+test(
+  'a marker left by another process disqualifies a later process before any spend',
+  { skip: process.platform === 'win32' },
+  async () => {
+    await withEndpoint('ok', async (endpoint) => {
+      const attemptDir = makeAttemptDir();
+      const spentPath = join(attemptDir, 'spent');
+      const markerPath = join(attemptDir, 'evidence-failed');
+
+      // 1. A process whose load-time directory sync fails leaves the marker.
+      const author = await runGuardChild({
+        attemptDir,
+        allowedUrl: endpoint.url,
+        dshRealpath: ENTRY_PATH,
+        spec: singleSpec(endpoint.url),
+        preloads: [SPY_PATH, startupFsyncPath('attempt-once'), GUARD_PATH],
+      });
+      assertChildRan(author, 'marker-author');
+      assert.equal(firstAttempt(author).error?.code, 'evidence_write_failed');
+      assert.notEqual(readMarker(attemptDir), null, 'the author left no marker');
+      const markerBefore = readFileSync(markerPath, 'utf8');
+      assert.equal(existsSync(spentPath), false);
+
+      // 2. A clean process sharing the attempt must adopt that marker, before the
+      // slot is created and before anything reaches the transport.
+      const adopter = await runGuardChild({
+        attemptDir,
+        allowedUrl: endpoint.url,
+        dshRealpath: ENTRY_PATH,
+        spec: singleSpec(endpoint.url),
+      });
+      assertChildRan(adopter, 'marker-adopter');
+      assert.equal(firstAttempt(adopter).error?.code, 'evidence_write_failed');
+      assert.equal(adopter.result.transport.dispatches, 0);
+      assert.equal(existsSync(spentPath), false);
+      assert.equal(endpoint.requests.length, 0);
+      assert.equal(readFileSync(markerPath, 'utf8'), markerBefore, 'the marker was rewritten');
+      assert.equal(summarize(readEvents(attemptDir)).admitted.length, 0);
+    });
+  },
+);
+
+// Cross-platform: adoption only flushes the existing record, never rewrites it.
+// On Windows the flush uses a write-access (non-truncating) handle because
+// `FlushFileBuffers` refuses a read-only one; the record's bytes must not change.
+test('a visible marker is adopted and never overwritten', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const adoptable = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir: adoptable,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, MARKER_SEED_PATH, GUARD_PATH],
+    });
+    assertChildRan(child, 'seeded-marker');
+    assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed');
+    assert.equal(child.result.transport.dispatches, 0);
+    assert.equal(endpoint.requests.length, 0);
+    assert.equal(existsSync(join(adoptable, 'spent')), false);
+    const marker = readMarker(adoptable);
+    assert.notEqual(marker, null);
+    assert.deepEqual(Object.keys(marker).sort(), ['at', 'kind', 'pid', 'reason', 'schema']);
+    // the seeded record, not a rewritten one
+    assert.equal(marker.pid, 1);
+    assert.equal(marker.at, '1970-01-01T00:00:00.000Z');
+  });
+});
+
+test(
+  'a visible marker whose chain cannot be synced is not trusted',
+  { skip: process.platform === 'win32' },
+  async () => {
+    await withEndpoint('ok', async (endpoint) => {
+      const untrusted = makeAttemptDir();
+      const brokenChild = await runGuardChild({
+        attemptDir: untrusted,
+        allowedUrl: endpoint.url,
+        dshRealpath: ENTRY_PATH,
+        spec: singleSpec(endpoint.url),
+        preloads: [SPY_PATH, MARKER_SEED_BROKEN_PATH, GUARD_PATH],
+      });
+      assert.equal(brokenChild.result, null, 'the guard let the child continue');
+      assert.equal(brokenChild.code, 78, `exit ${brokenChild.code}`);
+      assert.equal(endpoint.requests.length, 0);
+      assert.equal(existsSync(join(untrusted, 'spent')), false);
+      assert.equal(readMarker(untrusted)?.pid, 1);
+    });
+  },
+);
+
+test('a marker appearing before an admission blocks the spend', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: { ...singleSpec(endpoint.url), mode: 'seed-marker-then-fetch' },
+    });
+    assertChildRan(child, 'mid-run-marker');
+
+    // The marker appeared after this process loaded: the admission itself must
+    // check it, so no slot is created and nothing is dispatched.
+    assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed');
+    assert.equal(child.result.transport.dispatches, 0);
+    assert.equal(endpoint.requests.length, 0);
+    assert.equal(existsSync(join(attemptDir, 'spent')), false);
+    assert.equal(readMarker(attemptDir)?.pid, 1);
+  });
+});
+
+test('a marker landing during the slot write keeps the slot spent and dispatches nothing', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, MARKER_RACE_PATH, GUARD_PATH],
+    });
+    assertChildRan(child, 'slot-race-marker');
+
+    // The marker landed after the pre-spend check and while the slot was being
+    // created: the slot stays spent (it is created and synced), nothing is
+    // recorded as admitted, and nothing reaches the transport.
+    assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed');
+    assert.equal(child.result.transport.dispatches, 0);
+    assert.equal(endpoint.requests.length, 0);
+    assert.equal(existsSync(join(attemptDir, 'spent')), true);
+    assert.equal(statSync(join(attemptDir, 'spent')).size > 0, true);
+    assert.equal(readMarker(attemptDir)?.pid, 1, 'the landed marker was overwritten');
+    assert.equal(summarize(readEvents(attemptDir)).admitted.length, 0);
+  });
+});
+
+test('a marker landing during the admitted record write denies before the transport', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, MARKER_DURING_ADMITTED_PATH, GUARD_PATH],
+    });
+    assertChildRan(child, 'admitted-race-marker');
+
+    // The marker landed while the admitted record was being synced, after the
+    // pre-admission check: the slot is already spent, so the attempt is
+    // disqualified and nothing reaches the transport.
+    assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed');
+    assert.equal(child.result.transport.dispatches, 0);
+    assert.equal(endpoint.requests.length, 0);
+    assert.equal(existsSync(join(attemptDir, 'spent')), true);
+    assert.equal(statSync(join(attemptDir, 'spent')).size > 0, true);
+    assert.equal(readMarker(attemptDir)?.pid, 1, 'the landed marker was overwritten');
+    // The admitted record is durable before the marker is seen; the attempt is
+    // disqualified by the marker and the denial, never by a missing dispatch.
+    const events = summarize(readEvents(attemptDir));
+    assert.equal(events.admitted.length, 1);
+    assert.equal(events.denied.length >= 1, true);
+    assert.equal(events.denied.at(-1).category, 'evidence_write_failed');
+  });
+});
+
+// POSIX-host simulation only: it needs symlink creation (unprivileged on some
+// Windows hosts) and it overrides the platform, so a real win32 host is skipped.
+test(
+  'a simulated Windows ACL decides attempt-directory trust',
+  { skip: process.platform === 'win32' },
+  async () => {
+    await withEndpoint('ok', async (endpoint) => {
+      // The Windows path is exercised through the injected platform, a fake
+      // SystemRoot and a stubbed ACL query — never a live Windows host, PATH or
+      // working-directory `powershell.exe`, or a real script file.
+      for (const [mode, denial, executes] of WINDOWS_ACL_CASES) {
+        const attemptDir = makeAttemptDir();
+        const requestsBefore = endpoint.requests.length;
+        const child = await runGuardChild({
+          attemptDir,
+          allowedUrl: endpoint.url,
+          dshRealpath: ENTRY_PATH,
+          spec: singleSpec(endpoint.url),
+          preloads: [SPY_PATH, windowsAclPath(mode), GUARD_PATH],
+        });
+        assertChildRan(child, `windows-acl-${mode}`);
+
+        const execs = child.result.trace.filter((entry) => entry.kind === 'acl-exec');
+        if (executes) {
+          // Only the absolute system PowerShell may run, with the fixed encoded
+          // command: no script file, and no attempt path in the command line.
+          assert.equal(execs.length, 1, mode);
+          const [exec] = execs;
+          assert.equal(isAbsolute(exec.command), true, mode);
+          assert.equal(
+            exec.command.endsWith(
+              sep + ['System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'].join(sep),
+            ),
+            true,
+            `${mode}: ${exec.command}`,
+          );
+          assert.deepEqual(exec.args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand'], mode);
+          assert.equal(exec.args.includes('-File'), false, mode);
+          assert.equal(exec.args.join(' ').includes(attemptDir), false, mode);
+          assert.equal(exec.args.at(-1).length > 20, true, mode);
+        } else {
+          assert.equal(execs.length, 0, `${mode}: an untrusted executable was run`);
+        }
+
+        if (denial === null) {
+          assert.equal(firstAttempt(child).status, 200, mode);
+          assert.equal(endpoint.requests.length, requestsBefore + 1, mode);
+          assert.equal(existsSync(join(attemptDir, 'spent')), true, mode);
+          continue;
+        }
+        assert.equal(firstAttempt(child).error?.code, denial, mode);
+        assert.equal(child.result.transport.dispatches, 0, mode);
+        assert.equal(endpoint.requests.length, requestsBefore, mode);
+        assert.equal(existsSync(join(attemptDir, 'spent')), false, mode);
+      }
+    });
+  },
+);
+
 test('a missing global fetch is an unsupported transport, not a bypass', async () => {
   await withEndpoint('ok', async (endpoint) => {
     const attemptDir = makeAttemptDir();
@@ -1326,17 +2053,21 @@ test('an unusable guard environment fails closed without creating anything', asy
     assert.equal(firstAttempt(absent).error?.code, 'attempt_dir_missing');
     assert.equal(existsSync(absentDir), false, 'the guard created the attempt directory');
 
-    const insecureDir = makeAttemptDir();
-    chmodSync(insecureDir, 0o755);
-    const insecure = await runGuardChild({
-      attemptDir: insecureDir,
-      allowedUrl: endpoint.url,
-      dshRealpath: ENTRY_PATH,
-      spec: singleSpec(endpoint.url),
-    });
-    assertChildRan(insecure, 'insecure-attempt-dir');
-    assert.equal(firstAttempt(insecure).error?.code, 'attempt_dir_insecure');
-    assert.equal(existsSync(join(insecureDir, 'spent')), false);
+    // The owner-only mask is POSIX-only: Windows mode bits are synthetic, so
+    // the guard relies on the platform's ACLs there instead of this check.
+    if (process.platform !== 'win32') {
+      const insecureDir = makeAttemptDir();
+      chmodSync(insecureDir, 0o755);
+      const insecure = await runGuardChild({
+        attemptDir: insecureDir,
+        allowedUrl: endpoint.url,
+        dshRealpath: ENTRY_PATH,
+        spec: singleSpec(endpoint.url),
+      });
+      assertChildRan(insecure, 'insecure-attempt-dir');
+      assert.equal(firstAttempt(insecure).error?.code, 'attempt_dir_insecure');
+      assert.equal(existsSync(join(insecureDir, 'spent')), false);
+    }
 
     const relative = await runGuardChild({
       attemptDir: 'nexus-relative-attempt',
