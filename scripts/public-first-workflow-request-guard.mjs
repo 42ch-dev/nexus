@@ -45,10 +45,11 @@
  *     resolve, cannot record or cannot verify fails closed: the cases above,
  *     plus filesystem errors, are all denials. On Windows, where POSIX mode bits
  *     carry no group/other meaning, the attempt directory's DACL is verified
- *     instead: the owner must be the running user (mirroring the POSIX owner
- *     gate), an Allow write grant may name only that owner, SYSTEM or
- *     Administrators, and any ACL that cannot be proven is an
- *     `attempt_dir_insecure` denial. The DACL is queried by a fixed encoded
+ *     instead: the owner must be the running user — or SYSTEM/Administrators on a
+ *     token that is itself an Administrators member, which is how elevated
+ *     processes receive their state directories — an Allow write grant may name
+ *     only the owner, the running user, SYSTEM or Administrators, and any ACL
+ *     that cannot be proven is an `attempt_dir_insecure` denial. The DACL is queried by a fixed encoded
  *     command run from the absolute system PowerShell under
  *     `<SystemRoot>\System32\WindowsPowerShell\v1.0` — never PATH or the
  *     working directory, and never a writable script file — with the directory
@@ -122,7 +123,7 @@
  *     or `fetch_not_replaceable`.
  *
  * The guard reads only the three `NEXUS_WORKFLOW_*` variables below, plus
- * `process.argv[1]`. It never reads, copies, logs or persists a credential, a
+ * `process.argv[1]`, plus `SystemRoot`/`windir` (Windows ACL query only). It never reads, copies, logs or persists a credential, a
  * URL, a header, a body, a response or an environment dump — not into the
  * evidence and not anywhere else. An event carries a fixed category string and
  * nothing derived from the request.
@@ -207,18 +208,23 @@ const WINDOWS_ACL_TIMEOUT_MS = 10_000;
  * Fixed ACL query, shipped as an encoded command so no writable script file is
  * ever executed and no path is interpolated into command text. The attempt
  * directory arrives as a literal environment value; the output is one
- * tab-delimited record per Allow ACE (`A`, SID, rights, propagation flags) plus
- * the owner/current SIDs and a terminator. SIDs and numbers only — no path, no
- * environment, no request data. Rights and propagation are classified here, in
- * one place, so an inherit-only ACE can never be counted as a writer.
+ * tab-delimited record per Allow ACE (`A`, SID, rights, propagation flags),
+ * the owner/current SIDs, the privileged roles the current token holds (`M`
+ * lines) and a terminator. SIDs and numbers only — no path, no environment, no
+ * request data. Rights and propagation are classified here, in one place, so an
+ * inherit-only ACE can never be counted as a writer.
  */
 const WINDOWS_ACL_SCRIPT = `$ErrorActionPreference = 'Stop'
 $target = $env:NEXUS_GUARD_ACL_PATH
 $acl = Get-Acl -LiteralPath $target
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
 $ownerSid = (New-Object System.Security.Principal.NTAccount($acl.Owner)).Translate([System.Security.Principal.SecurityIdentifier]).Value
-$currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$currentSid = $identity.User.Value
 'O' + [char]9 + $ownerSid
 'C' + [char]9 + $currentSid
+if ((New-Object System.Security.Principal.WindowsPrincipal($identity)).IsInRole((New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')))) {
+  'M' + [char]9 + 'S-1-5-32-544'
+}
 foreach ($rule in $acl.Access) {
   if ($rule.AccessControlType.ToString() -ne 'Allow') { continue }
   $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
@@ -230,7 +236,8 @@ foreach ($rule in $acl.Access) {
 'E' + [char]9 + 'ok'
 `;
 
-/** The exact environment contract; no other variable is read. */
+/** The task environment contract. The only other variables read are
+ * `SystemRoot`/`windir`, for the Windows ACL query's trusted executable path. */
 const ENV_KEYS = Object.freeze({
   attemptDir: 'NEXUS_WORKFLOW_ATTEMPT_DIR',
   allowedUrl: 'NEXUS_WORKFLOW_ALLOWED_URL',
@@ -399,8 +406,6 @@ function validateWindowsAttemptDirAcl(dir) {
         env: {
           SystemRoot: trusted.systemRoot,
           windir: trusted.systemRoot,
-          TEMP: process.env.TEMP ?? trusted.systemRoot,
-          TMP: process.env.TMP ?? trusted.systemRoot,
           NEXUS_GUARD_ACL_PATH: dir,
         },
       },
@@ -414,6 +419,7 @@ function validateWindowsAttemptDirAcl(dir) {
   if (typeof result.stdout !== 'string') return 'attempt_dir_acl_unverifiable';
   let ownerSid = null;
   let currentSid = null;
+  let elevated = false;
   let terminated = false;
   const writers = [];
   for (const line of result.stdout.split(/\r?\n/)) {
@@ -424,6 +430,7 @@ function validateWindowsAttemptDirAcl(dir) {
     const value = line.slice(tab + 1);
     if (tag === 'O' && ownerSid === null && value !== '') ownerSid = value;
     else if (tag === 'C' && currentSid === null && value !== '') currentSid = value;
+    else if (tag === 'M' && value === 'S-1-5-32-544') elevated = true;
     else if (tag === 'A') {
       const fields = value.split('\t');
       if (fields.length !== 3) return 'attempt_dir_acl_unverifiable';
@@ -449,10 +456,13 @@ function validateWindowsAttemptDirAcl(dir) {
     return 'attempt_dir_acl_unverifiable';
   }
   // Mirrors the POSIX ownership gate: the directory must belong to the process
-  // that runs the attempt. Only then do SYSTEM and Administrators stay allowed
-  // as additional writers; a directory owned by someone else is never trusted.
-  if (currentSid !== ownerSid) return 'attempt_dir_other_owner';
-  const allowed = new Set([ownerSid, ...WINDOWS_ACL_ALLOWED_SIDS]);
+  // that runs the attempt — or, on an elevated token, to the privileged
+  // principals Windows gives elevated processes their state directories from
+  // (Administrators, SYSTEM). Any other owner is never trusted.
+  const ownerIsProcess = ownerSid === currentSid;
+  const ownerIsPrivileged = elevated && WINDOWS_ACL_ALLOWED_SIDS.has(ownerSid);
+  if (!ownerIsProcess && !ownerIsPrivileged) return 'attempt_dir_other_owner';
+  const allowed = new Set([ownerSid, currentSid, ...WINDOWS_ACL_ALLOWED_SIDS]);
   for (const writer of writers) {
     if (!allowed.has(writer)) return 'attempt_dir_acl_insecure';
   }
