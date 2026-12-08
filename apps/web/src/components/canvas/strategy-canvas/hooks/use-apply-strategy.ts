@@ -71,11 +71,11 @@ export function applyRefusalCopy(error: NexusClientError): RefusalCopy | null {
         },
       };
     case 'approval_pins_unverifiable': {
-      // The core's detail names what could not be compared. A registry read
-      // failure is the one recoverable-by-access case; every other detail is a
-      // corrupt or mismatched frozen record, which another snapshot must replace.
+      // The core prefixes a registry read failure with `pattern registry `;
+      // package ids in an invalid-record detail may also contain "registry",
+      // so a broad keyword match would misroute that case.
       const detail = str(details.pin_detail);
-      return /registry/i.test(detail)
+      return detail.startsWith('pattern registry ')
         ? { key: 'strategy.apply.refusal.pinsRegistryUnreadable', params: { detail } }
         : { key: 'strategy.apply.refusal.pinsRecordInvalid', params: { detail } };
     }
