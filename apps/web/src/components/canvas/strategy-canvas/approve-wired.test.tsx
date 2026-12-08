@@ -213,7 +213,7 @@ describe('applyRefusalMessage', () => {
       pin_detail: 'pattern registry /home/creator/patterns: permission denied',
     });
     expect(applyRefusalMessage(error)).toBe(
-      'The pattern registry is unreadable: pattern registry /home/creator/patterns: permission denied. Restore registry access, then retry applying this snapshot.',
+      'The pattern registry is unreadable: /home/creator/patterns: permission denied. Restore registry access, then retry applying this snapshot.',
     );
   });
 
