@@ -926,25 +926,36 @@ describe('CharactersPage', () => {
         await user.click(within(formA).getByRole('button', { name: 'Save' }));
         await waitFor(() => expect(releaseSaveA).not.toBeNull());
 
-        // Switch to B and settle A before React can flush any effect for the
-        // switch: the settle must already see B as the open entry.
+        // Same turn: click B's Edit and release A's response without an
+        // intervening await, then flush.
         await act(async () => {
           fireEvent.click(within(rowB).getByRole('button', { name: 'Edit' }));
           releaseSaveA!();
           await Promise.resolve();
         });
 
-        await waitFor(
-          () => expect(screen.queryByRole('form', { name: 'Edit entry' })).not.toBeNull(),
-          { timeout: 1000 },
+        // A's settlement is asynchronous past the response (`onSuccess` awaits
+        // cancellation before seeding): wait for it explicitly before reading
+        // the UI it may touch, so a still-empty A cache cannot read as a
+        // closed B draft.
+        const detailKeyA = queryKeys.characters.knowledge.detail(characterId, entryId);
+        await waitFor(() =>
+          expect(
+            queryClient.getQueryData<{ item: { revision: number } }>(detailKeyA)?.item.revision,
+          ).toBe(4),
         );
-        const form = screen.getByRole('form', { name: 'Edit entry' });
+        await waitFor(() =>
+          expect(
+            queryClient.getMutationCache().getAll().some((m) => m.state.status === 'pending'),
+          ).toBe(false),
+        );
+
+        const form = await screen.findByRole(
+          'form',
+          { name: 'Edit entry' },
+          { timeout: 2000 },
+        );
         await within(form).findByDisplayValue('Neri');
-        expect(
-          queryClient.getQueryData<{ item: { revision: number } }>(
-            queryKeys.characters.knowledge.detail(characterId, entryId),
-          )?.item.revision,
-        ).toBe(4);
       });
 
       it('keeps the next entry draft and cache when a previous save settles as a conflict', async () => {
