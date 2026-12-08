@@ -673,8 +673,11 @@ describe('CharactersPage', () => {
         await screen.findByText(/changed elsewhere while you were editing/);
         expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vell');
-        // A frozen expected_revision must not be resubmitted.
-        expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
+        // A frozen expected_revision must not be resubmitted, and the settle
+        // must have happened first: the label is 'Save', not 'Saving…'.
+        await waitFor(() =>
+          expect(within(form).getByRole('button', { name: 'Save' })).toBeDisabled(),
+        );
       });
 
       it('shows the stale-save refusal and reloads the server row on reopen', async () => {
@@ -726,7 +729,9 @@ describe('CharactersPage', () => {
         await screen.findByText(/changed before your save was applied/);
         expect(screen.queryByText(/changed elsewhere while you were editing/)).toBeNull();
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira');
-        expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
+        await waitFor(() =>
+          expect(within(form).getByRole('button', { name: 'Save' })).toBeDisabled(),
+        );
 
         // Remount the section: the refusal must not follow the new session, and
         // the refused revision must stay blocked while the row is still at it.
@@ -743,7 +748,9 @@ describe('CharactersPage', () => {
         await act(async () => {
           await queryClient.invalidateQueries();
         });
-        expect(within(reopened).getByRole('button', { name: /Sav/ })).toBeDisabled();
+        await waitFor(() =>
+          expect(within(reopened).getByRole('button', { name: 'Save' })).toBeDisabled(),
+        );
 
         // A genuinely newer row unblocks a fresh draft of the same entry.
         stored = { ...stored, revision: 4, canonical_name: 'Mira Renamed' };
@@ -863,7 +870,7 @@ describe('CharactersPage', () => {
         await user.clear(nameInput);
         await user.type(nameInput, 'Neri Voss');
         // A's in-flight save is keyed by A; B's own Save stays available.
-        expect(within(form).getByRole('button', { name: /Sav/ })).toBeEnabled();
+        expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled();
 
         await waitFor(() =>
           expect(
@@ -996,7 +1003,8 @@ describe('CharactersPage', () => {
         expect(nameInput).toHaveValue('Mira');
         await user.clear(nameInput);
         await user.type(nameInput, 'Mira Vale');
-        expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
+        // This save is genuinely on the wire: the explicit in-flight label.
+        expect(within(form).getByRole('button', { name: 'Saving…' })).toBeDisabled();
 
         releases[0]();
 
@@ -1004,7 +1012,9 @@ describe('CharactersPage', () => {
         await screen.findByText(/changed elsewhere while you were editing/);
         expect(screen.getByRole('form', { name: 'Edit entry' })).toBe(form);
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vale');
-        expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
+        await waitFor(() =>
+          expect(within(form).getByRole('button', { name: 'Save' })).toBeDisabled(),
+        );
         expect(saves).toHaveLength(1);
 
         // A section remount must not forget an in-flight save, and a workspace
@@ -1029,7 +1039,8 @@ describe('CharactersPage', () => {
         await act(async () => {
           await queryClient.invalidateQueries();
         });
-        expect(within(remounted).getByRole('button', { name: /Sav/ })).toBeDisabled();
+        // Still on the wire after the remount: the explicit in-flight label.
+        expect(within(remounted).getByRole('button', { name: 'Saving…' })).toBeDisabled();
 
         releases[1]();
 
