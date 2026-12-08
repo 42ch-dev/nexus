@@ -80,6 +80,12 @@ export interface ApproveDisclosureProps {
   /** The approvals read failed; its message replaces a silently missing Apply control. */
   approvalsError?: string | null;
   /**
+   * The approvals read is in flight with the previous list still cached. A
+   * cached empty list must not claim that no approval exists — after a
+   * successful approve the refetch is what brings the frozen snapshot in.
+   */
+  approvalsFetching?: boolean;
+  /**
    * Compose-path apply outcome: the appended apply row, or the refusal's own
    * typed code. Absent until the wired handler ran.
    */
@@ -111,6 +117,7 @@ export function ApproveDisclosure({
   applyTargetId = null,
   onSelectApplyTarget,
   approvalsError = null,
+  approvalsFetching = false,
   application = null,
   onRun,
   appliedStatus = null,
@@ -370,6 +377,28 @@ export function ApproveDisclosure({
           >
             {t('strategy.apply.targetsUnreadable', { message: approvalsError })}
           </p>
+        ) : null}
+
+        {/* Apply lists its target, so a pending or empty list is the reason it
+            is unavailable — stated here instead of silently dropping the control.
+            A refetch keeps the previous list cached; an empty cache there is not
+            a settled "no approvals" claim. */}
+        {onApply && !approvalsError ? (
+          approvals === null ? (
+            <p data-testid="apply-targets-pending" className="mt-3 text-copy-13 text-gray-900">
+              {t('strategy.apply.targetsPending')}
+            </p>
+          ) : approvals.length === 0 ? (
+            approvalsFetching ? (
+              <p data-testid="apply-targets-refreshing" className="mt-3 text-copy-13 text-gray-900">
+                {t('strategy.apply.targetsRefreshing')}
+              </p>
+            ) : (
+              <p data-testid="apply-targets-empty" className="mt-3 text-copy-13 text-gray-900">
+                {t('strategy.apply.targetsEmpty')}
+              </p>
+            )
+          ) : null
         ) : null}
 
         {onApply && approvals && approvals.length > 0 && applyTarget ? (

@@ -26,10 +26,18 @@ export type ApproveRenderState =
   | { kind: 'approved'; snapshot: ApprovedStrategySnapshot }
   | { kind: 'refused'; message: string };
 
-/** UI copy for a named 422 refusal; unknown shapes fall back to the wire message. */
+/** UI copy for a named refusal; unknown shapes fall back to the wire message. */
 export function approveRefusalMessage(error: NexusClientError): string {
   const details = (error.details ?? {}) as Record<string, unknown>;
   const str = (value: unknown) => (typeof value === 'string' ? value : '');
+  // Repeat approve of the same content: 409 names the snapshot that already
+  // froze it, so the recovery is "edit the candidate", never a retry.
+  if (error.status === 409 && error.code === 'strategy_already_approved') {
+    const approvalId = str(details.approval_id);
+    return approvalId === ''
+      ? error.message
+      : i18n.t('strategy.approve.alreadyApproved', { ns: 'canvas', approvalId });
+  }
   switch (details.reason) {
     case 'slot_unbound':
       return i18n.t('strategy.approve.slotUnbound', {
@@ -69,10 +77,23 @@ export function useApproveStrategy(presetId: string) {
         return snapshot;
       } catch (error) {
         if (error instanceof NexusClientError) {
+          if (error.status === 409 && error.code === 'strategy_already_approved') {
+            // The 409 proves a snapshot exists that these reads may not list yet;
+            // the recovery copy sends the user to apply it.
+            void queryClient.invalidateQueries({
+              queryKey: queryKeys.strategies.approvals(presetId),
+            });
+            void queryClient.invalidateQueries({
+              queryKey: queryKeys.strategies.applied(presetId),
+            });
+          }
           setState({
             kind: 'refused',
             message:
-              error.status === 422 ? approveRefusalMessage(error) : error.message,
+              error.status === 422 ||
+              (error.status === 409 && error.code === 'strategy_already_approved')
+                ? approveRefusalMessage(error)
+                : error.message,
           });
         } else {
           setState({
