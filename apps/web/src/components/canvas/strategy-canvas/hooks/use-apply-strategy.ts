@@ -9,7 +9,7 @@
  * message, so `already_applied` never renders as a generic failure. Nothing
  * auto-retries; the applied identity comes from the response, never a reload.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import type { StrategyAppliedStatus } from '@42ch/nexus-contracts';
@@ -48,38 +48,54 @@ export function applyRefusalMessage(error: NexusClientError): string {
  */
 type TargetRow = { visit: number; state: ApplyRenderState };
 type InFlightRequest = { requestId: number; promise?: Promise<AppliedStrategy> };
+type VisitState = { presetId: string; visits: Map<string, number> };
 
-export function useApplyStrategy(presetId: string) {
+export interface UseApplyStrategyResult {
+  application: ApplyRenderState | null;
+  apply: (approval: { content_hash: string }) => Promise<AppliedStrategy>;
+  dismissApplication: () => void;
+}
+
+/** Layout effects keep the async mirror current at commit; SSR falls back to an effect. */
+const useCommitEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
+
+export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
   const client = useNexusClient();
   const queryClient = useQueryClient();
   const [rows, setRows] = useState<Map<string, TargetRow>>(() => new Map());
-  const [visits, setVisits] = useState<Map<string, number>>(() => new Map());
-  const visitsRef = useRef(visits);
-  const committedPreset = useRef<string | null>(null);
+  const [visitState, setVisitState] = useState<VisitState>(() => ({
+    presetId: '',
+    visits: new Map(),
+  }));
+  const visitsRef = useRef(visitState.visits);
   const latestRequest = useRef(new Map<string, number>());
   const inFlight = useRef(new Map<string, Map<string, InFlightRequest>>());
   const requestCounter = useRef(0);
 
-  // Visit bookkeeping only advances on commit. An aborted render of another
-  // target neither bumps a counter nor makes an earlier visit look new.
-  useEffect(() => {
-    committedPreset.current = presetId;
-    const next = new Map(visitsRef.current);
-    next.set(presetId, (next.get(presetId) ?? 0) + 1);
-    visitsRef.current = next;
-    setVisits(next);
-  }, [presetId]);
+  // Rendering the first time for a preset advances its visit synchronously, before
+  // commit; React discards that render, so an aborted render changes nothing.
+  if (visitState.presetId !== presetId) {
+    setVisitState((prev) => {
+      const visits = new Map(prev.visits);
+      visits.set(presetId, (visits.get(presetId) ?? 0) + 1);
+      return { presetId, visits };
+    });
+  }
+
+  // The async read mirror is written at commit, never during render: a request
+  // settling right after the return commit already sees the new visit.
+  useCommitEffect(() => {
+    visitsRef.current = visitState.visits;
+  }, [visitState]);
 
   const row = rows.get(presetId);
   const application =
     row === undefined
       ? null
-      : row.state.kind === 'pending'
+      : row.state.kind === 'pending' ||
+          row.visit === (visitState.visits.get(presetId) ?? 0)
         ? row.state
-        : committedPreset.current === presetId &&
-            row.visit === (visits.get(presetId) ?? 0)
-          ? row.state
-          : null;
+        : null;
 
   const writeIfLatest = useCallback(
     (target: string, requestId: number, state: ApplyRenderState) => {
