@@ -47,6 +47,9 @@ const TRACE_FILE_SIZE_LIMIT: u64 = 10 * 1024 * 1024;
 struct TraceWriter {
     writer: BufWriter<std::fs::File>,
     path: PathBuf,
+    /// Bytes already in the file (existing size at open + appended lines) —
+    /// the cap is enforced per writer, not only at open time.
+    bytes_written: u64,
 }
 
 impl TraceWriter {
@@ -60,32 +63,56 @@ impl TraceWriter {
 
         let existing_size = std::fs::metadata(trace_file).map_or(0, |m| m.len());
 
-        let file = if existing_size > TRACE_FILE_SIZE_LIMIT {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(trace_file)?
+        let (file, bytes_written) = if existing_size > TRACE_FILE_SIZE_LIMIT {
+            (Self::open_truncated(trace_file)?, 0)
         } else {
-            std::fs::OpenOptions::new()
+            let file = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(trace_file)?
+                .open(trace_file)?;
+            (file, existing_size)
         };
 
         Ok(Self {
             writer: BufWriter::new(file),
             path: trace_file.to_path_buf(),
+            bytes_written,
         })
     }
 
+    fn open_truncated(trace_file: &Path) -> std::io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(trace_file)
+    }
+
     /// Write one JSON object plus a newline and flush.
+    ///
+    /// A complete line is never split across the cap: when the next line would
+    /// push the file past `TRACE_FILE_SIZE_LIMIT`, the file is truncated and
+    /// writing restarts from the beginning.
     fn write_event(&mut self, event: &NexusTraceEvent) -> std::io::Result<()> {
         let mut line = serde_json::to_string(event)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         line.push('\n');
+        let line_len = line.len() as u64;
+
+        if self.bytes_written.saturating_add(line_len) > TRACE_FILE_SIZE_LIMIT {
+            self.writer = BufWriter::new(Self::open_truncated(&self.path)?);
+            self.bytes_written = 0;
+        }
+        // A single line larger than the whole cap could never fit; drop it
+        // rather than write past the limit (trace events are small).
+        if line_len > TRACE_FILE_SIZE_LIMIT {
+            return Ok(());
+        }
+
         self.writer.write_all(line.as_bytes())?;
-        self.writer.flush()
+        self.writer.flush()?;
+        self.bytes_written += line_len;
+        Ok(())
     }
 }
 
@@ -408,6 +435,61 @@ mod tests {
             !nexus_home.join(".nexus42").exists(),
             "the nexus root must not be doubled"
         );
+    }
+
+    /// Mid-run cap: a file that is already close to the limit must be
+    /// truncated before the next complete line would exceed it — the writer
+    /// tracks its own byte count, not just the size seen at open.
+    #[test]
+    fn trace_file_size_cap_applies_mid_run() {
+        let _lock = trace_lock();
+        reset_trace_writer();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let nexus_home = tmp.path().join(".nexus42");
+        let run_id = NexusRunId("run_midcap0000000000000000000001".to_string());
+        let trace_path = nexus_home
+            .join("acp")
+            .join("runs")
+            .join(&run_id.0)
+            .join("trace.jsonl");
+        std::fs::create_dir_all(trace_path.parent().unwrap()).unwrap();
+        // Ten bytes below the cap: no complete event line fits.
+        let prefill = TRACE_FILE_SIZE_LIMIT - 10;
+        #[allow(clippy::cast_possible_truncation)]
+        let prefill_len = prefill as usize;
+        std::fs::write(&trace_path, vec![b'X'; prefill_len]).unwrap();
+
+        let event = NexusTraceEvent::RunStarted(NexusRunStarted {
+            schema_version: 1,
+            run_id: run_id.clone(),
+            entrypoint: "orchestration.run".to_string(),
+            agent_id: None,
+            cwd: None,
+            pid: None,
+            timestamp: now_rfc3339(),
+        });
+        append_trace_event_at_nexus_home(&nexus_home, &run_id, &event).unwrap();
+        append_trace_event_at_nexus_home(&nexus_home, &run_id, &event).unwrap();
+        flush_trace_writer();
+
+        let size = std::fs::metadata(&trace_path).unwrap().len();
+        assert!(
+            size <= TRACE_FILE_SIZE_LIMIT,
+            "mid-run cap must hold, got {size} bytes"
+        );
+        let content = std::fs::read_to_string(&trace_path).unwrap();
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "the prefill is dropped and both new events fit"
+        );
+        assert!(
+            !content.starts_with('X'),
+            "the stale tail must not survive truncation"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(parsed["event"], "run_started");
     }
 
     #[test]
