@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { useLayoutEffect, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+import type { StrategyAppliedStatus, StrategyApprovals } from '@42ch/nexus-contracts';
 
 import { NexusClientError } from '@/lib/nexus';
 import {
@@ -11,13 +13,20 @@ import {
   type AppliedStrategy,
   type UseApplyStrategyResult,
 } from './use-apply-strategy';
+import { useStrategyApplied } from './use-strategy-applied';
+import { useStrategyApprovals } from './use-strategy-approvals';
 
 const clientBox = vi.hoisted(() => {
   const applyStrategy = vi.fn();
+  const listStrategyApprovals = vi.fn();
+  const getStrategyApplied = vi.fn();
+  const client = { applyStrategy, listStrategyApprovals, getStrategyApplied };
   return {
     applyStrategy,
-    client: { applyStrategy },
-    current: { applyStrategy },
+    listStrategyApprovals,
+    getStrategyApplied,
+    client,
+    current: client,
   };
 });
 
@@ -28,7 +37,7 @@ vi.mock('@/lib/client-context', () => ({
 const { applyStrategy } = clientBox;
 
 const ALREADY_APPLIED_COPY =
-  'This approval is already the running identity. For an actual rollback, use the rollback path with a superseded approval; applying a newer approval moves production forward.';
+  'This approval is already the applied identity. Refresh or recheck the applied document, or open the compose/approval view to choose another valid snapshot.';
 
 afterEach(() => {
   clientBox.current = clientBox.client;
@@ -55,6 +64,25 @@ function appliedRow(applyId: string): AppliedStrategy {
     content_hash: 'f'.repeat(64),
     applied_at: '2026-11-14T00:00:00Z',
     supersedes_apply_id: null,
+  };
+}
+
+function approvalRow(approvalId: string): StrategyApprovals['items'][number] {
+  return {
+    approval_id: approvalId,
+    content_hash: 'hash-3',
+    candidate_revision: 3,
+    approved_at: '2026-11-13T00:00:00Z',
+  };
+}
+
+function appliedStatus(overrides: Partial<StrategyAppliedStatus> = {}): StrategyAppliedStatus {
+  return {
+    current_apply: null,
+    newest_approval: null,
+    applied_document: null,
+    applied_document_refusal: null,
+    ...overrides,
   };
 }
 
@@ -300,6 +328,7 @@ describe('useApplyStrategy', () => {
     expect(result.application).toEqual({
       kind: 'refused',
       message: ALREADY_APPLIED_COPY,
+      copy: { key: 'strategy.apply.refusal.alreadyApplied' },
     });
   });
 
@@ -330,6 +359,7 @@ describe('useApplyStrategy', () => {
     expect(result.current.application).toEqual({
       kind: 'refused',
       message: ALREADY_APPLIED_COPY,
+      copy: { key: 'strategy.apply.refusal.alreadyApplied' },
     });
   });
 
@@ -564,7 +594,7 @@ describe('useApplyStrategy', () => {
     const nextApply = vi.fn();
     const newTarget = withResolvers<AppliedStrategy>();
     nextApply.mockReturnValue(newTarget.promise);
-    clientBox.current = { applyStrategy: nextApply };
+    clientBox.current = { ...clientBox.client, applyStrategy: nextApply };
 
     rerender();
     expect(result.current.application).toBeNull();
@@ -605,7 +635,7 @@ describe('useApplyStrategy', () => {
     });
 
     const nextApply = vi.fn();
-    clientBox.current = { applyStrategy: nextApply };
+    clientBox.current = { ...clientBox.client, applyStrategy: nextApply };
     rerender();
 
     await act(async () => {
@@ -650,5 +680,110 @@ describe('useApplyStrategy', () => {
       result.current.dismissApplication();
     });
     expect(result.current.application).toBeNull();
+  });
+
+  it('refetches a stale approvals list when the applied approval no longer exists', async () => {
+    let listed = [approvalRow('apr_old')];
+    let applied = appliedStatus({ newest_approval: approvalRow('apr_old') });
+    clientBox.listStrategyApprovals.mockImplementation(async () => ({ items: listed }));
+    clientBox.getStrategyApplied.mockImplementation(async () => applied);
+    clientBox.applyStrategy.mockImplementation(async () => {
+      // The named approval vanished and the daemon's list moved on while this
+      // client still held the old rows.
+      listed = [approvalRow('apr_new')];
+      applied = appliedStatus({ newest_approval: approvalRow('apr_new') });
+      throw new NexusClientError(422, 'invalid_input', 'refused', {
+        code: 'apply_refused',
+        reason: 'approval_not_found',
+        content_hash: 'a'.repeat(64),
+      });
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { result } = renderHook(
+      () => ({
+        apply: useApplyStrategy('preset-a'),
+        approvals: useStrategyApprovals('preset-a', true),
+        applied: useStrategyApplied('preset-a', true),
+      }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+
+    await waitFor(() =>
+      expect(result.current.approvals.data?.items.map((row) => row.approval_id)).toEqual([
+        'apr_old',
+      ]),
+    );
+    expect(result.current.applied.data?.newest_approval?.approval_id).toBe('apr_old');
+
+    await act(async () => {
+      await result.current.apply.apply({ content_hash: 'a'.repeat(64) }).catch(() => {});
+    });
+
+    await waitFor(() => {
+      expect(result.current.approvals.data?.items.map((row) => row.approval_id)).toEqual([
+        'apr_new',
+      ]);
+      expect(result.current.applied.data?.newest_approval?.approval_id).toBe('apr_new');
+    });
+    expect(result.current.apply.application?.kind).toBe('refused');
+  });
+
+  it('refreshes the applied read when the applied approval is already current', async () => {
+    let listed = [approvalRow('apr_live')];
+    let applied = appliedStatus({ newest_approval: approvalRow('apr_live') });
+    clientBox.listStrategyApprovals.mockImplementation(async () => ({ items: listed }));
+    clientBox.getStrategyApplied.mockImplementation(async () => applied);
+    clientBox.applyStrategy.mockImplementation(async () => {
+      // Another approval landed since the mounted read: the recovery copy says
+      // to refresh/recheck, so both reads must actually refetch.
+      listed = [approvalRow('apr_new'), approvalRow('apr_live')];
+      applied = appliedStatus({ newest_approval: approvalRow('apr_new') });
+      throw new NexusClientError(409, 'already_applied', 'approval apr_live is already current', {
+        code: 'apply_refused',
+        reason: 'already_applied',
+        apply_id: 'apl_1',
+        approval_id: 'apr_live',
+      });
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { result } = renderHook(
+      () => ({
+        apply: useApplyStrategy('preset-a'),
+        approvals: useStrategyApprovals('preset-a', true),
+        applied: useStrategyApplied('preset-a', true),
+      }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+
+    await waitFor(() =>
+      expect(result.current.applied.data?.newest_approval?.approval_id).toBe('apr_live'),
+    );
+
+    await act(async () => {
+      await result.current.apply.apply({ content_hash: 'a'.repeat(64) }).catch(() => {});
+    });
+
+    await waitFor(() => {
+      expect(result.current.applied.data?.newest_approval?.approval_id).toBe('apr_new');
+      expect(result.current.approvals.data?.items.map((row) => row.approval_id)).toEqual([
+        'apr_new',
+        'apr_live',
+      ]);
+    });
+    expect(result.current.apply.application?.kind).toBe('refused');
   });
 });

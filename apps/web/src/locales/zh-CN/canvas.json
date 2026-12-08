@@ -326,7 +326,7 @@
       "listingUnreadable": "模式列表读取失败：{{message}}。无法确定必需槽位是否未绑定，因此暂不可批准。",
       "listingPending": "模式列表尚未加载完成。无法确定必需槽位是否未绑定，因此暂不可批准。",
       "pinChanged": "模式 {{id}}@{{version}} 已更改：记录哈希 {{recorded}}，当前哈希 {{current}}。请重新组合并再次模拟后再批准。",
-      "alreadyApproved": "该内容已批准为 {{approvalId}}。若已恢复原始固定的模式包或模式库访问，请直接重试应用该快照，不要再批准一次。"
+      "alreadyApproved": "该内容已批准为 {{approvalId}}。请编辑候选并重新模拟，然后批准新快照。若你正在修复固定的模式包或模式库访问故障，请恢复访问后重试应用该现有快照。"
     },
     "apply": {
       "action": "应用快照",
@@ -342,19 +342,23 @@
       "targetOption": "{{approvalId}} · 修订 {{revision}}",
       "targetsUnreadable": "应用目标读取失败：{{message}}。",
       "targetsPending": "批准列表仍在加载。列表到达前无法应用。",
+      "targetsRefreshing": "正在刷新批准列表。列表到达前无法应用。",
       "targetsEmpty": "尚无批准。请先批准候选，以生成可供应用安装的快照。",
+      "targetLost": "所选批准已不可用。请先选择另一个批准再应用。",
+      "targetUnavailableOption": "{{approvalId}} — 已不可用",
       "rollbackNote": "应用此较早的批准会将生产回滚到该快照。应用历史仅追加——不会删除任何应用记录。",
       "refusal": {
-        "alreadyApplied": "该批准已是当前运行身份。如需真正回滚，请通过回滚路径使用已被取代的批准；应用更新的批准会让生产前进。",
-        "hashChanged": "已批准文档的哈希与批准记录的标识不一致，无法应用。请重新批准该候选后再应用。",
+        "alreadyApplied": "该批准已是当前应用的身份。请刷新或重新检查已应用文档，或打开组合/批准视图选择另一个有效快照。",
+        "hashChanged": "该冻结快照已损坏：文档哈希与批准记录的标识不一致，无法应用。请编辑候选、重新模拟并批准新快照，然后再应用。",
         "approvalNotFound": "该批准已不存在。请刷新批准列表后另选一项。",
         "approvalStrategyMismatch": "该批准属于其他策略。请刷新批准列表并选择本策略的批准。",
         "notUserPreset": "只有用户自建的预设可以应用。该策略的来源不接受应用操作。",
         "noSchedule": "该策略没有调度，应用后不会运行任何内容。请先添加调度再应用。",
         "documentUnbuildable": "已批准文档无法构建为可运行图。请先重新批准一个可构建的候选，然后再应用。",
-        "pinChanged": "模式 {{id}}@{{version}} 已更改：记录哈希 {{recorded}}，当前哈希 {{current}}。请恢复原始固定的模式包访问，然后重试应用该快照。",
+        "pinChanged": "模式 {{id}}@{{version}} 已更改：记录哈希 {{recorded}}，当前哈希 {{current}}。请恢复记录哈希对应的原始固定内容，然后重试应用该快照；或选择另一个有效快照或新候选。",
         "pinUnavailable": "模式 {{id}}@{{version}} 不可用。请恢复原始固定的模式包或模式库访问，然后重试应用该快照。",
-        "pinsUnverifiable": "该批准的模式固定无法校验。请恢复原始固定的模式包或模式库访问，然后重试应用该快照。"
+        "pinsRegistryUnreadable": "模式库无法读取。请恢复模式库访问，然后重试应用该快照。",
+        "pinsRecordInvalid": "冻结快照的模式固定无效。请选择另一个有效快照，或编辑候选、重新模拟并批准新快照。"
       }
     },
     "draftTransitionEditor": "草稿转换编辑器",

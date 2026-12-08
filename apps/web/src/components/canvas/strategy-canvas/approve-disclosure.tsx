@@ -80,8 +80,15 @@ export interface ApproveDisclosureProps {
   /** The approvals read failed; its message replaces a silently missing Apply control. */
   approvalsError?: string | null;
   /**
-   * Compose-path apply outcome: the appended apply row, or the refusal's own
-   * typed code. Absent until the wired handler ran.
+   * The approvals read is in flight with the previous list still cached. A
+   * cached empty list must not claim that no approval exists — after a
+   * successful approve the refetch is what brings the frozen snapshot in.
+   */
+  approvalsFetching?: boolean;
+  /**
+   * Compose-path apply outcome: the pending apply, the appended apply row, or a
+   * refusal rendered from a localized copy descriptor (or the human fallback
+   * when no named copy exists). Absent until the wired handler ran.
    */
   application?: ApplyRenderState | null;
   onRun?: () => void;
@@ -111,6 +118,7 @@ export function ApproveDisclosure({
   applyTargetId = null,
   onSelectApplyTarget,
   approvalsError = null,
+  approvalsFetching = false,
   application = null,
   onRun,
   appliedStatus = null,
@@ -121,12 +129,19 @@ export function ApproveDisclosure({
   // `status` owns the banner; `isStale` only re-adds it while a newer fact
   // (`running`, `failed`) outranks staleness in `status`.
   const showStale = status === 'stale' || isStale;
-  // Apply is aimed at a listed approval, defaulting to the newest. A stale
-  // selection (an approval a refetch no longer returns) falls back to newest.
-  const applyTarget =
-    approvals?.find((candidate) => candidate.approval_id === applyTargetId) ??
-    approvals?.[0] ??
-    null;
+  // Apply is aimed at a listed approval. Only an absent explicit selection
+  // defaults to the newest; an explicitly aimed approval that a refetch no
+  // longer lists is never silently re-aimed — a rollback must not become a
+  // forward apply. The user must choose again.
+  const selectedTarget =
+    applyTargetId === null
+      ? (approvals?.[0] ?? null)
+      : (approvals?.find((candidate) => candidate.approval_id === applyTargetId) ?? null);
+  const applyTarget = selectedTarget;
+  const selectionLost =
+    applyTargetId !== null &&
+    selectedTarget === null &&
+    (approvals?.length ?? 0) > 0;
   const liveApprovalId = appliedStatus?.current_apply?.approval_id ?? null;
   const newestApprovalId = appliedStatus?.newest_approval?.approval_id ?? null;
   // Three cases, `approval_id`s only (D11). Aimed at the live approval → the
@@ -284,7 +299,7 @@ export function ApproveDisclosure({
             role="alert"
             className="mt-2 rounded-card border border-amber-700 px-3 py-2 text-copy-13 text-gray-1000"
           >
-            {approval.message}
+            {approval.copy ? t(approval.copy.key, approval.copy.params ?? {}) : approval.message}
           </p>
         ) : null}
 
@@ -373,29 +388,44 @@ export function ApproveDisclosure({
         ) : null}
 
         {/* Apply lists its target, so a pending or empty list is the reason it
-            is unavailable — stated here instead of silently dropping the control. */}
+            is unavailable — stated here instead of silently dropping the control.
+            A refetch keeps the previous list cached; an empty cache there is not
+            a settled "no approvals" claim. */}
         {onApply && !approvalsError ? (
           approvals === null ? (
             <p data-testid="apply-targets-pending" className="mt-3 text-copy-13 text-gray-900">
               {t('strategy.apply.targetsPending')}
             </p>
           ) : approvals.length === 0 ? (
-            <p data-testid="apply-targets-empty" className="mt-3 text-copy-13 text-gray-900">
-              {t('strategy.apply.targetsEmpty')}
-            </p>
+            approvalsFetching ? (
+              <p data-testid="apply-targets-refreshing" className="mt-3 text-copy-13 text-gray-900">
+                {t('strategy.apply.targetsRefreshing')}
+              </p>
+            ) : (
+              <p data-testid="apply-targets-empty" className="mt-3 text-copy-13 text-gray-900">
+                {t('strategy.apply.targetsEmpty')}
+              </p>
+            )
           ) : null
         ) : null}
 
-        {onApply && approvals && approvals.length > 0 && applyTarget ? (
+        {onApply && approvals && approvals.length > 0 ? (
           <div data-testid="apply-targets" className="mt-3 flex flex-col gap-2">
             <label className="flex flex-col gap-1 text-label-12 text-gray-700">
               {t('strategy.apply.target')}
               <select
                 data-testid="apply-target-select"
-                value={applyTarget.approval_id}
+                value={applyTarget?.approval_id ?? applyTargetId ?? ''}
                 onChange={(event) => onSelectApplyTarget?.(event.target.value)}
                 className="rounded-control border border-gray-alpha-400 bg-background-100 px-3 py-2 text-gray-1000 focus:border-blue-1000 dark:focus:border-blue-700"
               >
+                {selectionLost ? (
+                  <option value={applyTargetId ?? ''} disabled>
+                    {t('strategy.apply.targetUnavailableOption', {
+                      approvalId: applyTargetId,
+                    })}
+                  </option>
+                ) : null}
                 {approvals.map((candidate) => (
                   <option key={candidate.approval_id} value={candidate.approval_id}>
                     {t('strategy.apply.targetOption', {
@@ -409,12 +439,18 @@ export function ApproveDisclosure({
 
             <button
               type="button"
-              onClick={() => onApply(applyTarget)}
-              disabled={application?.kind === 'pending'}
+              onClick={() => applyTarget && onApply(applyTarget)}
+              disabled={application?.kind === 'pending' || applyTarget === null}
               className="rounded-control bg-purple-700 px-3 py-1.5 text-button-12 text-white hover:bg-purple-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t('strategy.apply.action')}
             </button>
+
+            {selectionLost ? (
+              <p data-testid="apply-target-lost" className="text-copy-13 text-gray-900">
+                {t('strategy.apply.targetLost')}
+              </p>
+            ) : null}
             {/* Rollback is this same control aimed at another listed approval:
                 history is append-only, so the copy never implies deletion. The
                 note appears only when the target is neither the live apply nor
@@ -431,16 +467,6 @@ export function ApproveDisclosure({
             {application?.kind === 'pending' ? (
               <p data-testid="apply-pending" className="text-copy-13 text-gray-900">
                 {t('strategy.apply.pending')}
-              </p>
-            ) : null}
-
-            {application?.kind === 'refused' ? (
-              <p
-                data-testid="apply-refused"
-                role="alert"
-                className="rounded-card border border-amber-700 px-3 py-2 text-copy-13 text-gray-1000"
-              >
-                {application.message}
               </p>
             ) : null}
 
@@ -479,6 +505,19 @@ export function ApproveDisclosure({
               </div>
             ) : null}
           </div>
+        ) : null}
+
+        {/* An apply refusal stays visible even when the refetch empties the
+            target list: it is the actionable outcome of the action, not a
+            property of the current list. */}
+        {onApply && application?.kind === 'refused' ? (
+          <p
+            data-testid="apply-refused"
+            role="alert"
+            className="mt-3 rounded-card border border-amber-700 px-3 py-2 text-copy-13 text-gray-1000"
+          >
+            {application.copy ? t(application.copy.key, application.copy.params ?? {}) : application.message}
+          </p>
         ) : null}
 
         <div className="mt-4 flex justify-end gap-2">

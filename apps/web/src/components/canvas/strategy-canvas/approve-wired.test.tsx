@@ -1,13 +1,14 @@
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { NexusClientError } from '@/lib/nexus';
+import { i18n } from '@/lib/i18n/config';
 import type { ApprovedStrategySnapshot, StrategyApprovals } from '@42ch/nexus-contracts';
 
 import { renderInApp } from '@/test/test-providers';
 import { ApproveDisclosure } from './approve-disclosure';
 import { approveRefusalMessage } from './hooks/use-approve-strategy';
-import { applyRefusalMessage } from './hooks/use-apply-strategy';
+import { applyRefusalCopy, applyRefusalMessage } from './hooks/use-apply-strategy';
 import { candidateDocument, simulationTrajectory } from '@/test/simulation-fixture';
 
 function snapshot(): ApprovedStrategySnapshot {
@@ -95,7 +96,7 @@ describe('approveRefusalMessage', () => {
       },
     );
     expect(approveRefusalMessage(error)).toBe(
-      'This exact content is already approved as apr_123. If you restored the original pinned bundle or registry access, retry applying that snapshot instead of approving again.',
+      'This exact content is already approved as apr_123. Edit the candidate and re-simulate it, then approve the new snapshot. If you were recovering a pinned bundle or registry access failure, restore access and retry applying this existing snapshot instead.',
     );
   });
 });
@@ -113,7 +114,11 @@ describe('ApproveDisclosure — wired approve (compose path)', () => {
 
   it('renders a named refusal with its recovery copy', () => {
     renderDisclosure({
-      approval: { kind: 'refused', message: 'Bind slot topic on prompt-step before approval.' },
+      approval: {
+        kind: 'refused',
+        message: 'Bind slot topic on prompt-step before approval.',
+        copy: null,
+      },
     });
     expect(screen.getByTestId('approve-refused')).toHaveTextContent(
       'Bind slot topic on prompt-step before approval.',
@@ -145,7 +150,7 @@ describe('applyRefusalMessage', () => {
       approval_id: 'apr_123',
     });
     expect(applyRefusalMessage(error)).toBe(
-      'This approval is already the running identity. For an actual rollback, use the rollback path with a superseded approval; applying a newer approval moves production forward.',
+      'This approval is already the applied identity. Refresh or recheck the applied document, or open the compose/approval view to choose another valid snapshot.',
     );
   });
 
@@ -171,6 +176,73 @@ describe('applyRefusalMessage', () => {
       'Pattern prompt-step@1.0.0 is unavailable. Restore the original pinned bundle or registry access, then retry applying this snapshot.',
     );
     expect(message).not.toMatch(/re-?approve/i);
+  });
+
+  it('treats pin_changed as content drift, not an access problem', () => {
+    const error = new NexusClientError(422, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'pin_changed',
+      package_id: 'prompt-step',
+      package_version: '1.0.0',
+      recorded_content_hash: 'aaa',
+      scanned_content_hash: 'bbb',
+    });
+    expect(applyRefusalMessage(error)).toBe(
+      'Pattern prompt-step@1.0.0 changed: recorded aaa, current bbb. Restore the original pinned content at the recorded hash, then retry applying this snapshot; or select another valid snapshot or a new candidate.',
+    );
+  });
+
+  it('names the frozen snapshot as damaged and asks for a new candidate, never a blind re-approve', () => {
+    const error = new NexusClientError(409, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'approval_hash_changed',
+      approval_id: 'apr_123',
+      stored_content_hash: 'aaa',
+      recomputed_content_hash: 'bbb',
+    });
+    expect(applyRefusalMessage(error)).toBe(
+      'This frozen snapshot is damaged: its document no longer hashes to the identity the approval recorded, so it cannot be applied. Edit the candidate, re-simulate and approve a new snapshot, then apply it.',
+    );
+  });
+
+  const INVALID_RECORD_COPY =
+    "The frozen snapshot's pins are invalid. Select another valid snapshot, or edit the candidate, re-simulate and approve a new one.";
+
+  it.each([
+    'pattern registry /home/creator/patterns: permission denied',
+    'pattern registry \\\\fileserver\\patterns\\My Pins: access denied',
+    'pattern registry /Users/creator/My Patterns: unreadable',
+  ])('chooses the registry recovery without forwarding detail: %s', (pinDetail) => {
+    const error = new NexusClientError(422, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'approval_pins_unverifiable',
+      approval_id: 'apr_123',
+      pin_detail: pinDetail,
+    });
+    const message = applyRefusalMessage(error);
+    expect(message).toBe(
+      'The pattern registry is unreadable. Restore registry access, then retry applying this snapshot.',
+    );
+    expect(message).not.toContain(pinDetail);
+    expect(message).not.toMatch(/[\u005c/]/);
+  });
+
+  it.each([
+    'the recorded pins do not decode: expected value',
+    'the recorded pins do not decode: /home/creator/secret/pins.json is malformed',
+    'the recorded pins do not decode: \\\\fileserver\\patterns\\My Pins\\pins.json is malformed',
+    'the approval recorded pins [registry-cleanup@1.0.0=aaa] but the document pins [registry-cleanup@1.0.0=bbb]',
+  ])('drops the free-form invalid-record detail: %s', (pinDetail) => {
+    const error = new NexusClientError(422, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'approval_pins_unverifiable',
+      approval_id: 'apr_123',
+      pin_detail: pinDetail,
+    });
+    const message = applyRefusalMessage(error);
+    expect(message).toBe(INVALID_RECORD_COPY);
+    expect(message).not.toContain(pinDetail);
+    expect(message).not.toMatch(/[\u005c/]/);
   });
 
   it('keeps the message of an untyped (transport) failure', () => {
@@ -213,13 +285,55 @@ describe('ApproveDisclosure — apply on an approved snapshot (compose path)', (
       approval: { kind: 'approved', snapshot: snapshot() },
       onApply: vi.fn(),
       approvals: [approvalRow()],
-      application: { kind: 'refused', message: applyRefusalMessage(error) },
+      application: {
+        kind: 'refused',
+        message: applyRefusalMessage(error),
+        copy: applyRefusalCopy(error),
+      },
     });
     expect(screen.getByTestId('apply-refused')).toHaveTextContent(
-      'This approval is already the running identity. For an actual rollback, use the rollback path with a superseded approval; applying a newer approval moves production forward.',
+      'This approval is already the applied identity. Refresh or recheck the applied document, or open the compose/approval view to choose another valid snapshot.',
     );
     expect(screen.getByTestId('apply-refused')).not.toHaveTextContent('already_applied');
     expect(screen.getByTestId('apply-refused')).not.toHaveTextContent('already current');
+  });
+
+  it('keeps the apply refusal visible when the approvals refetch returns empty', () => {
+    const error = new NexusClientError(409, 'already_applied', 'approval apr_live is already current', {
+      code: 'apply_refused',
+      reason: 'already_applied',
+      apply_id: 'apl_1',
+      approval_id: 'apr_live',
+    });
+    const base = {
+      open: true,
+      onOpenChange: () => {},
+      status: 'ready' as const,
+      trajectory: simulationTrajectory(),
+      error: null,
+      onApprove: () => {},
+      onApply: vi.fn(),
+      application: {
+        kind: 'refused' as const,
+        message: applyRefusalMessage(error),
+        copy: applyRefusalCopy(error),
+      },
+    };
+
+    const { rerender } = renderInApp(
+      <ApproveDisclosure {...base} approvals={[approvalRow()]} />,
+    );
+    expect(screen.getByTestId('apply-refused')).toHaveTextContent(
+      'already the applied identity',
+    );
+
+    rerender(<ApproveDisclosure {...base} approvals={[]} />);
+    expect(screen.getByTestId('apply-refused')).toHaveTextContent(
+      'already the applied identity',
+    );
+    expect(screen.getByTestId('apply-targets-empty')).toHaveTextContent(
+      'No approval exists yet',
+    );
   });
 
   it('names the pending approval list as the reason Apply is unavailable', () => {
@@ -236,6 +350,70 @@ describe('ApproveDisclosure — apply on an approved snapshot (compose path)', (
       'No approval exists yet',
     );
     expect(screen.queryByRole('button', { name: 'Apply snapshot' })).toBeNull();
+  });
+
+  it('does not claim no approvals while a cached empty list is refetching after approve', () => {
+    renderDisclosure({
+      approval: { kind: 'approved', snapshot: snapshot() },
+      onApply: vi.fn(),
+      approvals: [],
+      approvalsFetching: true,
+    });
+    expect(screen.getByTestId('approve-approved')).toHaveTextContent('apr_123');
+    expect(screen.getByTestId('apply-targets-refreshing')).toHaveTextContent(
+      'Refreshing approvals',
+    );
+    expect(screen.queryByTestId('apply-targets-empty')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Apply snapshot' })).toBeNull();
+  });
+
+  it('re-translates named refusal copy when the locale changes', async () => {
+    const error = new NexusClientError(422, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'pin_unavailable',
+      package_id: 'prompt-step',
+      package_version: '1.0.0',
+      recorded_content_hash: 'aaa',
+    });
+    renderDisclosure({
+      approval: {
+        kind: 'refused',
+        message: 'Bind slot topic on prompt-step before approval.',
+        copy: {
+          key: 'strategy.approve.slotUnbound',
+          params: { slot: 'topic', pattern: 'prompt-step' },
+        },
+      },
+      onApply: vi.fn(),
+      approvals: [approvalRow()],
+      application: {
+        kind: 'refused',
+        message: applyRefusalMessage(error),
+        copy: applyRefusalCopy(error),
+      },
+    });
+    expect(screen.getByTestId('approve-refused')).toHaveTextContent(
+      'Bind slot topic on prompt-step before approval.',
+    );
+    expect(screen.getByTestId('apply-refused')).toHaveTextContent(
+      'Pattern prompt-step@1.0.0 is unavailable.',
+    );
+
+    try {
+      await act(async () => {
+        await i18n.changeLanguage('zh-CN');
+      });
+      expect(screen.getByTestId('approve-refused')).toHaveTextContent(
+        '请先绑定 prompt-step 上的槽位 topic，然后再批准。',
+      );
+      expect(screen.getByTestId('apply-refused')).toHaveTextContent(
+        '模式 prompt-step@1.0.0 不可用。',
+      );
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage('en');
+      });
+    }
   });
 
   it('offers Apply only with a listed approval and passes that target through', () => {

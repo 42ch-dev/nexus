@@ -188,6 +188,14 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
     });
   }
 
+  // Keep the refusal as translation identity so a locale switch re-renders it.
+  const applyRefusalText =
+    application.application?.kind === 'refused'
+      ? application.application.copy
+        ? t(application.application.copy.key, application.application.copy.params ?? {})
+        : application.application.message
+      : null;
+
   /**
    * Only a listing with no data at all gates (a pending or failed first load),
    * because that is when `unboundSlots` cannot see the slots. A failed
@@ -309,7 +317,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
       return (
         <StrategyAppliedState
           state="approved-unapplied"
-          refusal={application.application?.kind === 'refused' ? application.application.message : null}
+          refusal={applyRefusalText}
           onApplyLatest={() => handleApply(newest)}
         />
       );
@@ -380,6 +388,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
         applyTargetId={applyTargetId}
         onSelectApplyTarget={setApplyTargetId}
         approvalsError={composeEnabled ? (approvals.error?.message ?? null) : null}
+        approvalsFetching={composeEnabled ? approvals.isFetching : false}
         application={composeEnabled ? application.application : null}
         appliedStatus={composeEnabled ? (applied.data ?? null) : null}
         appliedStatusPending={composeEnabled ? applied.isPending : false}

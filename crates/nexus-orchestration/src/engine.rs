@@ -225,8 +225,13 @@ pub enum EngineSignal {
 }
 
 /// Parameters for spawning a child session (inner graph).
+///
+/// The parent session named by [`Self::parent_session_id`] MUST already exist
+/// in `SessionStorage` (durable and non-durable engines alike); a spawn with a
+/// missing parent returns `EngineError::SessionNotFound` and publishes no run
+/// identity for it.
 pub struct ChildSessionParams {
-    /// ID of the parent session.
+    /// ID of the parent session. Must already exist in `SessionStorage`.
     pub parent_session_id: String,
     /// The inner graph to execute.
     pub inner_graph: Arc<Graph>,
@@ -240,7 +245,7 @@ pub struct ChildSessionParams {
 /// graph-flow context (e.g. creator memory keys, preset input bindings).
 #[derive(Debug, Clone)]
 pub struct Context {
-    #[allow(dead_code)]
+    #[allow(dead_code)] // reserved for engine-specific metadata; no public accessor yet
     inner: graph_flow::Context,
 }
 
@@ -257,6 +262,43 @@ impl Default for Context {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Wrap a step-boundary error with the witnessed ownership anchor.
+///
+/// Shared by the in-flight fence, the trace-identity sanitizer and the runner
+/// path so a failure can never be reported as an ambiguous success or lose its
+/// non-replayable witness.
+fn wrap_step_boundary_error(
+    session_id: &str,
+    err: EngineError,
+    step_witness: Option<&FailedStepWitness>,
+    pre_step_root: Option<&graph_flow::Session>,
+    transition_revision: u64,
+    pre_step_status: SessionStatus,
+) -> EngineError {
+    if matches!(
+        err,
+        EngineError::RevisionMismatch { .. } | EngineError::TerminalState(_)
+    ) {
+        return err;
+    }
+    if let Some(witness) = step_witness {
+        return EngineError::step_failed(session_id, err, witness.clone());
+    }
+    if let Some(pre) = pre_step_root {
+        return EngineError::step_failed(
+            session_id,
+            err,
+            FailedStepWitness {
+                owned_revision: transition_revision,
+                owned_graph_version: Some(pre.version),
+                pre_step_status,
+                pre_step_root: pre.clone(),
+            },
+        );
+    }
+    err
 }
 
 /// Durable failure writes must CAS against
@@ -500,6 +542,19 @@ pub trait OrchestrationEngine: Send + Sync {
     ///
     /// The child session runs on `inner_graph` with `initial_context`.
     /// Returns the child session ID.
+    ///
+    /// # Contract
+    ///
+    /// The parent session MUST already exist in `SessionStorage` — this holds
+    /// for both durable (workflow-store) and non-durable engines. A missing
+    /// parent is refused with [`EngineError::SessionNotFound`]; the engine
+    /// never fabricates a parent row or mapping for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EngineError::SessionNotFound`] when the parent session does
+    /// not exist, and other storage/adaptation errors when child admission
+    /// fails.
     async fn spawn_child_session(
         &self,
         params: ChildSessionParams,
@@ -653,6 +708,57 @@ pub struct EngineSharedState {
     /// never wire it (in-memory/test engines): recovery keeps the
     /// descriptor-only behaviour.
     pub applied_document_source: Option<Arc<dyn crate::applied_document::AppliedDocumentSource>>,
+    /// Session → trusted run-id registry.
+    ///
+    /// Run identity is engine authority: a root registers the id it minted, a
+    /// child always takes its parent's registered/context identity over any
+    /// caller value, and a step boundary rewrites (or, for an unknown restored
+    /// session, mints and persists) the context id from this registry. A
+    /// tampered context therefore cannot target another run's trace file.
+    ///
+    /// Process-lifetime: after a restart a pre-existing row has no registered
+    /// identity and starts a new correlation id on its first step.
+    run_ids: std::sync::RwLock<std::collections::HashMap<String, String>>,
+    /// In-memory spawn edges (`child_session_id → parent_session_id`).
+    ///
+    /// Non-durable spawns have no persisted descriptor to name their parent,
+    /// so lineage resolution uses this engine-maintained edge — never a
+    /// context-supplied `_parent_session_id`, which a restored row could forge.
+    parent_edges: std::sync::RwLock<std::collections::HashMap<String, String>>,
+    /// Trusted nexus root (`~/.nexus42`) used to derive trace files.
+    ///
+    /// Kept on the SHARED state (not the engine) so spawn/boundary sanitizing —
+    /// which run through `EngineSharedState` and `EngineProxy` — cannot be
+    /// redirected by a session- or caller-supplied context value. `None` means
+    /// capability tracing is disabled for this engine.
+    trace_home: std::sync::RwLock<Option<std::path::PathBuf>>,
+}
+
+/// Cancellation-safe owner of a spawn's child registry mapping.
+///
+/// Armed until the spawn succeeds; if the spawn returns an error or its future
+/// is dropped, Drop removes the child mapping this spawn inserted (never the
+/// validated parent mapping, and never a mapping a concurrent writer won).
+struct SpawnChildMappingGuard<'a> {
+    state: &'a EngineSharedState,
+    session_id: String,
+    run_id: String,
+    published: bool,
+    armed: bool,
+}
+
+impl SpawnChildMappingGuard<'_> {
+    const fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SpawnChildMappingGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed && self.published {
+            self.state.remove_run_id_if(&self.session_id, &self.run_id);
+        }
+    }
 }
 
 impl EngineSharedState {
@@ -671,6 +777,9 @@ impl EngineSharedState {
             workspace_state_provider: None,
             core_context_store: None,
             applied_document_source: None,
+            run_ids: std::sync::RwLock::new(std::collections::HashMap::new()),
+            parent_edges: std::sync::RwLock::new(std::collections::HashMap::new()),
+            trace_home: std::sync::RwLock::new(None),
         }
     }
 
@@ -692,7 +801,251 @@ impl EngineSharedState {
             workspace_state_provider: None,
             core_context_store: None,
             applied_document_source: None,
+            run_ids: std::sync::RwLock::new(std::collections::HashMap::new()),
+            parent_edges: std::sync::RwLock::new(std::collections::HashMap::new()),
+            trace_home: std::sync::RwLock::new(None),
         }
+    }
+
+    /// Record the trusted nexus root used for trace identity.
+    ///
+    /// Called by [`GraphFlowEngine::set_nexus_home`] so every shared-state
+    /// consumer sees one trusted value.
+    pub fn set_trusted_nexus_home(&self, nexus_home: Option<std::path::PathBuf>) {
+        *self
+            .trace_home
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = nexus_home;
+    }
+
+    /// The trusted nexus root, if this engine has one.
+    fn trusted_nexus_home(&self) -> Option<std::path::PathBuf> {
+        self.trace_home
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Seed run correlation on a new context from one trusted home value.
+    fn seed_run_identity(
+        &self,
+        context: &graph_flow::Context,
+    ) -> Result<(), graph_flow::GraphError> {
+        let trusted = self.trusted_nexus_home();
+        crate::tasks::seed_run_identity(context, trusted.as_deref())
+    }
+
+    /// The trusted run id registered for a session, if any.
+    fn registered_run_id(&self, session_id: &str) -> Option<String> {
+        self.run_ids
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+            .cloned()
+    }
+
+    /// Register the context's run id for a session (root creation / spawn).
+    fn register_context_run_id(&self, session_id: &str, context: &graph_flow::Context) {
+        if let Some(run_id) = context
+            .get::<String>("_run_id")
+            .filter(|run_id| !run_id.is_empty())
+        {
+            self.run_ids
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(session_id.to_string())
+                // An existing live identity is never overwritten by a later
+                // admission attempt.
+                .or_insert(run_id);
+        }
+    }
+
+    /// Register an explicit session → run-id mapping, keeping any existing
+    /// one, and return the id that actually won.
+    fn register_run_id(&self, session_id: &str, run_id: &str) -> String {
+        self.register_run_id_tracked(session_id, run_id).0
+    }
+
+    /// Like [`register_run_id`](Self::register_run_id), also reporting whether
+    /// THIS call inserted the mapping (so a later failure can roll back only
+    /// what this spawn published).
+    fn register_run_id_tracked(&self, session_id: &str, run_id: &str) -> (String, bool) {
+        let mut map = self
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match map.entry(session_id.to_string()) {
+            std::collections::hash_map::Entry::Occupied(entry) => (entry.get().clone(), false),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(run_id.to_string());
+                (run_id.to_string(), true)
+            }
+        }
+    }
+
+    /// Remove a mapping only when it is still exactly the value this caller
+    /// published (never a pre-existing or concurrently winning id).
+    fn remove_run_id_if(&self, session_id: &str, expected: &str) {
+        let mut map = self
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if map
+            .get(session_id)
+            .is_some_and(|current| current == expected)
+        {
+            map.remove(session_id);
+        }
+    }
+
+    /// The engine-authoritative parent of a session.
+    ///
+    /// Durable v1 rows use their frozen `RunDescriptorV1.parent_session_id`
+    /// (written by the trusted spawn path, not by session context); a legacy
+    /// v0 row has no trusted relation. Without a durable row — or for
+    /// non-durable/private spawns — the in-memory spawn edge recorded at spawn
+    /// time is used. A context-supplied `_parent_session_id` is NEVER read, so
+    /// a restored row cannot forge lineage through another run.
+    async fn authoritative_parent(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<String>, graph_flow::GraphError> {
+        if let Some(store) = &self.workflow_store {
+            if let Some(record) = store
+                .load_run(&SessionId(session_id.to_string()))
+                .await
+                .map_err(|error| {
+                    graph_flow::GraphError::StorageError(format!(
+                        "run identity: load '{session_id}': {error}"
+                    ))
+                })?
+            {
+                if record.execution_version < 1 {
+                    return Ok(None);
+                }
+                return Ok(record
+                    .descriptor
+                    .as_ref()
+                    .and_then(|descriptor| descriptor.parent_session_id.as_ref())
+                    .map(|parent| parent.0.clone()));
+            }
+        }
+        Ok(self
+            .parent_edges
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+            .cloned())
+    }
+
+    /// Resolve (or mint) the trusted run id for a session.
+    ///
+    /// Registry-first. An unregistered session follows its engine-authoritative
+    /// parent edge (descriptor for durable v1 rows, in-memory spawn edge
+    /// otherwise) so a restored child inherits the identity established for its
+    /// restored root instead of minting a separate one. The walk is bounded (a
+    /// cyclic chain starts a fresh lineage). Every visited session is registered
+    /// in memory with the ACTUAL winning id; ancestors are never loaded/saved
+    /// here — each row corrects itself at its own step boundary, so a
+    /// waiting/non-v1 ancestor cannot block this step. No context value —
+    /// including `_parent_session_id` — is ever adopted.
+    async fn trusted_run_id_for(&self, session_id: &str) -> Result<String, graph_flow::GraphError> {
+        if let Some(run_id) = self.registered_run_id(session_id) {
+            return Ok(run_id);
+        }
+
+        let mut chain = vec![session_id.to_string()];
+        let mut inherited: Option<String> = None;
+        for _ in 0..8 {
+            let Some(current) = chain.last().cloned() else {
+                break;
+            };
+            let Some(parent) = self.authoritative_parent(&current).await? else {
+                break;
+            };
+            if parent == session_id || chain.iter().any(|entry| entry == &parent) {
+                break;
+            }
+            if let Some(run_id) = self.registered_run_id(&parent) {
+                inherited = Some(run_id);
+                break;
+            }
+            chain.push(parent);
+        }
+
+        // Resolve bottom-up, propagating the ACTUAL winner at every level: a
+        // pre-existing registration wins over this restoration's candidate, and
+        // descendants inherit that exact id. Nothing is persisted for ancestors.
+        let mut resolved = inherited.unwrap_or_else(|| crate::tasks::generate_run_id().0);
+        for entry in chain.iter().rev() {
+            resolved = self.register_run_id(entry, &resolved);
+        }
+        Ok(resolved)
+    }
+
+    /// Sanitize a persisted session's trusted trace identity at a step
+    /// boundary, conditioned on the in-flight marker's graph version.
+    ///
+    /// `expected_graph_version` is the version this step owns (the marker's
+    /// version for workflow-store runs; `None` for in-memory paths). A loaded
+    /// session whose version differs is a competition failure and is NOT
+    /// written. When the identity changed, the existing `SessionStorage::save`
+    /// CAS runs on the loaded (= expected) version and the confirmed next
+    /// version (`expected + 1`, the storage save contract) is returned so the
+    /// caller can move its witness before any re-read. An unchanged identity
+    /// returns `None` and keeps the marker version. The trace home AND run id
+    /// are engine authority, never session data; an unknown session mints a
+    /// fresh trusted run id. No session is persisted merely to correct
+    /// metadata beyond this single confirmed write.
+    async fn sanitize_trace_identity_at_boundary(
+        &self,
+        session_id: &SessionId,
+        expected_graph_version: Option<u64>,
+    ) -> Result<Option<u64>, EngineError> {
+        let Some(session) = self
+            .storage
+            .get(&session_id.0)
+            .await
+            .map_err(EngineError::GraphFlow)?
+        else {
+            return Ok(None);
+        };
+        if let Some(expected) = expected_graph_version {
+            if session.version != expected {
+                return Err(EngineError::RevisionMismatch {
+                    session_id: session_id.0.clone(),
+                    expected,
+                    found: session.version,
+                });
+            }
+        }
+
+        let trusted = self.trusted_nexus_home();
+        let mut changed = crate::tasks::sanitize_trace_home(&session.context, trusted.as_deref())
+            .map_err(EngineError::GraphFlow)?;
+        let trusted_run_id = self
+            .trusted_run_id_for(&session_id.0)
+            .await
+            .map_err(EngineError::GraphFlow)?;
+        let current_run_id: String = session.context.get("_run_id").unwrap_or_default();
+        if current_run_id != trusted_run_id {
+            session
+                .context
+                .set("_run_id", trusted_run_id)
+                .map_err(EngineError::GraphFlow)?;
+            changed = true;
+        }
+        if !changed {
+            return Ok(None);
+        }
+
+        self.storage
+            .save(session)
+            .await
+            .map_err(EngineError::GraphFlow)?;
+        // `SessionStorage::save` CASes on the incoming graph version and stores
+        // the next one: only a write that owned `expected` can produce this.
+        Ok(expected_graph_version.map(|version| version + 1))
     }
 
     /// Set the live workspace state provider (v1.188 P3).
@@ -1721,7 +2074,7 @@ impl EngineSharedState {
             };
         let mut transition_revision = expected_revision;
 
-        let pre_step_root = match self.storage.get(&session_id.0).await {
+        let mut pre_step_root = match self.storage.get(&session_id.0).await {
             Ok(session) => session,
             Err(e) => return Err(EngineError::GraphFlow(e)),
         };
@@ -1815,6 +2168,86 @@ impl EngineSharedState {
                         pre_step_root: pre.clone(),
                     });
                 }
+            }
+        }
+
+        // Trace identity is trusted engine state. The replayability guards and
+        // the in-flight fence above have already run, so the workflow store now
+        // legally accepts the sanitizer write (a waiting row was resumed by its
+        // signal before this step). Failures use the same witnessed boundary
+        // handling as every other step-boundary error.
+        let marker_graph_version = step_witness
+            .as_ref()
+            .and_then(|witness| witness.owned_graph_version);
+        match self
+            .sanitize_trace_identity_at_boundary(session_id, marker_graph_version)
+            .await
+        {
+            Ok(Some(confirmed_graph_version)) => {
+                // Move the witness to the version THIS sanitizer write produced
+                // before any re-read: the owned revision is unchanged and a
+                // concurrent update is never re-claimed.
+                if let Some(witness) = step_witness.as_mut() {
+                    witness.owned_graph_version = Some(confirmed_graph_version);
+                }
+                // Re-read for the runner; it must still be the version this
+                // write produced. Anything newer is competition, anything
+                // missing is non-replayable — neither may adopt or clear the
+                // fence silently.
+                match self.storage.get(&session_id.0).await {
+                    Ok(Some(root)) if root.version == confirmed_graph_version => {
+                        pre_step_root = Some(root);
+                    }
+                    Ok(Some(root)) => {
+                        return Err(wrap_step_boundary_error(
+                            &session_id.0,
+                            EngineError::RevisionMismatch {
+                                session_id: session_id.0.clone(),
+                                expected: confirmed_graph_version,
+                                found: root.version,
+                            },
+                            step_witness.as_ref(),
+                            pre_step_root.as_ref(),
+                            transition_revision,
+                            pre_step_status.clone(),
+                        ));
+                    }
+                    Ok(None) => {
+                        return Err(wrap_step_boundary_error(
+                            &session_id.0,
+                            EngineError::GraphFlow(graph_flow::GraphError::StorageError(format!(
+                                "run '{}': root disappeared after the trace-identity write \
+                                     (non-replayable)",
+                                session_id.0
+                            ))),
+                            step_witness.as_ref(),
+                            pre_step_root.as_ref(),
+                            transition_revision,
+                            pre_step_status.clone(),
+                        ));
+                    }
+                    Err(error) => {
+                        return Err(wrap_step_boundary_error(
+                            &session_id.0,
+                            EngineError::GraphFlow(error),
+                            step_witness.as_ref(),
+                            pre_step_root.as_ref(),
+                            transition_revision,
+                            pre_step_status.clone(),
+                        ));
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return Err(wrap_step_boundary_error(
+                    &session_id.0,
+                    error,
+                    step_witness.as_ref(),
+                    pre_step_root.as_ref(),
+                    transition_revision,
+                    pre_step_status.clone(),
+                ));
             }
         }
 
@@ -2134,6 +2567,10 @@ impl EngineSharedState {
     /// The child checkpoint is recorded so `run_step_internal` can persist
     /// nested child rows atomically under the root transition.
     ///
+    /// The child keeps an inherited `_run_id`/`__trace_home` from
+    /// `initial_context` (`InnerGraphTask` copies both) and mints a run id
+    /// when none was supplied; a direct spawn without them is untraced.
+    ///
     /// # Errors
     ///
     /// Returns `EngineError` if the child session cannot be persisted, the
@@ -2162,20 +2599,81 @@ impl EngineSharedState {
         session_mut
             .context
             .set("_parent_session_id", params.parent_session_id.clone())?;
-        crate::tasks::ensure_run_id(&session_mut.context)?;
-
-        if let Some(store) = &self.workflow_store {
+        // Run identity is engine authority. Resolve and validate the persisted
+        // parent BEFORE any registry mutation; only then establish lineage.
+        let parent_descriptor = if let Some(store) = &self.workflow_store {
             let root_record = store
                 .load_run(&SessionId(params.parent_session_id.clone()))
                 .await?
                 .ok_or_else(|| EngineError::SessionNotFound(params.parent_session_id.clone()))?;
-            let root_descriptor = root_record.descriptor.ok_or_else(|| {
+            if root_record.execution_version < 1 {
+                return Err(EngineError::GraphFlow(
+                    graph_flow::GraphError::StorageError(format!(
+                        "spawn_child_session '{}': parent run is a legacy v0 row \
+                         (no v1 authority)",
+                        params.parent_session_id
+                    )),
+                ));
+            }
+            Some(root_record.descriptor.ok_or_else(|| {
                 EngineError::GraphFlow(graph_flow::GraphError::StorageError(format!(
                     "spawn_child_session '{}': parent has no v1 descriptor; \
                      cannot inherit trusted child identity",
                     params.parent_session_id
                 )))
-            })?;
+            })?)
+        } else {
+            // Non-durable: the parent session must still exist.
+            if self
+                .storage
+                .get(&params.parent_session_id)
+                .await
+                .map_err(EngineError::GraphFlow)?
+                .is_none()
+            {
+                return Err(EngineError::SessionNotFound(
+                    params.parent_session_id.clone(),
+                ));
+            }
+            None
+        };
+
+        // The parent is proven valid. Resolve its trusted lineage id through
+        // the same authoritative route restoration uses — registry, then
+        // durable descriptor / private spawn edge — instead of minting a fresh
+        // id for an unregistered parent. This mapping is now trusted and MUST
+        // remain even if the child admission fails/cancels, because concurrent
+        // spawns may already use it.
+        let parent_run_id = self
+            .trusted_run_id_for(&params.parent_session_id)
+            .await
+            .map_err(EngineError::GraphFlow)?;
+
+        // Stage the child mapping with tracked ownership and put the actual
+        // winner into the context BEFORE the single child save.
+        let (child_run_id, child_published) =
+            self.register_run_id_tracked(&child_session_id, &parent_run_id);
+        let mut mapping_guard = SpawnChildMappingGuard {
+            state: self,
+            session_id: child_session_id.clone(),
+            run_id: child_run_id.clone(),
+            published: child_published,
+            armed: true,
+        };
+        session_mut.context.set("_run_id", child_run_id.clone())?;
+
+        let outcome: Result<SessionId, EngineError> = async {
+            self.seed_run_identity(&session_mut.context)?;
+
+            if let Some(root_descriptor) = parent_descriptor {
+            let Some(store) = self.workflow_store.as_ref() else {
+                return Err(EngineError::GraphFlow(
+                    graph_flow::GraphError::StorageError(
+                        "spawn_child_session: parent descriptor requires a workflow store"
+                            .to_string(),
+                    ),
+                ));
+            };
             let child_descriptor = RunDescriptorV1 {
                 creator_id: root_descriptor.creator_id.clone(),
                 work_id: root_descriptor.work_id.clone(),
@@ -2205,7 +2703,6 @@ impl EngineSharedState {
         } else {
             self.storage.save(session_mut.clone()).await?;
         }
-
         self.register_cancellation(&SessionId(child_session_id.clone()));
 
         let child_revision = u64::from(self.workflow_store.is_some());
@@ -2341,7 +2838,15 @@ impl EngineSharedState {
                 .push(child_checkpoint);
         }
 
-        let runner = Arc::new(FlowRunner::new(params.inner_graph, self.storage.clone()));
+        self.parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(child_session_id.clone(), params.parent_session_id.clone());
+
+        let runner = Arc::new(FlowRunner::new(
+            params.inner_graph.clone(),
+            self.storage.clone(),
+        ));
         self.runners
             .write()
             .await
@@ -2355,7 +2860,13 @@ impl EngineSharedState {
             current_task_id: Some(start_task_id),
         });
 
-        Ok(SessionId(child_session_id))
+        mapping_guard.disarm();
+        Ok(SessionId(child_session_id.clone()))
+        }
+        .await;
+        // The guard (armed unless the block succeeded) removes only the child
+        // mapping this spawn inserted. The validated parent mapping stays.
+        outcome
     }
 
     /// Return a persisted child session id for the given parent + inner graph
@@ -2722,6 +3233,11 @@ impl OrchestrationEngine for EngineProxy {
         let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
         let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
         session.context.set("_session_id", session_id.clone())?;
+        // Seed through the shared state so the daemon-configured trusted home
+        // is honored; without one the marker is cleared (tracing disabled)
+        // instead of being inherited from any context.
+        self.state.seed_run_identity(&session.context)?;
+        let seeded_run_id: String = session.context.get("_run_id").unwrap_or_default();
         if self.state.workflow_store.is_some() {
             return Err(EngineError::GraphFlow(graph_flow::GraphError::StorageError(
                 "start_session_with_graph cannot create a recoverable run without a preset descriptor"
@@ -2729,6 +3245,9 @@ impl OrchestrationEngine for EngineProxy {
             )));
         }
         self.state.storage.save(session).await?;
+        // Register only after the row persisted (a duplicate/conflict save
+        // keeps any existing live identity untouched).
+        self.state.register_run_id(&session_id, &seeded_run_id);
         let runner = Arc::new(graph_flow::FlowRunner::new(
             graph,
             self.state.storage.clone(),
@@ -2999,6 +3518,7 @@ impl GraphFlowEngine {
     /// Set the nexus home (`~/.nexus42`) used to resolve directory presets
     /// for source identity (A2/A7). Called by the daemon boot.
     pub fn set_nexus_home(&mut self, nexus_home: std::path::PathBuf) {
+        self.state.set_trusted_nexus_home(Some(nexus_home.clone()));
         self.nexus_home = Some(nexus_home);
     }
 
@@ -3790,7 +4310,7 @@ impl GraphFlowEngine {
             let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
             let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
             session.context.set("_session_id", session_id.clone())?;
-            crate::tasks::ensure_run_id(&session.context)?;
+            self.seed_run_identity(&session.context)?;
             if !creator_id.is_empty() {
                 session.context.set("_creator_id", creator_id.to_string())?;
             }
@@ -3806,6 +4326,8 @@ impl GraphFlowEngine {
                     &RunStateV1::default(),
                 )
                 .await?;
+            self.state
+                .register_context_run_id(&session_id, &session.context);
             let sid = SessionId(session_id.clone());
             self.register_cancellation(&sid);
             let runner = Arc::new(FlowRunner::new(graph, self.state.storage.clone()));
@@ -3952,7 +4474,7 @@ impl GraphFlowEngine {
             let session =
                 graph_flow::Session::new_from_task(session_id.to_string(), &start_task_id);
             session.context.set("_session_id", session_id.to_string())?;
-            crate::tasks::ensure_run_id(&session.context)?;
+            self.seed_run_identity(&session.context)?;
             if !creator_id.is_empty() {
                 session.context.set("_creator_id", creator_id.to_string())?;
             }
@@ -3976,6 +4498,8 @@ impl GraphFlowEngine {
                     &RunStateV1::default(),
                 )
                 .await?;
+            self.state
+                .register_context_run_id(session_id, &session.context);
             let sid = SessionId(session_id.to_string());
             self.register_cancellation(&sid);
             let runner = Arc::new(FlowRunner::new(graph, self.state.storage.clone()));
@@ -4076,7 +4600,7 @@ impl GraphFlowEngine {
         let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
         let session = graph_flow::Session::new_from_task(session_id.to_string(), &start_task_id);
         session.context.set("_session_id", session_id.to_string())?;
-        crate::tasks::ensure_run_id(&session.context)?;
+        self.seed_run_identity(&session.context)?;
         if !creator_id.is_empty() {
             session.context.set("_creator_id", creator_id.to_string())?;
         }
@@ -4107,6 +4631,8 @@ impl GraphFlowEngine {
                 admission_gate.as_ref(),
             )
             .await?;
+        self.state
+            .register_context_run_id(session_id, &session.context);
         let sid = SessionId(session_id.to_string());
         self.register_cancellation(&sid);
         let runner = Arc::new(FlowRunner::new(graph, self.state.storage.clone()));
@@ -4123,6 +4649,18 @@ impl GraphFlowEngine {
             current_task_id: Some(start_task_id),
         });
         Ok(SessionId(session_id.to_string()))
+    }
+
+    /// Seed run correlation on a new root context: `_run_id` (preserved when
+    /// supplied) and, only when this engine owns a trusted nexus home, the
+    /// hidden `__trace_home` marker the shared trace writer derives its
+    /// per-run file from. Without a trusted home the marker is absent, so
+    /// capability tracing is disabled for the run.
+    fn seed_run_identity(
+        &self,
+        context: &graph_flow::Context,
+    ) -> Result<(), graph_flow::GraphError> {
+        crate::tasks::seed_run_identity(context, self.nexus_home.as_deref())
     }
 
     /// Start a session on a specific graph.
@@ -4155,7 +4693,8 @@ impl GraphFlowEngine {
 
         let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
         session.context.set("_session_id", session_id.clone())?;
-        crate::tasks::ensure_run_id(&session.context)?;
+        self.seed_run_identity(&session.context)?;
+        let seeded_run_id: String = session.context.get("_run_id").unwrap_or_default();
         if let Some(creator_id) = creator_id {
             session.context.set("_creator_id", creator_id.to_string())?;
         }
@@ -4192,6 +4731,8 @@ impl GraphFlowEngine {
         } else {
             self.state.storage.save(session).await?;
         }
+        // Register only after persistence succeeded.
+        self.state.register_run_id(&session_id, &seeded_run_id);
 
         let runner = Arc::new(FlowRunner::new(graph, self.state.storage.clone()));
         self.state
@@ -4293,9 +4834,10 @@ impl OrchestrationEngine for GraphFlowEngine {
         let session = graph_flow::Session::new_from_task(session_id.clone(), "");
         session.context.set("_session_id", session_id.clone())?;
         session.context.set("_creator_id", key.creator_id.clone())?;
-        // A session id is not a run correlation id; the wrapper `Context`
-        // exposes no caller value, so this path always mints its own.
-        crate::tasks::ensure_run_id(&session.context)?;
+        // `Context` exposes no caller-set values, so this path always mints
+        // its run id (and the trusted-home marker when one is configured).
+        self.seed_run_identity(&session.context)?;
+        let seeded_run_id: String = session.context.get("_run_id").unwrap_or_default();
         if let Some(store) = &self.state.workflow_store {
             let (source, preset_version) = self.resolve_source_identity(&key.preset_id)?;
             let descriptor = RunDescriptorV1 {
@@ -4327,6 +4869,9 @@ impl OrchestrationEngine for GraphFlowEngine {
         } else {
             self.state.storage.save(session).await?;
         }
+        // Register only after persistence succeeded; a duplicate/conflict keeps
+        // any existing live identity untouched.
+        self.state.register_run_id(&session_id, &seeded_run_id);
 
         let summary = SessionSummary {
             session_id: SessionId(session_id.clone()),
@@ -4877,7 +5422,10 @@ mod tests {
     async fn start_session_stamps_run_id_and_children_inherit_it() {
         use graph_flow::Task as _;
 
-        let engine = Arc::new(test_engine());
+        let home = tempfile::TempDir::new().unwrap();
+        let mut engine = test_engine();
+        engine.set_nexus_home(home.path().to_path_buf());
+        let engine = Arc::new(engine);
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("run-id-root")
                 .add_task(Arc::new(crate::tasks::ManualWaitTask))
@@ -4896,6 +5444,11 @@ mod tests {
         let ctx = engine.get_context(&session_id).await.expect("root context");
         let run_id: String = ctx.get("_run_id").expect("run id stamped");
         assert!(run_id.starts_with("run_"), "run id form: {run_id}");
+        assert_eq!(
+            ctx.get::<String>(crate::tasks::TRACE_HOME_KEY).as_deref(),
+            home.path().to_str(),
+            "the trusted home marker is seeded at root creation"
+        );
         let other_run_id: String = engine
             .get_context(&other_id)
             .await
@@ -4904,8 +5457,6 @@ mod tests {
             .expect("run id stamped on the second session");
         assert_ne!(other_run_id, run_id, "each root run gets its own id");
 
-        ctx.set("_trace_file", "/tmp/i-000628-trace.jsonl")
-            .expect("set trace file");
         let inner = Arc::new(
             graph_flow::GraphBuilder::new("run-id-inner")
                 .add_task(Arc::new(crate::tasks::ManualWaitTask))
@@ -4933,16 +5484,18 @@ mod tests {
             "nested child must inherit the run id"
         );
         assert_eq!(
-            child_ctx.get::<String>("_trace_file").as_deref(),
-            Some("/tmp/i-000628-trace.jsonl"),
-            "nested child must inherit the trace file"
+            child_ctx
+                .get::<String>(crate::tasks::TRACE_HOME_KEY)
+                .as_deref(),
+            home.path().to_str(),
+            "nested child must inherit the trusted trace home"
         );
     }
 
     /// I-000628: spawning a child preserves a supplied `_run_id` and mints one
     /// when the child context carries none.
     #[tokio::test]
-    async fn spawn_child_session_preserves_or_mints_run_id() {
+    async fn spawn_child_takes_parent_run_id_for_any_initial_context() {
         let engine = test_engine();
         let parent_graph = Arc::new(
             graph_flow::GraphBuilder::new("run-id-parent")
@@ -4954,6 +5507,12 @@ mod tests {
             .start_session("novel-writing", parent_graph)
             .await
             .expect("start session");
+        let parent_run_id: String = engine
+            .get_context(&parent)
+            .await
+            .expect("parent context")
+            .get("_run_id")
+            .expect("parent run id");
 
         let inner = Arc::new(
             graph_flow::GraphBuilder::new("run-id-child")
@@ -4981,11 +5540,11 @@ mod tests {
                 .expect("child context")
                 .get::<String>("_run_id")
                 .as_deref(),
-            Some("run_supplied0000000000000000000001"),
-            "a supplied run id must be preserved"
+            Some(parent_run_id.as_str()),
+            "the parent's trusted run id overrides a caller-supplied one"
         );
 
-        let minted_child = engine
+        let empty_child = engine
             .state
             .spawn_child_session_internal(ChildSessionParams {
                 parent_session_id: parent.0.clone(),
@@ -4993,16 +5552,2374 @@ mod tests {
                 initial_context: graph_flow::Context::new(),
             })
             .await
-            .expect("spawn child without run id");
-        let minted_run_id: String = engine
-            .get_context(&minted_child)
+            .expect("spawn child without a run id");
+        assert_eq!(
+            engine
+                .get_context(&empty_child)
+                .await
+                .expect("empty child context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(parent_run_id.as_str()),
+            "an empty child context inherits the parent run id"
+        );
+    }
+
+    /// I-000628 PR #893: `initial_context` is caller-supplied, so a supplied
+    /// trace home is overwritten by the engine's trusted root on spawn.
+    #[tokio::test]
+    async fn spawn_child_overwrites_untrusted_trace_home() {
+        let home = tempfile::TempDir::new().unwrap();
+        let mut engine = test_engine();
+        engine.set_nexus_home(home.path().to_path_buf());
+        engine
+            .state
+            .storage
+            .save(graph_flow::Session::new_from_task(
+                "parent-1".to_string(),
+                "",
+            ))
             .await
-            .expect("minted child context")
+            .expect("persist parent");
+
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("spawn-trusted-home")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let initial = graph_flow::Context::new();
+        initial
+            .set(crate::tasks::TRACE_HOME_KEY, "/forged/nexus42")
+            .expect("forge marker");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: "parent-1".to_string(),
+                inner_graph: inner,
+                initial_context: initial,
+            })
+            .await
+            .expect("spawn child");
+
+        assert_eq!(
+            engine
+                .get_context(&child)
+                .await
+                .expect("child context")
+                .get::<String>(crate::tasks::TRACE_HOME_KEY)
+                .as_deref(),
+            home.path().to_str(),
+            "a forged trace home must be replaced by the trusted one"
+        );
+    }
+
+    /// I-000628 PR #893: a forged restored root run id is rewritten from the
+    /// engine registry, so it can never target another run's trace file.
+    #[tokio::test]
+    async fn step_boundary_rewrites_forged_root_run_id() {
+        let trusted = tempfile::TempDir::new().unwrap();
+        let mut engine = test_engine();
+        engine.set_nexus_home(trusted.path().to_path_buf());
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("forged-run-id-root")
+                .add_task(Arc::new(SeedCapabilityInput))
+                .add_task(Arc::new(crate::tasks::CapabilityTask {
+                    registry: Arc::new(CapabilityRegistry::with_builtins()),
+                }))
+                .add_edge("seed_capability_input", "capability_task")
+                .build()
+                .expect("trace graph"),
+        );
+        let session = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start session");
+        let trusted_run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("run context")
             .get("_run_id")
-            .expect("run id minted");
+            .expect("registered run id");
+
+        // Simulate a restored row whose run id was tampered with.
+        let forged = "run_forgedroot0000000000000000001";
+        let stored = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get session")
+            .expect("session exists");
+        stored.context.set("_run_id", forged).expect("forge run id");
+        engine
+            .state
+            .storage
+            .save(stored)
+            .await
+            .expect("persist forged run id");
+
+        for _ in 0..2 {
+            engine.run_step(&session).await.expect("step runs");
+        }
+
+        let ctx = engine.get_context(&session).await.expect("run context");
+        assert_eq!(
+            ctx.get::<String>("_run_id").as_deref(),
+            Some(trusted_run_id.as_str()),
+            "the boundary restores the registered run id"
+        );
+        let trusted_trace = trusted
+            .path()
+            .join("acp")
+            .join("runs")
+            .join(&trusted_run_id)
+            .join("trace.jsonl");
         assert!(
-            minted_run_id.starts_with("run_"),
-            "run id form: {minted_run_id}"
+            trusted_trace.is_file(),
+            "the trace lands under the registered run id"
+        );
+        let forged_trace = trusted
+            .path()
+            .join("acp")
+            .join("runs")
+            .join(forged)
+            .join("trace.jsonl");
+        assert!(
+            !forged_trace.exists(),
+            "a forged run id must never receive a trace write"
+        );
+    }
+
+    /// I-000628 PR #893: a child always takes the parent's registered run id
+    /// over a caller-supplied one.
+    #[tokio::test]
+    async fn spawn_takes_parent_run_id_over_callers() {
+        let engine = test_engine();
+        let root_graph = Arc::new(
+            graph_flow::GraphBuilder::new("authority-root")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("root graph"),
+        );
+        let parent = engine
+            .start_session("novel-writing", root_graph)
+            .await
+            .expect("start parent");
+        let parent_run_id: String = engine
+            .get_context(&parent)
+            .await
+            .expect("parent context")
+            .get("_run_id")
+            .expect("parent run id");
+
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("authority-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let forged = graph_flow::Context::new();
+        forged
+            .set("_run_id", "run_forgedchild00000000000000001")
+            .expect("forge run id");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent.0.clone(),
+                inner_graph: inner,
+                initial_context: forged,
+            })
+            .await
+            .expect("spawn child");
+
+        assert_eq!(
+            engine
+                .get_context(&child)
+                .await
+                .expect("child context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(parent_run_id.as_str()),
+            "the parent's registered run id overrides the caller's"
+        );
+    }
+
+    /// I-000628 PR #893: an unknown restored session (fresh engine, no
+    /// registry) mints and persists a new trusted run id instead of adopting
+    /// the forged context value.
+    #[tokio::test]
+    async fn restored_unknown_session_mints_new_run_id() {
+        let trusted = tempfile::TempDir::new().unwrap();
+        let storage: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
+        let caps = || {
+            nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+                CapabilityRegistry::with_builtins(),
+            ))
+        };
+        let mut first = GraphFlowEngine::new_with_storage(storage.clone(), caps());
+        first.set_nexus_home(trusted.path().to_path_buf());
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("restored-run-id")
+                .add_task(Arc::new(SeedCapabilityInput))
+                .add_task(Arc::new(crate::tasks::CapabilityTask {
+                    registry: Arc::new(CapabilityRegistry::with_builtins()),
+                }))
+                .add_edge("seed_capability_input", "capability_task")
+                .build()
+                .expect("trace graph"),
+        );
+        let session = first
+            .start_session("novel-writing", graph.clone())
+            .await
+            .expect("start session");
+        let original_run_id: String = first
+            .get_context(&session)
+            .await
+            .expect("run context")
+            .get("_run_id")
+            .expect("run id");
+        drop(first);
+
+        // Restored row carries a forged run id; the new engine has no registry.
+        let forged = "run_restoredforged00000000000000001";
+        let stored = storage
+            .get(&session.0)
+            .await
+            .expect("get session")
+            .expect("session exists");
+        stored.context.set("_run_id", forged).expect("forge run id");
+        storage.save(stored).await.expect("persist forged run id");
+
+        let mut second = GraphFlowEngine::new_with_storage(storage.clone(), caps());
+        second.set_nexus_home(trusted.path().to_path_buf());
+        second.state.runners.write().await.insert(
+            session.0.clone(),
+            Arc::new(graph_flow::FlowRunner::new(graph, storage.clone())),
+        );
+
+        for _ in 0..2 {
+            second.run_step(&session).await.expect("step runs");
+        }
+
+        let ctx = second.get_context(&session).await.expect("run context");
+        let new_run_id: String = ctx.get("_run_id").expect("minted run id");
+        assert_ne!(new_run_id, forged, "a context id is never adopted");
+        assert_ne!(
+            new_run_id, original_run_id,
+            "an unknown restored session starts a new correlation id"
+        );
+        let trace_path = trusted
+            .path()
+            .join("acp")
+            .join("runs")
+            .join(&new_run_id)
+            .join("trace.jsonl");
+        assert!(trace_path.is_file(), "the trace uses the new trusted id");
+        for stale in [forged, original_run_id.as_str()] {
+            assert!(
+                !trusted.path().join("acp").join("runs").join(stale).exists(),
+                "no trace may be written for a stale run id"
+            );
+        }
+    }
+
+    /// I-000628 PR #893: the boundary sanitizer runs only after the
+    /// replayability guards, so a legacy v0 row is rejected unchanged.
+    #[tokio::test]
+    async fn legacy_v0_row_is_rejected_without_mutation() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, pool) = durable_engine(&db).await;
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("legacy-row")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("graph"),
+        );
+        let session = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start session");
+        let seeded = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get session")
+            .expect("session exists");
+        seeded
+            .context
+            .set("_run_id", "run_legacyforged000000000000000001")
+            .expect("forge run id");
+        engine
+            .state
+            .storage
+            .save(seeded)
+            .await
+            .expect("persist forged run id");
+
+        let context_before: Vec<u8> = sqlx::query_scalar(
+            "SELECT context_json FROM orchestration_sessions WHERE session_id = ?",
+        )
+        .bind(&session.0)
+        .fetch_one(&*pool)
+        .await
+        .expect("read context");
+        sqlx::query("UPDATE orchestration_sessions SET execution_version = 0 WHERE session_id = ?")
+            .bind(&session.0)
+            .execute(&*pool)
+            .await
+            .expect("downgrade to v0");
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("a legacy v0 row is not steppable");
+        assert!(
+            err.to_string().contains("legacy execution_version 0"),
+            "replayability refusal: {err}"
+        );
+
+        let context_after: Vec<u8> = sqlx::query_scalar(
+            "SELECT context_json FROM orchestration_sessions WHERE session_id = ?",
+        )
+        .bind(&session.0)
+        .fetch_one(&*pool)
+        .await
+        .expect("read context");
+        assert_eq!(
+            context_before, context_after,
+            "a legacy row must not be mutated by trace sanitizing"
+        );
+        let execution_version: i64 = sqlx::query_scalar(
+            "SELECT execution_version FROM orchestration_sessions WHERE session_id = ?",
+        )
+        .bind(&session.0)
+        .fetch_one(&*pool)
+        .await
+        .expect("read execution version");
+        assert_eq!(execution_version, 0, "the legacy row stays v0");
+    }
+
+    /// I-000628 PR #893: a spawn never adopts a persisted parent context run
+    /// id. With no registry entry the engine mints a lineage id (ignoring the
+    /// forged row value) and registers it for the parent too.
+    #[tokio::test]
+    async fn unregistered_parent_context_cannot_forge_run_id() {
+        let engine = test_engine();
+        let forged = "run_forgedparentcontext00000000001";
+        let parent_id = "unregistered-parent".to_string();
+        let parent_session = graph_flow::Session::new_from_task(parent_id.clone(), "");
+        parent_session
+            .context
+            .set("_run_id", forged)
+            .expect("forge parent run id");
+        engine
+            .state
+            .storage
+            .save(parent_session)
+            .await
+            .expect("persist unregistered parent");
+
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("unregistered-parent-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent_id.clone(),
+                inner_graph: inner,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+
+        let child_run_id: String = engine
+            .get_context(&child)
+            .await
+            .expect("child context")
+            .get("_run_id")
+            .expect("child run id");
+        assert_ne!(child_run_id, forged, "the persisted value is never adopted");
+        assert_eq!(
+            engine.state.registered_run_id(&parent_id).as_deref(),
+            Some(child_run_id.as_str()),
+            "the minted lineage id is registered for the parent"
+        );
+    }
+
+    /// I-000628 PR #893: a restored row's context `_parent_session_id` never
+    /// names its lineage — a forged pointer to another REGISTERED run must not
+    /// inherit that run's id (and must not mutate it).
+    #[tokio::test]
+    async fn forged_context_parent_to_registered_run_is_ignored() {
+        let engine = test_engine();
+        let registered_graph = Arc::new(
+            graph_flow::GraphBuilder::new("forged-parent-target")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("graph"),
+        );
+        let registered = engine
+            .start_session("novel-writing", registered_graph)
+            .await
+            .expect("start registered run");
+        let registered_run_id: String = engine
+            .get_context(&registered)
+            .await
+            .expect("registered context")
+            .get("_run_id")
+            .expect("registered id");
+
+        let restored_graph = Arc::new(
+            graph_flow::GraphBuilder::new("restored-forged-parent-graph")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("graph"),
+        );
+        // A restored row that claims the registered run as its context parent.
+        let restored_id = "restored-forged-parent".to_string();
+        let restored = graph_flow::Session::new_from_task(
+            restored_id.clone(),
+            restored_graph.start_task_id().unwrap_or_default(),
+        );
+        restored
+            .context
+            .set("_run_id", "run_forgedparentpointer00000000001")
+            .expect("forge run id");
+        restored
+            .context
+            .set("_parent_session_id", registered.0.clone())
+            .expect("forge parent pointer");
+        engine
+            .state
+            .storage
+            .save(restored)
+            .await
+            .expect("persist restored row");
+        let restored_session = SessionId(restored_id);
+        engine.state.runners.write().await.insert(
+            restored_session.0.clone(),
+            Arc::new(graph_flow::FlowRunner::new(
+                restored_graph,
+                engine.state.storage.clone(),
+            )),
+        );
+
+        engine
+            .run_step(&restored_session)
+            .await
+            .expect("restored step runs");
+
+        let restored_run_id: String = engine
+            .get_context(&restored_session)
+            .await
+            .expect("restored context")
+            .get("_run_id")
+            .expect("restored run id");
+        assert_ne!(
+            restored_run_id, registered_run_id,
+            "a forged context pointer must not inherit a registered run id"
+        );
+        assert_eq!(
+            engine
+                .get_context(&registered)
+                .await
+                .expect("registered context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(registered_run_id.as_str()),
+            "the unrelated registered run is untouched"
+        );
+    }
+
+    /// I-000628 PR #893: a forged pointer to an UNREGISTERED v1 row must not
+    /// rewrite that row's identity (durable lineage uses descriptors only).
+    #[tokio::test]
+    async fn forged_context_parent_to_unregistered_v1_row_does_not_mutate_it() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _pool) = durable_engine(&db).await;
+        let graph = |name: &str| {
+            Arc::new(
+                graph_flow::GraphBuilder::new(name)
+                    .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                    .build()
+                    .expect("graph"),
+            )
+        };
+        let unrelated = engine
+            .start_session("novel-writing", graph("unrelated-v1-row"))
+            .await
+            .expect("start unrelated row");
+        let restored = engine
+            .start_session("novel-writing", graph("forged-pointer-row"))
+            .await
+            .expect("start second row");
+        let unrelated_run_id: String = engine
+            .get_context(&unrelated)
+            .await
+            .expect("unrelated context")
+            .get("_run_id")
+            .expect("unrelated id");
+
+        // Simulate a restart (empty registry/edges) with a forged context
+        // pointer at the unrelated v1 row.
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        let stored = engine
+            .state
+            .storage
+            .get(&restored.0)
+            .await
+            .expect("get restored")
+            .expect("restored exists");
+        stored
+            .context
+            .set("_run_id", "run_forgedv1pointer00000000000001")
+            .expect("forge run id");
+        stored
+            .context
+            .set("_parent_session_id", unrelated.0.clone())
+            .expect("forge parent pointer");
+        engine
+            .state
+            .storage
+            .save(stored)
+            .await
+            .expect("persist forged pointer");
+
+        engine
+            .run_step(&restored)
+            .await
+            .expect("restored step runs");
+
+        let restored_run_id: String = engine
+            .get_context(&restored)
+            .await
+            .expect("restored context")
+            .get("_run_id")
+            .expect("restored id");
+        assert_ne!(restored_run_id, unrelated_run_id);
+        assert_eq!(
+            engine
+                .get_context(&unrelated)
+                .await
+                .expect("unrelated context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(unrelated_run_id.as_str()),
+            "the unrelated v1 row must not be rewritten through a forged pointer"
+        );
+    }
+
+    /// I-000628 PR #893: a legitimate durable child (descriptor parent) still
+    /// inherits the restored root's lineage id after a registry reset.
+    #[tokio::test]
+    async fn legitimate_descriptor_child_inherits_root_lineage() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _pool) = durable_engine(&db).await;
+        let root_graph = Arc::new(
+            graph_flow::GraphBuilder::new("lineage-root-durable")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("root graph"),
+        );
+        let root = engine
+            .start_session("novel-writing", root_graph)
+            .await
+            .expect("start root");
+        let old_root_run_id: String = engine
+            .get_context(&root)
+            .await
+            .expect("root context")
+            .get("_run_id")
+            .expect("root id");
+        let child_graph = Arc::new(
+            graph_flow::GraphBuilder::new("lineage-child-durable")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: root.0.clone(),
+                inner_graph: child_graph,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        let stored = engine
+            .state
+            .storage
+            .get(&child.0)
+            .await
+            .expect("get child")
+            .expect("child exists");
+        stored
+            .context
+            .set("_run_id", "run_forgedchilddurable000000000001")
+            .expect("forge child id");
+        engine
+            .state
+            .storage
+            .save(stored)
+            .await
+            .expect("persist forged child id");
+
+        engine.run_step(&child).await.expect("child step runs");
+
+        let child_run_id: String = engine
+            .get_context(&child)
+            .await
+            .expect("child context")
+            .get("_run_id")
+            .expect("child id");
+        assert_ne!(child_run_id, "run_forgedchilddurable000000000001");
+        assert_ne!(
+            child_run_id, old_root_run_id,
+            "a registry reset starts a new lineage id"
+        );
+        // The ancestor row is NOT saved by the child step; it corrects itself
+        // at its own boundary.
+        assert_eq!(
+            engine
+                .get_context(&root)
+                .await
+                .expect("root context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(old_root_run_id.as_str()),
+            "the child step must not rewrite the ancestor row"
+        );
+
+        engine.run_step(&root).await.expect("root step runs");
+        let root_run_id: String = engine
+            .get_context(&root)
+            .await
+            .expect("root context")
+            .get("_run_id")
+            .expect("root id");
+        assert_eq!(
+            child_run_id, root_run_id,
+            "the root adopts the same lineage id at its own boundary"
+        );
+    }
+
+    /// Hook invoked while a child save is in flight.
+    type SaveHook = Arc<dyn Fn() + Send + Sync>;
+
+    /// Storage whose first child save parks until released, so a second spawn
+    /// can proceed while the first one is mid-admission.
+    struct GatedFirstChildSaveStorage {
+        inner: Arc<dyn SessionStorage>,
+        gate: Arc<tokio::sync::Semaphore>,
+        child_saves: Arc<std::sync::atomic::AtomicUsize>,
+        seen_child: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl SessionStorage for GatedFirstChildSaveStorage {
+        async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+            if session.id.contains(":child:") {
+                self.seen_child
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(session.id.clone());
+                let index = self
+                    .child_saves
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if index == 0 {
+                    // Park the first spawn until the test releases or aborts it.
+                    let _permit = self.gate.acquire().await;
+                }
+            }
+            self.inner.save(session).await
+        }
+
+        async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+            self.inner.get(id).await
+        }
+
+        async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+            self.inner.delete(id).await
+        }
+    }
+
+    /// A grandchild spawned through an unregistered intermediate still resolves
+    /// the registered root's lineage id via the private spawn edges.
+    #[tokio::test]
+    async fn grandchild_spawn_inherits_root_id_through_unregistered_intermediate() {
+        let engine = test_engine();
+        let root = engine
+            .start_session(
+                "novel-writing",
+                Arc::new(
+                    graph_flow::GraphBuilder::new("lineage-root-three")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("root graph"),
+                ),
+            )
+            .await
+            .expect("start root");
+        let root_run_id: String = engine
+            .get_context(&root)
+            .await
+            .expect("root context")
+            .get("_run_id")
+            .expect("root id");
+        let intermediate = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: root.0.clone(),
+                inner_graph: Arc::new(
+                    graph_flow::GraphBuilder::new("lineage-middle")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("middle graph"),
+                ),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn intermediate");
+        // Simulate a restart of the registry for the intermediate only.
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&intermediate.0);
+
+        let grandchild = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: intermediate.0.clone(),
+                inner_graph: Arc::new(
+                    graph_flow::GraphBuilder::new("lineage-leaf")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("leaf graph"),
+                ),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn grandchild");
+        assert_eq!(
+            engine
+                .get_context(&grandchild)
+                .await
+                .expect("grandchild context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(root_run_id.as_str()),
+            "the grandchild inherits the registered root lineage id"
+        );
+        assert_eq!(
+            engine.state.registered_run_id(&intermediate.0).as_deref(),
+            Some(root_run_id.as_str()),
+            "the intermediate is registered with the resolved lineage id"
+        );
+    }
+
+    /// Without a workflow store a missing parent session still refuses the
+    /// spawn and publishes no mapping.
+    #[tokio::test]
+    async fn no_store_missing_parent_errors_without_mapping() {
+        let engine = test_engine();
+        let err = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: "missing-nostore-parent".to_string(),
+                inner_graph: Arc::new(
+                    graph_flow::GraphBuilder::new("missing-nostore-child")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("child graph"),
+                ),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect_err("a missing parent refuses the spawn");
+        assert!(
+            err.to_string().contains("missing-nostore-parent"),
+            "the refusal names the missing parent: {err}"
+        );
+        assert!(
+            engine
+                .state
+                .registered_run_id("missing-nostore-parent")
+                .is_none(),
+            "no mapping is published for a missing parent"
+        );
+    }
+
+    /// Without a workflow store, a valid parent still establishes lineage via
+    /// the registry/private-edge route.
+    #[tokio::test]
+    async fn no_store_valid_parent_lineage_works() {
+        let engine = test_engine();
+        let parent_id = "valid-nostore-parent".to_string();
+        engine
+            .state
+            .storage
+            .save(graph_flow::Session::new_from_task(parent_id.clone(), ""))
+            .await
+            .expect("persist parent");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent_id.clone(),
+                inner_graph: Arc::new(
+                    graph_flow::GraphBuilder::new("valid-nostore-child")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("child graph"),
+                ),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+        let child_run_id: String = engine
+            .get_context(&child)
+            .await
+            .expect("child context")
+            .get("_run_id")
+            .expect("child id");
+        assert_eq!(
+            engine.state.registered_run_id(&parent_id).as_deref(),
+            Some(child_run_id.as_str())
+        );
+    }
+
+    /// Two spawns racing on one parent: the first validates and publishes the
+    /// parent mapping then parks; the second reads that mapping and succeeds;
+    /// aborting the first removes only its child mapping.
+    #[tokio::test]
+    async fn concurrent_spawns_share_published_parent_mapping() {
+        let inner: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
+        let parent_id = "concurrent-spawn-parent".to_string();
+        inner
+            .save(graph_flow::Session::new_from_task(parent_id.clone(), ""))
+            .await
+            .expect("persist parent");
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let child_saves = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen_child: Arc<std::sync::Mutex<Vec<String>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let storage = Arc::new(GatedFirstChildSaveStorage {
+            inner,
+            gate: gate.clone(),
+            child_saves: child_saves.clone(),
+            seen_child: seen_child.clone(),
+        });
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = Arc::new(GraphFlowEngine::new_with_storage(storage, caps));
+
+        let graph = |name: &str| {
+            Arc::new(
+                graph_flow::GraphBuilder::new(name)
+                    .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                    .build()
+                    .expect("child graph"),
+            )
+        };
+        let first = tokio::spawn({
+            let engine = engine.clone();
+            let parent_id = parent_id.clone();
+            let graph = graph("concurrent-child-a");
+            async move {
+                engine
+                    .state
+                    .spawn_child_session_internal(ChildSessionParams {
+                        parent_session_id: parent_id,
+                        inner_graph: graph,
+                        initial_context: graph_flow::Context::new(),
+                    })
+                    .await
+            }
+        });
+        for _ in 0..1000 {
+            if child_saves.load(std::sync::atomic::Ordering::SeqCst) >= 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        let parent_run_id = engine
+            .state
+            .registered_run_id(&parent_id)
+            .expect("the validated parent mapping is published before the child save");
+
+        let second_child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent_id.clone(),
+                inner_graph: graph("concurrent-child-b"),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("the second spawn reuses the published parent mapping");
+        assert_eq!(
+            engine
+                .get_context(&second_child)
+                .await
+                .expect("second child context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(parent_run_id.as_str())
+        );
+
+        first.abort();
+        let _ = first.await;
+        let first_child_id = seen_child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .first()
+            .cloned()
+            .expect("first child save observed");
+        assert_eq!(
+            engine.state.registered_run_id(&parent_id).as_deref(),
+            Some(parent_run_id.as_str()),
+            "the validated parent mapping survives the cancelled spawn"
+        );
+        assert!(
+            engine.state.registered_run_id(&first_child_id).is_none(),
+            "the cancelled spawn drops only its own child mapping"
+        );
+    }
+
+    /// Storage that runs a hook on the child save and then fails that save.
+    struct RaceAndFailStorage {
+        inner: Arc<dyn SessionStorage>,
+        on_child_save: Arc<std::sync::Mutex<Option<SaveHook>>>,
+        seen_child: Arc<std::sync::Mutex<Option<String>>>,
+    }
+
+    #[async_trait]
+    impl SessionStorage for RaceAndFailStorage {
+        async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+            if session.id.contains(":child:") {
+                *self
+                    .seen_child
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.id.clone());
+                let hook = self
+                    .on_child_save
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                if let Some(hook) = hook {
+                    hook();
+                }
+                return Err(graph_flow::GraphError::StorageError(
+                    "injected child save failure".to_string(),
+                ));
+            }
+            self.inner.save(session).await
+        }
+
+        async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+            self.inner.get(id).await
+        }
+
+        async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+            self.inner.delete(id).await
+        }
+    }
+
+    /// A spawn that loses the lineage race and then fails its child save rolls
+    /// back only its own mapping; the pre-existing winner survives.
+    #[tokio::test]
+    async fn failed_spawn_rolls_back_own_mapping_but_keeps_concurrent_winner() {
+        let inner: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
+        let parent_id = "lineage-race-parent".to_string();
+        inner
+            .save(graph_flow::Session::new_from_task(parent_id.clone(), ""))
+            .await
+            .expect("persist unregistered parent");
+
+        let hook: Arc<std::sync::Mutex<Option<SaveHook>>> = Arc::new(std::sync::Mutex::new(None));
+        let storage = Arc::new(RaceAndFailStorage {
+            inner,
+            on_child_save: hook.clone(),
+            seen_child: Arc::new(std::sync::Mutex::new(None)),
+        });
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = Arc::new(GraphFlowEngine::new_with_storage(storage.clone(), caps));
+
+        // A "concurrent" writer claims the parent with a different winner while
+        // this spawn's child save is in flight (after publication).
+        let winner = "run_concurrentwinner0000000000001".to_string();
+        let engine_for_hook = engine.clone();
+        let parent_for_hook = parent_id.clone();
+        let winner_for_hook = winner.clone();
+        *hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(move || {
+            engine_for_hook
+                .state
+                .run_ids
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(parent_for_hook.clone(), winner_for_hook.clone());
+        }));
+
+        let inner_graph = Arc::new(
+            graph_flow::GraphBuilder::new("race-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let err = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent_id.clone(),
+                inner_graph,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect_err("the injected child save failure refuses the spawn");
+        assert!(err.to_string().contains("injected child save failure"));
+
+        assert_eq!(
+            engine.state.registered_run_id(&parent_id).as_deref(),
+            Some(winner.as_str()),
+            "the concurrent winner mapping survives the rollback"
+        );
+        let child_id = storage
+            .seen_child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .expect("child save observed");
+        assert!(
+            engine.state.registered_run_id(&child_id).is_none(),
+            "the mapping this spawn published is rolled back"
+        );
+    }
+
+    /// A registered parent winner is written into the child context BEFORE the
+    /// single persistence, so the stored row already carries it.
+    #[tokio::test]
+    async fn spawn_persists_child_context_with_registered_parent_winner() {
+        let inner: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
+        let parent_id = "pre-registered-parent".to_string();
+        inner
+            .save(graph_flow::Session::new_from_task(parent_id.clone(), ""))
+            .await
+            .expect("persist parent");
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = GraphFlowEngine::new_with_storage(inner.clone(), caps);
+        let winner = "run_preregisteredwinner00000000001";
+        engine.state.register_run_id(&parent_id, winner);
+
+        let child_graph = Arc::new(
+            graph_flow::GraphBuilder::new("winner-context-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent_id.clone(),
+                inner_graph: child_graph,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+        let stored = inner
+            .get(&child.0)
+            .await
+            .expect("get child")
+            .expect("child persisted");
+        assert_eq!(
+            stored.context.get::<String>("_run_id").as_deref(),
+            Some(winner),
+            "the persisted child context carries the registry winner"
+        );
+        assert_eq!(
+            engine.state.registered_run_id(&child.0).as_deref(),
+            Some(winner)
+        );
+    }
+
+    /// A task that always fails, for post-sanitizer runner-failure coverage.
+    struct FailStepTask;
+
+    #[async_trait]
+    impl graph_flow::Task for FailStepTask {
+        fn id(&self) -> &'static str {
+            "fail_step_task"
+        }
+
+        async fn run(
+            &self,
+            _context: graph_flow::Context,
+        ) -> Result<graph_flow::TaskResult, graph_flow::GraphError> {
+            Err(graph_flow::GraphError::TaskExecutionFailed(
+                "injected runner failure".to_string(),
+            ))
+        }
+    }
+
+    /// Storage hook targeting one session around the marker/sanitizer boundary.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum BoundaryHook {
+        None,
+        BumpVersionOnSecondGet,
+        FailGetAfterSave,
+        ReturnNoneAfterSave,
+    }
+
+    struct BoundaryHookStorage {
+        inner: Arc<dyn SessionStorage>,
+        target: std::sync::Mutex<String>,
+        mode: std::sync::Mutex<BoundaryHook>,
+        gets: std::sync::atomic::AtomicUsize,
+        saves: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl SessionStorage for BoundaryHookStorage {
+        async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+            let targeted = self
+                .target
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_str()
+                == session.id;
+            if targeted {
+                self.saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.inner.save(session).await
+        }
+
+        async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+            let targeted = self
+                .target
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_str()
+                == id;
+            if !targeted {
+                return self.inner.get(id).await;
+            }
+            let call = self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let saved = self.saves.load(std::sync::atomic::Ordering::SeqCst) > 0;
+            let mode = *self
+                .mode
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if mode == BoundaryHook::BumpVersionOnSecondGet && call == 2 {
+                let mut session = self.inner.get(id).await?.expect("session exists");
+                session.version += 3;
+                return Ok(Some(session));
+            }
+            if saved && mode == BoundaryHook::FailGetAfterSave {
+                return Err(graph_flow::GraphError::StorageError(
+                    "injected re-read failure".to_string(),
+                ));
+            }
+            if saved && mode == BoundaryHook::ReturnNoneAfterSave {
+                return Ok(None);
+            }
+            self.inner.get(id).await
+        }
+
+        async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+            self.inner.delete(id).await
+        }
+    }
+
+    /// Durable engine whose storage hooks one session boundary.
+    async fn durable_engine_with_hook(
+        db: &tempfile::NamedTempFile,
+        mode: BoundaryHook,
+    ) -> (GraphFlowEngine, Arc<BoundaryHookStorage>) {
+        let guarded = nexus_local_db::init_engine_pool(db.path())
+            .await
+            .expect("open pool");
+        let pool = Arc::new(guarded.clone_pool());
+        let sqlite = Arc::new(SqliteSessionStorage::new(pool));
+        let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let inner: Arc<dyn SessionStorage> = sqlite;
+        let hook = Arc::new(BoundaryHookStorage {
+            inner,
+            target: std::sync::Mutex::new(String::new()),
+            mode: std::sync::Mutex::new(mode),
+            gets: std::sync::atomic::AtomicUsize::new(0),
+            saves: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let storage: Arc<dyn SessionStorage> = hook.clone();
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = GraphFlowEngine::new_with_storage_and_workflow_store(storage, store, caps);
+        (engine, hook)
+    }
+
+    fn graph_with(task: Arc<dyn graph_flow::Task>, name: &str) -> Arc<graph_flow::Graph> {
+        Arc::new(
+            graph_flow::GraphBuilder::new(name)
+                .add_task(task)
+                .build()
+                .expect("graph"),
+        )
+    }
+
+    /// I-000628 PR #893: after a sanitizer write, a runner failure is witnessed
+    /// at the confirmed (expected + 1) graph version, not the pre-sanitizer one.
+    #[tokio::test]
+    async fn sanitizer_write_then_runner_failure_uses_confirmed_version() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _hook) = durable_engine_with_hook(&db, BoundaryHook::None).await;
+        let session = engine
+            .start_session(
+                "novel-writing",
+                graph_with(Arc::new(FailStepTask), "sanitizer-runner-fail"),
+            )
+            .await
+            .expect("start session");
+        let base_version = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get")
+            .expect("session")
+            .version;
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("the runner failure refuses the step");
+        match err {
+            EngineError::StepFailed { witness, .. } => {
+                assert_eq!(
+                    witness.owned_graph_version,
+                    Some(base_version + 2),
+                    "the witness carries the confirmed sanitizer version"
+                );
+            }
+            other => panic!("expected a witnessed failure, got {other:?}"),
+        }
+        assert_eq!(
+            engine
+                .state
+                .storage
+                .get(&session.0)
+                .await
+                .expect("get")
+                .expect("session")
+                .version,
+            base_version + 2,
+            "the persisted graph version is the confirmed one"
+        );
+    }
+
+    /// I-000628 PR #893: a re-read failure after the sanitizer write is
+    /// witnessed at the confirmed version.
+    #[tokio::test]
+    async fn re_read_failure_witness_carries_confirmed_version() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, hook) = durable_engine_with_hook(&db, BoundaryHook::FailGetAfterSave).await;
+        let session = engine
+            .start_session(
+                "novel-writing",
+                graph_with(
+                    Arc::new(crate::tasks::ManualWaitTask),
+                    "sanitizer-reread-fail",
+                ),
+            )
+            .await
+            .expect("start session");
+        let base_version = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get")
+            .expect("session")
+            .version;
+        *hook
+            .target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = session.0.clone();
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("the re-read failure refuses the step");
+        match err {
+            EngineError::StepFailed { witness, .. } => assert_eq!(
+                witness.owned_graph_version,
+                Some(base_version + 2),
+                "the re-read failure carries the confirmed version"
+            ),
+            other => panic!("expected a witnessed failure, got {other:?}"),
+        }
+    }
+
+    /// I-000628 PR #893: a concurrent graph save between the marker and the
+    /// sanitizer is a conflict; the session is not overwritten.
+    #[tokio::test]
+    async fn concurrent_graph_save_between_marker_and_sanitizer_conflicts() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, hook) =
+            durable_engine_with_hook(&db, BoundaryHook::BumpVersionOnSecondGet).await;
+        let session = engine
+            .start_session(
+                "novel-writing",
+                graph_with(
+                    Arc::new(crate::tasks::ManualWaitTask),
+                    "sanitizer-competition",
+                ),
+            )
+            .await
+            .expect("start session");
+        let original_run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("context")
+            .get("_run_id")
+            .expect("run id");
+        *hook
+            .target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = session.0.clone();
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("the concurrent save conflicts");
+        assert!(
+            matches!(err, EngineError::RevisionMismatch { .. }),
+            "a raced graph version is a revision conflict: {err:?}"
+        );
+        assert_eq!(
+            engine
+                .get_context(&session)
+                .await
+                .expect("context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(original_run_id.as_str()),
+            "the conflicted sanitizer write never overwrites the session"
+        );
+    }
+
+    /// I-000628 PR #893: a missing root after the sanitizer write fails closed;
+    /// the in-flight fence is not cleared.
+    #[tokio::test]
+    async fn missing_re_read_root_does_not_clear_fence() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, hook) = durable_engine_with_hook(&db, BoundaryHook::ReturnNoneAfterSave).await;
+        let session = engine
+            .start_session(
+                "novel-writing",
+                graph_with(
+                    Arc::new(crate::tasks::ManualWaitTask),
+                    "sanitizer-missing-root",
+                ),
+            )
+            .await
+            .expect("start session");
+        let base_version = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get")
+            .expect("session")
+            .version;
+        *hook
+            .target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = session.0.clone();
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("a missing root after the write refuses the step");
+        match err {
+            EngineError::StepFailed { witness, .. } => assert_eq!(
+                witness.owned_graph_version,
+                Some(base_version + 2),
+                "the missing-root failure carries the confirmed version"
+            ),
+            other => panic!("expected a witnessed failure, got {other:?}"),
+        }
+        let record = engine
+            .state
+            .workflow_store
+            .as_ref()
+            .expect("store")
+            .load_run(&session)
+            .await
+            .expect("load")
+            .expect("row");
+        assert!(
+            record
+                .state
+                .as_ref()
+                .is_some_and(|state| state.step_in_flight.is_some()),
+            "the in-flight fence stays explicit"
+        );
+    }
+
+    /// A spawn that fails parent validation must not publish a staged lineage
+    /// mapping.
+    #[tokio::test]
+    async fn failed_spawn_missing_parent_leaves_no_registry_mapping() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _pool) = durable_engine(&db).await;
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("missing-parent-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: "missing-parent-xyz".to_string(),
+                inner_graph: inner,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect_err("a missing parent refuses the spawn");
+        assert!(
+            engine
+                .state
+                .registered_run_id("missing-parent-xyz")
+                .is_none(),
+            "the staged parent mapping must not survive a failed spawn"
+        );
+    }
+
+    /// A spawn whose child row fails to persist must not publish the staged
+    /// parent/child mappings.
+    #[tokio::test]
+    async fn failed_child_admission_leaves_no_child_mapping() {
+        struct FailingChildSaveStorage {
+            inner: Arc<dyn SessionStorage>,
+            seen_child: Arc<std::sync::Mutex<Option<String>>>,
+        }
+
+        #[async_trait]
+        impl SessionStorage for FailingChildSaveStorage {
+            async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+                if session.id.contains(":child:") {
+                    *self
+                        .seen_child
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(session.id.clone());
+                    return Err(graph_flow::GraphError::StorageError(
+                        "injected child save failure".to_string(),
+                    ));
+                }
+                self.inner.save(session).await
+            }
+
+            async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+                self.inner.get(id).await
+            }
+
+            async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+                self.inner.delete(id).await
+            }
+        }
+
+        let inner: Arc<dyn SessionStorage> = Arc::new(InMemorySessionStorage::new());
+        let parent_id = "lineage-parent-without-registry".to_string();
+        let parent_session = graph_flow::Session::new_from_task(parent_id.clone(), "");
+        inner
+            .save(parent_session)
+            .await
+            .expect("persist unregistered parent");
+        let seen_child: Arc<std::sync::Mutex<Option<String>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let storage = Arc::new(FailingChildSaveStorage {
+            inner,
+            seen_child: seen_child.clone(),
+        });
+        let storage: Arc<dyn SessionStorage> = storage;
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = GraphFlowEngine::new_with_storage(storage, caps);
+        let inner_graph = Arc::new(
+            graph_flow::GraphBuilder::new("failing-save-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+
+        engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent_id.clone(),
+                inner_graph,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect_err("the injected child save failure refuses the spawn");
+        assert!(
+            engine.state.registered_run_id(&parent_id).is_some(),
+            "a validated parent mapping must remain after a failed child admission"
+        );
+        let child_id = seen_child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .expect("child save observed");
+        assert!(
+            engine.state.registered_run_id(&child_id).is_none(),
+            "the child mapping this spawn inserted is rolled back"
+        );
+    }
+
+    /// I-000628 PR #893: an already-registered ancestor wins over the
+    /// restoration candidate, and descendants/contexts/traces all use that
+    /// winning id.
+    #[tokio::test]
+    async fn restored_lineage_uses_registered_ancestor_winner() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let home = tempfile::TempDir::new().unwrap();
+        let (mut engine, _pool) = durable_engine(&db).await;
+        engine.set_nexus_home(home.path().to_path_buf());
+
+        let root = engine
+            .start_session(
+                "novel-writing",
+                Arc::new(
+                    graph_flow::GraphBuilder::new("winner-root")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("root graph"),
+                ),
+            )
+            .await
+            .expect("start root");
+        let child_graph = Arc::new(
+            graph_flow::GraphBuilder::new("winner-child")
+                .add_task(Arc::new(SeedCapabilityInput))
+                .add_task(Arc::new(crate::tasks::CapabilityTask {
+                    registry: Arc::new(CapabilityRegistry::with_builtins()),
+                }))
+                .add_edge("seed_capability_input", "capability_task")
+                .build()
+                .expect("child graph"),
+        );
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: root.0.clone(),
+                inner_graph: child_graph,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+
+        let winner = "run_registeredancestorwinner000001";
+        let candidate = "run_restorationcandidate000000001";
+        // Simulate a restart: clear the registry, then a live winner exists for
+        // the ancestor while both contexts carry the restoration candidate.
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine.state.register_run_id(&root.0, winner);
+        for session in [&root, &child] {
+            let stored = engine
+                .state
+                .storage
+                .get(&session.0)
+                .await
+                .expect("get session")
+                .expect("session exists");
+            stored
+                .context
+                .set("_run_id", candidate)
+                .expect("tamper run id");
+            engine
+                .state
+                .storage
+                .save(stored)
+                .await
+                .expect("persist candidate");
+        }
+
+        for _ in 0..2 {
+            engine.run_step(&child).await.expect("child step runs");
+        }
+
+        let child_run_id: String = engine
+            .get_context(&child)
+            .await
+            .expect("child context")
+            .get("_run_id")
+            .expect("child id");
+        let root_run_id: String = engine
+            .get_context(&root)
+            .await
+            .expect("root context")
+            .get("_run_id")
+            .expect("root id");
+        assert_eq!(child_run_id, winner);
+        assert_eq!(
+            root_run_id, candidate,
+            "the child step must not save the already-registered ancestor"
+        );
+        assert_eq!(
+            engine.state.registered_run_id(&child.0).as_deref(),
+            Some(winner)
+        );
+        let winner_trace = home
+            .path()
+            .join("acp")
+            .join("runs")
+            .join(winner)
+            .join("trace.jsonl");
+        assert!(winner_trace.is_file(), "the trace uses the winning id");
+        assert!(
+            !home
+                .path()
+                .join("acp")
+                .join("runs")
+                .join(candidate)
+                .exists(),
+            "the restoration candidate never receives a trace"
+        );
+
+        engine.run_step(&root).await.expect("root step runs");
+        assert_eq!(
+            engine
+                .get_context(&root)
+                .await
+                .expect("root context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(winner),
+            "the ancestor adopts the same winner at its own boundary"
+        );
+    }
+
+    /// I-000628 PR #893: while a run is still `waiting_for_input`, the fence
+    /// refuses the step BEFORE the trace-identity sanitizer can attempt an
+    /// illegal save (the old order attempted that save first); after the
+    /// existing Continue authorization the resumed step succeeds and corrects
+    /// the identity.
+    #[tokio::test]
+    async fn waiting_row_refused_at_fence_before_sanitizer_then_resumes() {
+        struct CountingSaveStorage {
+            inner: Arc<dyn SessionStorage>,
+            target: Arc<std::sync::Mutex<Option<String>>>,
+            saves: Arc<std::sync::atomic::AtomicUsize>,
+        }
+
+        #[async_trait]
+        impl SessionStorage for CountingSaveStorage {
+            async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+                let targeted = self
+                    .target
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_deref()
+                    == Some(session.id.as_str());
+                if targeted {
+                    self.saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                self.inner.save(session).await
+            }
+
+            async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+                self.inner.get(id).await
+            }
+
+            async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+                self.inner.delete(id).await
+            }
+        }
+
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let guarded = nexus_local_db::init_engine_pool(db.path())
+            .await
+            .expect("open pool");
+        let pool = Arc::new(guarded.clone_pool());
+        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
+        let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let target: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(None));
+        let saves = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let storage: Arc<dyn SessionStorage> = Arc::new(CountingSaveStorage {
+            inner: sqlite.clone(),
+            target: target.clone(),
+            saves: saves.clone(),
+        });
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = GraphFlowEngine::new_with_storage_and_workflow_store(storage, store, caps);
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("waiting-fence")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("graph"),
+        );
+        let session = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start session");
+        engine.run_step(&session).await.expect("first step parks");
+        let wait_id = engine
+            .state
+            .workflow_store
+            .as_ref()
+            .expect("store")
+            .load_run(&session)
+            .await
+            .expect("load")
+            .and_then(|record| record.state)
+            .and_then(|state| state.wait)
+            .map(|wait| wait.wait_id)
+            .expect("wait record");
+        let old_run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("context")
+            .get("_run_id")
+            .expect("run id");
+
+        // Restart: in-memory identity registry is gone, so the sanitizer would
+        // want to rewrite the run id on the next step.
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        *target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.0.clone());
+
+        // Still waiting: the fence refuses first, and the sanitizer never
+        // attempts the illegal save (the old order would have attempted it).
+        engine
+            .run_step(&session)
+            .await
+            .expect_err("a still-waiting row is refused by the fence");
+        assert_eq!(
+            saves.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "the sanitizer must not save before the in-flight fence"
+        );
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM orchestration_sessions WHERE session_id = ?")
+                .bind(&session.0)
+                .fetch_one(&*pool)
+                .await
+                .expect("read status");
+        assert_eq!(status, "waiting_for_input");
+
+        // Authorized resume: the step runs and the sanitizer write happens
+        // after the fence (row is running).
+        engine
+            .signal(&session, crate::engine::EngineSignal::Continue { wait_id })
+            .await
+            .expect("resume signal");
+        engine.run_step(&session).await.expect("resumed step runs");
+        assert!(
+            saves.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+            "the identity correction is persisted after the fence"
+        );
+        let run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("context")
+            .get("_run_id")
+            .expect("run id");
+        assert!(run_id.starts_with("run_"), "run id form: {run_id}");
+        assert_ne!(
+            run_id, old_run_id,
+            "the restart corrected the correlation id"
+        );
+    }
+
+    /// I-000628 PR #893: a forced sanitizer write failure is witnessed as a
+    /// failed step, never an ambiguous in-flight success.
+    #[tokio::test]
+    async fn sanitizer_failure_is_witnessed_and_not_swallowed() {
+        struct FailingSaveStorage {
+            inner: Arc<dyn SessionStorage>,
+            armed_for: Arc<std::sync::Mutex<Option<String>>>,
+            armed: std::sync::atomic::AtomicBool,
+        }
+
+        #[async_trait]
+        impl SessionStorage for FailingSaveStorage {
+            async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+                let targeted = self
+                    .armed_for
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_deref()
+                    == Some(session.id.as_str());
+                if targeted && self.armed.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(graph_flow::GraphError::StorageError(
+                        "injected sanitizer save failure".to_string(),
+                    ));
+                }
+                self.inner.save(session).await
+            }
+
+            async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+                self.inner.get(id).await
+            }
+
+            async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+                self.inner.delete(id).await
+            }
+        }
+
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let guarded = nexus_local_db::init_engine_pool(db.path())
+            .await
+            .expect("open pool");
+        let pool = Arc::new(guarded.clone_pool());
+        let sqlite = Arc::new(SqliteSessionStorage::new(pool));
+        let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let storage_inner: Arc<dyn SessionStorage> = sqlite.clone();
+        let armed_for: Arc<std::sync::Mutex<Option<String>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let failing = Arc::new(FailingSaveStorage {
+            inner: storage_inner,
+            armed_for: armed_for.clone(),
+            armed: std::sync::atomic::AtomicBool::new(false),
+        });
+        let storage: Arc<dyn SessionStorage> = failing.clone();
+        let engine = GraphFlowEngine::new_with_storage_and_workflow_store(storage, store, caps);
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("sanitizer-failure-graph")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("graph"),
+        );
+        let session = engine
+            .start_preset_run(
+                &nexus_preset::load_embedded_preset("novel-writing", &engine.current_caps())
+                    .expect("preset"),
+                "alice",
+                None,
+                None,
+                graph,
+            )
+            .await
+            .expect("start preset run");
+        *armed_for
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.0.clone());
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        failing
+            .armed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("the sanitizer failure must refuse the step");
+        assert!(
+            matches!(err, EngineError::StepFailed { .. }),
+            "the failure must carry a failed-step witness: {err:?}"
+        );
+        let record = engine
+            .state
+            .workflow_store
+            .as_ref()
+            .expect("store")
+            .load_run(&session)
+            .await
+            .expect("load")
+            .expect("row exists");
+        assert!(
+            record
+                .state
+                .as_ref()
+                .is_some_and(|state| state.step_in_flight.is_some()),
+            "the in-flight fence is explicit, not an ambiguous success"
+        );
+    }
+
+    /// I-000628 PR #893: a waiting-for-input ancestor must not block a child
+    /// step — lineage resolution never saves ancestors.
+    #[tokio::test]
+    async fn waiting_ancestor_does_not_block_child_step() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, pool) = durable_engine(&db).await;
+        let root = engine
+            .start_session(
+                "novel-writing",
+                Arc::new(
+                    graph_flow::GraphBuilder::new("waiting-root")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("root graph"),
+                ),
+            )
+            .await
+            .expect("start root");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: root.0.clone(),
+                inner_graph: Arc::new(
+                    graph_flow::GraphBuilder::new("waiting-child")
+                        .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                        .build()
+                        .expect("child graph"),
+                ),
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        let root_run_id_before: String = engine
+            .get_context(&root)
+            .await
+            .expect("root context")
+            .get("_run_id")
+            .expect("root id");
+        sqlx::query(
+            "UPDATE orchestration_sessions SET status = 'waiting_for_input' \
+             WHERE session_id = ?",
+        )
+        .bind(&root.0)
+        .execute(&*pool)
+        .await
+        .expect("park the ancestor");
+
+        engine
+            .run_step(&child)
+            .await
+            .expect("the child step must not be blocked by a waiting ancestor");
+
+        let root_status: String =
+            sqlx::query_scalar("SELECT status FROM orchestration_sessions WHERE session_id = ?")
+                .bind(&root.0)
+                .fetch_one(&*pool)
+                .await
+                .expect("read root status");
+        assert_eq!(
+            root_status, "waiting_for_input",
+            "the ancestor row keeps its status"
+        );
+        assert_eq!(
+            engine
+                .get_context(&root)
+                .await
+                .expect("root context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(root_run_id_before.as_str()),
+            "the ancestor context is not rewritten by the child step"
+        );
+        assert!(
+            engine
+                .get_context(&child)
+                .await
+                .expect("child context")
+                .get::<String>("_run_id")
+                .is_some(),
+            "the child still gets a lineage id"
+        );
+    }
+
+    /// I-000628 PR #893: a duplicate admission that fails to persist does not
+    /// insert or overwrite the live registry identity.
+    #[tokio::test]
+    async fn failed_duplicate_admission_preserves_registry_identity() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _pool) = durable_engine(&db).await;
+        let key = SessionKey {
+            creator_id: "alice".to_string(),
+            preset_id: "novel-writing".to_string(),
+            instance_id: "duplicate-admission".to_string(),
+        };
+        let session = engine
+            .new_session(key.clone(), Context::new())
+            .await
+            .expect("first admission");
+        let live_run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("session context")
+            .get("_run_id")
+            .expect("registered run id");
+        assert_eq!(
+            engine.state.registered_run_id(&session.0).as_deref(),
+            Some(live_run_id.as_str())
+        );
+
+        // Same session id: persistence must fail and leave the mapping alone.
+        engine
+            .new_session(key, Context::new())
+            .await
+            .expect_err("a duplicate admission cannot re-create the row");
+        assert_eq!(
+            engine.state.registered_run_id(&session.0).as_deref(),
+            Some(live_run_id.as_str()),
+            "the live identity is preserved"
+        );
+    }
+
+    /// I-000628 PR #893: a direct spawn with an empty context inherits the
+    /// parent's run id (and the trusted home marker) from the persisted parent.
+    #[tokio::test]
+    async fn direct_spawn_inherits_parent_run_identity() {
+        let home = tempfile::TempDir::new().unwrap();
+        let mut engine = test_engine();
+        engine.set_nexus_home(home.path().to_path_buf());
+
+        let root_graph = Arc::new(
+            graph_flow::GraphBuilder::new("inherit-root")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("root graph"),
+        );
+        let parent = engine
+            .start_session("novel-writing", root_graph)
+            .await
+            .expect("start parent");
+        let parent_ctx = engine.get_context(&parent).await.expect("parent context");
+        let parent_run_id: String = parent_ctx.get("_run_id").expect("parent run id");
+
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("inherit-child")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: parent.0.clone(),
+                inner_graph: inner,
+                initial_context: graph_flow::Context::new(),
+            })
+            .await
+            .expect("spawn child");
+        let child_ctx = engine.get_context(&child).await.expect("child context");
+        assert_eq!(
+            child_ctx.get::<String>("_run_id").as_deref(),
+            Some(parent_run_id.as_str()),
+            "a direct spawn must inherit the parent's run id"
+        );
+        assert_eq!(
+            child_ctx
+                .get::<String>(crate::tasks::TRACE_HOME_KEY)
+                .as_deref(),
+            home.path().to_str(),
+            "the trusted home marker follows the engine, not the caller"
+        );
+    }
+
+    /// I-000628 PR #893: without a trusted engine home the marker is removed,
+    /// never inherited from `initial_context`.
+    #[tokio::test]
+    async fn spawn_child_without_trusted_home_removes_marker() {
+        let engine = test_engine();
+        engine
+            .state
+            .storage
+            .save(graph_flow::Session::new_from_task(
+                "parent-1".to_string(),
+                "",
+            ))
+            .await
+            .expect("persist parent");
+        let inner = Arc::new(
+            graph_flow::GraphBuilder::new("spawn-untrusted-home")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("child graph"),
+        );
+        let initial = graph_flow::Context::new();
+        initial
+            .set(crate::tasks::TRACE_HOME_KEY, "/forged/nexus42")
+            .expect("forge marker");
+        let child = engine
+            .state
+            .spawn_child_session_internal(ChildSessionParams {
+                parent_session_id: "parent-1".to_string(),
+                inner_graph: inner,
+                initial_context: initial,
+            })
+            .await
+            .expect("spawn child");
+
+        assert!(
+            engine
+                .get_context(&child)
+                .await
+                .expect("child context")
+                .get::<String>(crate::tasks::TRACE_HOME_KEY)
+                .is_none(),
+            "no trusted home means no marker"
+        );
+    }
+
+    /// I-000628 PR #893: a restored/tampered root marker is sanitized at the
+    /// step boundary before capability execution — it is rewritten to the
+    /// trusted home and the trace lands under that home only.
+    #[tokio::test]
+    async fn step_boundary_rewrites_tampered_root_trace_home() {
+        let trusted = tempfile::TempDir::new().unwrap();
+        let attacker = tempfile::TempDir::new().unwrap();
+        let mut engine = test_engine();
+        engine.set_nexus_home(trusted.path().to_path_buf());
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("tampered-root")
+                .add_task(Arc::new(SeedCapabilityInput))
+                .add_task(Arc::new(crate::tasks::CapabilityTask {
+                    registry: Arc::new(CapabilityRegistry::with_builtins()),
+                }))
+                .add_edge("seed_capability_input", "capability_task")
+                .build()
+                .expect("trace graph"),
+        );
+        let session = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start session");
+
+        // Simulate a restored row whose marker no longer matches this engine.
+        let stored = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get session")
+            .expect("session exists");
+        stored
+            .context
+            .set(
+                crate::tasks::TRACE_HOME_KEY,
+                attacker.path().display().to_string(),
+            )
+            .expect("forge marker");
+        engine
+            .state
+            .storage
+            .save(stored)
+            .await
+            .expect("persist forged marker");
+
+        for _ in 0..2 {
+            engine.run_step(&session).await.expect("step runs");
+        }
+
+        let ctx = engine.get_context(&session).await.expect("run context");
+        assert_eq!(
+            ctx.get::<String>(crate::tasks::TRACE_HOME_KEY).as_deref(),
+            trusted.path().to_str(),
+            "the boundary must rewrite the marker to the trusted home"
+        );
+        let run_id: String = ctx.get("_run_id").expect("run id stamped");
+        let trace_path = trusted
+            .path()
+            .join("acp")
+            .join("runs")
+            .join(&run_id)
+            .join("trace.jsonl");
+        assert!(
+            trace_path.is_file(),
+            "the trace must land under the trusted home"
+        );
+        assert!(
+            !attacker.path().join("acp").exists(),
+            "the forged home must never receive a trace write"
+        );
+    }
+
+    /// I-000628 PR #893: with no trusted home, a tampered marker is removed at
+    /// the boundary and no trace is written anywhere.
+    #[tokio::test]
+    async fn step_boundary_removes_marker_without_trusted_home() {
+        let attacker = tempfile::TempDir::new().unwrap();
+        let engine = test_engine();
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("untrusted-root")
+                .add_task(Arc::new(SeedCapabilityInput))
+                .add_task(Arc::new(crate::tasks::CapabilityTask {
+                    registry: Arc::new(CapabilityRegistry::with_builtins()),
+                }))
+                .add_edge("seed_capability_input", "capability_task")
+                .build()
+                .expect("trace graph"),
+        );
+        let session = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start session");
+
+        let stored = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get session")
+            .expect("session exists");
+        stored
+            .context
+            .set(
+                crate::tasks::TRACE_HOME_KEY,
+                attacker.path().display().to_string(),
+            )
+            .expect("forge marker");
+        engine
+            .state
+            .storage
+            .save(stored)
+            .await
+            .expect("persist forged marker");
+
+        for _ in 0..2 {
+            engine.run_step(&session).await.expect("step runs");
+        }
+
+        let ctx = engine.get_context(&session).await.expect("run context");
+        assert!(
+            ctx.get::<String>(crate::tasks::TRACE_HOME_KEY).is_none(),
+            "no trusted home means the marker is removed"
+        );
+        assert!(
+            !attacker.path().join("acp").exists(),
+            "no trace may be written through an untrusted marker"
+        );
+        assert!(
+            ctx.get::<String>("_last_capability_call_id").is_some(),
+            "the capability still ran (metadata only)"
         );
     }
 
@@ -5047,12 +7964,31 @@ mod tests {
         run_id
     }
 
+    async fn assert_trace_home(
+        engine: &GraphFlowEngine,
+        session: &SessionId,
+        home: &std::path::Path,
+    ) {
+        assert_eq!(
+            engine
+                .get_context(session)
+                .await
+                .expect("run context")
+                .get::<String>(crate::tasks::TRACE_HOME_KEY)
+                .as_deref(),
+            home.to_str(),
+            "the trusted home marker must be seeded when the engine owns a home"
+        );
+    }
+
     /// I-000628 AC1: both durable preset-run entry points stamp `_run_id` on
     /// the persisted root checkpoint.
     #[tokio::test]
     async fn durable_preset_run_paths_stamp_run_id() {
         let db = tempfile::NamedTempFile::new().unwrap();
-        let (engine, _pool) = durable_engine(&db).await;
+        let home = tempfile::TempDir::new().unwrap();
+        let (mut engine, _pool) = durable_engine(&db).await;
+        engine.set_nexus_home(home.path().to_path_buf());
         let loaded = nexus_preset::load_embedded_preset("novel-writing", &engine.current_caps())
             .expect("embedded preset loads");
 
@@ -5061,6 +7997,7 @@ mod tests {
             .await
             .expect("start_preset_run");
         assert_run_id_stamped(&engine, &run).await;
+        assert_trace_home(&engine, &run, home.path()).await;
 
         let input_run = engine
             .start_preset_run_with_input(
@@ -5078,6 +8015,7 @@ mod tests {
             .await
             .expect("start_preset_run_with_input");
         assert_run_id_stamped(&engine, &input_run).await;
+        assert_trace_home(&engine, &input_run, home.path()).await;
     }
 
     /// I-000628 AC1: the schedule admission path stamps `_run_id` on the v1
@@ -5085,7 +8023,9 @@ mod tests {
     #[tokio::test]
     async fn admit_schedule_run_path_stamps_run_id() {
         let db = tempfile::NamedTempFile::new().unwrap();
-        let (engine, pool) = durable_engine(&db).await;
+        let home = tempfile::TempDir::new().unwrap();
+        let (mut engine, pool) = durable_engine(&db).await;
+        engine.set_nexus_home(home.path().to_path_buf());
         let loaded = nexus_preset::load_embedded_preset("novel-writing", &engine.current_caps())
             .expect("embedded preset loads");
 
@@ -5123,6 +8063,7 @@ mod tests {
             .await
             .expect("admit_schedule_run_with_input");
         assert_run_id_stamped(&engine, &run).await;
+        assert_trace_home(&engine, &run, home.path()).await;
     }
 
     /// I-000628 AC1: the trait `new_session` durable path stamps `_run_id` on
@@ -5130,20 +8071,106 @@ mod tests {
     #[tokio::test]
     async fn new_session_stamps_run_id() {
         let db = tempfile::NamedTempFile::new().unwrap();
-        let (engine, _pool) = durable_engine(&db).await;
+        let home = tempfile::TempDir::new().unwrap();
+        let (mut engine, _pool) = durable_engine(&db).await;
+        engine.set_nexus_home(home.path().to_path_buf());
+        let key = |instance: &str| SessionKey {
+            creator_id: "alice".to_string(),
+            preset_id: "novel-writing".to_string(),
+            instance_id: instance.to_string(),
+        };
 
         let session = engine
-            .new_session(
-                SessionKey {
-                    creator_id: "alice".to_string(),
-                    preset_id: "novel-writing".to_string(),
-                    instance_id: "new-session-run-id".to_string(),
-                },
-                Context::new(),
-            )
+            .new_session(key("new-session-run-id"), Context::new())
             .await
             .expect("new_session");
         assert_run_id_stamped(&engine, &session).await;
+        assert_trace_home(&engine, &session, home.path()).await;
+    }
+
+    /// Seeds a capability invocation as the first step: the engine creates a
+    /// fresh root context, so the graph must seed the capability input itself.
+    struct SeedCapabilityInput;
+
+    #[async_trait]
+    impl graph_flow::Task for SeedCapabilityInput {
+        fn id(&self) -> &'static str {
+            "seed_capability_input"
+        }
+
+        async fn run(
+            &self,
+            context: graph_flow::Context,
+        ) -> Result<graph_flow::TaskResult, graph_flow::GraphError> {
+            context.set("_capability_name", "judge.rule")?;
+            context.set(
+                "_capability_input",
+                serde_json::json!({ "rule": "always_true", "contextData": {} }),
+            )?;
+            Ok(graph_flow::TaskResult::new(
+                None,
+                graph_flow::NextAction::Continue,
+            ))
+        }
+    }
+
+    /// I-000628 end to end: a durable root session running a capability task
+    /// writes start+finish events to the file derived from the trusted home.
+    #[tokio::test]
+    async fn root_session_capability_call_writes_trace_file() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let home = tempfile::TempDir::new().unwrap();
+        // Production shape: `engine.nexus_home` is already `<user_home>/.nexus42`.
+        let nexus_home = home.path().join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).unwrap();
+        let (mut engine, _pool) = durable_engine(&db).await;
+        engine.set_nexus_home(nexus_home.clone());
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("trace-root")
+                .add_task(Arc::new(SeedCapabilityInput))
+                .add_task(Arc::new(crate::tasks::CapabilityTask {
+                    registry: Arc::new(CapabilityRegistry::with_builtins()),
+                }))
+                .add_edge("seed_capability_input", "capability_task")
+                .build()
+                .expect("trace graph"),
+        );
+        let session = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start session");
+        for _ in 0..2 {
+            engine.run_step(&session).await.expect("step runs");
+        }
+
+        let run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("run context")
+            .get("_run_id")
+            .expect("run id stamped");
+        // Explicit expected path (never recomputed with the helper under
+        // test): exactly one `.nexus42` segment.
+        let trace_path = home
+            .path()
+            .join(".nexus42")
+            .join("acp")
+            .join("runs")
+            .join(&run_id)
+            .join("trace.jsonl");
+        let content = std::fs::read_to_string(&trace_path).expect("trace file written");
+        assert!(
+            !nexus_home.join(".nexus42").exists(),
+            "the nexus root must not be doubled"
+        );
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 2, "start and finish events: {content}");
+        let started: serde_json::Value = serde_json::from_str(lines[0]).expect("start line");
+        let finished: serde_json::Value = serde_json::from_str(lines[1]).expect("finish line");
+        assert_eq!(started["event"], "capability_call_started");
+        assert_eq!(finished["event"], "capability_call_finished");
+        assert_eq!(finished["status"], "completed");
     }
 
     /// v1.195 P0-T6: the applied-version marker distinguishes a LEGACY run

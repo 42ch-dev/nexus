@@ -29,6 +29,10 @@ tracing = { workspace = true }
 # I-000299 (D36): the audited native bridge that carries the replaced
 # document's access policy onto the atomic replacement.
 nexus-config-metadata = { path = "../nexus-config-metadata" }
+# I-000628: the per-run trace DTOs the shared trace writer serializes. One-way
+# edge (contracts is a leaf); the writer itself lives here because this crate
+# owns the `acp/runs/<run_id>/trace.jsonl` layout.
+nexus-contracts = { path = "../nexus-contracts" }
 
 [dev-dependencies]
 tempfile = "3"

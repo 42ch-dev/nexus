@@ -200,6 +200,52 @@ describe('ApproveDisclosure — live apply state (compose path)', () => {
     expect(onApply).toHaveBeenCalledWith(superseded);
   });
 
+  it('does not silently re-aim a lost selection: no apply, explicit choice required', () => {
+    const onApply = vi.fn();
+    const onSelectApplyTarget = vi.fn();
+    const base: Parameters<typeof ApproveDisclosure>[0] = {
+      open: true,
+      onOpenChange: () => {},
+      status: 'ready',
+      trajectory: simulationTrajectory(),
+      error: null,
+      onApprove: () => {},
+      onApply,
+      onSelectApplyTarget,
+      applyTargetId: 'apr_000',
+      application: {
+        kind: 'refused',
+        message: 'This approval no longer exists. Reload the approval list and choose another.',
+        copy: { key: 'strategy.apply.refusal.approvalNotFound' },
+      },
+      appliedStatus: appliedStatus({ newest_approval: approvalRow('apr_456', 4) }),
+    };
+
+    const { rerender } = renderInApp(
+      <ApproveDisclosure
+        {...base}
+        approvals={[approvalRow('apr_456', 4), approvalRow('apr_000', 2)]}
+      />,
+    );
+    expect(targetSelect()).toHaveValue('apr_000');
+    expect(applyButton()).toBeEnabled();
+
+    // The refused older approval is gone from the refetched list; the newest
+    // approval must not be picked up as a forward apply in its place.
+    rerender(<ApproveDisclosure {...base} approvals={[approvalRow('apr_456', 4)]} />);
+
+    expect(targetSelect()).toHaveValue('apr_000');
+    expect(targetSelect()).not.toHaveValue('apr_456');
+    expect(screen.getByTestId('apply-target-lost')).toHaveTextContent(
+      'The selected approval is no longer available',
+    );
+    expect(applyButton()).toBeDisabled();
+    expect(screen.getByTestId('apply-refused')).toHaveTextContent(
+      'This approval no longer exists',
+    );
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
   it('picking another listed approval aims Apply at it', () => {
     const onSelectApplyTarget = vi.fn();
     renderDisclosure({

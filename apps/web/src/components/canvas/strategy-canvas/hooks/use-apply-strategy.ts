@@ -22,49 +22,78 @@ import { queryKeys } from '@/lib/nexus/query-keys';
 /** One immutable apply row, as the wire returns it. */
 export type AppliedStrategy = NonNullable<StrategyAppliedStatus['current_apply']>;
 
+/** Translation identity for a named refusal; the rendering component resolves it. */
+export interface RefusalCopy {
+  key: string;
+  params?: Record<string, unknown>;
+}
+
 export type ApplyRenderState =
   | { kind: 'pending' }
   | { kind: 'applied'; applied: AppliedStrategy }
-  | { kind: 'refused'; message: string };
+  | { kind: 'refused'; message: string; copy: RefusalCopy | null };
 
-/** Recovery copy for a named apply refusal; an unnamed one keeps the human message. */
-export function applyRefusalMessage(error: NexusClientError): string {
+/** Translation identity for a named apply refusal; null when only the human message exists. */
+export function applyRefusalCopy(error: NexusClientError): RefusalCopy | null {
   const details = (error.details ?? {}) as Record<string, unknown>;
   const str = (value: unknown) => (typeof value === 'string' ? value : '');
   switch (details.reason) {
     case 'already_applied':
-      return i18n.t('strategy.apply.refusal.alreadyApplied', { ns: 'canvas' });
+      return { key: 'strategy.apply.refusal.alreadyApplied' };
     case 'approval_hash_changed':
-      return i18n.t('strategy.apply.refusal.hashChanged', { ns: 'canvas' });
+      return { key: 'strategy.apply.refusal.hashChanged' };
     case 'approval_not_found':
-      return i18n.t('strategy.apply.refusal.approvalNotFound', { ns: 'canvas' });
+      return { key: 'strategy.apply.refusal.approvalNotFound' };
     case 'approval_strategy_mismatch':
-      return i18n.t('strategy.apply.refusal.approvalStrategyMismatch', { ns: 'canvas' });
+      return { key: 'strategy.apply.refusal.approvalStrategyMismatch' };
     case 'strategy_not_user_preset':
-      return i18n.t('strategy.apply.refusal.notUserPreset', { ns: 'canvas' });
+      return { key: 'strategy.apply.refusal.notUserPreset' };
     case 'strategy_has_no_schedule':
-      return i18n.t('strategy.apply.refusal.noSchedule', { ns: 'canvas' });
+      return { key: 'strategy.apply.refusal.noSchedule' };
     case 'document_unbuildable':
-      return i18n.t('strategy.apply.refusal.documentUnbuildable', { ns: 'canvas' });
+      return { key: 'strategy.apply.refusal.documentUnbuildable' };
     case 'pin_changed':
-      return i18n.t('strategy.apply.refusal.pinChanged', {
-        ns: 'canvas',
-        id: str(details.package_id),
-        version: str(details.package_version),
-        recorded: str(details.recorded_content_hash),
-        current: str(details.scanned_content_hash),
-      });
+      return {
+        key: 'strategy.apply.refusal.pinChanged',
+        params: {
+          id: str(details.package_id),
+          version: str(details.package_version),
+          recorded: str(details.recorded_content_hash),
+          current: str(details.scanned_content_hash),
+        },
+      };
     case 'pin_unavailable':
-      return i18n.t('strategy.apply.refusal.pinUnavailable', {
-        ns: 'canvas',
-        id: str(details.package_id),
-        version: str(details.package_version),
-      });
-    case 'approval_pins_unverifiable':
-      return i18n.t('strategy.apply.refusal.pinsUnverifiable', { ns: 'canvas' });
+      return {
+        key: 'strategy.apply.refusal.pinUnavailable',
+        params: {
+          id: str(details.package_id),
+          version: str(details.package_version),
+        },
+      };
+    case 'approval_pins_unverifiable': {
+      // The core prefixes a registry read failure with `pattern registry `;
+      // package ids in an invalid-record detail may also contain "registry",
+      // so a broad keyword match would misroute that case. Neither branch
+      // forwards the free-form detail: it can carry absolute (including UNC,
+      // space-containing) paths and raw OS errors. The localized copy alone
+      // gives the recovery.
+      const detail = str(details.pin_detail);
+      return detail.startsWith('pattern registry ')
+        ? { key: 'strategy.apply.refusal.pinsRegistryUnreadable' }
+        : { key: 'strategy.apply.refusal.pinsRecordInvalid' };
+    }
     default:
-      return str(details.message) || error.message;
+      return null;
   }
+}
+
+/** Recovery copy for a named apply refusal; an unnamed one keeps the human message. */
+export function applyRefusalMessage(error: NexusClientError): string {
+  const copy = applyRefusalCopy(error);
+  if (copy) return i18n.t(copy.key, { ns: 'canvas', ...copy.params });
+  const details = (error.details ?? {}) as Record<string, unknown>;
+  const message = details.message;
+  return typeof message === 'string' && message !== '' ? message : error.message;
 }
 
 /**
@@ -197,15 +226,34 @@ export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
           writeIfLatest(target, client, requestId, { kind: 'applied', applied });
           return applied;
         } catch (error) {
-          writeIfLatest(target, client, requestId, {
-            kind: 'refused',
-            message:
-              error instanceof NexusClientError
-                ? applyRefusalMessage(error)
-                : error instanceof Error
-                  ? error.message
-                  : String(error),
-          });
+          if (error instanceof NexusClientError) {
+            const details = (error.details ?? {}) as Record<string, unknown>;
+            // The refusal names an approval this client's list could not have
+            // known about; the stale reads must recover on their own.
+            if (
+              details.reason === 'approval_not_found' ||
+              details.reason === 'approval_strategy_mismatch' ||
+              details.reason === 'already_applied'
+            ) {
+              void queryClient.invalidateQueries({
+                queryKey: queryKeys.strategies.approvals(target),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: queryKeys.strategies.applied(target),
+              });
+            }
+            writeIfLatest(target, client, requestId, {
+              kind: 'refused',
+              message: applyRefusalMessage(error),
+              copy: applyRefusalCopy(error),
+            });
+          } else {
+            writeIfLatest(target, client, requestId, {
+              kind: 'refused',
+              message: error instanceof Error ? error.message : String(error),
+              copy: null,
+            });
+          }
           throw error;
         } finally {
           // Cleanup belongs to the operation itself, so the returned promise can

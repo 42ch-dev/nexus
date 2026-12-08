@@ -333,7 +333,7 @@
       "listingUnreadable": "The pattern listing is unreadable: {{message}}. Unbound required slots are unknown, so approval is not ready.",
       "listingPending": "The pattern listing has not loaded yet. Unbound required slots are unknown, so approval is not ready.",
       "pinChanged": "Pattern {{id}}@{{version}} changed: recorded {{recorded}}, current {{current}}. Recompose and simulate again before approval.",
-      "alreadyApproved": "This exact content is already approved as {{approvalId}}. If you restored the original pinned bundle or registry access, retry applying that snapshot instead of approving again."
+      "alreadyApproved": "This exact content is already approved as {{approvalId}}. Edit the candidate and re-simulate it, then approve the new snapshot. If you were recovering a pinned bundle or registry access failure, restore access and retry applying this existing snapshot instead."
     },
     "apply": {
       "action": "Apply snapshot",
@@ -349,19 +349,23 @@
       "targetOption": "{{approvalId}} · revision {{revision}}",
       "targetsUnreadable": "Apply targets are unreadable: {{message}}.",
       "targetsPending": "Approvals are still loading. Apply is unavailable until the list arrives.",
+      "targetsRefreshing": "Refreshing approvals. Apply is unavailable until the list arrives.",
       "targetsEmpty": "No approval exists yet. Approve a candidate to create the snapshot Apply installs.",
+      "targetLost": "The selected approval is no longer available. Choose another approval before applying.",
+      "targetUnavailableOption": "{{approvalId}} — no longer available",
       "rollbackNote": "Applying this earlier approval rolls production back to it. Apply history is append-only — no apply row is deleted.",
       "refusal": {
-        "alreadyApplied": "This approval is already the running identity. For an actual rollback, use the rollback path with a superseded approval; applying a newer approval moves production forward.",
-        "hashChanged": "The approved document no longer hashes to the identity the approval recorded. Re-approve the candidate before applying it.",
+        "alreadyApplied": "This approval is already the applied identity. Refresh or recheck the applied document, or open the compose/approval view to choose another valid snapshot.",
+        "hashChanged": "This frozen snapshot is damaged: its document no longer hashes to the identity the approval recorded, so it cannot be applied. Edit the candidate, re-simulate and approve a new snapshot, then apply it.",
         "approvalNotFound": "This approval no longer exists. Reload the approval list and choose another.",
         "approvalStrategyMismatch": "This approval belongs to another strategy. Reload the approval list and choose one from this strategy.",
         "notUserPreset": "Only a user-authored preset can be applied. This strategy's source does not accept an apply.",
         "noSchedule": "This strategy has no schedule, so applying it would run nothing. Add a schedule, then apply.",
         "documentUnbuildable": "The approved document cannot become a runnable graph. Re-approve a buildable candidate before applying.",
-        "pinChanged": "Pattern {{id}}@{{version}} changed: recorded {{recorded}}, current {{current}}. Restore the original pinned bundle access, then retry applying this snapshot.",
+        "pinChanged": "Pattern {{id}}@{{version}} changed: recorded {{recorded}}, current {{current}}. Restore the original pinned content at the recorded hash, then retry applying this snapshot; or select another valid snapshot or a new candidate.",
         "pinUnavailable": "Pattern {{id}}@{{version}} is unavailable. Restore the original pinned bundle or registry access, then retry applying this snapshot.",
-        "pinsUnverifiable": "This approval's pattern pins cannot be verified. Restore the original pinned bundle or registry access, then retry applying this snapshot."
+        "pinsRegistryUnreadable": "The pattern registry is unreadable. Restore registry access, then retry applying this snapshot.",
+        "pinsRecordInvalid": "The frozen snapshot's pins are invalid. Select another valid snapshot, or edit the candidate, re-simulate and approve a new one."
       }
     },
     "draftTransitionEditor": "Draft transition editor",

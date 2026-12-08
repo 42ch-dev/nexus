@@ -276,8 +276,16 @@ pub enum IrOuterGraphError {
         remedy: String,
     },
     /// An instruction template (an inner step's prompt or an
-    /// `exit_when.llm_judge` judge prompt) resolves to nothing, so its task
-    /// would run without instructions.
+    /// `exit_when.llm_judge` judge prompt) cannot be resolved from
+    /// `template_source`, so the IR intake refuses to build it. An inner step
+    /// would then prompt the Host with nothing, and a judge naming a path would
+    /// read that bundle-relative path as its instructions.
+    ///
+    /// The IR intake refuses a template-less instruction of either kind. That is
+    /// its deliberate divergence from YAML, which accepts both: an inner step
+    /// prompts the Host with an empty prompt, and a judge logs a warning, records
+    /// `_judge_reason` and returns `WaitForInput` without being invoked. The
+    /// refusal is the strict choice, not a claim about what the judge would run.
     #[error(
         "ir_unresolved_template: node {node} template {template:?} {template_source}; the task must \
          carry non-empty instructions"
@@ -393,13 +401,22 @@ fn refuse_unmappable(document: &WorkflowDocument) -> Result<(), IrOuterGraphErro
 /// answer for its `template` paths: an inner step's prompt through
 /// [`build_inner_graphs`] (`unwrap_or_default()` would reach the Host as a
 /// zero-instruction prompt) and an `exit_when.llm_judge` prompt through
-/// [`StateCompositeTask::with_resolved_template`] (an unresolved bundle path
-/// would reach the judge as its instructions). Both are refused here, by node
-/// and path, before any task is built. `IrTemplateSource::OwnSource` resolves
-/// nothing, so an applied user document that names a template is refused rather
-/// than served another package's bytes from a colliding embedded id. The YAML
-/// intake needs no such check for inner steps: its loader validates those assets
-/// against the bundle root at load time.
+/// [`StateCompositeTask::with_resolved_template`] (a named path that resolves
+/// nothing stays in place, so the judge would receive the bundle-relative path
+/// as its instructions). Both are refused here, by node and path, before any
+/// task is built.
+///
+/// The IR intake refuses a template-less instruction of either kind, its
+/// deliberate divergence from YAML: YAML accepts both, an inner step then
+/// prompts the Host with an empty prompt, and a judge logs a warning, records
+/// `_judge_reason` and returns `WaitForInput` without being invoked. This intake
+/// does not rely on either fallback — an instruction with no prompt is a
+/// refusal here, not an empty prompt or a silent wait.
+/// `IrTemplateSource::OwnSource` resolves nothing, so an applied user document
+/// that names a template is refused rather than served another package's bytes
+/// from a colliding embedded id. The YAML intake needs no such check for inner
+/// steps: its loader validates those assets against the bundle root at load
+/// time.
 fn refuse_unresolved_templates(
     manifest: &PresetManifest,
     preset_id: &str,
@@ -554,8 +571,13 @@ fn validate_wired_topology(
 /// the Host with zero instructions. `exit_when.llm_judge` follows the same
 /// convention: the composite task resolves `template_file` to its content
 /// through `with_resolved_template`, exactly as the wired YAML builder does, and
-/// an unresolvable judge prompt is refused for the same reason — otherwise the
-/// judge would be invoked with the bundle path as its instructions.
+/// a named judge prompt that resolves nothing is refused for the same reason —
+/// otherwise the judge would be invoked with the bundle path as its
+/// instructions. A template-less instruction of either kind is refused too, and
+/// that is this intake's deliberate divergence from YAML: YAML accepts both, so
+/// an inner step prompts the Host with an empty prompt, and a judge logs a
+/// warning, records `_judge_reason` and returns `WaitForInput` without being
+/// invoked. The IR intake refuses rather than inherit either fallback.
 ///
 /// # Errors
 /// `Unmappable` / `Unprojected` when the document uses a concept this adapter
@@ -2118,10 +2140,12 @@ states:
         serde_json::from_value(document).expect("mutated fixture is a valid workflow document")
     }
 
-    /// §8.2.1 `ir_unresolved_template`: a template-less `exit_when.llm_judge` has
-    /// no content to resolve, so both intake sources refuse it exactly as they
-    /// refuse a named template that resolves to nothing. Enabling the judge here
-    /// would hand it zero instructions.
+    /// §8.2.1 `ir_unresolved_template`: a template-less `exit_when.llm_judge` is
+    /// refused, exactly like a named template that resolves to nothing and
+    /// exactly like a template-less inner step. Both refusals are the IR intake's
+    /// deliberate divergence from YAML: YAML accepts them, so the inner step
+    /// prompts the Host with an empty prompt, and the judge logs a warning,
+    /// records `_judge_reason` and returns `WaitForInput` without being invoked.
     #[test]
     fn ir_refuses_a_judge_without_a_template() {
         let caps = Arc::new(test_capability_registry());
