@@ -187,7 +187,6 @@ export function StrategyCanvas({ presetId, onApproveCandidate }: StrategyCanvasP
   }
 
   function handleApprove() {
-    if (trajectoryMismatch) return;
     application.dismissApplication();
     setApplyTargetId(null);
     void approval
