@@ -5,12 +5,11 @@
 //! `~/.nexus42/acp/runs/<run_id>/trace.jsonl` from the trusted home root,
 //! validates the run id, appends one JSON line per event and flushes.
 //!
-//! This module only re-exports the CLI-facing names so existing callers stay
-//! unchanged.
+//! This module only re-exports the CLI-facing names the CLI still uses, so
+//! existing callers stay unchanged.
 
 pub use nexus_home_layout::trace::{
-    append_trace_event, flush_trace_writer, generate_capability_call_id, generate_run_id,
-    NexusCapabilityCallId, NexusRunId, NexusTraceEvent,
+    append_trace_event, flush_trace_writer, generate_run_id, NexusRunId, NexusTraceEvent,
 };
 
 #[cfg(test)]
