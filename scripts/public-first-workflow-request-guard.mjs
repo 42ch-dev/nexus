@@ -133,6 +133,12 @@
  * not cover a runtime that dispatches through another primitive — that drift
  * shows up as a missing `admitted` event and must block the run rather than be
  * worked around.
+ *
+ * Cost: on Windows the attempt-directory DACL check starts one synchronous
+ * PowerShell process on every guard load (bounded by `WINDOWS_ACL_TIMEOUT_MS`).
+ * That is a deliberate, documented price: caching or backgrounding it would let
+ * a directory be trusted on stale or unverified evidence, which is the failure
+ * this check exists to prevent.
  */
 
 import {

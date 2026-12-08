@@ -1893,58 +1893,64 @@ test('a marker landing during the admitted record write denies before the transp
   });
 });
 
-test('a simulated Windows ACL decides attempt-directory trust', async () => {
-  await withEndpoint('ok', async (endpoint) => {
-    // The Windows path is exercised through the injected platform, a fake
-    // SystemRoot and a stubbed ACL query — never a live Windows host, PATH or
-    // working-directory `powershell.exe`, or a real script file.
-    for (const [mode, denial, executes] of WINDOWS_ACL_CASES) {
-      const attemptDir = makeAttemptDir();
-      const requestsBefore = endpoint.requests.length;
-      const child = await runGuardChild({
-        attemptDir,
-        allowedUrl: endpoint.url,
-        dshRealpath: ENTRY_PATH,
-        spec: singleSpec(endpoint.url),
-        preloads: [SPY_PATH, windowsAclPath(mode), GUARD_PATH],
-      });
-      assertChildRan(child, `windows-acl-${mode}`);
+// POSIX-host simulation only: it needs symlink creation (unprivileged on some
+// Windows hosts) and it overrides the platform, so a real win32 host is skipped.
+test(
+  'a simulated Windows ACL decides attempt-directory trust',
+  { skip: process.platform === 'win32' },
+  async () => {
+    await withEndpoint('ok', async (endpoint) => {
+      // The Windows path is exercised through the injected platform, a fake
+      // SystemRoot and a stubbed ACL query — never a live Windows host, PATH or
+      // working-directory `powershell.exe`, or a real script file.
+      for (const [mode, denial, executes] of WINDOWS_ACL_CASES) {
+        const attemptDir = makeAttemptDir();
+        const requestsBefore = endpoint.requests.length;
+        const child = await runGuardChild({
+          attemptDir,
+          allowedUrl: endpoint.url,
+          dshRealpath: ENTRY_PATH,
+          spec: singleSpec(endpoint.url),
+          preloads: [SPY_PATH, windowsAclPath(mode), GUARD_PATH],
+        });
+        assertChildRan(child, `windows-acl-${mode}`);
 
-      const execs = child.result.trace.filter((entry) => entry.kind === 'acl-exec');
-      if (executes) {
-        // Only the absolute system PowerShell may run, with the fixed encoded
-        // command: no script file, and no attempt path in the command line.
-        assert.equal(execs.length, 1, mode);
-        const [exec] = execs;
-        assert.equal(isAbsolute(exec.command), true, mode);
-        assert.equal(
-          exec.command.endsWith(
-            sep + ['System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'].join(sep),
-          ),
-          true,
-          `${mode}: ${exec.command}`,
-        );
-        assert.deepEqual(exec.args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand'], mode);
-        assert.equal(exec.args.includes('-File'), false, mode);
-        assert.equal(exec.args.join(' ').includes(attemptDir), false, mode);
-        assert.equal(exec.args.at(-1).length > 20, true, mode);
-      } else {
-        assert.equal(execs.length, 0, `${mode}: an untrusted executable was run`);
-      }
+        const execs = child.result.trace.filter((entry) => entry.kind === 'acl-exec');
+        if (executes) {
+          // Only the absolute system PowerShell may run, with the fixed encoded
+          // command: no script file, and no attempt path in the command line.
+          assert.equal(execs.length, 1, mode);
+          const [exec] = execs;
+          assert.equal(isAbsolute(exec.command), true, mode);
+          assert.equal(
+            exec.command.endsWith(
+              sep + ['System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'].join(sep),
+            ),
+            true,
+            `${mode}: ${exec.command}`,
+          );
+          assert.deepEqual(exec.args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand'], mode);
+          assert.equal(exec.args.includes('-File'), false, mode);
+          assert.equal(exec.args.join(' ').includes(attemptDir), false, mode);
+          assert.equal(exec.args.at(-1).length > 20, true, mode);
+        } else {
+          assert.equal(execs.length, 0, `${mode}: an untrusted executable was run`);
+        }
 
-      if (denial === null) {
-        assert.equal(firstAttempt(child).status, 200, mode);
-        assert.equal(endpoint.requests.length, requestsBefore + 1, mode);
-        assert.equal(existsSync(join(attemptDir, 'spent')), true, mode);
-        continue;
+        if (denial === null) {
+          assert.equal(firstAttempt(child).status, 200, mode);
+          assert.equal(endpoint.requests.length, requestsBefore + 1, mode);
+          assert.equal(existsSync(join(attemptDir, 'spent')), true, mode);
+          continue;
+        }
+        assert.equal(firstAttempt(child).error?.code, denial, mode);
+        assert.equal(child.result.transport.dispatches, 0, mode);
+        assert.equal(endpoint.requests.length, requestsBefore, mode);
+        assert.equal(existsSync(join(attemptDir, 'spent')), false, mode);
       }
-      assert.equal(firstAttempt(child).error?.code, denial, mode);
-      assert.equal(child.result.transport.dispatches, 0, mode);
-      assert.equal(endpoint.requests.length, requestsBefore, mode);
-      assert.equal(existsSync(join(attemptDir, 'spent')), false, mode);
-    }
-  });
-});
+    });
+  },
+);
 
 test('a missing global fetch is an unsupported transport, not a bypass', async () => {
   await withEndpoint('ok', async (endpoint) => {
