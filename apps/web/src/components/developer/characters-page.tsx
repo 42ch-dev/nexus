@@ -929,6 +929,17 @@ interface KnowledgeSaveState {
 const EMPTY_SAVE_STATE: KnowledgeSaveState = { inFlight: 0, rejectedRevision: -1 };
 
 /**
+ * Edit sessions are opaque and module-scoped: a per-mount counter restarts at 0,
+ * so a settlement from an unmounted section could carry the same id as the
+ * remounted section's first session and close its fresh draft.
+ */
+let lastEditSessionId = 0;
+const allocateEditSessionId = () => {
+  lastEditSessionId += 1;
+  return lastEditSessionId;
+};
+
+/**
  * Only a refused `expected_revision` is a stale edit. The same 409 also carries
  * role contention (`character_busy`), which says nothing about the row's
  * revision and must not evict or relabel the draft.
@@ -1105,7 +1116,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   });
   const saveState = saveStateQuery.data ?? EMPTY_SAVE_STATE;
   const openEntry = (entryId: string | null) => {
-    sessionRef.current += 1;
+    sessionRef.current = allocateEditSessionId();
     editingRef.current = entryId;
     setEditingId(entryId);
   };

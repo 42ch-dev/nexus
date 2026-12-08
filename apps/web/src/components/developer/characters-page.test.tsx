@@ -1122,6 +1122,66 @@ describe('CharactersPage', () => {
         );
       });
 
+      it('keeps a fresh session when an old save settles after a remount', async () => {
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        const releases: Array<() => void> = [];
+        let stored: Record<string, unknown> = { ...entry };
+        const saves: Record<string, unknown>[] = [];
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, () =>
+            HttpResponse.json({ item: stored, summary: 'the harbor pilot' }),
+          ),
+          http.patch(detailUrl, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            saves.push(body);
+            await new Promise<void>((resolve) => {
+              releases.push(resolve);
+            });
+            stored = {
+              ...stored,
+              revision: (stored.revision as number) + 1,
+              canonical_name: String(body.canonical_name),
+            };
+            return HttpResponse.json({ item: stored, summary: 'the harbor pilot' });
+          }),
+        ]);
+
+        const user = userEvent.setup();
+        await openArtifacts(user, productionQueryClient());
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        const firstForm = await screen.findByRole('form', { name: 'Edit entry' });
+        const firstName = await within(firstForm).findByLabelText('Canonical name');
+        await user.clear(firstName);
+        await user.type(firstName, 'Mira Vell');
+        await user.click(within(firstForm).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(releases).toHaveLength(1));
+
+        // Unmount the whole section and open a new session of the same entry: its
+        // id must not collide with the pending save's session id.
+        await user.click(screen.getByRole('button', { name: 'Artifacts' }));
+        await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit entry' })).toBeNull());
+        await user.click(screen.getByRole('button', { name: 'Artifacts' }));
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+
+        const form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira');
+        const nameInput = within(form).getByLabelText('Canonical name');
+        await user.clear(nameInput);
+        await user.type(nameInput, 'Mira Vale');
+
+        releases[0]();
+
+        // The old success seeds the row but must not close this new session.
+        await within(form).findByText(/changed elsewhere while you were editing/);
+        expect(screen.getByRole('form', { name: 'Edit entry' })).toBe(form);
+        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vale');
+        expect(saves).toHaveLength(1);
+      });
+
       it('deletes an entry with the list revision as a query member', async () => {
         let deletedUrl = '';
         useArtifactsPage([
