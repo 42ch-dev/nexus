@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use nexus_contracts::local::orchestration::WorkArtifactCommitInput;
 use sqlx::SqlitePool;
 
-use crate::{CapabilityError, WorkArtifactBatchEntry, WorkArtifactBatchInput, WorkspaceExecutor};
+use crate::{
+    CapabilityError, WorkArtifactBatchEntry, WorkArtifactBatchError, WorkArtifactBatchInput,
+    WorkspaceExecutor,
+};
 
 /// The injected executor, or the house "provider not wired" refusal.
 ///
@@ -352,6 +355,9 @@ pub async fn commit_work_bytes(
 /// batch instead of once per file; an executor without a batch implementation
 /// falls back to one commit per artifact.
 ///
+/// Returns how many artifacts landed. A refusal carries the landed prefix so a
+/// caller can undo exactly the writes that changed the tree.
+///
 /// # Errors
 /// Propagates the executor's refusal for the first artifact it refuses;
 /// nothing after it is committed.
@@ -360,7 +366,7 @@ pub async fn commit_work_bytes_batch(
     workspace_root: &Path,
     work_ref: &str,
     artifacts: Vec<(PathBuf, String)>,
-) -> Result<(), CapabilityError> {
+) -> Result<usize, WorkArtifactBatchError> {
     executor
         .commit_work_artifact_batch(WorkArtifactBatchInput {
             workspace_root: workspace_root.to_string_lossy().into_owned(),

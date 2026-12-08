@@ -25,7 +25,9 @@ use async_trait::async_trait;
 use nexus_capability::builtins::{
     EssayProjectScaffold, GameBibleProjectScaffold, NovelProjectScaffold, ScriptProjectScaffold,
 };
-use nexus_capability::{Capability, CapabilityError, WorkArtifactBatchInput, WorkspaceExecutor};
+use nexus_capability::{
+    Capability, CapabilityError, WorkArtifactBatchError, WorkArtifactBatchInput, WorkspaceExecutor,
+};
 use nexus_contracts::local::orchestration::{
     WorkArtifactCommitInput, WorkArtifactCommitOutput, WorkspaceCommitInput, WorkspaceCommitOutput,
     WorkspaceOpenInput, WorkspaceOpenOutput,
@@ -107,7 +109,7 @@ impl WorkspaceExecutor for FailOnChild {
     async fn commit_work_artifact_batch(
         &self,
         batch: WorkArtifactBatchInput,
-    ) -> Result<(), CapabilityError> {
+    ) -> Result<usize, WorkArtifactBatchError> {
         let Some(index) = batch
             .artifacts
             .iter()
@@ -115,15 +117,17 @@ impl WorkspaceExecutor for FailOnChild {
         else {
             return self.inner.commit_work_artifact_batch(batch).await;
         };
-        let mut landed = batch;
-        landed.artifacts.truncate(index);
-        if !landed.artifacts.is_empty() {
-            self.inner.commit_work_artifact_batch(landed).await?;
-        }
-        Err(CapabilityError::Forbidden(format!(
-            "injected refusal for {}",
-            self.fail_on
-        )))
+        let mut prefix = batch;
+        prefix.artifacts.truncate(index);
+        let landed = if prefix.artifacts.is_empty() {
+            0
+        } else {
+            self.inner.commit_work_artifact_batch(prefix).await?
+        };
+        Err(WorkArtifactBatchError {
+            landed,
+            error: CapabilityError::Forbidden(format!("injected refusal for {}", self.fail_on)),
+        })
     }
 }
 
@@ -182,7 +186,7 @@ impl WorkspaceExecutor for BatchCalls {
     async fn commit_work_artifact_batch(
         &self,
         batch: WorkArtifactBatchInput,
-    ) -> Result<(), CapabilityError> {
+    ) -> Result<usize, WorkArtifactBatchError> {
         self.batches.fetch_add(1, Ordering::SeqCst);
         self.inner.commit_work_artifact_batch(batch).await
     }
@@ -674,6 +678,161 @@ async fn a_later_port_refusal_restores_the_canonical_tree() {
         "the failed batch must release the Work lock"
     );
     assert_one_lock_cycle(&lock_transitions(&fx.pool, work_id).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_refused_escape_rolls_back_only_the_landed_prefix() {
+    let fx = fixture().await;
+    let _cwd = CwdGuard::enter(fx.cwd.path());
+
+    // Per scaffold: the artifacts the batch lands before the refusal, the path
+    // that escapes the Work as a symlink, and a normal file that exists after
+    // it but is never attempted.
+    let cases: [(&str, &str, &[&str], &str, &str); 3] = [
+        (
+            "wrk_prefix_essay",
+            "prefix-essay",
+            &["README.md"],
+            "Outlines/outline.md",
+            "Drafts/draft.md",
+        ),
+        (
+            "wrk_prefix_bible",
+            "prefix-bible",
+            &["README.md", "Design/overview.md"],
+            "Design/pillars.md",
+            "Design/mechanics.md",
+        ),
+        (
+            "wrk_prefix_script",
+            "prefix-script",
+            &["README.md", "Scripts/script.md"],
+            "Beats/beat-sheet.md",
+            "Characters/characters.md",
+        ),
+    ];
+
+    for (index, (work_id, work_ref, landed, refused, unattempted)) in cases.into_iter().enumerate()
+    {
+        works::create_work(&fx.pool, &work_record(work_id))
+            .await
+            .expect("works row");
+
+        // The refused link points at a readable and writable file outside the
+        // Work: a rollback that "restores" it would rewrite those bytes and
+        // move their mtime.
+        let outside = tempfile::tempdir().expect("outside dir");
+        let outside_target = outside.path().join("target.md");
+        std::fs::write(&outside_target, format!("outside {index}\n")).expect("outside bytes");
+        let outside_before = std::fs::metadata(&outside_target)
+            .expect("outside metadata")
+            .modified()
+            .expect("outside mtime");
+
+        let work_dir = fx.root.path().join("Works").join(work_ref);
+        let refused_path = work_dir.join(refused);
+        std::fs::create_dir_all(refused_path.parent().expect("refused parent"))
+            .expect("refused parent dir");
+        std::os::unix::fs::symlink(&outside_target, &refused_path).expect("escaping symlink");
+
+        // A normal file the batch never reaches: its snapshot must not be
+        // restored either, so a same-bytes restore would still show in mtime.
+        let unattempted_path = work_dir.join(unattempted);
+        std::fs::create_dir_all(unattempted_path.parent().expect("unattempted parent"))
+            .expect("unattempted parent dir");
+        let user_bytes = format!("USER {index}\n");
+        std::fs::write(&unattempted_path, &user_bytes).expect("user file");
+        let unattempted_before = std::fs::metadata(&unattempted_path)
+            .expect("user metadata")
+            .modified()
+            .expect("user mtime");
+
+        let executor = Some(Arc::clone(&fx.executor));
+        let cap: Arc<dyn Capability> = match index {
+            0 => Arc::new(
+                EssayProjectScaffold::with_pool((*fx.pool).clone())
+                    .with_workspace_executor(executor),
+            ),
+            1 => Arc::new(
+                GameBibleProjectScaffold::with_pool((*fx.pool).clone())
+                    .with_workspace_executor(executor),
+            ),
+            _ => Arc::new(
+                ScriptProjectScaffold::with_pool((*fx.pool).clone())
+                    .with_workspace_executor(executor),
+            ),
+        };
+
+        let err = cap
+            .run(json!({
+                "creator_id": CREATOR,
+                "work_id": work_id,
+                "work_ref": work_ref,
+                "title": format!("Prefix {index}"),
+            }))
+            .await
+            .expect_err("the port refuses the escaping link");
+        assert!(
+            matches!(err, CapabilityError::Forbidden(_)),
+            "{work_id}: expected the boundary refusal, got: {err}"
+        );
+
+        for rel in landed {
+            assert!(
+                !work_dir.join(rel).exists(),
+                "{work_id}: the landed prefix file {rel} must be rolled back"
+            );
+        }
+        let link = std::fs::symlink_metadata(&refused_path)
+            .expect("the refused link must survive the rollback");
+        assert!(
+            link.file_type().is_symlink(),
+            "{work_id}: the refused path must not be replaced by a file"
+        );
+        assert_eq!(
+            std::fs::read_link(&refused_path).expect("link target"),
+            outside_target,
+            "{work_id}: the refused link still points outside"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&outside_target).expect("outside read"),
+            format!("outside {index}\n"),
+            "{work_id}: no rollback write may land through the refused link"
+        );
+        assert_eq!(
+            std::fs::metadata(&outside_target)
+                .expect("outside metadata after")
+                .modified()
+                .expect("outside mtime after"),
+            outside_before,
+            "{work_id}: the outside file's mtime must not change"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&unattempted_path).expect("user file after"),
+            user_bytes,
+            "{work_id}: an unattempted file's bytes must not be rewritten"
+        );
+        assert_eq!(
+            std::fs::metadata(&unattempted_path)
+                .expect("user metadata after")
+                .modified()
+                .expect("user mtime after"),
+            unattempted_before,
+            "{work_id}: an unattempted overwrite snapshot must not be restored"
+        );
+        assert_eq!(
+            stored_work_ref(&fx.pool, work_id).await,
+            None,
+            "{work_id}: the failed scaffold restores the claimed work_ref"
+        );
+        assert_eq!(
+            stored_holder(&fx.pool, work_id).await,
+            None,
+            "{work_id}: the refused batch releases the Work lock"
+        );
+        assert_one_lock_cycle(&lock_transitions(&fx.pool, work_id).await);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

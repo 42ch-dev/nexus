@@ -247,6 +247,20 @@ pub struct WorkArtifactBatchInput {
     pub artifacts: Vec<WorkArtifactBatchEntry>,
 }
 
+/// A failed batch commit and how many of its artifacts had already landed.
+///
+/// A batch writes its artifacts in order and stops at the first refusal, so the
+/// landed prefix is the only part of it that changed the tree. A caller undoing
+/// a failed batch must not touch the rest: they were never written.
+#[derive(Debug)]
+pub struct WorkArtifactBatchError {
+    /// How many artifacts, from the front of the batch, were committed before
+    /// the refusal.
+    pub landed: usize,
+    /// The refusal that stopped the batch.
+    pub error: CapabilityError,
+}
+
 /// Provider trait for production workspace open/commit (v1.188 P3).
 #[async_trait]
 pub trait WorkspaceExecutor: Send + Sync {
@@ -319,6 +333,9 @@ pub trait WorkspaceExecutor: Send + Sync {
     /// once for the whole batch instead of once per artifact; an existing
     /// `daemon:schedule:<id>` holder is written under, never re-acquired.
     ///
+    /// Returns how many artifacts landed: the whole batch on success, and on a
+    /// refusal the prefix already written before it.
+    ///
     /// Default falls back to one [`Self::commit_work_artifact`] per artifact,
     /// so an executor that does not batch keeps its per-file behavior. An
     /// empty batch commits nothing and touches no lock.
@@ -329,12 +346,13 @@ pub trait WorkspaceExecutor: Send + Sync {
     async fn commit_work_artifact_batch(
         &self,
         batch: WorkArtifactBatchInput,
-    ) -> Result<(), CapabilityError> {
+    ) -> Result<usize, WorkArtifactBatchError> {
         let WorkArtifactBatchInput {
             workspace_root,
             work_ref,
             artifacts,
         } = batch;
+        let mut landed = 0;
         for artifact in artifacts {
             self.commit_work_artifact(
                 nexus_contracts::local::orchestration::WorkArtifactCommitInput {
@@ -344,9 +362,11 @@ pub trait WorkspaceExecutor: Send + Sync {
                     content: artifact.content,
                 },
             )
-            .await?;
+            .await
+            .map_err(|error| WorkArtifactBatchError { landed, error })?;
+            landed += 1;
         }
-        Ok(())
+        Ok(landed)
     }
 }
 

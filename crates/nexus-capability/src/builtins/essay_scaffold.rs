@@ -177,19 +177,33 @@ impl ScaffoldTransaction {
 
     /// Commit every staged write as ONE Work batch, so the port resolves the
     /// Work and takes its runtime lock once instead of once per file.
+    ///
+    /// A refused batch lands only a prefix of it, so rollback keeps exactly that
+    /// prefix: an unattempted path must not be removed, and an occupied path the
+    /// port refused must not be restored through — that write would land outside
+    /// the Work.
     async fn flush(
         &mut self,
         executor: &dyn WorkspaceExecutor,
         workspace_root: &Path,
         work_ref: &str,
     ) -> Result<(), CapabilityError> {
-        commit_work_bytes_batch(
-            executor,
-            workspace_root,
-            work_ref,
-            std::mem::take(&mut self.pending),
-        )
-        .await
+        let staged = std::mem::take(&mut self.pending);
+        let targets: Vec<PathBuf> = staged
+            .iter()
+            .map(|(rel_child, _)| workspace_root.join("Works").join(work_ref).join(rel_child))
+            .collect();
+        match commit_work_bytes_batch(executor, workspace_root, work_ref, staged).await {
+            Ok(_) => Ok(()),
+            Err(failure) => {
+                let changed: std::collections::HashSet<&PathBuf> =
+                    targets.iter().take(failure.landed).collect();
+                self.created_files.retain(|path| changed.contains(path));
+                self.overwritten_files
+                    .retain(|(path, _)| changed.contains(path));
+                Err(failure.error)
+            }
+        }
     }
 }
 

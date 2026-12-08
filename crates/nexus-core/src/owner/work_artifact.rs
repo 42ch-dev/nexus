@@ -145,6 +145,19 @@ pub(crate) struct WorkReconcile<'a> {
     pub(crate) dry_run: bool,
 }
 
+/// A failed batch commit and how many of its artifacts had already landed.
+///
+/// The landed prefix is the only part of a failed batch that changed the tree:
+/// the rest were never written, so undoing them would touch paths the port
+/// explicitly refused.
+#[derive(Debug)]
+pub(crate) struct BatchCommitError {
+    /// Artifacts, from the front of the batch, committed before the refusal.
+    pub(crate) landed: usize,
+    /// The refusal that stopped the batch.
+    pub(crate) error: NexusApiError,
+}
+
 /// The single byte-write port for Work artifacts.
 #[allow(async_fn_in_trait)] // matches the `KbStore` precedent (nexus-knowledge)
 pub(crate) trait WorkArtifactPort {
@@ -172,6 +185,9 @@ pub(crate) trait WorkArtifactPort {
     /// acquires no lock. A schedule-driven holder is written under, never
     /// re-acquired or released.
     ///
+    /// Returns how many artifacts landed; a refusal carries the prefix already
+    /// written before it, so a caller can undo exactly that much.
+    ///
     /// The default commits one artifact at a time, so a port that does not
     /// batch keeps per-file behavior.
     ///
@@ -184,7 +200,8 @@ pub(crate) trait WorkArtifactPort {
         workspace_root: &Path,
         work_ref: &str,
         artifacts: Vec<(PathBuf, String)>,
-    ) -> Result<(), NexusApiError> {
+    ) -> Result<usize, BatchCommitError> {
+        let mut landed = 0;
         for (rel_child, content) in artifacts {
             self.commit(WorkArtifactWrite {
                 workspace_root,
@@ -192,9 +209,11 @@ pub(crate) trait WorkArtifactPort {
                 rel_child: &rel_child,
                 content,
             })
-            .await?;
+            .await
+            .map_err(|error| BatchCommitError { landed, error })?;
+            landed += 1;
         }
-        Ok(())
+        Ok(landed)
     }
 
     /// Reconcile one Work's `work_chapters` index with its Markdown tree.
@@ -384,13 +403,15 @@ impl FsWorkArtifactPort {
         WorkLock::acquire(&self.pool, creator_id, work_id, "tool:fs_write").await
     }
 
-    /// Write every artifact under an already-held lock, in batch order.
+    /// Write every artifact under an already-held lock, in batch order, and
+    /// report how many landed before any refusal.
     async fn write_all_locked(
         &self,
         workspace_root: &Path,
         work_ref: &str,
         artifacts: Vec<(PathBuf, String)>,
-    ) -> Result<(), NexusApiError> {
+    ) -> Result<usize, BatchCommitError> {
+        let mut landed = 0;
         for (rel_child, content) in artifacts {
             self.write_locked(WorkArtifactWrite {
                 workspace_root,
@@ -398,9 +419,11 @@ impl FsWorkArtifactPort {
                 rel_child: &rel_child,
                 content,
             })
-            .await?;
+            .await
+            .map_err(|error| BatchCommitError { landed, error })?;
+            landed += 1;
         }
-        Ok(())
+        Ok(landed)
     }
 
     /// Write phase of [`WorkArtifactPort::reconcile`], run while the caller
@@ -543,21 +566,32 @@ impl WorkArtifactPort for FsWorkArtifactPort {
         workspace_root: &Path,
         work_ref: &str,
         artifacts: Vec<(PathBuf, String)>,
-    ) -> Result<(), NexusApiError> {
+    ) -> Result<usize, BatchCommitError> {
         if artifacts.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         for (rel_child, _) in &artifacts {
-            Self::validate_rel_child(work_ref, rel_child)?;
+            Self::validate_rel_child(work_ref, rel_child)
+                .map_err(|error| BatchCommitError { landed: 0, error })?;
         }
-        let (creator_id, work_id) = self.resolve_work(work_ref).await?;
-        if self.schedule_holder_owns(&creator_id, &work_id).await? {
+        let (creator_id, work_id) = self
+            .resolve_work(work_ref)
+            .await
+            .map_err(|error| BatchCommitError { landed: 0, error })?;
+        if self
+            .schedule_holder_owns(&creator_id, &work_id)
+            .await
+            .map_err(|error| BatchCommitError { landed: 0, error })?
+        {
             return self
                 .write_all_locked(workspace_root, work_ref, artifacts)
                 .await;
         }
 
-        let lock = self.acquire_write_lock(&creator_id, &work_id).await?;
+        let lock = self
+            .acquire_write_lock(&creator_id, &work_id)
+            .await
+            .map_err(|error| BatchCommitError { landed: 0, error })?;
         let result = self
             .write_all_locked(workspace_root, work_ref, artifacts)
             .await;
@@ -1174,11 +1208,12 @@ mod tests {
             (PathBuf::from("README.md"), "# Demo\n".to_string()),
         ];
 
-        fixture
+        let landed = fixture
             .port
             .commit_batch(fixture.workspace.path(), WORK_REF, artifacts)
             .await
             .expect("batch commit");
+        assert_eq!(landed, 3, "every artifact of the batch landed");
 
         for (rel, expected) in [
             ("Stories/ch1.md", "# One\n"),
@@ -1201,11 +1236,12 @@ mod tests {
         let fixture = fixture(false).await;
         record_lock_transitions(&fixture.pool).await;
 
-        fixture
+        let landed = fixture
             .port
             .commit_batch(fixture.workspace.path(), WORK_REF, Vec::new())
             .await
             .expect("an empty batch is a no-op");
+        assert_eq!(landed, 0, "an empty batch lands nothing");
 
         assert!(!fixture.workspace.path().join("Works").exists());
         assert!(
@@ -1230,7 +1266,8 @@ mod tests {
                 .commit_batch(fixture.workspace.path(), WORK_REF, artifacts)
                 .await
                 .expect_err("an invalid child refuses the batch");
-            match error {
+            assert_eq!(error.landed, 0, "a shape refusal precedes every byte");
+            match error.error {
                 NexusApiError::InvalidInput { field, reason } => {
                     assert_eq!(field, "rel_child");
                     assert!(reason.contains("Works/demo/"), "{reason}");
@@ -1269,7 +1306,11 @@ mod tests {
             .await
             .expect_err("the second write fails");
 
-        match error {
+        assert_eq!(
+            error.landed, 1,
+            "the port reports the one artifact that landed"
+        );
+        match error.error {
             NexusApiError::Internal { category } => {
                 assert!(category.starts_with("DIR_CREATE_FAILED"), "{category}");
             }
@@ -1311,11 +1352,12 @@ mod tests {
             (PathBuf::from("README.md"), "# Demo\n".to_string()),
         ];
 
-        fixture
+        let landed = fixture
             .port
             .commit_batch(fixture.workspace.path(), WORK_REF, artifacts)
             .await
             .expect("a schedule-driven run writes under its own holder");
+        assert_eq!(landed, 2, "both artifacts landed under the schedule holder");
 
         assert_eq!(
             std::fs::read_to_string(fixture.workspace.path().join("Works/demo/Stories/ch1.md"))
@@ -1356,7 +1398,11 @@ mod tests {
             .await
             .expect_err("an escaping symlink refuses");
 
-        match error {
+        assert_eq!(
+            error.landed, 1,
+            "the prefix artifact landed before the symlink was refused"
+        );
+        match error.error {
             NexusApiError::Forbidden { resource } => {
                 assert!(
                     resource.contains("escapes the Works/demo/ boundary"),

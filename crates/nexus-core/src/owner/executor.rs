@@ -10,7 +10,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nexus_capability::{CapabilityError, WorkArtifactBatchInput, WorkspaceExecutor};
+use nexus_capability::{
+    CapabilityError, WorkArtifactBatchError, WorkArtifactBatchInput, WorkspaceExecutor,
+};
 use nexus_contracts::local::orchestration::{
     WorkArtifactCommitInput, WorkArtifactCommitOutput, WorkspaceCommitInput, WorkspaceCommitOutput,
     WorkspaceOpenInput, WorkspaceOpenOutput, WorkspaceOpenSnapshot,
@@ -18,8 +20,8 @@ use nexus_contracts::local::orchestration::{
 use nexus_home_layout;
 
 use super::work_artifact::{
-    FsWorkArtifactPort, RecordedMutation, RecordingWorkArtifactPort, WorkArtifactPort,
-    WorkArtifactWrite,
+    BatchCommitError, FsWorkArtifactPort, RecordedMutation, RecordingWorkArtifactPort,
+    WorkArtifactPort, WorkArtifactWrite,
 };
 use crate::error::CoreError as NexusApiError;
 use crate::error::CoreResult;
@@ -131,28 +133,38 @@ impl WorkspaceCommitExecutor {
     ///
     /// The production port resolves the Work and acquires its runtime lock
     /// once for the whole batch; the recording port keeps recording each write
-    /// and lands nothing.
+    /// and lands nothing. Both report the landed prefix on a refusal.
     async fn commit_batch_into_selected_port(
         &self,
         workspace_root: &Path,
         work_ref: &str,
         artifacts: Vec<(PathBuf, String)>,
-    ) -> Result<(), CapabilityError> {
+    ) -> Result<usize, WorkArtifactBatchError> {
         match &self.work_artifact {
             WorkArtifactBinding::Filesystem(nexus_home) => {
                 let pool = self.session_manager.pool();
                 FsWorkArtifactPort::new((*pool).clone(), nexus_home.clone())
                     .commit_batch(workspace_root, work_ref, artifacts)
                     .await
-                    .map_err(map_port_error)
+                    .map_err(WorkArtifactBatchError::from)
             }
             WorkArtifactBinding::Recording(port) => port
                 .commit_batch(workspace_root, work_ref, artifacts)
                 .await
-                .map_err(map_port_error),
-            WorkArtifactBinding::Unbound => Err(CapabilityError::InputInvalid(
-                "work artifact commit not wired".into(),
-            )),
+                .map_err(WorkArtifactBatchError::from),
+            WorkArtifactBinding::Unbound => Err(WorkArtifactBatchError {
+                landed: 0,
+                error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
+            }),
+        }
+    }
+}
+
+impl From<BatchCommitError> for WorkArtifactBatchError {
+    fn from(failure: BatchCommitError) -> Self {
+        Self {
+            landed: failure.landed,
+            error: map_port_error(failure.error),
         }
     }
 }
@@ -332,11 +344,12 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
     async fn commit_work_artifact_batch(
         &self,
         batch: WorkArtifactBatchInput,
-    ) -> Result<(), CapabilityError> {
+    ) -> Result<usize, WorkArtifactBatchError> {
         if matches!(self.work_artifact, WorkArtifactBinding::Unbound) {
-            return Err(CapabilityError::InputInvalid(
-                "work artifact commit not wired".into(),
-            ));
+            return Err(WorkArtifactBatchError {
+                landed: 0,
+                error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
+            });
         }
         let WorkArtifactBatchInput {
             workspace_root,
@@ -344,10 +357,12 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
             artifacts,
         } = batch;
         let requested_root =
-            requested_workspace_root(&self.canonical_workspace_root, &workspace_root)?;
+            requested_workspace_root(&self.canonical_workspace_root, &workspace_root)
+                .map_err(|error| WorkArtifactBatchError { landed: 0, error })?;
         let mut staged = Vec::with_capacity(artifacts.len());
         for artifact in artifacts {
-            validate_rel_child(&artifact.rel_child)?;
+            validate_rel_child(&artifact.rel_child)
+                .map_err(|error| WorkArtifactBatchError { landed: 0, error })?;
             staged.push((PathBuf::from(artifact.rel_child), artifact.content));
         }
         self.commit_batch_into_selected_port(&requested_root, &work_ref, staged)
@@ -615,7 +630,7 @@ mod tests {
         let (pool, executor) = seam(home.path(), workspace.path()).await;
         record_lock_transitions(&pool).await;
 
-        executor
+        let landed = executor
             .commit_work_artifact_batch(WorkArtifactBatchInput {
                 workspace_root: workspace.path().to_string_lossy().into_owned(),
                 work_ref: WORK_REF.to_string(),
@@ -636,6 +651,7 @@ mod tests {
             })
             .await
             .expect("batch commit");
+        assert_eq!(landed, 3, "every artifact of the batch landed");
 
         for (rel, expected) in [
             ("Body/chapter-01.md", "# Chapter 1\n"),
@@ -698,9 +714,11 @@ mod tests {
             })
             .await
             .expect_err("a foreign workspace root must be refused");
+        assert_eq!(err.landed, 0, "nothing lands in a refused root");
         assert!(
-            matches!(err, CapabilityError::Forbidden(_)),
-            "expected the confinement refusal, got: {err}"
+            matches!(err.error, CapabilityError::Forbidden(_)),
+            "expected the confinement refusal, got: {}",
+            err.error
         );
 
         let err = executor
@@ -717,9 +735,11 @@ mod tests {
             })
             .await
             .expect_err("a parent-relative child must be refused");
+        assert_eq!(err.landed, 0, "a shape refusal precedes every write");
         assert!(
-            matches!(err, CapabilityError::InputInvalid(_)),
-            "expected the shape refusal, got: {err}"
+            matches!(err.error, CapabilityError::InputInvalid(_)),
+            "expected the shape refusal, got: {}",
+            err.error
         );
         assert!(
             !unrelated.path().join("Works").exists(),
