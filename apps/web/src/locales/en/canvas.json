@@ -363,7 +363,7 @@
         "pinChanged": "Pattern {{id}}@{{version}} changed: recorded {{recorded}}, current {{current}}. Restore the original pinned content at the recorded hash, then retry applying this snapshot; or select another valid snapshot or a new candidate.",
         "pinUnavailable": "Pattern {{id}}@{{version}} is unavailable. Restore the original pinned bundle or registry access, then retry applying this snapshot.",
         "pinsRegistryUnreadable": "The pattern registry is unreadable. Restore registry access, then retry applying this snapshot.",
-        "pinsRecordInvalid": "The frozen snapshot's pins are invalid: {{detail}}. Select another valid snapshot, or edit the candidate, re-simulate and approve a new one."
+        "pinsRecordInvalid": "The frozen snapshot's pins are invalid. Select another valid snapshot, or edit the candidate, re-simulate and approve a new one."
       }
     },
     "draftTransitionEditor": "Draft transition editor",

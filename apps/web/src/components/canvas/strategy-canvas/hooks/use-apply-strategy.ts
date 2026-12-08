@@ -73,20 +73,14 @@ export function applyRefusalCopy(error: NexusClientError): RefusalCopy | null {
     case 'approval_pins_unverifiable': {
       // The core prefixes a registry read failure with `pattern registry `;
       // package ids in an invalid-record detail may also contain "registry",
-      // so a broad keyword match would misroute that case.
+      // so a broad keyword match would misroute that case. Neither branch
+      // forwards the free-form detail: it can carry absolute (including UNC,
+      // space-containing) paths and raw OS errors. The localized copy alone
+      // gives the recovery.
       const detail = str(details.pin_detail);
-      if (detail.startsWith('pattern registry ')) {
-        // The detail carries an absolute patterns path and a raw OS error; the
-        // locale label already names the registry, so neither belongs in the UI.
-        return { key: 'strategy.apply.refusal.pinsRegistryUnreadable' };
-      }
-      return {
-        key: 'strategy.apply.refusal.pinsRecordInvalid',
-        // Keep the diagnosis, but never leak a filesystem path into the UI.
-        params: {
-          detail: detail.replace(/(?:[A-Za-z]:\\|\/)[^\s,;:)\]}]+/g, '[path]'),
-        },
-      };
+      return detail.startsWith('pattern registry ')
+        ? { key: 'strategy.apply.refusal.pinsRegistryUnreadable' }
+        : { key: 'strategy.apply.refusal.pinsRecordInvalid' };
     }
     default:
       return null;
