@@ -418,14 +418,19 @@ pub struct AtomicWriteFailure {
     pub landed: bool,
     /// The I/O failure to report.
     pub error: std::io::Error,
+    /// The failure came from the no-replace hard link itself, so the port can
+    /// tell "the target already exists" and "this filesystem cannot hard-link"
+    /// apart from a plain write failure.
+    pub link_refused: bool,
 }
 
 impl AtomicWriteFailure {
-    /// A failure from a stage that never reached the rename.
+    /// A failure from a stage that never reached the publication.
     const fn before_rename(error: std::io::Error) -> Self {
         Self {
             landed: false,
             error,
+            link_refused: false,
         }
     }
 }
@@ -706,6 +711,7 @@ async fn fsync_write_atomic_reported_at(
             Err(AtomicWriteFailure {
                 landed: true,
                 error: std::io::Error::other("injected post-rename failure"),
+                link_refused: false,
             })
         } else {
             Ok(())
@@ -761,6 +767,7 @@ async fn publish_prepared(
                     return Err(AtomicWriteFailure {
                         landed: false,
                         error: std::io::Error::other("batch cancelled before publication"),
+                        link_refused: false,
                     });
                 }
             }
@@ -774,9 +781,11 @@ async fn publish_prepared(
             // no-replace path), so this is a no-op there; the post-rename fsync
             // failures find it gone as well.
             let _ = std::fs::remove_file(&commit_temp);
+            let link_refused = matches!(error.stage, crate::atomic_write::Stage::Link);
             AtomicWriteFailure {
                 landed: error.renamed(),
                 error: error.into_io(),
+                link_refused,
             }
         })
     })

@@ -1355,10 +1355,12 @@ async fn a_target_that_appears_before_the_flush_is_refused_by_novel() {
     assert_one_lock_cycle(&lock_transitions(&fx.pool, work_id).await);
 }
 
-/// Essay keeps overwrite semantics: the same race replaces the appeared target.
+/// Essay too refuses a target that appeared after staging: the README was
+/// classified as a create, so the late file keeps its bytes instead of being
+/// overwritten and then deleted by rollback.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
-async fn a_target_that_appears_before_the_flush_is_replaced_by_essay() {
+async fn a_target_that_appears_before_the_flush_is_refused_by_essay() {
     let fx = fixture().await;
     let _cwd = CwdGuard::enter(fx.cwd.path());
 
@@ -1377,7 +1379,7 @@ async fn a_target_that_appears_before_the_flush_is_replaced_by_essay() {
     let essay =
         EssayProjectScaffold::with_pool((*fx.pool).clone()).with_workspace_executor(Some(executor));
 
-    essay
+    let err = essay
         .run(json!({
             "creator_id": CREATOR,
             "work_id": work_id,
@@ -1385,16 +1387,21 @@ async fn a_target_that_appears_before_the_flush_is_replaced_by_essay() {
             "title": "Race Essay",
         }))
         .await
-        .expect("the essay scaffold replaces the appeared target");
-
-    let readme = std::fs::read_to_string(&readme).expect("read the replaced target");
+        .expect_err("the appeared target must be refused, not replaced");
     assert!(
-        readme.contains("Essay project"),
-        "the scaffold's bytes replaced the appeared target: {readme}"
+        matches!(err, CapabilityError::Forbidden(_)),
+        "expected the target-exists refusal, got: {err}"
     );
-    assert!(
-        !readme.contains("USER README"),
-        "the appeared target is overwritten, not kept"
+
+    assert_eq!(
+        std::fs::read_to_string(&readme).expect("read the appeared target"),
+        "USER README\n",
+        "the file that appeared after staging is neither overwritten nor deleted"
+    );
+    assert_eq!(
+        stored_work_ref(&fx.pool, work_id).await,
+        None,
+        "the failed scaffold restores the claimed work_ref"
     );
 }
 

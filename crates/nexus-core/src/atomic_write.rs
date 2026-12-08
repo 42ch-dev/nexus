@@ -160,6 +160,11 @@ pub fn commit(
 /// The link is the commit point: a `FinalSync`, `DirOpen` or `DirSync` failure
 /// happens after the target holds the new bytes. A `Link` failure publishes
 /// nothing, and the caller's cleanup policy removes its own temp file.
+///
+/// This publication requires a filesystem that supports hard links. Where it
+/// does not (some network or removable mounts) `hard_link` fails with a
+/// non-`AlreadyExists` error (e.g. `EPERM`/`EOPNOTSUPP`); the caller reports
+/// that as `FILE_NO_REPLACE_UNSUPPORTED` rather than replacing the target.
 pub fn commit_no_replace(
     target_path: &Path,
     tmp_path: &Path,

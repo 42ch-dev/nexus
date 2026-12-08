@@ -6,10 +6,9 @@
 
 use super::novel_scaffold_sanitize::{validate_total_chapters, validate_work_ref};
 use super::work_commit::{
-    claim_work_ref_with_recording, commit_work_bytes_batch, require_executor, resolve_works_dirs,
+    claim_work_ref_with_recording, require_executor, resolve_works_dirs, ScaffoldBatch,
 };
-use crate::path_is_occupied;
-use crate::{Capability, CapabilityError, WorkArtifactBatchProgress, WorkspaceExecutor};
+use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
 use nexus_local_db::{work_chapters, works};
 use serde::Deserialize;
@@ -162,7 +161,7 @@ fn load_template(name: &str) -> Option<String> {
 /// 1. Only one `novel.project_scaffold` invocation per `(creator_id, work_id)`
 ///    is in flight at any time. Two concurrent invocations against the same
 ///    Work would race on the FS scaffold (idempotent at the file level but
-///    the [`ScaffoldTransaction`] rollback semantics assume sole ownership of
+///    the [`ScaffoldBatch`] rollback semantics assume sole ownership of
 ///    the in-flight paths) and on `work_chapters` seeding (UPSERT-safe but
 ///    interleaving would log false-positive duplicates).
 /// 2. No external process is mutating `Works/<work_ref>/` while this runs.
@@ -408,7 +407,7 @@ impl Capability for NovelProjectScaffold {
 
         let result = async {
 
-        let mut txn = ScaffoldTransaction::new(recording);
+        let mut txn = ScaffoldBatch::new(recording);
 
         // Every path this run will create must resolve inside the Work: a
         // symlinked Work root or fixed child is refused here, before the first
@@ -680,12 +679,12 @@ impl Capability for NovelProjectScaffold {
         );
 
         let files_created: Vec<String> = txn
-            .files_created
+            .created_files
             .iter()
             .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(String::from))
             .collect();
         let dirs_created: Vec<String> = txn
-            .dirs_created
+            .created_dirs
             .iter()
             .map(|p| {
                 p.strip_prefix(&root)
@@ -734,191 +733,6 @@ impl Capability for NovelProjectScaffold {
 // nexus-local-db and is tracked as a follow-up under R-V133P1-09. The
 // FS-side rollback addresses the primary "partial state on error" risk
 // flagged by QC C-002 / C-2.
-
-struct ScaffoldTransaction {
-    /// Staged artifact writes, in commit order. Nothing lands until [`flush`],
-    /// which commits them as one Work batch.
-    ///
-    /// [`flush`]: ScaffoldTransaction::flush
-    pending: Vec<(PathBuf, String)>,
-    /// New-file paths staged as writes, in `pending` order. Not armed for
-    /// removal until the batch reports them landed: a run that fails before (or
-    /// during) the flush must delete no file at all.
-    planned: Vec<PathBuf>,
-    /// Landed progress of the batch this transaction is currently awaiting.
-    ///
-    /// Present only while `flush` is in flight: a cancelled future returns no
-    /// count, so `Drop` arms rollback from what this receipt observed.
-    progress: Option<WorkArtifactBatchProgress>,
-    files_created: Vec<PathBuf>,
-    dirs_created: Vec<PathBuf>,
-    /// Whether the executor records its writes instead of landing them. Such a
-    /// run never owns a path on disk, so its rollback is inert.
-    recording: bool,
-    committed: bool,
-}
-
-impl ScaffoldTransaction {
-    const fn new(recording: bool) -> Self {
-        Self {
-            pending: Vec::new(),
-            planned: Vec::new(),
-            progress: None,
-            files_created: Vec::new(),
-            dirs_created: Vec::new(),
-            recording,
-            committed: false,
-        }
-    }
-
-    /// Stage one checked artifact write, leaving the tree untouched.
-    ///
-    /// An occupied path is skipped, exactly as the per-file writer skipped it,
-    /// and a recording run stages the write but owns no file to roll back.
-    fn stage_file(
-        &mut self,
-        workspace_root: &Path,
-        work_ref: &str,
-        rel_child: &Path,
-        content: &str,
-    ) {
-        let path = workspace_root.join("Works").join(work_ref).join(rel_child);
-        if path_is_occupied(&path) {
-            info!(path = %path.display(), "ScaffoldTransaction: skip (occupied)");
-            return;
-        }
-        self.pending
-            .push((rel_child.to_path_buf(), content.to_string()));
-        // A recording run lands nothing, so it owns nothing: reporting this
-        // path as created would name a file that does not exist. A real run only
-        // arms the path for removal once the batch reports it landed.
-        if !self.recording {
-            self.planned.push(path);
-        }
-    }
-
-    /// Commit every staged write as ONE Work batch, so the port resolves the
-    /// Work and takes its runtime lock once instead of once per file.
-    ///
-    /// Only writes the batch reports as landed are armed for removal, so a
-    /// refused batch keeps exactly its landed prefix and a run that fails before
-    /// the flush removes nothing: an unattempted path must not be deleted, and
-    /// an occupied path the port refused must not be written to at all.
-    async fn flush(
-        &mut self,
-        executor: &dyn WorkspaceExecutor,
-        workspace_root: &Path,
-        work_ref: &str,
-    ) -> Result<(), CapabilityError> {
-        let staged = std::mem::take(&mut self.pending);
-        let progress = WorkArtifactBatchProgress::new();
-        // Visible to `Drop` while the batch runs: a cancelled future never sees
-        // the returned count, only this receipt.
-        self.progress = Some(progress.clone());
-        // Novel never replaces an existing file: a target that appeared after
-        // staging is refused by the port instead of being overwritten.
-        let outcome =
-            commit_work_bytes_batch(executor, workspace_root, work_ref, staged, progress, false)
-                .await;
-        match outcome {
-            Ok(_) => {
-                self.progress = None;
-                let mut planned = std::mem::take(&mut self.planned);
-                self.files_created.append(&mut planned);
-                Ok(())
-            }
-            Err(failure) => {
-                // Settle any worker the refusal left in flight before arming:
-                // it may have published after the batch reported its prefix.
-                let settled = self.progress.as_ref().map_or(
-                    failure.landed,
-                    WorkArtifactBatchProgress::cancel_and_observed,
-                );
-                self.progress = None;
-                let mut planned = std::mem::take(&mut self.planned);
-                planned.truncate(settled.max(failure.landed));
-                self.files_created.append(&mut planned);
-                Err(failure.error)
-            }
-        }
-    }
-
-    /// Create a directory and all parents. No-op if it already exists, and a
-    /// no-op under a recording executor once the read-only checks pass: the
-    /// bytes those directories would hold never land, so leaving them behind
-    /// would change the tree a dry run promises to leave alone.
-    ///
-    /// The checks run in both modes, so an occupied non-directory path refuses
-    /// instead of letting either mode create something over it or report
-    /// success.
-    ///
-    /// A freshly created directory is owned by this transaction and removed on
-    /// rollback; a pre-existing one is never removed.
-    fn create_dir(&mut self, path: &Path) -> Result<(), CapabilityError> {
-        if path.is_dir() {
-            return Ok(());
-        }
-        if path_is_occupied(path) {
-            return Err(CapabilityError::Internal(format!(
-                "mkdir {}: occupied by a non-directory",
-                path.display()
-            )));
-        }
-        if self.recording {
-            return Ok(());
-        }
-        std::fs::create_dir_all(path)
-            .map_err(|e| CapabilityError::Internal(format!("mkdir {}: {e}", path.display())))?;
-        self.dirs_created.push(path.to_path_buf());
-        Ok(())
-    }
-
-    /// Mark the scaffold as successfully committed; the Drop impl becomes
-    /// a no-op. Call only after all DB writes succeed.
-    const fn commit(&mut self) {
-        self.committed = true;
-    }
-}
-
-impl Drop for ScaffoldTransaction {
-    fn drop(&mut self) {
-        if self.committed || self.recording {
-            return;
-        }
-        // A run cancelled mid-flush never saw the batch result. Cancel the
-        // shared receipt first: it waits for any in-flight publication, so every
-        // renamed write is observed and exactly that prefix is armed.
-        if let Some(progress) = self.progress.take() {
-            let observed = progress.cancel_and_observed();
-            let mut planned = std::mem::take(&mut self.planned);
-            planned.truncate(observed);
-            self.files_created.append(&mut planned);
-        }
-        for f in &self.files_created {
-            if let Err(e) = std::fs::remove_file(f) {
-                tracing::warn!(
-                    path = %f.display(),
-                    error = %e,
-                    "ScaffoldTransaction rollback: remove_file failed"
-                );
-            }
-        }
-        for d in self.dirs_created.iter().rev() {
-            if let Err(e) = std::fs::remove_dir(d) {
-                tracing::warn!(
-                    path = %d.display(),
-                    error = %e,
-                    "ScaffoldTransaction rollback: remove_dir failed (likely non-empty due to pre-existing entries — expected)"
-                );
-            }
-        }
-        tracing::warn!(
-            files = self.files_created.len(),
-            dirs = self.dirs_created.len(),
-            "novel.project_scaffold: rolled back filesystem state"
-        );
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -1459,14 +1273,14 @@ mod tests {
         let tmp = TempDir::new().expect("tmpdir");
 
         let dry = DryRunExecutor::at(tmp.path().to_path_buf());
-        let mut dry_txn = ScaffoldTransaction::new(true);
+        let mut dry_txn = ScaffoldBatch::new(true);
         dry_txn.stage_file(tmp.path(), "dry-ref", Path::new("README.md"), "body");
         dry_txn
             .flush(&dry, tmp.path(), "dry-ref")
             .await
             .expect("a recording flush is not an error");
         assert!(
-            dry_txn.files_created.is_empty(),
+            dry_txn.created_files.is_empty(),
             "a recording run reports no created file"
         );
         assert!(
@@ -1475,14 +1289,14 @@ mod tests {
         );
 
         let real = RecordingExecutor::at(tmp.path());
-        let mut written_files = ScaffoldTransaction::new(false);
+        let mut written_files = ScaffoldBatch::new(false);
         written_files.stage_file(tmp.path(), "real-ref", Path::new("README.md"), "body");
         assert!(
             !tmp.path().join("Works/real-ref/README.md").exists(),
             "staging alone lands nothing"
         );
         assert!(
-            written_files.files_created.is_empty(),
+            written_files.created_files.is_empty(),
             "a staged write is not armed for rollback before the flush"
         );
 
@@ -1491,7 +1305,7 @@ mod tests {
             .await
             .expect("a real flush lands through the port");
         assert_eq!(
-            written_files.files_created.len(),
+            written_files.created_files.len(),
             1,
             "the landed write is armed for rollback"
         );
