@@ -5,9 +5,9 @@
  * its content hash only, so a rollback is the same call aimed at a superseded
  * approval's hash — there is no second mechanism.
  *
- * Every refusal carries its typed `reason` in `details`: the code itself is the
- * message, so `already_applied` never renders as a generic failure. Nothing
- * auto-retries; the applied identity comes from the response, never a reload.
+ * Every refusal carries its typed `reason` in `details`; each named reason has
+ * its own recovery copy, and an unnamed one keeps the envelope's human message.
+ * Nothing auto-retries; the applied identity comes from the response, never a reload.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -15,22 +15,82 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { StrategyAppliedStatus } from '@42ch/nexus-contracts';
 
 import { useNexusClient } from '@/lib/client-context';
+import { i18n } from '@/lib/i18n/config';
 import { NexusClientError, type NexusClient } from '@/lib/nexus';
 import { queryKeys } from '@/lib/nexus/query-keys';
 
 /** One immutable apply row, as the wire returns it. */
 export type AppliedStrategy = NonNullable<StrategyAppliedStatus['current_apply']>;
 
+/** Translation identity for a named refusal; the rendering component resolves it. */
+export interface RefusalCopy {
+  key: string;
+  params?: Record<string, unknown>;
+}
+
 export type ApplyRenderState =
   | { kind: 'pending' }
   | { kind: 'applied'; applied: AppliedStrategy }
-  | { kind: 'refused'; message: string };
+  | { kind: 'refused'; message: string; copy: RefusalCopy | null };
 
-/** The refusal's own code; only an untyped failure falls back to its message. */
-export function applyRefusalMessage(error: NexusClientError): string {
+/** Translation identity for a named apply refusal; null when only the human message exists. */
+export function applyRefusalCopy(error: NexusClientError): RefusalCopy | null {
   const details = (error.details ?? {}) as Record<string, unknown>;
-  const reason = details.reason;
-  return typeof reason === 'string' && reason !== '' ? reason : error.message;
+  const str = (value: unknown) => (typeof value === 'string' ? value : '');
+  switch (details.reason) {
+    case 'already_applied':
+      return { key: 'strategy.apply.refusal.alreadyApplied' };
+    case 'approval_hash_changed':
+      return { key: 'strategy.apply.refusal.hashChanged' };
+    case 'approval_not_found':
+      return { key: 'strategy.apply.refusal.approvalNotFound' };
+    case 'approval_strategy_mismatch':
+      return { key: 'strategy.apply.refusal.approvalStrategyMismatch' };
+    case 'strategy_not_user_preset':
+      return { key: 'strategy.apply.refusal.notUserPreset' };
+    case 'strategy_has_no_schedule':
+      return { key: 'strategy.apply.refusal.noSchedule' };
+    case 'document_unbuildable':
+      return { key: 'strategy.apply.refusal.documentUnbuildable' };
+    case 'pin_changed':
+      return {
+        key: 'strategy.apply.refusal.pinChanged',
+        params: {
+          id: str(details.package_id),
+          version: str(details.package_version),
+          recorded: str(details.recorded_content_hash),
+          current: str(details.scanned_content_hash),
+        },
+      };
+    case 'pin_unavailable':
+      return {
+        key: 'strategy.apply.refusal.pinUnavailable',
+        params: {
+          id: str(details.package_id),
+          version: str(details.package_version),
+        },
+      };
+    case 'approval_pins_unverifiable': {
+      // The core's detail names what could not be compared. A registry read
+      // failure is the one recoverable-by-access case; every other detail is a
+      // corrupt or mismatched frozen record, which another snapshot must replace.
+      const detail = str(details.pin_detail);
+      return /registry/i.test(detail)
+        ? { key: 'strategy.apply.refusal.pinsRegistryUnreadable', params: { detail } }
+        : { key: 'strategy.apply.refusal.pinsRecordInvalid', params: { detail } };
+    }
+    default:
+      return null;
+  }
+}
+
+/** Recovery copy for a named apply refusal; an unnamed one keeps the human message. */
+export function applyRefusalMessage(error: NexusClientError): string {
+  const copy = applyRefusalCopy(error);
+  if (copy) return i18n.t(copy.key, { ns: 'canvas', ...copy.params });
+  const details = (error.details ?? {}) as Record<string, unknown>;
+  const message = details.message;
+  return typeof message === 'string' && message !== '' ? message : error.message;
 }
 
 /**
@@ -163,15 +223,33 @@ export function useApplyStrategy(presetId: string): UseApplyStrategyResult {
           writeIfLatest(target, client, requestId, { kind: 'applied', applied });
           return applied;
         } catch (error) {
-          writeIfLatest(target, client, requestId, {
-            kind: 'refused',
-            message:
-              error instanceof NexusClientError
-                ? applyRefusalMessage(error)
-                : error instanceof Error
-                  ? error.message
-                  : String(error),
-          });
+          if (error instanceof NexusClientError) {
+            const details = (error.details ?? {}) as Record<string, unknown>;
+            // The refusal names an approval this client's list could not have
+            // known about; the stale reads must recover on their own.
+            if (
+              details.reason === 'approval_not_found' ||
+              details.reason === 'approval_strategy_mismatch'
+            ) {
+              void queryClient.invalidateQueries({
+                queryKey: queryKeys.strategies.approvals(target),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: queryKeys.strategies.applied(target),
+              });
+            }
+            writeIfLatest(target, client, requestId, {
+              kind: 'refused',
+              message: applyRefusalMessage(error),
+              copy: applyRefusalCopy(error),
+            });
+          } else {
+            writeIfLatest(target, client, requestId, {
+              kind: 'refused',
+              message: error instanceof Error ? error.message : String(error),
+              copy: null,
+            });
+          }
           throw error;
         } finally {
           // Cleanup belongs to the operation itself, so the returned promise can
