@@ -37,7 +37,7 @@ vi.mock('@/lib/client-context', () => ({
 const { applyStrategy } = clientBox;
 
 const ALREADY_APPLIED_COPY =
-  'This approval is already the running identity. To roll back, select an earlier, superseded approval in this Apply target list; a newer approval moves production forward.';
+  'This approval is already the applied identity. Refresh or recheck the applied document, or open the compose/approval view to choose another valid snapshot.';
 
 afterEach(() => {
   clientBox.current = clientBox.client;
