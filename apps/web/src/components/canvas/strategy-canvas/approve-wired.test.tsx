@@ -229,6 +229,20 @@ describe('applyRefusalMessage', () => {
     );
   });
 
+  it('keeps a damaged record with a registry-named package on the invalid-record path', () => {
+    const detail =
+      'the approval recorded pins [registry-cleanup@1.0.0=aaa] but the document pins [registry-cleanup@1.0.0=bbb]';
+    const error = new NexusClientError(422, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'approval_pins_unverifiable',
+      approval_id: 'apr_123',
+      pin_detail: detail,
+    });
+    expect(applyRefusalMessage(error)).toBe(
+      `The frozen snapshot's pins are invalid: ${detail}. Select another valid snapshot, or edit the candidate, re-simulate and approve a new one.`,
+    );
+  });
+
   it('keeps the message of an untyped (transport) failure', () => {
     const error = new NexusClientError(0, 'transport_unreachable', 'Daemon is not reachable.');
     expect(applyRefusalMessage(error)).toBe('Daemon is not reachable.');
