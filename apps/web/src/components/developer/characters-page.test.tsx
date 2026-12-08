@@ -1076,7 +1076,8 @@ describe('CharactersPage', () => {
         await user.click(within(form).getByRole('button', { name: 'Save' }));
         await waitFor(() => expect(releases).toHaveLength(1));
 
-        // An invalidation starts while inFlight is 1; the request settles first.
+        // The invalidation is started while inFlight is 1, then the request is
+        // released; awaiting the invalidation does not await that PATCH.
         const saveKey = queryKeys.characters.knowledge.saveState(characterId, entryId);
         const invalidation = queryClient.invalidateQueries();
         // The lifecycle has no queryFn: an invalidation never starts a fetch that
@@ -1084,11 +1085,10 @@ describe('CharactersPage', () => {
         expect(queryClient.isFetching({ queryKey: saveKey })).toBe(0);
         releases[0]();
         await invalidation;
-        await act(async () => {
-          await Promise.resolve();
-        });
-        // A refetch that captured inFlight=1 must not resurrect it.
-        expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled();
+        // Wait for the settlement itself (bounded), not for a fixed microtask.
+        await waitFor(() =>
+          expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled(),
+        );
         expect(saves).toHaveLength(1);
 
         // A new in-flight save survives an invalidation in the other order.
