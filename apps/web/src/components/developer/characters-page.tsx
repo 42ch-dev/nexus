@@ -1083,11 +1083,12 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   // a passive effect) so a settlement can tell its own session apart.
   const editingRef = useRef<string | null>(null);
   const sessionRef = useRef(0);
-  // Save lifecycle is data, never a query: a workspace-wide `invalidateQueries`
-  // would refetch a registered query and a synthetic EMPTY would erase a
-  // pending or refused save. The cache holds it per character+entry and local
-  // state mirrors the open entry's copy.
-  const [saveState, setSaveState] = useState<KnowledgeSaveState>(EMPTY_SAVE_STATE);
+  // Save lifecycle is cache data, read through an observer that never invents
+  // state: the queryFn returns what is stored (EMPTY only when nothing is),
+  // so a workspace-wide `invalidateQueries` may refetch and still hands back
+  // the same lifecycle. The observer also delivers writes made by a previous
+  // section instance, so a settlement after a panel remount still clears the
+  // mounted panel's "Saving…" state.
   const readSaveState = (entryId: string) =>
     qc.getQueryData<KnowledgeSaveState>(knowledgeSaveStateKey(characterId, entryId)) ??
     EMPTY_SAVE_STATE;
@@ -1095,19 +1096,22 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
     entryId: string,
     update: (state: KnowledgeSaveState) => KnowledgeSaveState,
   ) => {
-    const next = update(readSaveState(entryId));
-    qc.setQueryData<KnowledgeSaveState>(knowledgeSaveStateKey(characterId, entryId), next);
-    if (editingRef.current === entryId) setSaveState(next);
+    qc.setQueryData<KnowledgeSaveState>(
+      knowledgeSaveStateKey(characterId, entryId),
+      update(readSaveState(entryId)),
+    );
   };
+  const saveStateQuery = useQuery({
+    queryKey: knowledgeSaveStateKey(characterId, editingId ?? ''),
+    queryFn: () => readSaveState(editingId ?? ''),
+    staleTime: Infinity,
+    refetchOnMount: false,
+    enabled: editingId !== null,
+  });
+  const saveState = saveStateQuery.data ?? EMPTY_SAVE_STATE;
   const openEntry = (entryId: string | null) => {
     sessionRef.current += 1;
     editingRef.current = entryId;
-    setSaveState(
-      entryId
-        ? qc.getQueryData<KnowledgeSaveState>(knowledgeSaveStateKey(characterId, entryId)) ??
-            EMPTY_SAVE_STATE
-        : EMPTY_SAVE_STATE,
-    );
     setEditingId(entryId);
   };
   const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
@@ -1125,9 +1129,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
     const key = knowledgeSaveStateKey(characterId, editingId);
     const cached = qc.getQueryData<KnowledgeSaveState>(key);
     if (cached && cached.rejectedRevision >= 0 && detail.data.item.revision > cached.rejectedRevision) {
-      const next = { ...cached, rejectedRevision: -1 };
-      qc.setQueryData<KnowledgeSaveState>(key, next);
-      if (editingRef.current === editingId) setSaveState(next);
+      qc.setQueryData<KnowledgeSaveState>(key, { ...cached, rejectedRevision: -1 });
     }
   }, [characterId, detail.data, editingId, qc]);
 
