@@ -47,10 +47,11 @@ node is absent there by design.
 ### Disclosure
 
 Any surface offering an approve decision from a simulation MUST show, for the document hash being
-approved: the level in words, the stubbed-judge count with ids, the collapsed-branch count with ids,
-the fence reading, the static label on predicted waits, and a statement that a passed simulation does
-not preview output. A bare "simulated" badge is a defect, and so is rendering the explored and
-collapsed states identically.
+approved: the level in words, the stubbed-judge count with ids, the explored-closure size and the
+alternate-only collapsed count with ids (unique node ids, not branch edges), the fence reading, the
+static label on predicted waits, and a statement that a passed simulation does not preview output. A
+bare "simulated" badge is a defect, and so is rendering the explored and collapsed states
+identically.
 
 These elements are what the shipped surface renders
 (`apps/web/src/components/canvas/strategy-canvas/approve-disclosure.tsx`), and the bound note on the
@@ -67,20 +68,22 @@ signal-conditioned waits. None of them is implied by this document.
   `external` reach no port. A simulator that ever needs to dispatch must do it through a registry that
   is fresh per call; a shared registry would make the isolation claim untestable (see
   `.agents/knowledge/architecture-patterns/isolation-tests-need-observable-difference.md`).
-- **The effect rollup is a fence, not a forecast.** `effect_summary` is the maximum over visited nodes
-  and nested children under the total order `pure < read < write_candidate < external`, taken from the
-  generated enum's `Ord`. A deferred (`defer_until_apply`) nest contributes its declared class and its
-  body is not walked. An effect that only happens on a collapsed branch is still reported.
-- **The wait list is not exhaustive.** Because a node whose `exit_when` is `llm_judge` is left only
-  along its `default` edge, a wait behind any other branch of that node is never predicted. Neither
-  the trajectory nor the shipped disclosure marks the list as partial, so a consumer
-  applies the §Levels rule rather than reading the list as complete — an obligation on the consumer,
-  not a claim that the surface states it.
+- **The effect rollup is a fence, not a forecast.** `effect_summary` is the maximum over the explored
+  closure and the collapsed set, plus nested children, under the total order `pure < read <
+  write_candidate < external`, taken from the generated enum's `Ord`. A deferred
+  (`defer_until_apply`) nest contributes its declared class and its body is not walked. An effect
+  that only happens on a collapsed node is reported from that node's own class; anything deeper is
+  not, because the branch is not expanded.
+- **The wait list is not exhaustive.** Waits on collapsed nodes are predicted, but a wait reachable
+  only *through* a collapsed node is never predicted; the disclosure's bound note states that
+  one-level cutoff. Within both sets the list over-reports: a wait the run would never reach is
+  still named.
 
 ## Where it lives
 
 - Trajectory contract: `schemas/daemon-api/orchestration/simulation-trajectory.schema.json`.
-- Walk: `crates/nexus-orchestration/src/simulation/`, behind the `simulate` feature.
+- Walk: `crates/nexus-workflow-simulate/src/lib.rs` (a pure IR walk; no capability registry and no
+  engine).
 
 ## Change obligations
 

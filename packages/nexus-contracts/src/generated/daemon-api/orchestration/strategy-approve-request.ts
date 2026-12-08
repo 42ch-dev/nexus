@@ -30,7 +30,7 @@ export interface NexusSimulationTrajectory {
    */
   ir_content_hash: string;
   /**
-   * Open string naming how deeply the walk explored the graph. `judge_branch_reachability` is the only value emitted: the default/linear closure is explored (each `llm_judge` follows its single declared `default` edge when it has one and is listed in `stubbed_judges`), and every declared non-default judge outcome is entered exactly one level and listed in `collapsed_nodes` without being expanded. No provider is called. Consumers MUST treat an unknown value as a newer, unsupported level instead of failing deserialization or assuming a known one.
+   * Open string naming how deeply the walk explored the graph. `judge_branch_reachability` is the only value emitted: the default/linear closure is explored (each `llm_judge` follows its single declared `default` edge when it has one and is listed in `stubbed_judges`), and a declared non-default judge outcome whose target is not already on that closure is entered exactly one level and listed in `collapsed_nodes` without being expanded. A target the closure also reaches counts as explored, so not every declared outcome collapses. No provider is called. Consumers MUST treat an unknown value as a newer, unsupported level instead of failing deserialization or assuming a known one.
    */
   simulation_level: string;
   /**
@@ -38,7 +38,7 @@ export interface NexusSimulationTrajectory {
    */
   nodes_visited: string[];
   /**
-   * Node ids entered exactly one level through a declared non-default judge outcome (`go`, `nogo`, `conditional`) and not expanded further, sorted lexicographically in `str` order. Disjoint from `nodes_visited`: a node reachable from both the explored closure and an alternate outcome counts as explored. A target that is not a node of the document is never listed.
+   * Node ids entered exactly one level through a declared non-default judge outcome (`go`, `nogo`, `conditional`) and not expanded further, sorted lexicographically in `str` order. One id per node, not per branch edge: two alternate edges into the same node list it once. Disjoint from `nodes_visited` because a target the explored closure also reaches counts as explored. A target that is not a node of the document is never listed.
    */
   collapsed_nodes: string[];
   /**

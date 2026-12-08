@@ -233,11 +233,18 @@ export function ApproveDisclosure({
                 {t('strategy.approve.collapsedNodes')}
               </dt>
               <dd data-testid="approve-collapsed-nodes" className="text-copy-13 text-gray-1000">
-                {trajectory.collapsed_nodes.length > 0
-                  ? t('strategy.approve.collapsedNodesCount', {
-                      count: trajectory.collapsed_nodes.length,
-                    })
-                  : t('strategy.approve.collapsedNodesEmpty')}
+                <p>
+                  {t('strategy.approve.exploredNodesCount', {
+                    count: trajectory.nodes_visited.length,
+                  })}
+                </p>
+                <p>
+                  {trajectory.collapsed_nodes.length > 0
+                    ? t('strategy.approve.collapsedNodesCount', {
+                        count: trajectory.collapsed_nodes.length,
+                      })
+                    : t('strategy.approve.collapsedNodesEmpty')}
+                </p>
                 {trajectory.collapsed_nodes.length > 0 ? (
                   <details className="mt-1">
                     <summary className="cursor-pointer text-copy-13 text-purple-700">

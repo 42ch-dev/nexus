@@ -15,9 +15,14 @@ vi.mock('@xyflow/react', async (importOriginal) => {
 import type { NodeProps } from '@xyflow/react';
 
 import { renderInApp } from '@/test/test-providers';
-import { simulationTrajectory } from '@/test/simulation-fixture';
+import { candidateDocument, simulationTrajectory } from '@/test/simulation-fixture';
 import type { StrategyNodeData } from '@/lib/canvas/strategy-graph';
-import { StrategyStateNode } from '@/components/canvas/strategy-nodes';
+import { buildStrategyGraphFromIr } from '@/lib/canvas/strategy-graph-ir';
+import {
+  StrategyPatternSlotNode,
+  StrategyStateNode,
+  StrategyTerminalNode,
+} from '@/components/canvas/strategy-nodes';
 
 import { applyTrajectoryOverlay } from './simulation-overlay';
 
@@ -30,10 +35,13 @@ function canvasNode(id: string): Node<StrategyNodeData> {
   };
 }
 
-function nodeProps(data: Partial<StrategyNodeData>): NodeProps {
+function nodeProps(
+  data: Partial<StrategyNodeData>,
+  type = 'strategy-state',
+): NodeProps {
   return {
     id: 'routing',
-    type: 'strategy-state',
+    type,
     position: { x: 0, y: 0 },
     data: {
       stateId: 'routing',
@@ -162,5 +170,78 @@ describe('StrategyStateNode — simulation markers', () => {
     expect(screen.queryByTestId('strategy-node-predicted-wait')).not.toBeInTheDocument();
     expect(screen.queryByTestId('strategy-node-explored')).not.toBeInTheDocument();
     expect(screen.queryByTestId('strategy-node-branch-not-explored')).not.toBeInTheDocument();
+  });
+});
+
+describe('simulation markers — every real node variant', () => {
+  /** A judge with declared outcomes but no `default` edge: its terminal is alternate-only. */
+  const noDefaultJudge = () =>
+    candidateDocument({
+      entry: 'draft',
+      nodes: [
+        { id: 'draft', kind: 'outer_state', effect_class: 'pure' },
+        { id: 'routing', kind: 'outer_state', effect_class: 'pure', exit_when: { kind: 'llm_judge' } },
+        { id: 'done', kind: 'terminal', effect_class: 'pure' },
+      ],
+      edges: [
+        { id: 'draft->routing', from: 'draft', to: 'routing', kind: 'linear' },
+        { id: 'routing->done', from: 'routing', to: 'done', kind: 'go' },
+      ],
+    });
+
+  it('renders a collapsed terminal projected from a judge with no default edge', () => {
+    const graph = buildStrategyGraphFromIr(noDefaultJudge());
+    const terminal = graph.nodes.find((node) => node.id === 'done');
+    expect(terminal?.type).toBe('strategy-terminal');
+
+    const [overlaid] = applyTrajectoryOverlay([terminal!], simulationTrajectory({
+      nodes_visited: ['draft', 'routing'],
+      collapsed_nodes: ['done'],
+      predicted_waits: [],
+      stubbed_judges: ['routing'],
+    }));
+
+    expect(overlaid.data.branchNotExplored).toBe(true);
+    renderInApp(<StrategyTerminalNode {...nodeProps(overlaid.data, 'strategy-terminal')} />);
+    expect(screen.getByTestId('strategy-node-branch-not-explored')).toHaveTextContent(
+      'Collapsed branch (not expanded)',
+    );
+  });
+
+  it('renders the collapsed marker on a pattern slot', () => {
+    renderInApp(
+      <StrategyPatternSlotNode
+        {...nodeProps(
+          {
+            patternId: 'patterns/outline',
+            patternVersion: '1.0.0',
+            patternEffectClass: 'pure',
+            branchNotExplored: true,
+          },
+          'strategy-pattern-slot',
+        )}
+      />,
+    );
+
+    expect(screen.getByTestId('strategy-node-branch-not-explored')).toBeInTheDocument();
+    expect(screen.queryByTestId('strategy-node-explored')).not.toBeInTheDocument();
+  });
+
+  it('marks nothing on any variant when there is no trajectory', () => {
+    const graph = buildStrategyGraphFromIr(noDefaultJudge());
+    const untouched = applyTrajectoryOverlay(graph.nodes, null);
+    expect(untouched).toEqual(graph.nodes);
+
+    renderInApp(<StrategyTerminalNode {...nodeProps({}, 'strategy-terminal')} />);
+    renderInApp(<StrategyPatternSlotNode {...nodeProps({}, 'strategy-pattern-slot')} />);
+    expect(screen.queryByTestId('strategy-node-explored')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('strategy-node-branch-not-explored')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('strategy-node-not-reached')).not.toBeInTheDocument();
+  });
+
+  it('renders the not-reached marker instead of omitting the state', () => {
+    renderInApp(<StrategyStateNode {...nodeProps({ notReached: true })} />);
+
+    expect(screen.getByTestId('strategy-node-not-reached')).toHaveTextContent('Not reached (static)');
   });
 });

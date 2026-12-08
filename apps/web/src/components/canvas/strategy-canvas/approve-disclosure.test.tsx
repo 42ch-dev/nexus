@@ -34,7 +34,7 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     renderDisclosure();
 
     expect(screen.getByTestId('approve-simulation-level')).toHaveTextContent(
-      'Judge branch reachability: the default path is explored and every declared judge outcome is entered one level, then collapsed',
+      'the default/linear closure is explored; a declared judge outcome that leads outside it is entered one level and marked collapsed, while a target that is also on the closure stays explored',
     );
   });
 
@@ -79,27 +79,34 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     expect(waits).toHaveTextContent('Predicted (static) waits: 1');
     expect(waits).toHaveTextContent('pause');
     expect(screen.getByTestId('approve-predicted-waits-bound')).toHaveTextContent(
-      'include nodes entered one level',
+      'include collapsed nodes themselves',
     );
   });
 
-  it('discloses collapsed branches separately from the explored closure', () => {
+  it('discloses the explored closure and the alternate-only collapsed ids separately', () => {
     renderDisclosure({
-      trajectory: simulationTrajectory({ collapsed_nodes: ['pause', 'routing'] }),
+      trajectory: simulationTrajectory({
+        nodes_visited: ['done', 'draft', 'routing'],
+        collapsed_nodes: ['pause', 'recheck'],
+        predicted_waits: [{ reason: 'manual', subject: 'pause' }],
+      }),
     });
 
-    const collapsed = screen.getByTestId('approve-collapsed-nodes');
-    expect(collapsed).toHaveTextContent('2 collapsed branches (entered one level, not expanded)');
-    expect(collapsed).toHaveTextContent('pause');
-    expect(collapsed).toHaveTextContent('routing');
+    const coverage = screen.getByTestId('approve-collapsed-nodes');
+    expect(coverage).toHaveTextContent('Explored closure: 3 nodes');
+    expect(coverage).toHaveTextContent(
+      'Collapsed alternate-only: 2 nodes (entered one level, not expanded)',
+    );
+    expect(coverage).toHaveTextContent('pause');
+    expect(coverage).toHaveTextContent('recheck');
     expect(screen.getByTestId('approve-predicted-waits')).toHaveTextContent('pause');
   });
 
-  it('states that nothing was collapsed when every outcome was explored', () => {
-    renderDisclosure();
+  it('states that nothing was collapsed when every outcome stayed on the closure', () => {
+    renderDisclosure({ trajectory: simulationTrajectory({ collapsed_nodes: [] }) });
 
     expect(screen.getByTestId('approve-collapsed-nodes')).toHaveTextContent(
-      'No collapsed branches: every declared judge outcome was explored',
+      'No collapsed nodes: every declared judge outcome of the explored judges led back into the explored closure',
     );
   });
 
