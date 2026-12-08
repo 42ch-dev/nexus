@@ -130,15 +130,66 @@ struct CapabilityCallTrace {
     call_id: NexusCapabilityCallId,
     run_id: Option<NexusRunId>,
     trace_home: Option<PathBuf>,
+    /// Handle of the queued start write, consumed by the unique terminal so
+    /// the start line always precedes the finish line.
+    start_write: Option<tokio::task::JoinHandle<()>>,
     /// True once a terminal event has been claimed (normal finish or Drop), so
     /// a call never produces two terminal events.
     finished: bool,
 }
 
+/// Terminal event with fixed, secret-free metadata.
+fn terminal_event(
+    run_id: &NexusRunId,
+    call_id: &NexusCapabilityCallId,
+    status: NexusTraceStatus,
+) -> NexusTraceEvent {
+    NexusTraceEvent::CapabilityCallFinished(NexusCapabilityCallFinished {
+        schema_version: 1,
+        run_id: run_id.clone(),
+        capability_call_id: call_id.clone(),
+        status,
+        error: None,
+        timestamp: chrono::Utc::now().to_rfc3339(),
+    })
+}
+
+/// Queue one event on Tokio's blocking pool and return its handle.
+///
+/// The caller decides whether to await it: `finish` awaits to keep its own
+/// terminal ordered, `Drop` hands it to a spawned cleanup task. Without a
+/// runtime the write runs inline (only callable from the async start path).
+fn spawn_trace_write(
+    trace_home: &Path,
+    run_id: &NexusRunId,
+    event: NexusTraceEvent,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let home = trace_home.to_path_buf();
+    let run_id = run_id.clone();
+    let write = move || {
+        // Best-effort by contract: the writer logs and swallows I/O failures.
+        // `__trace_home` is the resolved nexus root (`engine.nexus_home`), so
+        // the path is `$NEXUS_HOME/acp/runs/<run_id>/trace.jsonl` — never a
+        // second `.nexus42` segment.
+        if trace_writer::append_trace_event_at_nexus_home(&home, &run_id, &event).is_err() {
+            // Only run-id validation can fail here. Log a fixed code: the
+            // validation text embeds the rejected id, and neither it, the home
+            // path, nor any input belongs in a log line.
+            tracing::warn!(code = "invalid_run_id", "capability trace event rejected");
+        }
+    };
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        Some(handle.spawn_blocking(write))
+    } else {
+        write();
+        None
+    }
+}
+
 impl CapabilityCallTrace {
-    /// Mint the call id, record the context metadata, and emit the start
+    /// Mint the call id, record the context metadata, and queue the start
     /// event when tracing is enabled for the run.
-    async fn start(
+    fn start(
         context: &graph_flow::Context,
         capability_name: &str,
         started_at: &str,
@@ -159,15 +210,16 @@ impl CapabilityCallTrace {
         let run_id: String = context.get("_run_id").unwrap_or_default();
         let trace_home: String = context.get(TRACE_HOME_KEY).unwrap_or_default();
         let traced = !run_id.is_empty() && !trace_home.is_empty();
-        let trace = Self {
+        let mut trace = Self {
             call_id,
             run_id: traced.then_some(NexusRunId(run_id)),
             trace_home: traced.then_some(PathBuf::from(trace_home)),
+            start_write: None,
             finished: false,
         };
 
         if let (Some(run_id), Some(trace_home)) = (&trace.run_id, &trace.trace_home) {
-            emit_trace_event(
+            trace.start_write = spawn_trace_write(
                 trace_home,
                 run_id,
                 NexusTraceEvent::CapabilityCallStarted(NexusCapabilityCallStarted {
@@ -183,92 +235,76 @@ impl CapabilityCallTrace {
                     worker_request_id: None,
                     timestamp: started_at.to_string(),
                 }),
-            )
-            .await;
+            );
         }
         Ok(trace)
     }
 
-    /// Emit the finish event. The failure message is kept out of the trace.
+    /// Emit the finish event after the start write completes, keeping exactly
+    /// one start and one terminal line. The failure message stays out of the
+    /// trace.
     async fn finish(&mut self, status: &NexusTraceStatus) {
-        let (Some(run_id), Some(trace_home)) = (&self.run_id, &self.trace_home) else {
-            return;
-        };
         if self.finished {
             return;
         }
         // Claim the terminal slot BEFORE awaiting: a finish future dropped
         // mid-write must not let Drop emit a second terminal event.
         self.finished = true;
-        emit_trace_event(
-            trace_home,
-            run_id,
-            NexusTraceEvent::CapabilityCallFinished(NexusCapabilityCallFinished {
-                schema_version: 1,
-                run_id: run_id.clone(),
-                capability_call_id: self.call_id.clone(),
-                status: status.clone(),
-                error: None,
-                timestamp: chrono::Utc::now().to_rfc3339(),
-            }),
-        )
-        .await;
+        let (Some(run_id), Some(trace_home)) = (&self.run_id, &self.trace_home) else {
+            return;
+        };
+        let (run_id, trace_home) = (run_id.clone(), trace_home.clone());
+        if let Some(start) = self.start_write.take() {
+            let _ = start.await;
+        }
+        if let Some(handle) = spawn_trace_write(
+            &trace_home,
+            &run_id,
+            terminal_event(&run_id, &self.call_id, status.clone()),
+        ) {
+            let _ = handle.await;
+        }
     }
 }
 
 impl Drop for CapabilityCallTrace {
     /// A dropped invocation (future cancelled between start and finish) still
-    /// ends its trace: Drop emits one terminal `failed` event synchronously
-    /// through the shared writer. Drop cannot await, and the flag above keeps
-    /// a normally finished call from emitting a second terminal.
+    /// ends its trace. Drop only SCHEDULES cleanup — no filesystem or mutex
+    /// work happens on this worker thread:
+    ///
+    /// 1. the spawned task awaits the queued start write, so the start line
+    ///    always precedes the terminal line;
+    /// 2. it writes exactly one terminal `failed` event through the shared
+    ///    writer on the blocking pool.
+    ///
+    /// Without a current runtime (or during runtime shutdown, where a spawned
+    /// task may never run) the terminal cannot be ordered or written. That is
+    /// the documented, fail-safe limitation: Drop never blocks to compensate.
     fn drop(&mut self) {
         if self.finished {
             return;
         }
         self.finished = true;
+        let start_write = self.start_write.take();
         let (Some(run_id), Some(trace_home)) = (&self.run_id, &self.trace_home) else {
             return;
         };
-        let event = NexusTraceEvent::CapabilityCallFinished(NexusCapabilityCallFinished {
-            schema_version: 1,
-            run_id: run_id.clone(),
-            capability_call_id: self.call_id.clone(),
-            status: NexusTraceStatus::Failed,
-            error: None,
-            timestamp: chrono::Utc::now().to_rfc3339(),
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (run_id, trace_home, call_id) =
+            (run_id.clone(), trace_home.clone(), self.call_id.clone());
+        runtime.spawn(async move {
+            if let Some(start) = start_write {
+                let _ = start.await;
+            }
+            let event = terminal_event(&run_id, &call_id, NexusTraceStatus::Failed);
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ =
+                    trace_writer::append_trace_event_at_nexus_home(&trace_home, &run_id, &event);
+            })
+            .await;
         });
-        // Synchronous, best-effort; only run-id validation can fail and the
-        // id is engine-minted.
-        let _ = trace_writer::append_trace_event_at_nexus_home(trace_home, run_id, &event);
-    }
-}
-
-/// Append one event through the shared writer, off the async worker.
-///
-/// The blocking filesystem write runs on Tokio's blocking pool; the calling
-/// task awaits it only to keep its own start/finish events ordered and
-/// durable, so a slow disk never occupies an async worker and cancellation of
-/// other tasks stays responsive.
-async fn emit_trace_event(trace_home: &Path, run_id: &NexusRunId, event: NexusTraceEvent) {
-    let home = trace_home.to_path_buf();
-    let run_id = run_id.clone();
-    let write = move || {
-        // Best-effort by contract: the writer logs and swallows I/O failures.
-        // `__trace_home` is the resolved nexus root (`engine.nexus_home`), so
-        // the path is `$NEXUS_HOME/acp/runs/<run_id>/trace.jsonl` — never a
-        // second `.nexus42` segment.
-        if trace_writer::append_trace_event_at_nexus_home(&home, &run_id, &event).is_err() {
-            // Only run-id validation can fail here. Log a fixed code: the
-            // validation text embeds the rejected id, and neither it, the home
-            // path, nor any input belongs in a log line.
-            tracing::warn!(code = "invalid_run_id", "capability trace event rejected");
-        }
-    };
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => {
-            let _ = handle.spawn_blocking(write).await;
-        }
-        Err(_) => write(),
     }
 }
 
@@ -372,7 +408,7 @@ impl Task for CapabilityTask {
         context.set(crate::engine::EXTERNAL_EFFECT_MARKER, true)?;
 
         let started_at = chrono::Utc::now().to_rfc3339();
-        let mut trace = CapabilityCallTrace::start(&context, &name, &started_at).await?;
+        let mut trace = CapabilityCallTrace::start(&context, &name, &started_at)?;
 
         let result = self.execute(capability, &name, &context, input).await;
         let status = match &result {
@@ -4644,10 +4680,11 @@ mod tests {
     }
 
     /// I-000628 PR #893: a capability future dropped after its start event
-    /// still ends its trace — exactly one terminal event, emitted
-    /// synchronously by the Drop guard.
-    #[tokio::test]
-    async fn dropped_capability_future_emits_terminal_event() {
+    /// still ends its trace. Drop performs no filesystem/mutex work on the
+    /// worker: it only schedules a cleanup task, which awaits the queued start
+    /// write and then emits exactly one terminal event.
+    #[tokio::test(flavor = "current_thread")]
+    async fn dropped_capability_future_schedules_ordered_terminal() {
         struct PendingCapability;
 
         #[async_trait]
@@ -4680,24 +4717,42 @@ mod tests {
         {
             let run = task.run(ctx);
             futures_util::pin_mut!(run);
-            // Drive the future until the start event is on disk; the capability
-            // is then pending forever, so dropping is the only way out.
-            loop {
-                if std::fs::read_to_string(&trace_path)
-                    .is_ok_and(|content| content.lines().next().is_some())
-                {
-                    break;
-                }
-                assert!(
-                    futures_util::poll!(run.as_mut()).is_pending(),
-                    "the pending capability must not complete"
-                );
-                tokio::task::yield_now().await;
+            // One poll: the start write is queued and the capability is pending
+            // forever, so dropping is the only way out.
+            assert!(
+                futures_util::poll!(run.as_mut()).is_pending(),
+                "the pending capability must not complete"
+            );
+        } // Drop only schedules cleanup; no terminal write happens here.
+
+        // Single-threaded runtime: the cleanup task cannot have run during an
+        // unyielded continuation, so at most the queued start line (written by
+        // the blocking pool) is on disk. A synchronous Drop write would show
+        // two lines here.
+        let immediate =
+            std::fs::read_to_string(&trace_path).map_or(0, |content| content.lines().count());
+        assert!(
+            immediate <= 1,
+            "Drop must not write the terminal on the worker, saw {immediate} lines"
+        );
+
+        // Let the cleanup task await the start write and append the terminal.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline {
+            let lines =
+                std::fs::read_to_string(&trace_path).map_or(0, |content| content.lines().count());
+            if lines >= 2 {
+                break;
             }
-        } // the dropped future emits its terminal event here
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
 
         let events = read_trace_events(&trace_path);
-        assert_eq!(events.len(), 2, "start plus exactly one terminal event");
+        assert_eq!(
+            events.len(),
+            2,
+            "exactly one start followed by one terminal"
+        );
         assert!(matches!(
             events[0],
             NexusTraceEvent::CapabilityCallStarted(_)
