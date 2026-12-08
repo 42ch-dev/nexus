@@ -281,11 +281,11 @@ pub enum IrOuterGraphError {
     /// would then prompt the Host with nothing, and a judge naming a path would
     /// read that bundle-relative path as its instructions.
     ///
-    /// The judge arm refuses a state that names no template at all as well. That
-    /// is this intake's deliberate strictness, not a claim about what the judge
-    /// would run: the YAML path accepts such a state, and the composite task
-    /// then logs a warning, records `_judge_reason` and returns `WaitForInput`
-    /// without invoking the judge.
+    /// The IR intake refuses a template-less instruction of either kind. That is
+    /// its deliberate divergence from YAML, which accepts both: an inner step
+    /// prompts the Host with an empty prompt, and a judge logs a warning, records
+    /// `_judge_reason` and returns `WaitForInput` without being invoked. The
+    /// refusal is the strict choice, not a claim about what the judge would run.
     #[error(
         "ir_unresolved_template: node {node} template {template:?} {template_source}; the task must \
          carry non-empty instructions"
@@ -406,11 +406,12 @@ fn refuse_unmappable(document: &WorkflowDocument) -> Result<(), IrOuterGraphErro
 /// as its instructions). Both are refused here, by node and path, before any
 /// task is built.
 ///
-/// The judge arm also refuses a state that names no template at all, and that is
-/// this intake's deliberate divergence from YAML: YAML accepts such a state, and
-/// the composite task then logs a warning, records `_judge_reason` and returns
-/// `WaitForInput` without invoking the judge. The IR intake does not rely on
-/// that fallback — a judge with no prompt is a refusal, not a silent wait.
+/// The IR intake refuses a template-less instruction of either kind, its
+/// deliberate divergence from YAML: YAML accepts both, an inner step then
+/// prompts the Host with an empty prompt, and a judge logs a warning, records
+/// `_judge_reason` and returns `WaitForInput` without being invoked. This intake
+/// does not rely on either fallback — an instruction with no prompt is a
+/// refusal here, not an empty prompt or a silent wait.
 /// `IrTemplateSource::OwnSource` resolves nothing, so an applied user document
 /// that names a template is refused rather than served another package's bytes
 /// from a colliding embedded id. The YAML intake needs no such check for inner
@@ -572,11 +573,11 @@ fn validate_wired_topology(
 /// through `with_resolved_template`, exactly as the wired YAML builder does, and
 /// a named judge prompt that resolves nothing is refused for the same reason —
 /// otherwise the judge would be invoked with the bundle path as its
-/// instructions. A judge naming no template at all is refused too, which is this
-/// intake's one deliberate divergence from YAML: YAML accepts such a state, and
-/// the composite task then logs a warning, records `_judge_reason` and returns
-/// `WaitForInput` without invoking the judge. The IR intake refuses it instead of
-/// inheriting that silent wait.
+/// instructions. A template-less instruction of either kind is refused too, and
+/// that is this intake's deliberate divergence from YAML: YAML accepts both, so
+/// an inner step prompts the Host with an empty prompt, and a judge logs a
+/// warning, records `_judge_reason` and returns `WaitForInput` without being
+/// invoked. The IR intake refuses rather than inherit either fallback.
 ///
 /// # Errors
 /// `Unmappable` / `Unprojected` when the document uses a concept this adapter
@@ -2140,11 +2141,11 @@ states:
     }
 
     /// §8.2.1 `ir_unresolved_template`: a template-less `exit_when.llm_judge` is
-    /// refused, exactly like a named template that resolves to nothing. This is
-    /// the IR intake's deliberate divergence from YAML: YAML accepts such a
-    /// state, and the composite task logs a warning, records `_judge_reason`
-    /// and returns `WaitForInput` without invoking the judge. The IR intake
-    /// refuses outright instead of inheriting that silent wait.
+    /// refused, exactly like a named template that resolves to nothing and
+    /// exactly like a template-less inner step. Both refusals are the IR intake's
+    /// deliberate divergence from YAML: YAML accepts them, so the inner step
+    /// prompts the Host with an empty prompt, and the judge logs a warning,
+    /// records `_judge_reason` and returns `WaitForInput` without being invoked.
     #[test]
     fn ir_refuses_a_judge_without_a_template() {
         let caps = Arc::new(test_capability_registry());
