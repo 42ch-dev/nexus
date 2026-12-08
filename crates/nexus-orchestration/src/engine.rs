@@ -259,6 +259,43 @@ impl Default for Context {
     }
 }
 
+/// Wrap a step-boundary error with the witnessed ownership anchor.
+///
+/// Shared by the in-flight fence, the trace-identity sanitizer and the runner
+/// path so a failure can never be reported as an ambiguous success or lose its
+/// non-replayable witness.
+fn wrap_step_boundary_error(
+    session_id: &str,
+    err: EngineError,
+    step_witness: Option<&FailedStepWitness>,
+    pre_step_root: Option<&graph_flow::Session>,
+    transition_revision: u64,
+    pre_step_status: SessionStatus,
+) -> EngineError {
+    if matches!(
+        err,
+        EngineError::RevisionMismatch { .. } | EngineError::TerminalState(_)
+    ) {
+        return err;
+    }
+    if let Some(witness) = step_witness {
+        return EngineError::step_failed(session_id, err, witness.clone());
+    }
+    if let Some(pre) = pre_step_root {
+        return EngineError::step_failed(
+            session_id,
+            err,
+            FailedStepWitness {
+                owned_revision: transition_revision,
+                owned_graph_version: Some(pre.version),
+                pre_step_status,
+                pre_step_root: pre.clone(),
+            },
+        );
+    }
+    err
+}
+
 /// Durable failure writes must CAS against
 /// [`owned_revision`](Self::owned_revision) and the pre-step checkpoint —
 /// never a post-error reload of the latest revision.
@@ -2045,19 +2082,6 @@ impl EngineSharedState {
             }
         }
 
-        // Trace identity is trusted engine state, sanitized only AFTER the
-        // replayability guards above: a legacy v0 / non-replayable row must
-        // never be mutated by a v1 trace write. When the identity changed the
-        // save advanced the graph version, so re-read the root the in-flight
-        // marker fences on.
-        if self.sanitize_trace_identity_at_boundary(session_id).await? {
-            pre_step_root = self
-                .storage
-                .get(&session_id.0)
-                .await
-                .map_err(EngineError::GraphFlow)?;
-        }
-
         if let (Some(store), Some(pre)) = (&self.workflow_store, pre_step_root.as_ref()) {
             expected_revision.checked_add(1).ok_or_else(|| {
                 EngineError::GraphFlow(graph_flow::GraphError::StorageError(format!(
@@ -2108,6 +2132,32 @@ impl EngineSharedState {
                         pre_step_root: pre.clone(),
                     });
                 }
+            }
+        }
+
+        // Trace identity is trusted engine state. The replayability guards and
+        // the in-flight fence above have already run, so the workflow store now
+        // legally accepts the sanitizer write (a waiting row was resumed by its
+        // signal before this step). A sanitizer failure is a failed step with
+        // the same witness/non-replayable handling as any other boundary error.
+        match self.sanitize_trace_identity_at_boundary(session_id).await {
+            Ok(true) => {
+                pre_step_root = self
+                    .storage
+                    .get(&session_id.0)
+                    .await
+                    .map_err(EngineError::GraphFlow)?;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                return Err(wrap_step_boundary_error(
+                    &session_id.0,
+                    error,
+                    step_witness.as_ref(),
+                    pre_step_root.as_ref(),
+                    transition_revision,
+                    pre_step_status.clone(),
+                ));
             }
         }
 
@@ -6782,6 +6832,182 @@ mod tests {
                 .as_deref(),
             Some(winner),
             "the ancestor adopts the same winner at its own boundary"
+        );
+    }
+
+    /// I-000628 PR #893: a persisted `waiting_for_input` run resumes after a
+    /// restart, its trace identity is corrected, and the step advances.
+    #[tokio::test]
+    async fn restart_resumes_waiting_run_and_corrects_trace_identity() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let home = tempfile::TempDir::new().unwrap();
+        let (mut engine, _pool) = durable_engine(&db).await;
+        engine.set_nexus_home(home.path().to_path_buf());
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("waiting-resume")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("graph"),
+        );
+        let session = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start session");
+        engine.run_step(&session).await.expect("first step");
+        let wait_id = engine
+            .state
+            .workflow_store
+            .as_ref()
+            .expect("store")
+            .load_run(&session)
+            .await
+            .expect("load")
+            .and_then(|record| record.state)
+            .and_then(|state| state.wait)
+            .map(|wait| wait.wait_id)
+            .expect("wait record");
+
+        // Simulate a restart: the in-memory registry/edges are gone while the
+        // waiting row stays persisted.
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
+        engine
+            .signal(&session, crate::engine::EngineSignal::Continue { wait_id })
+            .await
+            .expect("resume signal");
+        let result = engine.run_step(&session).await;
+        assert!(result.is_ok(), "resumed step must run: {result:?}");
+
+        let run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("context")
+            .get("_run_id")
+            .expect("run id");
+        assert!(run_id.starts_with("run_"), "run id form: {run_id}");
+    }
+
+    /// I-000628 PR #893: a forced sanitizer write failure is witnessed as a
+    /// failed step, never an ambiguous in-flight success.
+    #[tokio::test]
+    async fn sanitizer_failure_is_witnessed_and_not_swallowed() {
+        struct FailingSaveStorage {
+            inner: Arc<dyn SessionStorage>,
+            armed_for: Arc<std::sync::Mutex<Option<String>>>,
+            armed: std::sync::atomic::AtomicBool,
+        }
+
+        #[async_trait]
+        impl SessionStorage for FailingSaveStorage {
+            async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+                let targeted = self
+                    .armed_for
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_deref()
+                    == Some(session.id.as_str());
+                if targeted && self.armed.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(graph_flow::GraphError::StorageError(
+                        "injected sanitizer save failure".to_string(),
+                    ));
+                }
+                self.inner.save(session).await
+            }
+
+            async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+                self.inner.get(id).await
+            }
+
+            async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+                self.inner.delete(id).await
+            }
+        }
+
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let guarded = nexus_local_db::init_engine_pool(db.path())
+            .await
+            .expect("open pool");
+        let pool = Arc::new(guarded.clone_pool());
+        let sqlite = Arc::new(SqliteSessionStorage::new(pool));
+        let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let storage_inner: Arc<dyn SessionStorage> = sqlite.clone();
+        let armed_for: Arc<std::sync::Mutex<Option<String>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let failing = Arc::new(FailingSaveStorage {
+            inner: storage_inner,
+            armed_for: armed_for.clone(),
+            armed: std::sync::atomic::AtomicBool::new(false),
+        });
+        let storage: Arc<dyn SessionStorage> = failing.clone();
+        let engine = GraphFlowEngine::new_with_storage_and_workflow_store(storage, store, caps);
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("sanitizer-failure-graph")
+                .add_task(Arc::new(crate::tasks::ManualWaitTask))
+                .build()
+                .expect("graph"),
+        );
+        let session = engine
+            .start_preset_run(
+                &nexus_preset::load_embedded_preset("novel-writing", &engine.current_caps())
+                    .expect("preset"),
+                "alice",
+                None,
+                None,
+                graph,
+            )
+            .await
+            .expect("start preset run");
+        *armed_for
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.0.clone());
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        failing
+            .armed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("the sanitizer failure must refuse the step");
+        assert!(
+            matches!(err, EngineError::StepFailed { .. }),
+            "the failure must carry a failed-step witness: {err:?}"
+        );
+        let record = engine
+            .state
+            .workflow_store
+            .as_ref()
+            .expect("store")
+            .load_run(&session)
+            .await
+            .expect("load")
+            .expect("row exists");
+        assert!(
+            record
+                .state
+                .as_ref()
+                .is_some_and(|state| state.step_in_flight.is_some()),
+            "the in-flight fence is explicit, not an ambiguous success"
         );
     }
 
