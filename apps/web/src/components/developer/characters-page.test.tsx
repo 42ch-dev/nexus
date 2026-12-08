@@ -678,6 +678,7 @@ describe('CharactersPage', () => {
 
       it('shows the stale-save refusal and reloads the server row on reopen', async () => {
         let stored: Record<string, unknown> = { ...entry };
+        let refuseOnce = true;
         const saves: Record<string, unknown>[] = [];
         const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
         useArtifactsPage([
@@ -688,7 +689,8 @@ describe('CharactersPage', () => {
           http.patch(detailUrl, async ({ request }) => {
             const body = (await request.json()) as Record<string, unknown>;
             saves.push(body);
-            if (body.expected_revision !== stored.revision) {
+            if (refuseOnce) {
+              refuseOnce = false;
               return HttpResponse.json(
                 {
                   success: false,
@@ -710,29 +712,45 @@ describe('CharactersPage', () => {
           }),
         ]);
 
+        const queryClient = productionQueryClient();
         const user = userEvent.setup();
-        await openArtifacts(user, productionQueryClient());
+        await openArtifacts(user, queryClient);
 
         await screen.findByText('Mira');
         await user.click(screen.getByRole('button', { name: 'Edit' }));
         const form = await screen.findByRole('form', { name: 'Edit entry' });
         await within(form).findByDisplayValue('Mira');
 
-        stored = { ...stored, revision: 4, canonical_name: 'Mira Renamed' };
         await user.click(within(form).getByRole('button', { name: 'Save' }));
         await screen.findByText(/changed before your save was applied/);
         expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira');
         expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
 
-        await user.click(within(form).getByRole('button', { name: 'Cancel' }));
+        // Remount the section: the refusal must not follow the new session, and
+        // the refused revision must stay blocked while the row is still at it.
+        await user.click(screen.getByRole('button', { name: 'Artifacts' }));
+        await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit entry' })).toBeNull());
+        await user.click(screen.getByRole('button', { name: 'Artifacts' }));
+        await screen.findByText('Mira');
         await user.click(screen.getByRole('button', { name: 'Edit' }));
 
         const reopened = await screen.findByRole('form', { name: 'Edit entry' });
-        await within(reopened).findByDisplayValue('Mira Renamed');
-        const nameInput = within(reopened).getByLabelText('Canonical name');
+        await within(reopened).findByDisplayValue('Mira');
+        expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
+        expect(within(reopened).getByRole('button', { name: /Sav/ })).toBeDisabled();
+
+        // A genuinely newer row unblocks a fresh draft of the same entry.
+        stored = { ...stored, revision: 4, canonical_name: 'Mira Renamed' };
+        await queryClient.refetchQueries({ queryKey: queryKeys.characters.knowledge.details() });
+        await user.click(within(reopened).getByRole('button', { name: 'Cancel' }));
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+
+        const fresh = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(fresh).findByDisplayValue('Mira Renamed');
+        const nameInput = within(fresh).getByLabelText('Canonical name');
         await user.clear(nameInput);
         await user.type(nameInput, 'Mira Vale');
-        await user.click(within(reopened).getByRole('button', { name: 'Save' }));
+        await user.click(within(fresh).getByRole('button', { name: 'Save' }));
         await waitFor(() => expect(saves).toHaveLength(2));
         expect(saves[1]).toMatchObject({ expected_revision: 4, canonical_name: 'Mira Vale' });
       });
@@ -838,6 +856,8 @@ describe('CharactersPage', () => {
         const nameInput = within(form).getByLabelText('Canonical name');
         await user.clear(nameInput);
         await user.type(nameInput, 'Neri Voss');
+        // A's in-flight save is keyed by A; B's own Save stays available.
+        expect(within(form).getByRole('button', { name: /Sav/ })).toBeEnabled();
 
         await waitFor(() =>
           expect(
@@ -964,12 +984,21 @@ describe('CharactersPage', () => {
         // The first save is still on the wire: Save must not resend it.
         expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
 
+        // A section remount must not forget the in-flight save either.
+        await user.click(screen.getByRole('button', { name: 'Artifacts' }));
+        await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit entry' })).toBeNull());
+        await user.click(screen.getByRole('button', { name: 'Artifacts' }));
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        const remounted = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(remounted).findByDisplayValue('Mira');
+        expect(within(remounted).getByRole('button', { name: /Sav/ })).toBeDisabled();
+
         releaseSave!();
 
         await screen.findByText(/changed elsewhere while you were editing/);
-        expect(screen.getByRole('form', { name: 'Edit entry' })).toBe(form);
-        expect(within(form).getByLabelText('Canonical name')).toHaveValue('Mira Vale');
-        expect(within(form).getByRole('button', { name: /Sav/ })).toBeDisabled();
+        expect(within(remounted).getByRole('button', { name: /Sav/ })).toBeDisabled();
+        expect(within(remounted).getByLabelText('Canonical name')).toHaveValue('Mira');
         expect(saves).toHaveLength(1);
       });
 

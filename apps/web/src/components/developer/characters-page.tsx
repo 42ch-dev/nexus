@@ -920,6 +920,22 @@ function TomSection({ character }: { character: CharacterDetail['character'] }) 
  * role contention (`character_busy`), which says nothing about the row's
  * revision and must not evict or relabel the draft.
  */
+/**
+ * Save lifecycle for one knowledge entry, held in the query cache so closing
+ * the Artifacts panel (which unmounts the section) cannot forget that a save is
+ * still on the wire or that this entry's seeded revision was refused.
+ */
+interface KnowledgeSaveState {
+  inFlight: number;
+  /** Highest seeded revision the server refused as stale; -1 when none. */
+  rejectedRevision: number;
+}
+
+const EMPTY_SAVE_STATE: KnowledgeSaveState = { inFlight: 0, rejectedRevision: -1 };
+
+const knowledgeSaveStateKey = (characterId: string, entryId: string) =>
+  ['characters', characterId, 'knowledge', entryId, 'save-state'] as const;
+
 const isRevisionConflict = (error: unknown) => {
   if (!(error instanceof NexusClientError) || error.status !== 409) return false;
   const details = error.details as { conflict_code?: unknown } | null | undefined;
@@ -946,6 +962,7 @@ function KnowledgeEditForm({
   characterId,
   detail,
   liveRevision,
+  rejectedRevision,
   saving,
   error,
   onSave,
@@ -955,6 +972,8 @@ function KnowledgeEditForm({
   detail: KnowledgeEntryDetail;
   /** The revision currently on the server; `detail` keeps the seeded text. */
   liveRevision: number;
+  /** Persisted refusal for this entry; a draft seeded at or below it cannot save. */
+  rejectedRevision: number;
   saving: boolean;
   error: unknown;
   onSave: (request: UpdateKnowledgeEntryRequest) => void;
@@ -964,6 +983,9 @@ function KnowledgeEditForm({
   const [seededRevision] = useState(detail.item.revision);
   const isStale = liveRevision !== seededRevision;
   const conflict = isRevisionConflict(error);
+  // A refused revision stays refused until a genuinely newer detail is loaded.
+  const blockedByRejection = seededRevision <= rejectedRevision;
+  const showStaleNotice = isStale || blockedByRejection;
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -987,7 +1009,7 @@ function KnowledgeEditForm({
   return (
     <form onSubmit={submit} className="flex flex-col gap-3" aria-label={t('knowledge.editTitle')}>
       <p className="text-copy-14 font-medium">{t('knowledge.editTitle')}</p>
-      {isStale && (
+      {showStaleNotice && (
         <p role="status" className="text-copy-13 text-amber-700">
           {t('knowledge.editStale')}
         </p>
@@ -1014,7 +1036,11 @@ function KnowledgeEditForm({
         </Select>
       </div>
       <div className="flex items-center gap-3">
-        <Button type="submit" size="small" disabled={saving || isStale || conflict}>
+        <Button
+          type="submit"
+          size="small"
+          disabled={saving || isStale || conflict || blockedByRejection}
+        >
           {saving ? t('knowledge.saving') : t('knowledge.save')}
         </Button>
         <Button type="button" variant="tertiary" size="small" onClick={onCancel}>
@@ -1062,21 +1088,6 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
     editingRef.current = entryId;
     setEditingId(entryId);
   };
-  // "Saving" cannot come from the mutation observer: `patch.reset()` (cancel or
-  // switch) clears `isPending` while the request is still on the wire, which
-  // would re-enable Save and let the same entry send a duplicate stale save.
-  // The counter follows the request itself, from onMutate to onSettled.
-  const [savingByEntry, setSavingByEntry] = useState<Record<string, number>>({});
-  const adjustSaving = (entryId: string, delta: 1 | -1) => {
-    setSavingByEntry((counts) => {
-      const next = (counts[entryId] ?? 0) + delta;
-      if (next > 0) return { ...counts, [entryId]: next };
-      const rest = { ...counts };
-      delete rest[entryId];
-      return rest;
-    });
-  };
-
   const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
   const detail = useQuery({
     queryKey: detailKey,
@@ -1086,6 +1097,36 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   useEffect(() => {
     if (editingId && detail.data) setOpenDetail(detail.data);
   }, [editingId, detail.data]);
+
+  // "Saving" and a refused revision cannot be component state: `patch.reset()`
+  // puts the observer back to idle while the request is on the wire, and the
+  // Artifacts panel can unmount this section entirely. Both live in the query
+  // cache under the entry's own key, so they survive a remount and never cross
+  // into another character or entry.
+  const saveState = useQuery({
+    queryKey: knowledgeSaveStateKey(characterId, editingId ?? ''),
+    queryFn: () => EMPTY_SAVE_STATE,
+    staleTime: Infinity,
+    enabled: editingId !== null,
+  });
+  const currentSaveState = saveState.data ?? EMPTY_SAVE_STATE;
+  const writeSaveState = (
+    entryId: string,
+    update: (state: KnowledgeSaveState) => KnowledgeSaveState,
+  ) => {
+    qc.setQueryData<KnowledgeSaveState>(
+      knowledgeSaveStateKey(characterId, entryId),
+      (current) => update(current ?? EMPTY_SAVE_STATE),
+    );
+  };
+  useEffect(() => {
+    if (!editingId || !detail.data) return;
+    const key = knowledgeSaveStateKey(characterId, editingId);
+    const cached = qc.getQueryData<KnowledgeSaveState>(key);
+    if (cached && cached.rejectedRevision >= 0 && detail.data.item.revision > cached.rejectedRevision) {
+      qc.setQueryData<KnowledgeSaveState>(key, { ...cached, rejectedRevision: -1 });
+    }
+  }, [characterId, detail.data, editingId, qc]);
 
   const patch = useMutation({
     // The entry and the edit session travel with the request so a save that
@@ -1100,10 +1141,13 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
       request: UpdateKnowledgeEntryRequest;
     }) => client.patchCharacterKnowledge(characterId, entryId, request),
     onMutate: ({ entryId }) => {
-      adjustSaving(entryId, 1);
+      writeSaveState(entryId, (state) => ({ ...state, inFlight: state.inFlight + 1 }));
     },
     onSettled: (_data, _error, { entryId }) => {
-      adjustSaving(entryId, -1);
+      writeSaveState(entryId, (state) => ({
+        ...state,
+        inFlight: Math.max(0, state.inFlight - 1),
+      }));
     },
     onSuccess: async (saved, { entryId, sessionId }) => {
       const savedKey = queryKeys.characters.knowledge.detail(characterId, entryId);
@@ -1119,13 +1163,16 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
       }
       void qc.invalidateQueries({ queryKey: queryKeys.characters.knowledge.lists() });
     },
-    onError: (error, { entryId }) => {
+    onError: (error, { entryId, request }) => {
       // Evict at the refusal, not at session end: the Artifacts panel can be
       // closed (unmounting this section) or the entry switched without a close
       // handler running, and the evicted row must never seed another save.
-      if (isRevisionConflict(error)) {
-        qc.removeQueries({ queryKey: queryKeys.characters.knowledge.detail(characterId, entryId) });
-      }
+      if (!isRevisionConflict(error)) return;
+      writeSaveState(entryId, (state) => ({
+        ...state,
+        rejectedRevision: Math.max(state.rejectedRevision, request.expected_revision),
+      }));
+      qc.removeQueries({ queryKey: queryKeys.characters.knowledge.detail(characterId, entryId) });
     },
   });
   const remove = useMutation({
@@ -1268,7 +1315,8 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
                   characterId={characterId}
                   detail={formDetail}
                   liveRevision={detail.data?.item.revision ?? formDetail.item.revision}
-                  saving={(savingByEntry[formDetail.item.entry_id] ?? 0) > 0}
+                  saving={currentSaveState.inFlight > 0}
+                  rejectedRevision={currentSaveState.rejectedRevision}
                   error={settledHere ? patch.error : null}
                   onSave={(request) =>
                     patch.mutate({
