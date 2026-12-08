@@ -1671,6 +1671,57 @@ mod tests {
 
     /// The cancellation settlement is bounded: a deliberately unsettled worker
     /// cannot hold it forever, and anything the late worker tries refuses.
+    /// A published gate held past the deadline cannot hang `Drop`: the final
+    /// read is bounded on the same deadline and returns zero, and rollback for
+    /// the in-flight artifact is best-effort.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancellation_returns_within_the_bound_while_the_landed_gate_is_held() {
+        let progress = WorkArtifactBatchProgress::new();
+        let holder = progress.clone();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            holder.publish(
+                || {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv_timeout(std::time::Duration::from_secs(10));
+                    ((), true)
+                },
+                || {},
+            )
+        });
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the publisher holds the landed gate");
+
+        let started = std::time::Instant::now();
+        let observed = progress.cancel_and_observed();
+        let elapsed = started.elapsed();
+        assert_eq!(
+            observed, 0,
+            "a gate still held at the deadline is not observable"
+        );
+        assert!(
+            elapsed < nexus_capability::PUBLICATION_SETTLEMENT_TIMEOUT * 3,
+            "the final read is bounded: {elapsed:?}"
+        );
+
+        release_tx.send(()).expect("release the held publisher");
+        let published = handle.join().expect("join the held publisher");
+        assert!(published.is_ok(), "the in-flight publication finishes");
+
+        let late = progress.publish(|| ((), true), || {});
+        assert!(
+            late.is_err(),
+            "the cancelled receipt refuses a late publication"
+        );
+        assert_eq!(
+            progress.observed(),
+            1,
+            "the held artifact's landing is best-effort"
+        );
+    }
+
     #[tokio::test]
     async fn cancellation_settles_within_the_documented_bound() {
         let progress = WorkArtifactBatchProgress::new();
