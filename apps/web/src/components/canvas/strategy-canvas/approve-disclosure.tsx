@@ -129,8 +129,9 @@ export function ApproveDisclosure({
   appliedStatusError = null,
 }: ApproveDisclosureProps) {
   const { t } = useTranslation('canvas');
-  // A `schema_version: 1` trajectory predates `collapsed_nodes`; reading it must reach the
-  // unsupported-level copy instead of throwing, so coverage renders from an empty fallback.
+  // A `schema_version: 1` trajectory predates `collapsed_nodes`. Absence is not "zero collapsed
+  // nodes": it means this trajectory version carries no collapse coverage at all.
+  const hasCollapsedCoverage = trajectory?.collapsed_nodes !== undefined;
   const collapsedNodes: string[] = trajectory?.collapsed_nodes ?? [];
   // `status` owns the banner; `isStale` only re-adds it while a newer fact
   // (`running`, `failed`) outranks staleness in `status`.
@@ -242,13 +243,15 @@ export function ApproveDisclosure({
                   })}
                 </p>
                 <p>
-                  {collapsedNodes.length > 0
-                    ? t('strategy.approve.collapsedNodesCount', {
-                        count: collapsedNodes.length,
-                      })
-                    : t('strategy.approve.collapsedNodesEmpty')}
+                  {!hasCollapsedCoverage
+                    ? t('strategy.approve.collapsedNodesUnavailable')
+                    : collapsedNodes.length > 0
+                      ? t('strategy.approve.collapsedNodesCount', {
+                          count: collapsedNodes.length,
+                        })
+                      : t('strategy.approve.collapsedNodesEmpty')}
                 </p>
-                {collapsedNodes.length > 0 ? (
+                {hasCollapsedCoverage && collapsedNodes.length > 0 ? (
                   <details className="mt-1">
                     <summary className="cursor-pointer text-copy-13 text-purple-700">
                       {t('strategy.approve.collapsedNodesExpand')}
@@ -598,5 +601,7 @@ function errorMessage(error: unknown): string {
 
 /** `simulation_level` → copy. Unknown levels are surfaced as unsupported, never assumed. */
 const LEVEL_COPY: Record<string, string> = {
+  // `reachability` is the legacy v1 level: known, shallower, and still rendered in words.
+  reachability: 'strategy.approve.level.reachability',
   judge_branch_reachability: 'strategy.approve.level.judgeBranchReachability',
 };

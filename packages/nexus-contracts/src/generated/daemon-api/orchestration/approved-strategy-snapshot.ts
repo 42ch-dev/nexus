@@ -644,7 +644,7 @@ export interface NexusSimulationTrajectory {
    */
   predicted_waits: SimulationPredictedWait[];
   /**
-   * Worst-case effect fence over `nodes_visited` together with `collapsed_nodes` and their nested children, compared by the total order `pure < read < write_candidate < external` (a parent is the maximum of its children). Effects beyond a collapsed node are not included, because that node is not expanded. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
+   * Worst-case effect fence: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
    */
   effect_summary: "pure" | "read" | "write_candidate" | "external";
   /**

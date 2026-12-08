@@ -8,7 +8,7 @@
 pub struct NexusSimulationTrajectory {
     ///Node ids entered exactly one level through a declared non-default judge outcome (`go`, `nogo`, `conditional`, or a `linear` edge carrying a routing `label`; a bare `linear` edge is not an outcome) and not expanded further, sorted lexicographically in `str` order. One id per node, not per branch edge: two alternate edges into the same node list it once. Disjoint from `nodes_visited` because a target the explored closure also reaches counts as explored. A target that is not a node of the document is never listed.
     pub collapsed_nodes: ::std::vec::Vec<::std::string::String>,
-    ///Worst-case effect fence over `nodes_visited` together with `collapsed_nodes` and their nested children, compared by the total order `pure < read < write_candidate < external` (a parent is the maximum of its children). Effects beyond a collapsed node are not included, because that node is not expanded. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
+    ///Worst-case effect fence: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
     pub effect_summary: NexusSimulationTrajectoryEffectSummary,
     ///BLAKE3 canonical content hash recomputed over the request's candidate IR. Never echoed from an optional request `content_hash`.
     pub ir_content_hash: ::std::string::String,
@@ -28,7 +28,7 @@ impl NexusSimulationTrajectory {
         Default::default()
     }
 }
-///Worst-case effect fence over `nodes_visited` together with `collapsed_nodes` and their nested children, compared by the total order `pure < read < write_candidate < external` (a parent is the maximum of its children). Effects beyond a collapsed node are not included, because that node is not expanded. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
+///Worst-case effect fence: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,

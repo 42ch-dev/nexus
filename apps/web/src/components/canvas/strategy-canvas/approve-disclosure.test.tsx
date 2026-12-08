@@ -139,11 +139,16 @@ describe('ApproveDisclosure — five disclosure elements', () => {
     renderDisclosure({ trajectory: legacy as never });
 
     expect(screen.getByTestId('approve-simulation-level')).toHaveTextContent(
+      'Reachability only; judge branches not explored',
+    );
+    expect(screen.getByTestId('approve-simulation-level')).not.toHaveTextContent(
       /does not know this level/i,
     );
-    expect(screen.getByTestId('approve-collapsed-nodes')).toHaveTextContent(
-      'No collapsed nodes',
-    );
+    const collapsed = screen.getByTestId('approve-collapsed-nodes');
+    expect(collapsed).toHaveTextContent('Collapse coverage is unavailable');
+    expect(collapsed).not.toHaveTextContent('Collapsed alternate-only: 0');
+    expect(collapsed).not.toHaveTextContent('No collapsed nodes');
+    expect(collapsed.querySelector('ul')).toBeNull();
     expect(screen.getByTestId('approve-stubbed-judges')).toBeInTheDocument();
   });
 
