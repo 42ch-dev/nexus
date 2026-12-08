@@ -95,7 +95,7 @@ describe('approveRefusalMessage', () => {
       },
     );
     expect(approveRefusalMessage(error)).toBe(
-      'This exact content is already approved as apr_123. Edit the candidate to create a new revision, then approve that.',
+      'This exact content is already approved as apr_123. If you restored the original pinned bundle or registry access, retry applying that snapshot instead of approving again.',
     );
   });
 });
@@ -145,7 +145,7 @@ describe('applyRefusalMessage', () => {
       approval_id: 'apr_123',
     });
     expect(applyRefusalMessage(error)).toBe(
-      'This approval is already the running identity. Apply a different approval to roll back.',
+      'This approval is already the running identity. For an actual rollback, use the rollback path with a superseded approval; applying a newer approval moves production forward.',
     );
   });
 
@@ -156,6 +156,21 @@ describe('applyRefusalMessage', () => {
       message: 'The approval cannot be installed.',
     });
     expect(applyRefusalMessage(error)).toBe('The approval cannot be installed.');
+  });
+
+  it('sends a pin_unavailable refusal to restored bundle access, not a new approval', () => {
+    const error = new NexusClientError(422, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'pin_unavailable',
+      package_id: 'prompt-step',
+      package_version: '1.0.0',
+      recorded_content_hash: 'aaa',
+    });
+    const message = applyRefusalMessage(error);
+    expect(message).toBe(
+      'Pattern prompt-step@1.0.0 is unavailable. Restore the original pinned bundle or registry access, then retry applying this snapshot.',
+    );
+    expect(message).not.toMatch(/re-?approve/i);
   });
 
   it('keeps the message of an untyped (transport) failure', () => {
@@ -201,7 +216,7 @@ describe('ApproveDisclosure — apply on an approved snapshot (compose path)', (
       application: { kind: 'refused', message: applyRefusalMessage(error) },
     });
     expect(screen.getByTestId('apply-refused')).toHaveTextContent(
-      'This approval is already the running identity. Apply a different approval to roll back.',
+      'This approval is already the running identity. For an actual rollback, use the rollback path with a superseded approval; applying a newer approval moves production forward.',
     );
     expect(screen.getByTestId('apply-refused')).not.toHaveTextContent('already_applied');
     expect(screen.getByTestId('apply-refused')).not.toHaveTextContent('already current');

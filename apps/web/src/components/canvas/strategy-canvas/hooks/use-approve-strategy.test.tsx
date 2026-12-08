@@ -47,7 +47,7 @@ describe('useApproveStrategy', () => {
     expect(result.current.approval).toEqual({
       kind: 'refused',
       message:
-        'This exact content is already approved as apr_123. Edit the candidate to create a new revision, then approve that.',
+        'This exact content is already approved as apr_123. If you restored the original pinned bundle or registry access, retry applying that snapshot instead of approving again.',
     });
   });
 });
