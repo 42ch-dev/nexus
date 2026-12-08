@@ -1122,18 +1122,16 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
     staleTime: Infinity,
   });
   const saveState = saveStateQuery.data ?? EMPTY_SAVE_STATE;
-  // A failure belongs to the execution that produced it. Rendering it from
-  // `patch.variables` would attribute whatever the latest mutation happens to
-  // be; the settling execution's identity is captured here instead.
-  const [draftFailure, setDraftFailure] = useState<{
-    entryId: string;
-    sessionId: number;
-    error: unknown;
-  } | null>(null);
+  // A failure belongs to the execution that produced it, keyed by its edit
+  // session: a late settlement from an older session must neither replace nor
+  // clear the error of the session on screen.
+  const [failuresBySession, setFailuresBySession] = useState<
+    Record<number, { entryId: string; error: unknown }>
+  >({});
   const openEntry = (entryId: string | null) => {
     sessionRef.current = allocateEditSessionId();
     editingRef.current = entryId;
-    setDraftFailure(null);
+    setFailuresBySession({});
     setEditingId(entryId);
   };
   const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
@@ -1167,8 +1165,13 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
       sessionId: number;
       request: UpdateKnowledgeEntryRequest;
     }) => client.patchCharacterKnowledge(characterId, entryId, request),
-    onMutate: ({ entryId }) => {
-      setDraftFailure(null);
+    onMutate: ({ entryId, sessionId }) => {
+      setFailuresBySession((failures) => {
+        if (!(sessionId in failures)) return failures;
+        const rest = { ...failures };
+        delete rest[sessionId];
+        return rest;
+      });
       writeSaveState(entryId, (state) => ({ ...state, inFlight: state.inFlight + 1 }));
     },
     onSettled: (_data, _error, { entryId }) => {
@@ -1192,7 +1195,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
       void qc.invalidateQueries({ queryKey: queryKeys.characters.knowledge.lists() });
     },
     onError: (error, { entryId, sessionId, request }) => {
-      setDraftFailure({ entryId, sessionId, error });
+      setFailuresBySession((failures) => ({ ...failures, [sessionId]: { entryId, error } }));
       // Evict at the refusal, not at session end: the Artifacts panel can be
       // closed (unmounting this section) or the entry switched without a close
       // handler running, and the evicted row must never seed another save.
@@ -1333,13 +1336,10 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
           (() => {
             const formDetail = detail.data ?? openDetail;
             if (formDetail) {
-              // Only this entry's current session may show a refusal.
+              // Only the session on screen may show its own failure.
+              const failure = failuresBySession[sessionRef.current];
               const currentFailure =
-                draftFailure
-                && draftFailure.entryId === formDetail.item.entry_id
-                && draftFailure.sessionId === sessionRef.current
-                  ? draftFailure.error
-                  : null;
+                failure && failure.entryId === formDetail.item.entry_id ? failure.error : null;
               return (
                 <KnowledgeEditForm
                   key={formDetail.item.entry_id}
