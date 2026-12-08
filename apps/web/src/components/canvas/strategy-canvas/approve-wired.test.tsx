@@ -150,7 +150,7 @@ describe('applyRefusalMessage', () => {
       approval_id: 'apr_123',
     });
     expect(applyRefusalMessage(error)).toBe(
-      'This approval is already the running identity. To roll back, select an earlier, superseded approval in this Apply target list; a newer approval moves production forward.',
+      'This approval is already the applied identity. Refresh or recheck the applied document, or open the compose/approval view to choose another valid snapshot.',
     );
   });
 
@@ -290,7 +290,7 @@ describe('ApproveDisclosure — apply on an approved snapshot (compose path)', (
       },
     });
     expect(screen.getByTestId('apply-refused')).toHaveTextContent(
-      'This approval is already the running identity. To roll back, select an earlier, superseded approval in this Apply target list; a newer approval moves production forward.',
+      'This approval is already the applied identity. Refresh or recheck the applied document, or open the compose/approval view to choose another valid snapshot.',
     );
     expect(screen.getByTestId('apply-refused')).not.toHaveTextContent('already_applied');
     expect(screen.getByTestId('apply-refused')).not.toHaveTextContent('already current');
