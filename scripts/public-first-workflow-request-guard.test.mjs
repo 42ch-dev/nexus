@@ -520,13 +520,7 @@ syncBuiltinESMExports();
 const windowsAclSource = (mode) => `import cp from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-const realTmp = tmpdir();
-process.env.TMPDIR = realTmp;
-process.env.TEMP = realTmp;
-process.env.TMP = realTmp;
 
 // Everything this preload creates lives under the test's own fixture root,
 // which the suite removes; the system temp directory is never polluted.
@@ -560,10 +554,20 @@ if ('${mode}' === 'missing-root') {
 const trace = [];
 globalThis.__nexusGuardTrace = trace;
 const current = 'S-1-5-21-111-222-333-1001';
-const owner = '${mode}' === 'foreign-owner' ? 'S-1-5-21-111-222-333-2002' : current;
+const privileged = 'S-1-5-32-544';
+const adminOwner = '${mode}' === 'elevated-owner' || '${mode}' === 'admin-owner-unelevated';
+const owner = '${mode}' === 'foreign-owner'
+  ? 'S-1-5-21-111-222-333-2002'
+  : adminOwner ? privileged : current;
 const ace = (sid, flags, rights = '2032127') => ['A', sid, String(rights), String(flags)].join('\\t');
-const lines = ['O\\t' + owner, 'C\\t' + current, ace(owner, 0), ace('S-1-5-18', 0)];
-if ('${mode}' === 'allowed' || '${mode}' === 'foreign-owner') lines.push(ace('S-1-5-32-544', 0));
+const lines = ['O\\t' + owner, 'C\\t' + current];
+// An elevated token reports its Administrators membership; a merely foreign
+// owner (or an Administrators-owned directory without that membership) does not.
+if ('${mode}' === 'elevated-owner') lines.push('M\\t' + privileged);
+lines.push(ace(owner, 0), ace('S-1-5-18', 0));
+if ('${mode}' !== 'inherited' && '${mode}' !== 'inherit-only-users' && '${mode}' !== 'inherit-only-users-generic') {
+  lines.push(ace(privileged, 0));
+}
 if ('${mode}' === 'inherited') lines.push(ace('S-1-5-32-545', 0));
 // Inherit-only ACEs reach only the records created in this directory: CREATOR
 // OWNER maps to that creator and must not deny, while any other inherit-only
@@ -647,6 +651,8 @@ const WINDOWS_ACL_CASES = [
   ['inherit-only-creator-owner-generic', null, true],
   ['inherit-only-users', 'attempt_dir_insecure', true],
   ['inherit-only-users-generic', 'attempt_dir_insecure', true],
+  ['elevated-owner', null, true],
+  ['admin-owner-unelevated', 'attempt_dir_insecure', true],
 ];
 const windowsAclPath = (mode) => join(FIXTURE_ROOT, `windows-acl-${mode}.mjs`);
 const NON_ASCII_SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'non-ascii-short-write.mjs');
