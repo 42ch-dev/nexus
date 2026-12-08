@@ -99,14 +99,16 @@ impl TraceWriter {
         line.push('\n');
         let line_len = line.len() as u64;
 
+        // A single line larger than the whole cap can never fit. Check it
+        // BEFORE any truncate/reopen: the existing valid records must survive a
+        // dropped event.
+        if line_len > TRACE_FILE_SIZE_LIMIT {
+            return Ok(());
+        }
+
         if self.bytes_written.saturating_add(line_len) > TRACE_FILE_SIZE_LIMIT {
             self.writer = BufWriter::new(Self::open_truncated(&self.path)?);
             self.bytes_written = 0;
-        }
-        // A single line larger than the whole cap could never fit; drop it
-        // rather than write past the limit (trace events are small).
-        if line_len > TRACE_FILE_SIZE_LIMIT {
-            return Ok(());
         }
 
         self.writer.write_all(line.as_bytes())?;
@@ -434,6 +436,54 @@ mod tests {
         assert!(
             !nexus_home.join(".nexus42").exists(),
             "the nexus root must not be doubled"
+        );
+    }
+
+    /// An event whose encoded line exceeds the whole cap is dropped without
+    /// truncating the file: the records already written stay byte-identical.
+    #[test]
+    fn oversized_event_leaves_existing_records_intact() {
+        let _lock = trace_lock();
+        reset_trace_writer();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let nexus_home = tmp.path().join(".nexus42");
+        let run_id = NexusRunId("run_oversizeevent00000000000000001".to_string());
+        let trace_path = nexus_home
+            .join("acp")
+            .join("runs")
+            .join(&run_id.0)
+            .join("trace.jsonl");
+        std::fs::create_dir_all(trace_path.parent().unwrap()).unwrap();
+
+        // A valid existing record plus filler, ten bytes below the cap.
+        #[allow(clippy::cast_possible_truncation)]
+        let prefill_len = (TRACE_FILE_SIZE_LIMIT - 10) as usize;
+        let mut prefill = String::from("{\"event\":\"run_started\"}\n");
+        while prefill.len() < prefill_len {
+            prefill.push(' ');
+        }
+        std::fs::write(&trace_path, prefill.as_bytes()).unwrap();
+        let before = std::fs::read(&trace_path).unwrap();
+
+        // The encoded line alone is bigger than the cap.
+        #[allow(clippy::cast_possible_truncation)]
+        let huge = "x".repeat((TRACE_FILE_SIZE_LIMIT + 1) as usize);
+        let event = NexusTraceEvent::RunStarted(NexusRunStarted {
+            schema_version: 1,
+            run_id: run_id.clone(),
+            entrypoint: huge,
+            agent_id: None,
+            cwd: None,
+            pid: None,
+            timestamp: now_rfc3339(),
+        });
+        append_trace_event_at_nexus_home(&nexus_home, &run_id, &event).unwrap();
+        flush_trace_writer();
+
+        let after = std::fs::read(&trace_path).unwrap();
+        assert_eq!(
+            after, before,
+            "a dropped oversized event must not touch existing bytes"
         );
     }
 

@@ -181,11 +181,11 @@ async fn emit_trace_event(trace_home: &Path, run_id: &NexusRunId, event: NexusTr
         // `__trace_home` is the resolved nexus root (`engine.nexus_home`), so
         // the path is `$NEXUS_HOME/acp/runs/<run_id>/trace.jsonl` — never a
         // second `.nexus42` segment.
-        if let Err(reason) = trace_writer::append_trace_event_at_nexus_home(&home, &run_id, &event)
-        {
-            // Only run-id validation can fail here; the reason classifies the
-            // rejection and never carries the home path.
-            tracing::warn!(reason = %reason, "capability trace event rejected");
+        if trace_writer::append_trace_event_at_nexus_home(&home, &run_id, &event).is_err() {
+            // Only run-id validation can fail here. Log a fixed code: the
+            // validation text embeds the rejected id, and neither it, the home
+            // path, nor any input belongs in a log line.
+            tracing::warn!(code = "invalid_run_id", "capability trace event rejected");
         }
     };
     match tokio::runtime::Handle::try_current() {
