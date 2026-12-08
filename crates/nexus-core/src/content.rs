@@ -591,55 +591,7 @@ async fn fsync_write_atomic_reported_at(
         }
         Ok(()) => {
             guard.disarm();
-            let commit_target = target.clone();
-            let commit_temp = temp_path.clone();
-            let gate = gate.cloned();
-            match tokio::task::spawn_blocking(move || {
-                // The cancellation settlement waits on the receipt's lock, so
-                // the critical section is one atomic commit: rename + target
-                // fsync + parent-directory fsync. There is no retry and no
-                // other work inside it.
-                let publish = || {
-                    let outcome =
-                        commit_stage(&commit_target, &commit_temp, no_replace, gate.as_ref());
-                    let landed = outcome
-                        .as_ref()
-                        .map_or_else(crate::atomic_write::AtomicWriteError::renamed, |()| true);
-                    (outcome, landed)
-                };
-                #[cfg(test)]
-                if let Some(progress) = gate.as_ref() {
-                    maybe_suspend_before_publish(&commit_target, progress);
-                }
-                let outcome = match gate.as_ref() {
-                    Some(progress) => {
-                        if let Ok(outcome) = progress.publish(publish) {
-                            outcome
-                        } else {
-                            // The outer future may already be dropped, so its
-                            // cleanup never runs: unlink the temp THIS call
-                            // created before reporting the refusal.
-                            let _ = std::fs::remove_file(&commit_temp);
-                            return Err(AtomicWriteFailure {
-                                landed: false,
-                                error: std::io::Error::other("batch cancelled before publication"),
-                            });
-                        }
-                    }
-                    None => publish().0,
-                };
-                outcome.map_err(|error| AtomicWriteFailure {
-                    landed: error.renamed(),
-                    error: error.into_io(),
-                })
-            })
-            .await
-            {
-                Ok(result) => result,
-                Err(join) => Err(AtomicWriteFailure::before_rename(std::io::Error::other(
-                    join,
-                ))),
-            }
+            publish_prepared(target.clone(), temp_path.clone(), gate.cloned(), no_replace).await
         }
         Err(failure) => Err(failure),
     };
@@ -657,6 +609,71 @@ async fn fsync_write_atomic_reported_at(
     });
 
     cleanup_temp_on_failure(write_result, &temp_path, created.load(Ordering::SeqCst)).await
+}
+
+/// Spawn the publication worker for an already-prepared temp and await it.
+///
+/// The worker registers before it is handed to the blocking pool, so a
+/// cancellation waits for a queued worker (and its temp cleanup) instead of
+/// racing it. The temp removal on a cancelled publication runs inside the
+/// receipt's gate, before the canceller can settle and roll back directories.
+async fn publish_prepared(
+    target: PathBuf,
+    temp_path: PathBuf,
+    gate: Option<WorkArtifactBatchProgress>,
+    no_replace: bool,
+) -> Result<(), AtomicWriteFailure> {
+    let commit_target = target;
+    let commit_temp = temp_path;
+    let registration = gate
+        .as_ref()
+        .map(WorkArtifactBatchProgress::register_publication);
+    let result = tokio::task::spawn_blocking(move || {
+        let _registration = registration;
+        // The cancellation settlement waits on the receipt's lock, so the
+        // critical section is one atomic commit: rename + target fsync +
+        // parent-directory fsync. No retry and no other work inside it.
+        let publish = || {
+            let outcome = commit_stage(&commit_target, &commit_temp, no_replace, gate.as_ref());
+            let landed = outcome
+                .as_ref()
+                .map_or_else(crate::atomic_write::AtomicWriteError::renamed, |()| true);
+            (outcome, landed)
+        };
+        #[cfg(test)]
+        if let Some(progress) = gate.as_ref() {
+            maybe_suspend_before_publish(&commit_target, progress);
+        }
+        let outcome = match gate.as_ref() {
+            Some(progress) => {
+                let cancelled_cleanup = || {
+                    // Cancelled under the gate: remove only the temp THIS worker
+                    // created, before the canceller can settle.
+                    let _ = std::fs::remove_file(&commit_temp);
+                };
+                if let Ok(outcome) = progress.publish(publish, cancelled_cleanup) {
+                    outcome
+                } else {
+                    return Err(AtomicWriteFailure {
+                        landed: false,
+                        error: std::io::Error::other("batch cancelled before publication"),
+                    });
+                }
+            }
+            None => publish().0,
+        };
+        outcome.map_err(|error| AtomicWriteFailure {
+            landed: error.renamed(),
+            error: error.into_io(),
+        })
+    })
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(join) => Err(AtomicWriteFailure::before_rename(std::io::Error::other(
+            join,
+        ))),
+    }
 }
 
 /// Cancellation guard for `fsync_write_atomic`'s staged temp file.

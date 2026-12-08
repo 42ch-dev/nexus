@@ -248,6 +248,11 @@ struct BatchProgressState {
     /// Wakes a suspended publication when cancellation arrives. The blocking
     /// publication waits on it instead of polling.
     cancel_gate: (std::sync::Mutex<bool>, std::sync::Condvar),
+    /// Publication workers registered before they were handed to a blocking
+    /// pool. Cancellation waits for this to drain, so a queued worker cannot
+    /// outlive the settlement and leave its own temp behind.
+    in_flight: std::sync::Mutex<usize>,
+    idle: std::sync::Condvar,
 }
 
 /// Live progress of one running batch: how many artifacts landed, and whether
@@ -287,6 +292,8 @@ impl Default for WorkArtifactBatchProgress {
                 landed: std::sync::Mutex::new(0),
                 cancelled: std::sync::atomic::AtomicBool::new(false),
                 cancel_gate: (std::sync::Mutex::new(false), std::sync::Condvar::new()),
+                in_flight: std::sync::Mutex::new(0),
+                idle: std::sync::Condvar::new(),
             }),
         }
     }
@@ -295,6 +302,26 @@ impl Default for WorkArtifactBatchProgress {
 /// A publication refused because its batch was cancelled before it could run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkArtifactBatchCancelled;
+
+/// Tracks one registered publication worker; dropping it settles the
+/// registration and wakes a waiting cancellation.
+pub struct PublicationRegistration {
+    state: std::sync::Arc<BatchProgressState>,
+}
+
+impl Drop for PublicationRegistration {
+    fn drop(&mut self) {
+        let mut in_flight = self
+            .state
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *in_flight = in_flight.saturating_sub(1);
+        if *in_flight == 0 {
+            self.state.idle.notify_all();
+        }
+    }
+}
 
 impl WorkArtifactBatchProgress {
     /// A receipt reporting no landed artifact and no cancellation yet.
@@ -344,12 +371,16 @@ impl WorkArtifactBatchProgress {
     pub fn publish<T>(
         &self,
         commit: impl FnOnce() -> (T, bool),
+        on_cancel: impl FnOnce(),
     ) -> Result<T, WorkArtifactBatchCancelled> {
         // Acquire the gate first: a cancellation that wins this race sets the
         // flag and waits on the lock, so it either observes this publication as
         // landed or this call refuses before renaming anything.
         let mut landed = self.lock_landed();
         if self.is_cancelled() {
+            // Cleanup runs inside the gate: the canceller cannot settle and
+            // roll back directory state until it is done.
+            on_cancel();
             return Err(WorkArtifactBatchCancelled);
         }
         let (value, did_land) = commit();
@@ -380,6 +411,22 @@ impl WorkArtifactBatchProgress {
             self.state.cancel_gate.1.notify_all();
             drop(cancelled);
         }
+        // Wait for every registered worker to settle: a worker that was queued
+        // but not started still owns a prepared temp, and it removes that temp
+        // under the publication gate before finishing.
+        let mut in_flight = self
+            .state
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *in_flight > 0 {
+            in_flight = self
+                .state
+                .idle
+                .wait(in_flight)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        drop(in_flight);
         let landed = self.lock_landed();
         let observed = *landed;
         drop(landed);
@@ -409,6 +456,25 @@ impl WorkArtifactBatchProgress {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         drop(cancelled);
         self.is_cancelled()
+    }
+
+    /// Register a publication worker before it is handed to a blocking pool.
+    ///
+    /// The returned guard decrements when the worker finishes (the worker owns
+    /// it), so a cancellation can wait for a queued worker instead of racing
+    /// its temp cleanup.
+    #[must_use]
+    pub fn register_publication(&self) -> PublicationRegistration {
+        let mut in_flight = self
+            .state
+            .in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *in_flight += 1;
+        drop(in_flight);
+        PublicationRegistration {
+            state: std::sync::Arc::clone(&self.state),
+        }
     }
 
     fn lock_landed(&self) -> std::sync::MutexGuard<'_, usize> {

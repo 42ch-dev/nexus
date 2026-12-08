@@ -847,10 +847,11 @@ mod tests {
     }
 
     /// A worker suspended after preparing its temp, then cancelled before it can
-    /// publish, unlinks that temp itself: the dropped outer future never runs
-    /// its cleanup, and the scaffold's directory rollback must still succeed.
+    /// publish, must settle *before* the rollback runs: the temp removal happens
+    /// under the publication gate and cancellation waits for the worker. Looped
+    /// so the ordering is exercised repeatedly.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_worker_cancelled_before_publication_removes_its_temp() {
+    async fn a_worker_cancelled_before_publication_settles_before_rollback() {
         let home = tempfile::tempdir().expect("temp home");
         let workspace = tempfile::tempdir().expect("temp workspace");
         let (pool, executor) = seam(home.path(), workspace.path()).await;
@@ -858,82 +859,96 @@ mod tests {
             .path()
             .canonicalize()
             .expect("canonical workspace root");
-        let work_dir = root.join("Works").join(WORK_REF);
-        std::fs::create_dir_all(&work_dir).expect("work dir");
-        let readme = work_dir.join("README.md");
-        std::fs::write(&readme, "ORIGINAL\n").expect("seed readme");
-        let outline = work_dir.join("Outlines/outline.md");
-        let entered = crate::content::suspend_before_publish(&outline);
 
-        let essay = Arc::new(
-            nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
-                .with_workspace_executor(Some(executor)),
-        );
-        let handle = tokio::spawn(async move {
-            essay
-                .run(serde_json::json!({
-                    "creator_id": CREATOR,
-                    "work_id": WORK_ID,
-                    "work_ref": WORK_REF,
-                    "title": "Cancelled Before Publish",
-                }))
-                .await
-        });
-
-        // README landed; the outline's worker prepared its temp and is waiting
-        // for cancellation before it publishes.
-        tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            tokio::task::spawn_blocking(move || {
-                entered.recv_timeout(std::time::Duration::from_secs(10))
-            }),
-        )
-        .await
-        .expect("the worker must reach its pre-publication point")
-        .expect("join the suspension probe")
-        .expect("the worker reports entering");
-
-        handle.abort();
-        assert!(
-            handle
-                .await
-                .expect_err("the abort cancels the run")
-                .is_cancelled(),
-            "the task is cancelled, not completed"
-        );
-
-        assert_eq!(
-            std::fs::read_to_string(&readme).expect("read readme"),
-            "ORIGINAL\n",
-            "the landed prefix is restored"
-        );
-        assert!(
-            !work_dir.join("Outlines").exists(),
-            "the created directory rolls back, so no temp is left inside it"
-        );
-        let leftovers: Vec<String> = std::fs::read_dir(&work_dir)
-            .expect("work dir readable")
-            .map(|entry| {
-                entry
-                    .expect("entry")
-                    .file_name()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .filter(|name| name.starts_with(".nexus-atomic-"))
-            .collect();
-        assert!(
-            leftovers.is_empty(),
-            "the cancelled worker unlinks its own temp: {leftovers:?}"
-        );
-
-        let holder = nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+        for iteration in 0..20 {
+            let work_id = format!("wrk_cancel_pre_publish_{iteration}");
+            let work_ref = format!("cancel-pre-publish-{iteration}");
+            works::create_work(
+                &pool,
+                &crate::owner::fixtures::work_record(
+                    &work_id,
+                    CREATOR,
+                    &work_ref,
+                    "Cancelled Before Publish",
+                    "Prove the ordering",
+                    "A temp",
+                ),
+            )
             .await
-            .expect("holder read")
-            .expect("the cancelled batch leaves its lock to the TTL");
-        nexus_local_db::release_runtime_lock(&pool, CREATOR, WORK_ID, &holder)
+            .expect("works row");
+
+            let work_dir = root.join("Works").join(&work_ref);
+            std::fs::create_dir_all(&work_dir).expect("work dir");
+            let readme = work_dir.join("README.md");
+            std::fs::write(&readme, "ORIGINAL\n").expect("seed readme");
+            let outline = work_dir.join("Outlines/outline.md");
+            let entered = crate::content::suspend_before_publish(&outline);
+
+            let essay = Arc::new(
+                nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+                    .with_workspace_executor(Some(Arc::clone(&executor))),
+            );
+            let cancel_work_id = work_id.clone();
+            let handle = tokio::spawn(async move {
+                essay
+                    .run(serde_json::json!({
+                        "creator_id": CREATOR,
+                        "work_id": work_id,
+                        "work_ref": work_ref,
+                        "title": "Cancelled Before Publish",
+                    }))
+                    .await
+            });
+
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                tokio::task::spawn_blocking(move || {
+                    entered.recv_timeout(std::time::Duration::from_secs(10))
+                }),
+            )
             .await
-            .expect("release the cancelled batch's lock");
+            .expect("the worker must reach its pre-publication point")
+            .expect("join the suspension probe")
+            .expect("the worker reports entering");
+
+            handle.abort();
+            assert!(
+                handle
+                    .await
+                    .expect_err("the abort cancels the run")
+                    .is_cancelled(),
+                "iteration {iteration}: the task is cancelled"
+            );
+
+            assert_eq!(
+                std::fs::read_to_string(&readme).expect("read readme"),
+                "ORIGINAL\n",
+                "iteration {iteration}: the landed prefix is restored"
+            );
+            assert!(
+                !work_dir.join("Outlines").exists(),
+                "iteration {iteration}: the settled worker emptied the directory, so rollback removes it"
+            );
+            let leftovers: Vec<String> = std::fs::read_dir(&work_dir)
+                .expect("work dir readable")
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with(".nexus-atomic-"))
+                .collect();
+            assert!(
+                leftovers.is_empty(),
+                "iteration {iteration}: no temp remains after settlement: {leftovers:?}"
+            );
+
+            let holder =
+                nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, &cancel_work_id)
+                    .await
+                    .expect("holder read")
+                    .expect("the cancelled batch leaves its lock to the TTL");
+            nexus_local_db::release_runtime_lock(&pool, CREATOR, &cancel_work_id, &holder)
+                .await
+                .expect("release the cancelled batch's lock");
+        }
     }
 
     /// A publication that renamed before the batch was cancelled must still be
