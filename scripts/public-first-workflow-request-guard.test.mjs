@@ -565,9 +565,11 @@ const ace = (sid, flags) => ['A', sid, '2032127', String(flags)].join('\\t');
 const lines = ['O\\t' + owner, 'C\\t' + current, ace(owner, 0), ace('S-1-5-18', 0)];
 if ('${mode}' === 'allowed' || '${mode}' === 'foreign-owner') lines.push(ace('S-1-5-32-544', 0));
 if ('${mode}' === 'inherited') lines.push(ace('S-1-5-32-545', 0));
-// Inherit-only ACEs grant nothing on this directory itself: CREATOR OWNER and
-// Users arrive with the InheritOnly propagation flag and must not deny.
-if ('${mode}' === 'inherit-only') lines.push(ace('S-1-3-0', 2), ace('S-1-5-32-545', 2));
+// Inherit-only ACEs reach only the records created in this directory: CREATOR
+// OWNER maps to that creator and must not deny, while any other inherit-only
+// writer (Users) still owns the guard's evidence and must deny.
+if ('${mode}' === 'inherit-only-creator-owner') lines.push(ace('S-1-3-0', 2));
+if ('${mode}' === 'inherit-only-users') lines.push(ace('S-1-5-32-545', 2));
 lines.push('E\\tok');
 
 const realSpawnSync = cp.spawnSync;
@@ -639,7 +641,8 @@ const WINDOWS_ACL_CASES = [
   ['not-a-file', 'attempt_dir_insecure', false],
   ['symlink-exe', 'attempt_dir_insecure', false],
   ['foreign-owner', 'attempt_dir_insecure', true],
-  ['inherit-only', null, true],
+  ['inherit-only-creator-owner', null, true],
+  ['inherit-only-users', 'attempt_dir_insecure', true],
 ];
 const windowsAclPath = (mode) => join(FIXTURE_ROOT, `windows-acl-${mode}.mjs`);
 const NON_ASCII_SHORT_WRITE_PATH = join(FIXTURE_ROOT, 'non-ascii-short-write.mjs');

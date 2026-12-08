@@ -53,8 +53,10 @@
  *     `<SystemRoot>\System32\WindowsPowerShell\v1.0` — never PATH or the
  *     working directory, and never a writable script file — with the directory
  *     passed as a literal environment value and only SIDs and numeric rights /
- *     propagation flags printed. An `InheritOnly` ACE grants nothing on the
- *     directory itself and is skipped before the write-rights test.
+ *     propagation flags printed. An `InheritOnly` write ACE grants nothing on
+ *     the directory itself but does apply to the records created in it, so it is
+ *     ignored only for CREATOR OWNER, SYSTEM and Administrators; any other
+ *     inherit-only writer denies like a this-folder writer.
  *  5. The request is forwarded opaque: `originalFetch(input, {...init,
  *     redirect: 'error'})`. `headers`, `body` and `signal` are the caller's own
  *     objects (same references, uninspected, unmodified); only `redirect` is
@@ -188,6 +190,14 @@ const WINDOWS_ACL_ALLOWED_SIDS = new Set(['S-1-5-18', 'S-1-5-32-544']);
 const WINDOWS_WRITE_RIGHTS_MASK = 2 | 4 | 16 | 64 | 256 | 65536 | 262144 | 524288;
 /** `PropagationFlags` bit of an ACE that applies only to inherited children. */
 const WINDOWS_INHERIT_ONLY_FLAG = 2;
+/**
+ * Identities whose `InheritOnly` write ACEs may be ignored: they map to the
+ * creator of the new records (CREATOR OWNER, S-1-3-0) or to already-trusted
+ * principals (SYSTEM, Administrators). Any other inherit-only writer would hold
+ * write authority over the `spent`, `events` and marker records this guard
+ * creates, so it counts as a writer and denies.
+ */
+const WINDOWS_INHERIT_ONLY_SAFE_SIDS = new Set(['S-1-3-0', 'S-1-5-18', 'S-1-5-32-544']);
 /** Bound on the non-interactive ACL query; a hang is an unverifiable ACL. */
 const WINDOWS_ACL_TIMEOUT_MS = 10_000;
 /**
@@ -420,12 +430,15 @@ function validateWindowsAttemptDirAcl(dir) {
       if (sid === '' || !Number.isInteger(rights) || !Number.isInteger(flags)) {
         return 'attempt_dir_acl_unverifiable';
       }
-      // `InheritOnly` means the ACE grants nothing on this directory — it only
-      // reaches children — so it is skipped before the write-rights test and a
-      // CREATOR OWNER / Users inherit-only grant never reads as a writer here.
-      if ((flags & WINDOWS_INHERIT_ONLY_FLAG) !== 0) continue;
       if ((rights & WINDOWS_WRITE_RIGHTS_MASK) === 0) continue;
-      if (sid !== '') writers.push(sid);
+      // An `InheritOnly` ACE grants nothing on this directory, but it does
+      // apply to the records created in it (spent, events, marker). CREATOR
+      // OWNER resolves to that creator and SYSTEM/Administrators are trusted,
+      // so only those may be ignored; any other identity would hold write
+      // authority over the guard's evidence and counts as a writer.
+      const inheritOnly = (flags & WINDOWS_INHERIT_ONLY_FLAG) !== 0;
+      if (inheritOnly && WINDOWS_INHERIT_ONLY_SAFE_SIDS.has(sid)) continue;
+      writers.push(sid);
     } else if (tag === 'E' && value === 'ok') terminated = true;
     else return 'attempt_dir_acl_unverifiable';
   }
