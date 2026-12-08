@@ -1051,17 +1051,20 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   // so the typed text and the refusal stay on screen.
   const [openDetail, setOpenDetail] = useState<KnowledgeEntryDetail | null>(null);
   // Settling callbacks are not tied to the render they were born in: a save for
-  // entry A can land after the editor moved to entry B.
+  // entry A can land after the editor moved to entry B, before React has even
+  // flushed that commit. The ref is therefore latched in the same tick as the
+  // state change, never from render and never from a passive effect.
   const editingRef = useRef<string | null>(null);
+  const openEntry = (entryId: string | null) => {
+    editingRef.current = entryId;
+    setEditingId(entryId);
+  };
   const detailKey = queryKeys.characters.knowledge.detail(characterId, editingId ?? '');
   const detail = useQuery({
     queryKey: detailKey,
     queryFn: () => client.getCharacterKnowledge(characterId, editingId!),
     enabled: editingId !== null,
   });
-  useEffect(() => {
-    editingRef.current = editingId;
-  }, [editingId]);
   useEffect(() => {
     if (editingId && detail.data) setOpenDetail(detail.data);
   }, [editingId, detail.data]);
@@ -1079,7 +1082,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
       qc.setQueryData(savedKey, saved);
       if (editingRef.current === entryId) {
         setOpenDetail(null);
-        setEditingId(null);
+        openEntry(null);
       }
       void qc.invalidateQueries({ queryKey: queryKeys.characters.knowledge.lists() });
     },
@@ -1098,7 +1101,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
         expected_revision: entry.revision,
       }),
     onSuccess: (_data, entry) => {
-      setEditingId((current) => (current === entry.entry_id ? null : current));
+      if (editingRef.current === entry.entry_id) openEntry(null);
       void qc.invalidateQueries({
         queryKey: queryKeys.characters.knowledge.detail(characterId, entry.entry_id),
       });
@@ -1145,7 +1148,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   const closeEdit = () => {
     patch.reset();
     setOpenDetail(null);
-    setEditingId(null);
+    openEntry(null);
   };
 
   const toggleEdit = (entryId: string) => {
@@ -1155,7 +1158,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
     }
     patch.reset();
     setOpenDetail(null);
-    setEditingId(entryId);
+    openEntry(entryId);
   };
 
   const items = knowledge.data?.items ?? [];
