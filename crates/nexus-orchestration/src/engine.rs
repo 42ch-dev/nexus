@@ -966,27 +966,42 @@ impl EngineSharedState {
     }
 
     /// Sanitize a persisted session's trusted trace identity at a step
-    /// boundary.
+    /// boundary, conditioned on the in-flight marker's graph version.
     ///
-    /// The trace home AND the run id are engine authority, never session data.
-    /// A restored row (or caller-seeded context) may carry a stale/forged
-    /// value; both are rewritten or removed before the runner reloads the
-    /// session, so capability execution can neither write through a foreign
-    /// root nor target another run's file. An unknown session mints a fresh
-    /// trusted run id. A matching identity performs no write. Returns whether
-    /// the session changed.
+    /// `expected_graph_version` is the version this step owns (the marker's
+    /// version for workflow-store runs; `None` for in-memory paths). A loaded
+    /// session whose version differs is a competition failure and is NOT
+    /// written. When the identity changed, the existing `SessionStorage::save`
+    /// CAS runs on the loaded (= expected) version and the confirmed next
+    /// version (`expected + 1`, the storage save contract) is returned so the
+    /// caller can move its witness before any re-read. An unchanged identity
+    /// returns `None` and keeps the marker version. The trace home AND run id
+    /// are engine authority, never session data; an unknown session mints a
+    /// fresh trusted run id. No session is persisted merely to correct
+    /// metadata beyond this single confirmed write.
     async fn sanitize_trace_identity_at_boundary(
         &self,
         session_id: &SessionId,
-    ) -> Result<bool, EngineError> {
+        expected_graph_version: Option<u64>,
+    ) -> Result<Option<u64>, EngineError> {
         let Some(session) = self
             .storage
             .get(&session_id.0)
             .await
             .map_err(EngineError::GraphFlow)?
         else {
-            return Ok(false);
+            return Ok(None);
         };
+        if let Some(expected) = expected_graph_version {
+            if session.version != expected {
+                return Err(EngineError::RevisionMismatch {
+                    session_id: session_id.0.clone(),
+                    expected,
+                    found: session.version,
+                });
+            }
+        }
+
         let trusted = self.trusted_nexus_home();
         let mut changed = crate::tasks::sanitize_trace_home(&session.context, trusted.as_deref())
             .map_err(EngineError::GraphFlow)?;
@@ -1003,13 +1018,16 @@ impl EngineSharedState {
             changed = true;
         }
         if !changed {
-            return Ok(false);
+            return Ok(None);
         }
+
         self.storage
             .save(session)
             .await
             .map_err(EngineError::GraphFlow)?;
-        Ok(true)
+        // `SessionStorage::save` CASes on the incoming graph version and stores
+        // the next one: only a write that owned `expected` can produce this.
+        Ok(expected_graph_version.map(|version| version + 1))
     }
 
     /// Set the live workspace state provider (v1.188 P3).
@@ -2140,16 +2158,56 @@ impl EngineSharedState {
         // legally accepts the sanitizer write (a waiting row was resumed by its
         // signal before this step). Failures use the same witnessed boundary
         // handling as every other step-boundary error.
-        match self.sanitize_trace_identity_at_boundary(session_id).await {
-            Ok(true) => {
-                // The sanitizer's own save advanced the graph version: re-read
-                // the root and move the witness to the version this step now
-                // owns, so a later runner/commit failure cannot be mistaken for
-                // lost ownership. The owned revision is unchanged (the save
-                // does not touch it, and concurrent updates are never
-                // re-claimed).
-                pre_step_root = match self.storage.get(&session_id.0).await {
-                    Ok(root) => root,
+        let marker_graph_version = step_witness
+            .as_ref()
+            .and_then(|witness| witness.owned_graph_version);
+        match self
+            .sanitize_trace_identity_at_boundary(session_id, marker_graph_version)
+            .await
+        {
+            Ok(Some(confirmed_graph_version)) => {
+                // Move the witness to the version THIS sanitizer write produced
+                // before any re-read: the owned revision is unchanged and a
+                // concurrent update is never re-claimed.
+                if let Some(witness) = step_witness.as_mut() {
+                    witness.owned_graph_version = Some(confirmed_graph_version);
+                }
+                // Re-read for the runner; it must still be the version this
+                // write produced. Anything newer is competition, anything
+                // missing is non-replayable — neither may adopt or clear the
+                // fence silently.
+                match self.storage.get(&session_id.0).await {
+                    Ok(Some(root)) if root.version == confirmed_graph_version => {
+                        pre_step_root = Some(root);
+                    }
+                    Ok(Some(root)) => {
+                        return Err(wrap_step_boundary_error(
+                            &session_id.0,
+                            EngineError::RevisionMismatch {
+                                session_id: session_id.0.clone(),
+                                expected: confirmed_graph_version,
+                                found: root.version,
+                            },
+                            step_witness.as_ref(),
+                            pre_step_root.as_ref(),
+                            transition_revision,
+                            pre_step_status.clone(),
+                        ));
+                    }
+                    Ok(None) => {
+                        return Err(wrap_step_boundary_error(
+                            &session_id.0,
+                            EngineError::GraphFlow(graph_flow::GraphError::StorageError(format!(
+                                "run '{}': root disappeared after the trace-identity write \
+                                     (non-replayable)",
+                                session_id.0
+                            ))),
+                            step_witness.as_ref(),
+                            pre_step_root.as_ref(),
+                            transition_revision,
+                            pre_step_status.clone(),
+                        ));
+                    }
                     Err(error) => {
                         return Err(wrap_step_boundary_error(
                             &session_id.0,
@@ -2160,12 +2218,9 @@ impl EngineSharedState {
                             pre_step_status.clone(),
                         ));
                     }
-                };
-                if let Some(witness) = step_witness.as_mut() {
-                    witness.owned_graph_version = pre_step_root.as_ref().map(|root| root.version);
                 }
             }
-            Ok(false) => {}
+            Ok(None) => {}
             Err(error) => {
                 return Err(wrap_step_boundary_error(
                     &session_id.0,
@@ -6602,6 +6657,378 @@ mod tests {
         assert_eq!(
             engine.state.registered_run_id(&child.0).as_deref(),
             Some(winner)
+        );
+    }
+
+    /// A task that always fails, for post-sanitizer runner-failure coverage.
+    struct FailStepTask;
+
+    #[async_trait]
+    impl graph_flow::Task for FailStepTask {
+        fn id(&self) -> &'static str {
+            "fail_step_task"
+        }
+
+        async fn run(
+            &self,
+            _context: graph_flow::Context,
+        ) -> Result<graph_flow::TaskResult, graph_flow::GraphError> {
+            Err(graph_flow::GraphError::TaskExecutionFailed(
+                "injected runner failure".to_string(),
+            ))
+        }
+    }
+
+    /// Storage hook targeting one session around the marker/sanitizer boundary.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum BoundaryHook {
+        None,
+        BumpVersionOnSecondGet,
+        FailGetAfterSave,
+        ReturnNoneAfterSave,
+    }
+
+    struct BoundaryHookStorage {
+        inner: Arc<dyn SessionStorage>,
+        target: std::sync::Mutex<String>,
+        mode: std::sync::Mutex<BoundaryHook>,
+        gets: std::sync::atomic::AtomicUsize,
+        saves: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl SessionStorage for BoundaryHookStorage {
+        async fn save(&self, session: graph_flow::Session) -> graph_flow::Result<()> {
+            let targeted = self
+                .target
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_str()
+                == session.id;
+            if targeted {
+                self.saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.inner.save(session).await
+        }
+
+        async fn get(&self, id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
+            let targeted = self
+                .target
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_str()
+                == id;
+            if !targeted {
+                return self.inner.get(id).await;
+            }
+            let call = self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let saved = self.saves.load(std::sync::atomic::Ordering::SeqCst) > 0;
+            let mode = *self
+                .mode
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if mode == BoundaryHook::BumpVersionOnSecondGet && call == 2 {
+                let mut session = self.inner.get(id).await?.expect("session exists");
+                session.version += 3;
+                return Ok(Some(session));
+            }
+            if saved && mode == BoundaryHook::FailGetAfterSave {
+                return Err(graph_flow::GraphError::StorageError(
+                    "injected re-read failure".to_string(),
+                ));
+            }
+            if saved && mode == BoundaryHook::ReturnNoneAfterSave {
+                return Ok(None);
+            }
+            self.inner.get(id).await
+        }
+
+        async fn delete(&self, id: &str) -> graph_flow::Result<()> {
+            self.inner.delete(id).await
+        }
+    }
+
+    /// Durable engine whose storage hooks one session boundary.
+    async fn durable_engine_with_hook(
+        db: &tempfile::NamedTempFile,
+        mode: BoundaryHook,
+    ) -> (GraphFlowEngine, Arc<BoundaryHookStorage>) {
+        let guarded = nexus_local_db::init_engine_pool(db.path())
+            .await
+            .expect("open pool");
+        let pool = Arc::new(guarded.clone_pool());
+        let sqlite = Arc::new(SqliteSessionStorage::new(pool));
+        let store: Arc<dyn WorkflowStateStore> = sqlite.clone();
+        let inner: Arc<dyn SessionStorage> = sqlite;
+        let hook = Arc::new(BoundaryHookStorage {
+            inner,
+            target: std::sync::Mutex::new(String::new()),
+            mode: std::sync::Mutex::new(mode),
+            gets: std::sync::atomic::AtomicUsize::new(0),
+            saves: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let storage: Arc<dyn SessionStorage> = hook.clone();
+        let caps = nexus_capability::CapabilityRegistryHolder::with_registry(Arc::new(
+            CapabilityRegistry::with_builtins(),
+        ));
+        let engine = GraphFlowEngine::new_with_storage_and_workflow_store(storage, store, caps);
+        (engine, hook)
+    }
+
+    fn graph_with(task: Arc<dyn graph_flow::Task>, name: &str) -> Arc<graph_flow::Graph> {
+        Arc::new(
+            graph_flow::GraphBuilder::new(name)
+                .add_task(task)
+                .build()
+                .expect("graph"),
+        )
+    }
+
+    /// I-000628 PR #893: after a sanitizer write, a runner failure is witnessed
+    /// at the confirmed (expected + 1) graph version, not the pre-sanitizer one.
+    #[tokio::test]
+    async fn sanitizer_write_then_runner_failure_uses_confirmed_version() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, _hook) = durable_engine_with_hook(&db, BoundaryHook::None).await;
+        let session = engine
+            .start_session(
+                "novel-writing",
+                graph_with(Arc::new(FailStepTask), "sanitizer-runner-fail"),
+            )
+            .await
+            .expect("start session");
+        let base_version = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get")
+            .expect("session")
+            .version;
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("the runner failure refuses the step");
+        match err {
+            EngineError::StepFailed { witness, .. } => {
+                assert_eq!(
+                    witness.owned_graph_version,
+                    Some(base_version + 2),
+                    "the witness carries the confirmed sanitizer version"
+                );
+            }
+            other => panic!("expected a witnessed failure, got {other:?}"),
+        }
+        assert_eq!(
+            engine
+                .state
+                .storage
+                .get(&session.0)
+                .await
+                .expect("get")
+                .expect("session")
+                .version,
+            base_version + 2,
+            "the persisted graph version is the confirmed one"
+        );
+    }
+
+    /// I-000628 PR #893: a re-read failure after the sanitizer write is
+    /// witnessed at the confirmed version.
+    #[tokio::test]
+    async fn re_read_failure_witness_carries_confirmed_version() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, hook) = durable_engine_with_hook(&db, BoundaryHook::FailGetAfterSave).await;
+        let session = engine
+            .start_session(
+                "novel-writing",
+                graph_with(
+                    Arc::new(crate::tasks::ManualWaitTask),
+                    "sanitizer-reread-fail",
+                ),
+            )
+            .await
+            .expect("start session");
+        let base_version = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get")
+            .expect("session")
+            .version;
+        *hook
+            .target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = session.0.clone();
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("the re-read failure refuses the step");
+        match err {
+            EngineError::StepFailed { witness, .. } => assert_eq!(
+                witness.owned_graph_version,
+                Some(base_version + 2),
+                "the re-read failure carries the confirmed version"
+            ),
+            other => panic!("expected a witnessed failure, got {other:?}"),
+        }
+    }
+
+    /// I-000628 PR #893: a concurrent graph save between the marker and the
+    /// sanitizer is a conflict; the session is not overwritten.
+    #[tokio::test]
+    async fn concurrent_graph_save_between_marker_and_sanitizer_conflicts() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, hook) =
+            durable_engine_with_hook(&db, BoundaryHook::BumpVersionOnSecondGet).await;
+        let session = engine
+            .start_session(
+                "novel-writing",
+                graph_with(
+                    Arc::new(crate::tasks::ManualWaitTask),
+                    "sanitizer-competition",
+                ),
+            )
+            .await
+            .expect("start session");
+        let original_run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("context")
+            .get("_run_id")
+            .expect("run id");
+        *hook
+            .target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = session.0.clone();
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("the concurrent save conflicts");
+        assert!(
+            matches!(err, EngineError::RevisionMismatch { .. }),
+            "a raced graph version is a revision conflict: {err:?}"
+        );
+        assert_eq!(
+            engine
+                .get_context(&session)
+                .await
+                .expect("context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some(original_run_id.as_str()),
+            "the conflicted sanitizer write never overwrites the session"
+        );
+    }
+
+    /// I-000628 PR #893: a missing root after the sanitizer write fails closed;
+    /// the in-flight fence is not cleared.
+    #[tokio::test]
+    async fn missing_re_read_root_does_not_clear_fence() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let (engine, hook) = durable_engine_with_hook(&db, BoundaryHook::ReturnNoneAfterSave).await;
+        let session = engine
+            .start_session(
+                "novel-writing",
+                graph_with(
+                    Arc::new(crate::tasks::ManualWaitTask),
+                    "sanitizer-missing-root",
+                ),
+            )
+            .await
+            .expect("start session");
+        let base_version = engine
+            .state
+            .storage
+            .get(&session.0)
+            .await
+            .expect("get")
+            .expect("session")
+            .version;
+        *hook
+            .target
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = session.0.clone();
+        engine
+            .state
+            .run_ids
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        engine
+            .state
+            .parent_edges
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+
+        let err = engine
+            .run_step(&session)
+            .await
+            .expect_err("a missing root after the write refuses the step");
+        match err {
+            EngineError::StepFailed { witness, .. } => assert_eq!(
+                witness.owned_graph_version,
+                Some(base_version + 2),
+                "the missing-root failure carries the confirmed version"
+            ),
+            other => panic!("expected a witnessed failure, got {other:?}"),
+        }
+        let record = engine
+            .state
+            .workflow_store
+            .as_ref()
+            .expect("store")
+            .load_run(&session)
+            .await
+            .expect("load")
+            .expect("row");
+        assert!(
+            record
+                .state
+                .as_ref()
+                .is_some_and(|state| state.step_in_flight.is_some()),
+            "the in-flight fence stays explicit"
         );
     }
 
