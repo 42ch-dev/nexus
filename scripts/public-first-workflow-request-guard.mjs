@@ -185,9 +185,12 @@ const WINDOWS_ACL_ALLOWED_SIDS = new Set(['S-1-5-18', 'S-1-5-32-544']);
 /**
  * `FileSystemRights` bits that grant write authority on this directory:
  * WriteData, AppendData, WriteExtendedAttributes, DeleteSubdirectoriesAndFiles,
- * WriteAttributes, Delete, ChangePermissions and TakeOwnership.
+ * WriteAttributes, Delete, ChangePermissions and TakeOwnership, plus the
+ * generic bits (GENERIC_WRITE, GENERIC_ALL) that an ACE can carry verbatim and
+ * that expand into write access on the records created in the directory.
  */
-const WINDOWS_WRITE_RIGHTS_MASK = 2 | 4 | 16 | 64 | 256 | 65536 | 262144 | 524288;
+const WINDOWS_WRITE_RIGHTS_MASK =
+  2 | 4 | 16 | 64 | 256 | 65536 | 262144 | 524288 | 0x40000000 | 0x10000000;
 /** `PropagationFlags` bit of an ACE that applies only to inherited children. */
 const WINDOWS_INHERIT_ONLY_FLAG = 2;
 /**
