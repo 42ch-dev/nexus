@@ -93,25 +93,15 @@ impl TraceWriter {
     /// A complete line is never split across the cap: when the next line would
     /// push the file past `TRACE_FILE_SIZE_LIMIT`, the file is truncated and
     /// writing restarts from the beginning.
-    fn write_event(&mut self, event: &NexusTraceEvent) -> std::io::Result<()> {
-        let mut line = serde_json::to_string(event)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        line.push('\n');
+    fn write_event(&mut self, line: &[u8]) -> std::io::Result<()> {
         let line_len = line.len() as u64;
-
-        // A single line larger than the whole cap can never fit. Check it
-        // BEFORE any truncate/reopen: the existing valid records must survive a
-        // dropped event.
-        if line_len > TRACE_FILE_SIZE_LIMIT {
-            return Ok(());
-        }
 
         if self.bytes_written.saturating_add(line_len) > TRACE_FILE_SIZE_LIMIT {
             self.writer = BufWriter::new(Self::open_truncated(&self.path)?);
             self.bytes_written = 0;
         }
 
-        self.writer.write_all(line.as_bytes())?;
+        self.writer.write_all(line)?;
         self.writer.flush()?;
         self.bytes_written += line_len;
         Ok(())
@@ -136,13 +126,33 @@ pub fn generate_capability_call_id() -> NexusCapabilityCallId {
     NexusCapabilityCallId(format!("cap_{}", uuid::Uuid::new_v4().simple()))
 }
 
-/// Append one event at an already-derived per-run trace path.
+/// Serialize one event as a complete JSON + newline line.
+///
+/// Returns `None` only when the event cannot be encoded (never expected for
+/// the fixed trace DTOs); the caller drops the event in that case.
+fn serialize_event(event: &NexusTraceEvent) -> Option<Vec<u8>> {
+    let mut line = serde_json::to_vec(event).ok()?;
+    line.push(b'\n');
+    Some(line)
+}
+
+/// Append one prepared line at an already-derived per-run trace path.
 ///
 /// Shared by both public entrypoints (user-home and nexus-root shapes) so the
 /// validated run id, singleton writer, single JSON+newline write and flush
 /// behavior cannot drift between them. Trace write failures are logged and
 /// swallowed.
-fn append_at_path(trace_file: &Path, event: &NexusTraceEvent) {
+///
+/// A line larger than the whole cap is refused BEFORE the singleton writer is
+/// opened, so a dropped event can neither create directories/file nor truncate
+/// an existing oversized trace.
+fn append_at_path(trace_file: &Path, line: &[u8]) {
+    #[allow(clippy::cast_possible_truncation)]
+    let line_len = line.len() as u64;
+    if line_len > TRACE_FILE_SIZE_LIMIT {
+        return;
+    }
+
     let mut guard = TRACE_WRITER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -162,7 +172,7 @@ fn append_at_path(trace_file: &Path, event: &NexusTraceEvent) {
     }
 
     if let Some(writer) = guard.as_mut() {
-        if let Err(e) = writer.write_event(event) {
+        if let Err(e) = writer.write_event(line) {
             warn!("failed to write trace event: {e}");
         }
     }
@@ -191,7 +201,9 @@ pub fn append_trace_event(
     event: &NexusTraceEvent,
 ) -> Result<(), String> {
     validate_run_id_safe(&run_id.0)?;
-    append_at_path(&acp_run_trace_file(home, &run_id.0), event);
+    if let Some(line) = serialize_event(event) {
+        append_at_path(&acp_run_trace_file(home, &run_id.0), &line);
+    }
     Ok(())
 }
 
@@ -213,10 +225,12 @@ pub fn append_trace_event_at_nexus_home(
     event: &NexusTraceEvent,
 ) -> Result<(), String> {
     validate_run_id_safe(&run_id.0)?;
-    append_at_path(
-        &acp_run_trace_file_at_nexus_home(nexus_home, &run_id.0),
-        event,
-    );
+    if let Some(line) = serialize_event(event) {
+        append_at_path(
+            &acp_run_trace_file_at_nexus_home(nexus_home, &run_id.0),
+            &line,
+        );
+    }
     Ok(())
 }
 
@@ -436,6 +450,79 @@ mod tests {
         assert!(
             !nexus_home.join(".nexus42").exists(),
             "the nexus root must not be doubled"
+        );
+    }
+
+    /// An oversized event must be refused before the writer opens: with no
+    /// cached writer, an existing oversized trace file must not be truncated.
+    #[test]
+    fn oversized_event_cannot_truncate_existing_oversized_file() {
+        let _lock = trace_lock();
+        reset_trace_writer();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let nexus_home = tmp.path().join(".nexus42");
+        let run_id = NexusRunId("run_oversizeexisting0000000000000001".to_string());
+        let trace_path = nexus_home
+            .join("acp")
+            .join("runs")
+            .join(&run_id.0)
+            .join("trace.jsonl");
+        std::fs::create_dir_all(trace_path.parent().unwrap()).unwrap();
+
+        // The file is ALREADY over the cap: opening it would truncate it.
+        #[allow(clippy::cast_possible_truncation)]
+        let oversize_len = (TRACE_FILE_SIZE_LIMIT + 1) as usize;
+        std::fs::write(&trace_path, vec![b'X'; oversize_len]).unwrap();
+        let before = std::fs::read(&trace_path).unwrap();
+
+        #[allow(clippy::cast_possible_truncation)]
+        let huge = "x".repeat((TRACE_FILE_SIZE_LIMIT + 1) as usize);
+        let event = NexusTraceEvent::RunStarted(NexusRunStarted {
+            schema_version: 1,
+            run_id: run_id.clone(),
+            entrypoint: huge,
+            agent_id: None,
+            cwd: None,
+            pid: None,
+            timestamp: now_rfc3339(),
+        });
+        append_trace_event_at_nexus_home(&nexus_home, &run_id, &event).unwrap();
+        flush_trace_writer();
+
+        assert_eq!(
+            std::fs::read(&trace_path).unwrap(),
+            before,
+            "no reopen/truncate may happen for a refused oversized event"
+        );
+    }
+
+    /// With no file yet, an oversized event must not create the trace file or
+    /// any of its parent directories.
+    #[test]
+    fn oversized_event_creates_no_file_or_parents() {
+        let _lock = trace_lock();
+        reset_trace_writer();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let nexus_home = tmp.path().join(".nexus42");
+        let run_id = NexusRunId("run_oversizenofile00000000000000001".to_string());
+
+        #[allow(clippy::cast_possible_truncation)]
+        let huge = "x".repeat((TRACE_FILE_SIZE_LIMIT + 1) as usize);
+        let event = NexusTraceEvent::RunStarted(NexusRunStarted {
+            schema_version: 1,
+            run_id: run_id.clone(),
+            entrypoint: huge,
+            agent_id: None,
+            cwd: None,
+            pid: None,
+            timestamp: now_rfc3339(),
+        });
+        append_trace_event_at_nexus_home(&nexus_home, &run_id, &event).unwrap();
+        flush_trace_writer();
+
+        assert!(
+            !nexus_home.exists(),
+            "a refused oversized event must not create the nexus dirs"
         );
     }
 
