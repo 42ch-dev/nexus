@@ -130,6 +130,9 @@ struct CapabilityCallTrace {
     call_id: NexusCapabilityCallId,
     run_id: Option<NexusRunId>,
     trace_home: Option<PathBuf>,
+    /// True once a terminal event has been claimed (normal finish or Drop), so
+    /// a call never produces two terminal events.
+    finished: bool,
 }
 
 impl CapabilityCallTrace {
@@ -160,6 +163,7 @@ impl CapabilityCallTrace {
             call_id,
             run_id: traced.then_some(NexusRunId(run_id)),
             trace_home: traced.then_some(PathBuf::from(trace_home)),
+            finished: false,
         };
 
         if let (Some(run_id), Some(trace_home)) = (&trace.run_id, &trace.trace_home) {
@@ -186,10 +190,16 @@ impl CapabilityCallTrace {
     }
 
     /// Emit the finish event. The failure message is kept out of the trace.
-    async fn finish(&self, status: &NexusTraceStatus) {
+    async fn finish(&mut self, status: &NexusTraceStatus) {
         let (Some(run_id), Some(trace_home)) = (&self.run_id, &self.trace_home) else {
             return;
         };
+        if self.finished {
+            return;
+        }
+        // Claim the terminal slot BEFORE awaiting: a finish future dropped
+        // mid-write must not let Drop emit a second terminal event.
+        self.finished = true;
         emit_trace_event(
             trace_home,
             run_id,
@@ -203,6 +213,33 @@ impl CapabilityCallTrace {
             }),
         )
         .await;
+    }
+}
+
+impl Drop for CapabilityCallTrace {
+    /// A dropped invocation (future cancelled between start and finish) still
+    /// ends its trace: Drop emits one terminal `failed` event synchronously
+    /// through the shared writer. Drop cannot await, and the flag above keeps
+    /// a normally finished call from emitting a second terminal.
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        let (Some(run_id), Some(trace_home)) = (&self.run_id, &self.trace_home) else {
+            return;
+        };
+        let event = NexusTraceEvent::CapabilityCallFinished(NexusCapabilityCallFinished {
+            schema_version: 1,
+            run_id: run_id.clone(),
+            capability_call_id: self.call_id.clone(),
+            status: NexusTraceStatus::Failed,
+            error: None,
+            timestamp: chrono::Utc::now().to_rfc3339(),
+        });
+        // Synchronous, best-effort; only run-id validation can fail and the
+        // id is engine-minted.
+        let _ = trace_writer::append_trace_event_at_nexus_home(trace_home, run_id, &event);
     }
 }
 
@@ -335,7 +372,7 @@ impl Task for CapabilityTask {
         context.set(crate::engine::EXTERNAL_EFFECT_MARKER, true)?;
 
         let started_at = chrono::Utc::now().to_rfc3339();
-        let trace = CapabilityCallTrace::start(&context, &name, &started_at).await?;
+        let mut trace = CapabilityCallTrace::start(&context, &name, &started_at).await?;
 
         let result = self.execute(capability, &name, &context, input).await;
         let status = match &result {
@@ -4604,6 +4641,74 @@ mod tests {
             "not-found shape preserved: {err}"
         );
         assert_no_trace_state(&ctx, dir.path());
+    }
+
+    /// I-000628 PR #893: a capability future dropped after its start event
+    /// still ends its trace — exactly one terminal event, emitted
+    /// synchronously by the Drop guard.
+    #[tokio::test]
+    async fn dropped_capability_future_emits_terminal_event() {
+        struct PendingCapability;
+
+        #[async_trait]
+        impl nexus_capability::Capability for PendingCapability {
+            fn name(&self) -> &'static str {
+                "test.pending"
+            }
+            fn input_schema(&self) -> &'static str {
+                "{}"
+            }
+            fn output_schema(&self) -> &'static str {
+                "{}"
+            }
+            async fn run(&self, _input: Value) -> Result<Value, CapabilityError> {
+                std::future::pending::<()>().await;
+                unreachable!("the pending capability never completes")
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let run_id = "run_00000000000000000000000000000008";
+        let task = CapabilityTask {
+            registry: Arc::new(CapabilityRegistry::with_capabilities(vec![Box::new(
+                PendingCapability,
+            )])),
+        };
+        let ctx = traced_context(dir.path(), run_id, "test.pending", serde_json::json!({}));
+        let trace_path = trace_file(dir.path(), run_id);
+
+        {
+            let run = task.run(ctx);
+            futures_util::pin_mut!(run);
+            // Drive the future until the start event is on disk; the capability
+            // is then pending forever, so dropping is the only way out.
+            loop {
+                if std::fs::read_to_string(&trace_path)
+                    .is_ok_and(|content| content.lines().next().is_some())
+                {
+                    break;
+                }
+                assert!(
+                    futures_util::poll!(run.as_mut()).is_pending(),
+                    "the pending capability must not complete"
+                );
+                tokio::task::yield_now().await;
+            }
+        } // the dropped future emits its terminal event here
+
+        let events = read_trace_events(&trace_path);
+        assert_eq!(events.len(), 2, "start plus exactly one terminal event");
+        assert!(matches!(
+            events[0],
+            NexusTraceEvent::CapabilityCallStarted(_)
+        ));
+        match &events[1] {
+            NexusTraceEvent::CapabilityCallFinished(finished) => {
+                assert_eq!(finished.status, NexusTraceStatus::Failed);
+                assert!(finished.error.is_none(), "trace stays metadata-only");
+            }
+            other => panic!("expected a terminal finish event, got {other:?}"),
+        }
     }
 
     /// I-000628: every invocation mints a fresh call id.

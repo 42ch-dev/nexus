@@ -27,7 +27,7 @@
 //! a newline in a single write, then flushed.
 
 use crate::{acp_run_trace_file, acp_run_trace_file_at_nexus_home, validate_run_id_safe};
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -37,19 +37,22 @@ pub use nexus_contracts::local::acp_runtime::trace::{
     NexusCapabilityCallId, NexusRunId, NexusTraceEvent,
 };
 
-/// Process-wide per-path trace writers.
+/// Process-wide per-path trace writers, least-recently-used last.
 ///
 /// One open `TraceWriter` per trace file, behind a single mutex that serializes
-/// concurrent writes. Concurrent runs therefore keep independent handles and
-/// never reopen/stat each other's paths.
-static TRACE_WRITERS: LazyLock<Mutex<HashMap<PathBuf, TraceWriter>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// concurrent writes, so concurrent runs keep independent handles and never
+/// reopen/stat each other's paths. The deque is a simple LRU: the front entry is
+/// the most recently used; a new path at the bound evicts the back entry (its
+/// handle is flushed by `Drop`, and a later append reopens it in append mode).
+/// The mutex guarantees no writer is closed mid-append.
+static TRACE_WRITERS: LazyLock<Mutex<VecDeque<(PathBuf, TraceWriter)>>> =
+    LazyLock::new(|| Mutex::new(VecDeque::new()));
 
-/// Maximum number of cached writers (one per concurrent run path).
+/// Maximum number of cached writers (one per concurrently active run path).
 ///
-/// The map is process-lifetime. At the bound a NEW path uses a temporary
-/// writer (written, flushed, dropped, not cached); already-cached writers are
-/// never evicted, so active runs keep their handles.
+/// Cache is process-lifetime and bounded here. Exceeding the bound evicts the
+/// least-recently-used writer; the evicted path simply reopens (seeding
+/// `bytes_written` from the file's metadata) on its next event.
 const TRACE_WRITER_CACHE_LIMIT: usize = 64;
 
 /// Maximum trace file size in bytes (10 MB). When the file exceeds this
@@ -199,8 +202,13 @@ fn append_at_path(trace_file: &Path, line: &[u8]) {
     // path (the new writer's canonical identity is used for the insert).
     let lookup = std::fs::canonicalize(trace_file).unwrap_or_else(|_| trace_file.to_path_buf());
 
-    if let Some(writer) = writers.get_mut(&lookup) {
+    if let Some(position) = writers.iter().position(|(path, _)| path == &lookup) {
+        // Move-to-front: this path is the most recently used now.
+        let Some((key, mut writer)) = writers.remove(position) else {
+            return;
+        };
         let write_result = writer.write_event(line);
+        writers.push_front((key, writer));
         drop(writers);
         if let Err(e) = write_result {
             warn!("failed to write trace event: {e}");
@@ -213,12 +221,13 @@ fn append_at_path(trace_file: &Path, line: &[u8]) {
             if let Err(e) = writer.write_event(line) {
                 warn!("failed to write trace event: {e}");
             }
-            if writers.len() < TRACE_WRITER_CACHE_LIMIT {
-                let identity = writer.path.clone();
-                writers.insert(identity, writer);
+            if writers.len() >= TRACE_WRITER_CACHE_LIMIT {
+                // Evict the least-recently-used writer; its handle flushes on
+                // drop, and its next event reopens in append mode with the
+                // byte count reseeded from the file metadata.
+                drop(writers.pop_back());
             }
-            // At the bound the writer is temporary: written and flushed above,
-            // then dropped here. Existing cached writers stay untouched.
+            writers.push_front((writer.path.clone(), writer));
         }
         Err(e) => {
             warn!("failed to open trace file: {e}");
@@ -456,10 +465,11 @@ mod tests {
         assert_eq!(parsed["run_id"], other_run_id.0);
     }
 
-    /// At the cache bound a new path uses a temporary writer: its event is
-    /// still written, and already-cached writers are not evicted or reopened.
+    /// At the cache bound a NEW path evicts the least-recently-used writer;
+    /// a revisited path moves to the front, and an evicted path reopens in
+    /// append mode with its bytes reseeded from metadata.
     #[test]
-    fn cache_limit_uses_temporary_writer_without_evicting_active_runs() {
+    fn cache_limit_evicts_least_recently_used_and_reopens_cleanly() {
         let _lock = trace_lock();
         reset_trace_writer();
         let tmp = tempfile::TempDir::new().unwrap();
@@ -484,18 +494,21 @@ mod tests {
                 .join("trace.jsonl")
         };
 
-        // Fill the cache exactly.
+        // Fill the cache exactly (LRU order: front = last written).
         for index in 0..TRACE_WRITER_CACHE_LIMIT {
             let id = run_id(index);
             append_trace_event_at_nexus_home(&nexus_home, &id, &event(&id)).unwrap();
         }
+        // Revisit the oldest: it moves to the front, so run 1 is now the LRU.
         let first = run_id(0);
-        // Cached writer still active.
         append_trace_event_at_nexus_home(&nexus_home, &first, &event(&first)).unwrap();
-        // One past the bound: temporary writer, must still write.
+        // One past the bound evicts the LRU (run 1) and caches the new path.
         let overflow = run_id(TRACE_WRITER_CACHE_LIMIT);
         append_trace_event_at_nexus_home(&nexus_home, &overflow, &event(&overflow)).unwrap();
-        // The first writer is still cached and keeps appending.
+        // Reopening the evicted path must append, not truncate or fail.
+        let evicted = run_id(1);
+        append_trace_event_at_nexus_home(&nexus_home, &evicted, &event(&evicted)).unwrap();
+        // The recently used path is still cached and keeps appending.
         append_trace_event_at_nexus_home(&nexus_home, &first, &event(&first)).unwrap();
         flush_trace_writer();
 
@@ -503,37 +516,59 @@ mod tests {
         assert_eq!(
             first_lines.lines().count(),
             3,
-            "a cached writer must survive the bound and keep its handle"
+            "a recently used writer keeps appending across the bound"
+        );
+        let evicted_lines = std::fs::read_to_string(path(&evicted)).unwrap();
+        assert_eq!(
+            evicted_lines.lines().count(),
+            2,
+            "an evicted writer reopens in append mode and reseeds its byte count"
         );
         let overflow_lines = std::fs::read_to_string(path(&overflow)).unwrap();
-        assert_eq!(
-            overflow_lines.lines().count(),
-            1,
-            "the temporary writer still writes its event"
-        );
+        assert_eq!(overflow_lines.lines().count(), 1);
         for index in 0..TRACE_WRITER_CACHE_LIMIT {
-            assert!(
-                path(&run_id(index)).is_file(),
-                "every cached run keeps its file"
-            );
+            assert!(path(&run_id(index)).is_file(), "every run keeps its file");
         }
     }
 
-    /// Where the filesystem is case-insensitive, two case aliases of the home
-    /// root resolve to one file identity and therefore one writer.
+    /// Two aliases of one home root — case aliases on a case-insensitive
+    /// filesystem, a symlink alias otherwise — resolve to one file identity
+    /// and therefore one writer.
     #[test]
-    fn case_alias_home_shares_one_trace_file() {
+    fn canonical_identity_shares_writer_across_aliases() {
         let _lock = trace_lock();
         reset_trace_writer();
         let tmp = tempfile::TempDir::new().unwrap();
-        let lower = tmp.path().join("nexus_home");
-        std::fs::create_dir_all(&lower).unwrap();
-        let upper = tmp.path().join("NEXUS_HOME");
-        if !upper.exists() {
-            // Case-sensitive filesystem: the aliases are different files, so
-            // the sharing contract cannot be exercised here.
-            return;
-        }
+        let real = tmp.path().join("nexus_home");
+        std::fs::create_dir_all(&real).unwrap();
+
+        // Explicit probe: same name, different case, resolves to the same dir?
+        let probe = tmp.path().join("probe_case");
+        std::fs::create_dir_all(&probe).unwrap();
+        let case_insensitive = tmp.path().join("PROBE_CASE").exists();
+
+        let alias = if case_insensitive {
+            tmp.path().join("NEXUS_HOME")
+        } else {
+            #[cfg(unix)]
+            {
+                let alias = tmp.path().join("alias_home");
+                std::os::unix::fs::symlink(&real, &alias).expect("symlink alias");
+                alias
+            }
+            #[cfg(not(unix))]
+            {
+                eprintln!(
+                    "case-sensitive filesystem and no symlink support: canonical-identity \
+                     alias test skipped"
+                );
+                return;
+            }
+        };
+        assert!(
+            alias.exists(),
+            "the alias must resolve before the canonical-identity assertion"
+        );
 
         let run_id = NexusRunId("run_casealias0000000000000000001".to_string());
         let event = NexusTraceEvent::RunStarted(NexusRunStarted {
@@ -546,11 +581,11 @@ mod tests {
             timestamp: now_rfc3339(),
         });
 
-        append_trace_event_at_nexus_home(&lower, &run_id, &event).unwrap();
-        append_trace_event_at_nexus_home(&upper, &run_id, &event).unwrap();
+        append_trace_event_at_nexus_home(&real, &run_id, &event).unwrap();
+        append_trace_event_at_nexus_home(&alias, &run_id, &event).unwrap();
         flush_trace_writer();
 
-        let trace_path = lower
+        let trace_path = real
             .join("acp")
             .join("runs")
             .join(&run_id.0)
