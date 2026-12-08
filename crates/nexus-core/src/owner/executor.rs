@@ -343,8 +343,12 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
         Ok(WorkArtifactCommitOutput { committed: true })
     }
 
-    async fn validate_work_boundary(&self, works_root: &Path) -> Result<(), CapabilityError> {
-        let Some(work_ref) = works_root.file_name().and_then(|name| name.to_str()) else {
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        let Some(work_ref) = work_root.file_name().and_then(|name| name.to_str()) else {
             return Err(CapabilityError::InputInvalid(
                 "work root has no directory name".into(),
             ));
@@ -352,7 +356,7 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
         let canonical_root = Path::new(&self.canonical_workspace_root)
             .canonicalize()
             .map_err(|_| CapabilityError::Internal("workspace root does not resolve".into()))?;
-        let target = works_root.to_path_buf();
+        let target = target.to_path_buf();
         let work_ref = work_ref.to_string();
         tokio::task::spawn_blocking(move || {
             check_works_boundary(&canonical_root, &work_ref, &target)
@@ -840,6 +844,96 @@ mod tests {
             None,
             "the failed batch releases the lock"
         );
+    }
+
+    /// A worker suspended after preparing its temp, then cancelled before it can
+    /// publish, unlinks that temp itself: the dropped outer future never runs
+    /// its cleanup, and the scaffold's directory rollback must still succeed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_worker_cancelled_before_publication_removes_its_temp() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+        let work_dir = root.join("Works").join(WORK_REF);
+        std::fs::create_dir_all(&work_dir).expect("work dir");
+        let readme = work_dir.join("README.md");
+        std::fs::write(&readme, "ORIGINAL\n").expect("seed readme");
+        let outline = work_dir.join("Outlines/outline.md");
+        let entered = crate::content::suspend_before_publish(&outline);
+
+        let essay = Arc::new(
+            nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+                .with_workspace_executor(Some(executor)),
+        );
+        let handle = tokio::spawn(async move {
+            essay
+                .run(serde_json::json!({
+                    "creator_id": CREATOR,
+                    "work_id": WORK_ID,
+                    "work_ref": WORK_REF,
+                    "title": "Cancelled Before Publish",
+                }))
+                .await
+        });
+
+        // README landed; the outline's worker prepared its temp and is waiting
+        // for cancellation before it publishes.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tokio::task::spawn_blocking(move || {
+                entered.recv_timeout(std::time::Duration::from_secs(10))
+            }),
+        )
+        .await
+        .expect("the worker must reach its pre-publication point")
+        .expect("join the suspension probe")
+        .expect("the worker reports entering");
+
+        handle.abort();
+        assert!(
+            handle
+                .await
+                .expect_err("the abort cancels the run")
+                .is_cancelled(),
+            "the task is cancelled, not completed"
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(&readme).expect("read readme"),
+            "ORIGINAL\n",
+            "the landed prefix is restored"
+        );
+        assert!(
+            !work_dir.join("Outlines").exists(),
+            "the created directory rolls back, so no temp is left inside it"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(&work_dir)
+            .expect("work dir readable")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .filter(|name| name.starts_with(".nexus-atomic-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "the cancelled worker unlinks its own temp: {leftovers:?}"
+        );
+
+        let holder = nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+            .await
+            .expect("holder read")
+            .expect("the cancelled batch leaves its lock to the TTL");
+        nexus_local_db::release_runtime_lock(&pool, CREATOR, WORK_ID, &holder)
+            .await
+            .expect("release the cancelled batch's lock");
     }
 
     /// A publication that renamed before the batch was cancelled must still be

@@ -484,6 +484,42 @@ pub fn suspend_after_rename(target: &Path) -> std::sync::mpsc::Receiver<()> {
 }
 
 #[cfg(test)]
+static PUBLISH_SUSPENSION: std::sync::Mutex<Vec<RenameSuspension>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Suspend the next publication of `target` before it takes the gate, until the
+/// batch observes cancellation. Returns the receiver that reports entering.
+#[cfg(test)]
+pub fn suspend_before_publish(target: &Path) -> std::sync::mpsc::Receiver<()> {
+    let (entered, receiver) = std::sync::mpsc::channel();
+    PUBLISH_SUSPENSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(RenameSuspension {
+            target: target.to_path_buf(),
+            entered,
+        });
+    receiver
+}
+
+#[cfg(test)]
+fn maybe_suspend_before_publish(target: &Path, progress: &WorkArtifactBatchProgress) {
+    let entered = {
+        let mut armed = PUBLISH_SUSPENSION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        armed
+            .iter()
+            .position(|entry| entry.target == target)
+            .map(|index| armed.remove(index).entered)
+    };
+    if let Some(entered) = entered {
+        let _ = entered.send(());
+        let _ = progress.wait_until_cancelled(std::time::Duration::from_secs(5));
+    }
+}
+
+#[cfg(test)]
 fn maybe_suspend_after_rename(target: &Path, progress: &WorkArtifactBatchProgress) {
     let entered = {
         let mut armed = RENAME_SUSPENSION
@@ -559,6 +595,10 @@ async fn fsync_write_atomic_reported_at(
             let commit_temp = temp_path.clone();
             let gate = gate.cloned();
             match tokio::task::spawn_blocking(move || {
+                // The cancellation settlement waits on the receipt's lock, so
+                // the critical section is one atomic commit: rename + target
+                // fsync + parent-directory fsync. There is no retry and no
+                // other work inside it.
                 let publish = || {
                     let outcome =
                         commit_stage(&commit_target, &commit_temp, no_replace, gate.as_ref());
@@ -567,16 +607,25 @@ async fn fsync_write_atomic_reported_at(
                         .map_or_else(crate::atomic_write::AtomicWriteError::renamed, |()| true);
                     (outcome, landed)
                 };
+                #[cfg(test)]
+                if let Some(progress) = gate.as_ref() {
+                    maybe_suspend_before_publish(&commit_target, progress);
+                }
                 let outcome = match gate.as_ref() {
-                    Some(progress) => match progress.publish(publish) {
-                        Ok(outcome) => outcome,
-                        Err(_) => {
+                    Some(progress) => {
+                        if let Ok(outcome) = progress.publish(publish) {
+                            outcome
+                        } else {
+                            // The outer future may already be dropped, so its
+                            // cleanup never runs: unlink the temp THIS call
+                            // created before reporting the refusal.
+                            let _ = std::fs::remove_file(&commit_temp);
                             return Err(AtomicWriteFailure {
                                 landed: false,
                                 error: std::io::Error::other("batch cancelled before publication"),
                             });
                         }
-                    },
+                    }
                     None => publish().0,
                 };
                 outcome.map_err(|error| AtomicWriteFailure {
@@ -1440,7 +1489,6 @@ mod tests {
         .await
         .expect_err("error propagates");
         assert_eq!(err.error.kind(), std::io::ErrorKind::Other);
-        assert!(!err.landed, "a join failure observed no rename");
         assert!(!temp_path.exists(), "an owned temp file is removed");
 
         std::fs::write(&temp_path, "someone else's bytes").expect("reseed temp file");

@@ -76,8 +76,12 @@ impl WorkspaceExecutor for FailOnChild {
         self.inner.workspace_root()
     }
 
-    async fn validate_work_boundary(&self, works_root: &Path) -> Result<(), CapabilityError> {
-        self.inner.validate_work_boundary(works_root).await
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        self.inner.validate_work_boundary(work_root, target).await
     }
 
     async fn open(
@@ -162,8 +166,12 @@ impl WorkspaceExecutor for BatchCalls {
         self.inner.workspace_root()
     }
 
-    async fn validate_work_boundary(&self, works_root: &Path) -> Result<(), CapabilityError> {
-        self.inner.validate_work_boundary(works_root).await
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        self.inner.validate_work_boundary(work_root, target).await
     }
 
     fn records_work_artifacts(&self) -> bool {
@@ -216,8 +224,12 @@ impl WorkspaceExecutor for InterruptedBatch {
         self.inner.workspace_root()
     }
 
-    async fn validate_work_boundary(&self, works_root: &Path) -> Result<(), CapabilityError> {
-        self.inner.validate_work_boundary(works_root).await
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        self.inner.validate_work_boundary(work_root, target).await
     }
 
     fn records_work_artifacts(&self) -> bool {
@@ -284,8 +296,12 @@ impl WorkspaceExecutor for AppearsBeforeFlush {
         self.inner.workspace_root()
     }
 
-    async fn validate_work_boundary(&self, works_root: &Path) -> Result<(), CapabilityError> {
-        self.inner.validate_work_boundary(works_root).await
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        self.inner.validate_work_boundary(work_root, target).await
     }
 
     fn records_work_artifacts(&self) -> bool {
@@ -1206,6 +1222,79 @@ async fn a_cancelled_flush_rolls_back_the_published_prefix() {
 
 /// Novel stages an idempotent write, the target appears before the flush, and
 /// the port must refuse rather than replace it: the file is the user's by then.
+/// A fixed child directory that is a symlink out of the Work is refused by the
+/// preflight, before any directory of the run is created.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_symlinked_child_directory_refuses_before_creating_directories() {
+    let fx = fixture().await;
+    let _cwd = CwdGuard::enter(fx.cwd.path());
+
+    let work_id = "wrk_child_novel";
+    works::create_work(&fx.pool, &work_record(work_id))
+        .await
+        .expect("works row");
+    let outside = tempfile::tempdir().expect("outside dir");
+    let work_dir = fx.root.path().join("Works").join("child-novel");
+    std::fs::create_dir_all(&work_dir).expect("work dir");
+    std::os::unix::fs::symlink(outside.path(), work_dir.join("Logs")).expect("child symlink");
+    let outside_before = std::fs::metadata(outside.path())
+        .expect("outside metadata")
+        .modified()
+        .expect("outside mtime");
+
+    let novel = NovelProjectScaffold::with_pool((*fx.pool).clone())
+        .with_workspace_executor(Some(Arc::clone(&fx.executor)));
+    let err = novel
+        .run(json!({
+            "creator_id": CREATOR,
+            "work_id": work_id,
+            "work_ref": "child-novel",
+            "title": "Child Novel",
+            "create_world": true,
+            "world_title": "Child World",
+            "total_planned_chapters": 1,
+        }))
+        .await
+        .expect_err("a symlinked child directory is refused");
+    assert!(
+        matches!(err, CapabilityError::Forbidden(_)),
+        "expected the boundary refusal, got: {err}"
+    );
+
+    let leaked: Vec<String> = std::fs::read_dir(outside.path())
+        .expect("outside dir readable")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "no directory of the run is created through the child symlink: {leaked:?}"
+    );
+    assert_eq!(
+        std::fs::metadata(outside.path())
+            .expect("outside metadata after")
+            .modified()
+            .expect("outside mtime after"),
+        outside_before,
+        "the outside directory's mtime is unchanged"
+    );
+    assert!(
+        !work_dir.join("Outlines").exists(),
+        "the preflight refuses before creating any fixed directory"
+    );
+    assert_eq!(
+        stored_work_ref(&fx.pool, work_id).await,
+        None,
+        "the boundary refusal restores the claimed work_ref before run returns"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
 async fn a_target_that_appears_before_the_flush_is_refused_by_novel() {
@@ -1373,15 +1462,11 @@ async fn a_work_root_symlink_refuses_before_creating_directories() {
         "the outside directory's mtime is unchanged"
     );
 
-    let mut restored = false;
-    for _ in 0..200 {
-        if stored_work_ref(&fx.pool, work_id).await.is_none() {
-            restored = true;
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-    assert!(restored, "the refused run restores the claimed work_ref");
+    assert_eq!(
+        stored_work_ref(&fx.pool, work_id).await,
+        None,
+        "the boundary refusal restores the claimed work_ref before run returns"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1530,8 +1615,12 @@ impl WorkspaceExecutor for RecordingThenRefusal {
         self.inner.workspace_root()
     }
 
-    async fn validate_work_boundary(&self, works_root: &Path) -> Result<(), CapabilityError> {
-        self.inner.validate_work_boundary(works_root).await
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        self.inner.validate_work_boundary(work_root, target).await
     }
 
     async fn open(

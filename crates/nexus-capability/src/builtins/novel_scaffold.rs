@@ -229,6 +229,23 @@ impl Default for NovelProjectScaffold {
     }
 }
 
+/// Every directory the novel scaffold creates below its Work root, deepest
+/// paths included, so the boundary preflight can cover all of them.
+fn fixed_dirs(root: &Path) -> Vec<PathBuf> {
+    let logs = root.join("Logs");
+    let mut dirs = vec![
+        root.to_path_buf(),
+        root.join("Outlines"),
+        root.join("Outlines").join("chapters"),
+        root.join("Stories"),
+        logs.clone(),
+    ];
+    for subdir in &["brainstorm", "write", "review", "publish"] {
+        dirs.push(logs.join(subdir));
+    }
+    dirs
+}
+
 #[async_trait]
 impl Capability for NovelProjectScaffold {
     fn name(&self) -> &'static str {
@@ -389,14 +406,16 @@ impl Capability for NovelProjectScaffold {
         inp.work_ref = claim.effective().to_string();
         let root = works_dir.join(&inp.work_ref);
 
-        // The scaffold creates its directory skeleton below this root, before
-        // the port commits any byte: refuse a root that escapes the Work tree
-        // first, so nothing is created outside it.
-        executor.validate_work_boundary(&root).await?;
-
         let result = async {
 
         let mut txn = ScaffoldTransaction::new(recording);
+
+        // Every path this run will create must resolve inside the Work: a
+        // symlinked Work root or fixed child is refused here, before the first
+        // `create_dir`, through the run's awaited rollback path.
+        for dir in fixed_dirs(&root) {
+            executor.validate_work_boundary(&root, &dir).await?;
+        }
 
         txn.create_dir(&root)?;
 

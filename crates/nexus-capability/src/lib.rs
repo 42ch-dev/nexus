@@ -340,16 +340,18 @@ impl WorkArtifactBatchProgress {
     /// # Errors
     /// [`WorkArtifactBatchCancelled`] when the batch was cancelled before this
     /// publication started; `commit` does not run in that case.
+    #[allow(clippy::significant_drop_tightening)]
     pub fn publish<T>(
         &self,
         commit: impl FnOnce() -> (T, bool),
     ) -> Result<T, WorkArtifactBatchCancelled> {
-        // A cancellation that arrives after this check waits on the landed
-        // lock, so it still observes whatever this publication records.
+        // Acquire the gate first: a cancellation that wins this race sets the
+        // flag and waits on the lock, so it either observes this publication as
+        // landed or this call refuses before renaming anything.
+        let mut landed = self.lock_landed();
         if self.is_cancelled() {
             return Err(WorkArtifactBatchCancelled);
         }
-        let mut landed = self.lock_landed();
         let (value, did_land) = commit();
         if did_land {
             *landed += 1;
@@ -513,14 +515,14 @@ pub trait WorkspaceExecutor: Send + Sync {
         ))
     }
 
-    /// Validate that `works_root` (a `Works/<work_ref>/` path) resolves inside
-    /// this executor's own `Works/` boundary, before a scaffold creates
-    /// anything under it.
+    /// Validate that `target` (a path below `work_root` = `Works/<work_ref>/`)
+    /// resolves inside this executor's own `Works/` boundary, before a scaffold
+    /// creates anything there.
     ///
     /// A scaffold creates its directory skeleton before it asks the port to
     /// commit bytes, so the boundary has to be checked here: otherwise a Work
-    /// root that is a symlink out of the tree would be populated before the
-    /// first artifact is refused.
+    /// root — or any fixed child directory — that is a symlink out of the tree
+    /// would be populated before the first artifact is refused.
     ///
     /// Default accepts: an executor with no filesystem Work tree has no
     /// boundary to defend.
@@ -530,7 +532,8 @@ pub trait WorkspaceExecutor: Send + Sync {
     /// own `Works/` tree.
     async fn validate_work_boundary(
         &self,
-        _works_root: &std::path::Path,
+        _work_root: &std::path::Path,
+        _target: &std::path::Path,
     ) -> Result<(), CapabilityError> {
         Ok(())
     }

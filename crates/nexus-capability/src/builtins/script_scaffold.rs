@@ -441,15 +441,10 @@ impl Capability for ScriptProjectScaffold {
         )
         .await?;
 
-        // The scaffold creates its directory skeleton below this root, before
-        // the port commits any byte: refuse a root that escapes the Work tree
-        // first, so nothing is created outside it.
-        executor.validate_work_boundary(&work_dir).await?;
-
         let result: Result<(Vec<String>, Vec<String>), CapabilityError> = async {
             let mut tx = ScaffoldTransaction::new(recording);
 
-            for dir in [
+            let dirs = [
                 &work_dir,
                 &scripts_dir,
                 &beats_dir,
@@ -457,7 +452,14 @@ impl Capability for ScriptProjectScaffold {
                 &logs_dir,
                 &logs_write_dir,
                 &logs_review_dir,
-            ] {
+            ];
+            // Every path this run will create must resolve inside the Work: a
+            // symlinked Work root or fixed child is refused here, before the
+            // first `create_dir`, through the run's awaited rollback path.
+            for dir in dirs {
+                executor.validate_work_boundary(&work_dir, dir).await?;
+            }
+            for dir in dirs {
                 tx.create_dir(dir)?;
             }
 

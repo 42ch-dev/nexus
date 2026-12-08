@@ -1642,6 +1642,65 @@ mod tests {
         assert_one_lock_cycle(&lock_transitions(&fixture.pool).await);
     }
 
+    /// A receipt cancelled before the batch reaches the port refuses every
+    /// publication: no artifact lands, the count stays zero, and nothing is
+    /// left for a rollback to clean up.
+    #[tokio::test]
+    async fn a_cancelled_receipt_refuses_publication() {
+        let fixture = fixture(true).await;
+        record_lock_transitions(&fixture.pool).await;
+        let progress = WorkArtifactBatchProgress::new();
+        assert_eq!(
+            progress.cancel_and_observed(),
+            0,
+            "the receipt starts with nothing landed"
+        );
+
+        let error = fixture
+            .port
+            .commit_batch(
+                fixture.workspace.path(),
+                WORK_REF,
+                vec![(
+                    PathBuf::from("README.md"),
+                    "# template\n".to_string(),
+                    OverwritePolicy::Replace,
+                )],
+                &progress,
+            )
+            .await
+            .expect_err("a cancelled receipt refuses the publication");
+
+        assert_eq!(error.landed, 0, "nothing is reported as landed");
+        assert_eq!(progress.observed(), 0, "the receipt stays at zero");
+        assert!(
+            !fixture
+                .workspace
+                .path()
+                .join("Works/demo/README.md")
+                .exists(),
+            "no file appears after the cancellation"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(fixture.workspace.path().join("Works/demo"))
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with(".nexus-atomic-"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            leftovers.is_empty(),
+            "the refused worker leaves no temp behind: {leftovers:?}"
+        );
+        assert_eq!(
+            holder(&fixture.pool).await,
+            None,
+            "the refused batch releases its lock"
+        );
+    }
+
     /// A recording batch records every entry but lands nothing: the receipt does
     /// not advance and no Work tree appears, so a rollback would undo nothing.
     #[tokio::test]
