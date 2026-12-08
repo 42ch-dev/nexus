@@ -24,14 +24,16 @@ What a strategy simulation reports, what it refuses to claim, and where the disc
   A node whose `exit_when` is `llm_judge` follows its single walkable `default` edge, when it has
   one, and is listed in `stubbed_judges`. The walk counts only `default` edges whose target is a
   declared node: more than one is a deterministic error, while zero is allowed so a go/nogo judge
-  with no fallback still yields a trajectory. A `default` edge to an undeclared node is discarded by
-  the walk, never fabricated into a node. A collapsed target that is itself an `llm_judge` is
+  with no fallback still yields a trajectory. An edge of any kind whose target is an undeclared
+  node is discarded by the walk — never followed, collapsed or refused — and never fabricated into
+  a node. A collapsed target that is itself an `llm_judge` is
   listed in `stubbed_judges` too: the walk names it but never evaluates it, and its own outcomes
   are not entered.
 - Every declared non-default judge outcome (`go`, `nogo`, `conditional`, or a `linear` edge carrying
   a routing `label`) whose target is a declared node *outside the explored closure* is entered
   exactly one level and listed in `collapsed_nodes`; a target the closure also reaches stays
-  explored. A bare `linear` edge from an `llm_judge` is neither a declared outcome nor a fallback,
+  explored. A bare `linear` edge from an `llm_judge` to a declared node is neither a declared
+  outcome nor a fallback,
   so the walk refuses the document deterministically instead of following or collapsing it: either
   choice would report a closure the document never declared. The refusal names the judged node and
   the unlabeled target and asks for a `default` fallback or a routing `label` outcome. A collapsed

@@ -507,6 +507,27 @@ fn a_labeled_linear_edge_from_a_judge_is_a_declared_outcome() {
 /// collapsing it would invent an outcome, both silently reporting a closure the document never
 /// declared. The walk therefore refuses deterministically, naming the judged node and the unlabeled
 /// target and asking for a `default` fallback or a routing `label` outcome.
+/// An edge to an undeclared node is discarded before any judged-edge rule applies: a bare `linear`
+/// edge to a missing target is not a repair request, and the valid `default` traversal is unaffected.
+#[test]
+fn a_bare_linear_edge_to_an_undeclared_node_is_ignored() {
+    let dangling = judge_with_defaults(
+        r#"[
+            {"id": "j->d", "from": "judge", "to": "done", "kind": "default"},
+            {"id": "j->missing", "from": "judge", "to": "missing", "kind": "linear"}
+        ]"#,
+    );
+
+    let trajectory = simulate(&dangling);
+    assert_eq!(trajectory.nodes_visited, ["done", "judge"]);
+    assert_eq!(
+        trajectory.collapsed_nodes,
+        Vec::<String>::new(),
+        "a target outside the document is not a walkable branch"
+    );
+    assert_eq!(trajectory.stubbed_judges, ["judge"]);
+}
+
 #[test]
 fn a_bare_linear_edge_from_a_judge_is_refused() {
     let bare_only =
