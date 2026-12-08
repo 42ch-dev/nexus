@@ -206,43 +206,21 @@ pub struct CapabilityTask {
 }
 
 impl CapabilityTask {
-    /// Resolve and run the capability, mapping its outcome into the context.
+    /// Run an already-resolved capability, mapping its outcome into the
+    /// context.
     ///
     /// Returns the task result together with the trace status of the call:
     /// the existing contract keeps a capability's own failure in an `Ok`
     /// `TaskResult`, so the status cannot be derived from `Result` alone.
+    /// Only called for a real invocation, so the external-effect marker and
+    /// the trace events exist only for calls that actually happen.
     async fn execute(
         &self,
+        cap: &dyn nexus_capability::Capability,
+        name: &str,
         context: &graph_flow::Context,
+        input: Value,
     ) -> Result<(TaskResult, NexusTraceStatus), graph_flow::GraphError> {
-        let name: String = context.get("_capability_name").unwrap_or_default();
-        let input: Value = context.get("_capability_input").unwrap_or(Value::Null);
-
-        // Resolve the capability (C3 contract): a reserved-only name —
-        // admitted without a binding in this build — refuses BEFORE any
-        // effect with the same TaskResult shape run() would produce for its
-        // worker refusal; unknown names keep the existing not-found refusal.
-        let cap = match self.registry.get(&name) {
-            Some(cap) => cap,
-            None if self.registry.is_reserved_only(&name) => {
-                let unavailable = CapabilityError::WorkerUnavailable;
-                context.set("_capability_error", format!("{unavailable}"))?;
-                return Ok((
-                    TaskResult::new_with_status(
-                        Some(format!("capability error: {unavailable}")),
-                        NextAction::Continue,
-                        Some(format!("capability '{name}' failed: {unavailable}")),
-                    ),
-                    NexusTraceStatus::Failed,
-                ));
-            }
-            None => {
-                return Err(graph_flow::GraphError::TaskExecutionFailed(format!(
-                    "capability not found: {name}"
-                )));
-            }
-        };
-
         // A capability invocation may perform an external effect (capability
         // calls can trigger provider/prompt/host activity). Mark the step as
         // having performed a potentially-external effect so a failed
@@ -294,10 +272,36 @@ impl Task for CapabilityTask {
         context: graph_flow::Context,
     ) -> Result<TaskResult, graph_flow::GraphError> {
         let name: String = context.get("_capability_name").unwrap_or_default();
+        let input: Value = context.get("_capability_input").unwrap_or(Value::Null);
+
+        // Resolve BEFORE any trace state: a name that is not an invocation
+        // (unknown, reserved-only, or empty) keeps its pre-existing refusal
+        // shape and must not mint a call id or emit start/finish events.
+        // C3 contract: a reserved-only name — admitted without a binding in
+        // this build — refuses BEFORE any effect with the same TaskResult
+        // shape run() would produce for its worker refusal.
+        let capability = match self.registry.get(&name) {
+            Some(capability) => capability,
+            None if self.registry.is_reserved_only(&name) => {
+                let unavailable = CapabilityError::WorkerUnavailable;
+                context.set("_capability_error", format!("{unavailable}"))?;
+                return Ok(TaskResult::new_with_status(
+                    Some(format!("capability error: {unavailable}")),
+                    NextAction::Continue,
+                    Some(format!("capability '{name}' failed: {unavailable}")),
+                ));
+            }
+            None => {
+                return Err(graph_flow::GraphError::TaskExecutionFailed(format!(
+                    "capability not found: {name}"
+                )));
+            }
+        };
+
         let started_at = chrono::Utc::now().to_rfc3339();
         let trace = CapabilityCallTrace::start(&context, &name, &started_at).await?;
 
-        let result = self.execute(&context).await;
+        let result = self.execute(capability, &name, &context, input).await;
         let status = match &result {
             Ok((_, status)) => status.clone(),
             Err(_) => NexusTraceStatus::Failed,
@@ -4425,6 +4429,103 @@ mod tests {
             }
             other => panic!("expected a finish event, got {other:?}"),
         }
+    }
+
+    /// A non-invocation (unknown/reserved-only/empty name) must leave no
+    /// trace state and no trace file: resolve happens before trace start.
+    fn assert_no_trace_state(ctx: &graph_flow::Context, nexus_home: &std::path::Path) {
+        assert!(
+            ctx.get::<String>("_last_capability_call_id").is_none(),
+            "a non-invocation must not mint a call id"
+        );
+        assert!(
+            ctx.get::<Value>("_capability_call").is_none(),
+            "a non-invocation must not record call metadata"
+        );
+        assert!(
+            !nexus_home.join("acp").exists(),
+            "a non-invocation must not create a trace file"
+        );
+    }
+
+    /// I-000628 PR #893: an unknown capability name refuses before any trace
+    /// state is created.
+    #[tokio::test]
+    async fn unknown_capability_name_writes_no_trace() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let task = CapabilityTask {
+            registry: Arc::new(CapabilityRegistry::with_builtins()),
+        };
+        let ctx = traced_context(
+            dir.path(),
+            "run_00000000000000000000000000000005",
+            "nonexistent.capability",
+            serde_json::json!({}),
+        );
+
+        let err = task
+            .run(ctx.clone())
+            .await
+            .expect_err("an unknown name keeps the not-found refusal");
+        assert!(
+            err.to_string().contains("capability not found"),
+            "not-found shape preserved: {err}"
+        );
+        assert_no_trace_state(&ctx, dir.path());
+    }
+
+    /// I-000628 PR #893: a reserved-only name (admitted without a binding in
+    /// this build) keeps its `TaskResult` refusal and traces nothing.
+    #[tokio::test]
+    async fn reserved_only_capability_name_writes_no_trace() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let registry = Arc::new(CapabilityRegistry::with_builtins());
+        assert!(
+            registry.get("narrative.compute").is_none()
+                && registry.is_reserved_only("narrative.compute"),
+            "fixture assumes narrative.compute is reserved-only without an engine"
+        );
+        let task = CapabilityTask { registry };
+        let ctx = traced_context(
+            dir.path(),
+            "run_00000000000000000000000000000006",
+            "narrative.compute",
+            serde_json::json!({}),
+        );
+
+        let result = task
+            .run(ctx.clone())
+            .await
+            .expect("reserved-only keeps the TaskResult refusal shape");
+        assert!(matches!(result.next_action, NextAction::Continue));
+        assert!(ctx.get::<String>("_capability_error").is_some());
+        assert_no_trace_state(&ctx, dir.path());
+    }
+
+    /// I-000628 PR #893: an empty capability name is an unknown name and
+    /// traces nothing.
+    #[tokio::test]
+    async fn empty_capability_name_writes_no_trace() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let task = CapabilityTask {
+            registry: Arc::new(CapabilityRegistry::with_builtins()),
+        };
+        let ctx = traced_context(
+            dir.path(),
+            "run_00000000000000000000000000000007",
+            "",
+            serde_json::json!({}),
+        );
+
+        let err = task
+            .run(ctx.clone())
+            .await
+            .expect_err("an empty name keeps the not-found refusal");
+        assert!(
+            err.to_string().contains("capability not found:"),
+            "not-found shape preserved: {err}"
+        );
+        assert_no_trace_state(&ctx, dir.path());
     }
 
     /// I-000628: every invocation mints a fresh call id.
