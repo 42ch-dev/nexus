@@ -77,6 +77,16 @@ export function useApproveStrategy(presetId: string) {
         return snapshot;
       } catch (error) {
         if (error instanceof NexusClientError) {
+          if (error.status === 409 && error.code === 'strategy_already_approved') {
+            // The 409 proves a snapshot exists that these reads may not list yet;
+            // the recovery copy sends the user to apply it.
+            void queryClient.invalidateQueries({
+              queryKey: queryKeys.strategies.approvals(presetId),
+            });
+            void queryClient.invalidateQueries({
+              queryKey: queryKeys.strategies.applied(presetId),
+            });
+          }
           setState({
             kind: 'refused',
             message:

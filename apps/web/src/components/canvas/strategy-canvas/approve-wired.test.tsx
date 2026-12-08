@@ -173,6 +173,35 @@ describe('applyRefusalMessage', () => {
     expect(message).not.toMatch(/re-?approve/i);
   });
 
+  it('offers a snapshot change or a new candidate for a hash-changed refusal, never a blind re-approve', () => {
+    const error = new NexusClientError(409, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'approval_hash_changed',
+      approval_id: 'apr_123',
+      stored_content_hash: 'aaa',
+      recomputed_content_hash: 'bbb',
+    });
+    expect(applyRefusalMessage(error)).toBe(
+      'The approved document no longer hashes to the identity the approval recorded, so this snapshot cannot be applied. Select another valid snapshot, or modify the candidate and re-simulate, approve and apply it.',
+    );
+  });
+
+  it('makes pin access conditional and offers another snapshot for an invalid frozen record', () => {
+    const error = new NexusClientError(422, 'invalid_input', 'refused', {
+      code: 'apply_refused',
+      reason: 'approval_pins_unverifiable',
+      approval_id: 'apr_123',
+      pin_detail: 'the recorded pins do not decode',
+    });
+    const message = applyRefusalMessage(error);
+    expect(message).toContain(
+      'If the pinned bundle or registry is inaccessible, restore access and retry applying this snapshot',
+    );
+    expect(message).toContain(
+      'if the frozen record is corrupt or mismatched, select another valid snapshot',
+    );
+  });
+
   it('keeps the message of an untyped (transport) failure', () => {
     const error = new NexusClientError(0, 'transport_unreachable', 'Daemon is not reachable.');
     expect(applyRefusalMessage(error)).toBe('Daemon is not reachable.');
@@ -235,6 +264,21 @@ describe('ApproveDisclosure — apply on an approved snapshot (compose path)', (
     expect(screen.getByTestId('apply-targets-empty')).toHaveTextContent(
       'No approval exists yet',
     );
+    expect(screen.queryByRole('button', { name: 'Apply snapshot' })).toBeNull();
+  });
+
+  it('does not claim no approvals while a cached empty list is refetching after approve', () => {
+    renderDisclosure({
+      approval: { kind: 'approved', snapshot: snapshot() },
+      onApply: vi.fn(),
+      approvals: [],
+      approvalsFetching: true,
+    });
+    expect(screen.getByTestId('approve-approved')).toHaveTextContent('apr_123');
+    expect(screen.getByTestId('apply-targets-refreshing')).toHaveTextContent(
+      'Refreshing approvals',
+    );
+    expect(screen.queryByTestId('apply-targets-empty')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Apply snapshot' })).toBeNull();
   });
 

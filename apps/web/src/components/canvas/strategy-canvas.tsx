@@ -380,6 +380,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
         applyTargetId={applyTargetId}
         onSelectApplyTarget={setApplyTargetId}
         approvalsError={composeEnabled ? (approvals.error?.message ?? null) : null}
+        approvalsFetching={composeEnabled ? approvals.isFetching : false}
         application={composeEnabled ? application.application : null}
         appliedStatus={composeEnabled ? (applied.data ?? null) : null}
         appliedStatusPending={composeEnabled ? applied.isPending : false}
