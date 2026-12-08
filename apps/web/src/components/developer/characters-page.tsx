@@ -15,7 +15,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   AddKnowledgeEntryRequest,
   CaptureCharacterPendingReviewRequest,
@@ -916,11 +916,6 @@ function TomSection({ character }: { character: CharacterDetail['character'] }) 
 }
 
 /**
- * Only a refused `expected_revision` is a stale edit. The same 409 also carries
- * role contention (`character_busy`), which says nothing about the row's
- * revision and must not evict or relabel the draft.
- */
-/**
  * Save lifecycle for one knowledge entry, held in the query cache so closing
  * the Artifacts panel (which unmounts the section) cannot forget that a save is
  * still on the wire or that this entry's seeded revision was refused.
@@ -933,9 +928,11 @@ interface KnowledgeSaveState {
 
 const EMPTY_SAVE_STATE: KnowledgeSaveState = { inFlight: 0, rejectedRevision: -1 };
 
-const knowledgeSaveStateKey = (characterId: string, entryId: string) =>
-  ['characters', characterId, 'knowledge', entryId, 'save-state'] as const;
-
+/**
+ * Only a refused `expected_revision` is a stale edit. The same 409 also carries
+ * role contention (`character_busy`), which says nothing about the row's
+ * revision and must not evict or relabel the draft.
+ */
 const isRevisionConflict = (error: unknown) => {
   if (!(error instanceof NexusClientError) || error.status !== 409) return false;
   const details = error.details as { conflict_code?: unknown } | null | undefined;
@@ -1083,30 +1080,26 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
   // a passive effect) so a settlement can tell its own session apart.
   const editingRef = useRef<string | null>(null);
   const sessionRef = useRef(0);
-  // Save lifecycle is cache data, read through an observer that never invents
-  // state: the queryFn returns what is stored (EMPTY only when nothing is),
-  // so a workspace-wide `invalidateQueries` may refetch and still hands back
-  // the same lifecycle. The observer also delivers writes made by a previous
-  // section instance, so a settlement after a panel remount still clears the
-  // mounted panel's "Saving…" state.
+  // Save lifecycle is cache data observed without fetching: the query has no
+  // queryFn and is disabled, so `setQueryData` (from this section or from one
+  // that already unmounted) is the only writer, and an invalidate/refetch can
+  // never commit a stale snapshot over a newer settlement.
   const readSaveState = (entryId: string) =>
-    qc.getQueryData<KnowledgeSaveState>(knowledgeSaveStateKey(characterId, entryId)) ??
+    qc.getQueryData<KnowledgeSaveState>(queryKeys.characters.knowledge.saveState(characterId, entryId)) ??
     EMPTY_SAVE_STATE;
   const writeSaveState = (
     entryId: string,
     update: (state: KnowledgeSaveState) => KnowledgeSaveState,
   ) => {
     qc.setQueryData<KnowledgeSaveState>(
-      knowledgeSaveStateKey(characterId, entryId),
+      queryKeys.characters.knowledge.saveState(characterId, entryId),
       update(readSaveState(entryId)),
     );
   };
-  const saveStateQuery = useQuery({
-    queryKey: knowledgeSaveStateKey(characterId, editingId ?? ''),
-    queryFn: () => readSaveState(editingId ?? ''),
+  const saveStateQuery = useQuery<KnowledgeSaveState>({
+    queryKey: queryKeys.characters.knowledge.saveState(characterId, editingId ?? ''),
+    queryFn: skipToken,
     staleTime: Infinity,
-    refetchOnMount: false,
-    enabled: editingId !== null,
   });
   const saveState = saveStateQuery.data ?? EMPTY_SAVE_STATE;
   const openEntry = (entryId: string | null) => {
@@ -1126,7 +1119,7 @@ function KnowledgeSection({ character }: { character: CharacterDetail['character
 
   useEffect(() => {
     if (!editingId || !detail.data) return;
-    const key = knowledgeSaveStateKey(characterId, editingId);
+    const key = queryKeys.characters.knowledge.saveState(characterId, editingId);
     const cached = qc.getQueryData<KnowledgeSaveState>(key);
     if (cached && cached.rejectedRevision >= 0 && detail.data.item.revision > cached.rejectedRevision) {
       qc.setQueryData<KnowledgeSaveState>(key, { ...cached, rejectedRevision: -1 });

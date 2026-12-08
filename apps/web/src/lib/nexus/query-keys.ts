@@ -156,6 +156,8 @@ export const queryKeys = {
       details: () => [...queryKeys.characters.all, 'knowledge', 'detail'] as const,
       detail: (characterId: string, entryId: string) =>
         [...queryKeys.characters.knowledge.details(), characterId, entryId] as const,
+      saveState: (characterId: string, entryId: string) =>
+        [...queryKeys.characters.all, 'knowledge', 'save-state', characterId, entryId] as const,
     },
   },
   memory: {

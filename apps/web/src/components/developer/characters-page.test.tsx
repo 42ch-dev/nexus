@@ -1042,6 +1042,73 @@ describe('CharactersPage', () => {
         expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
       });
 
+      it('keeps a save settlement when a workspace invalidation races it', async () => {
+        const detailUrl = `/v1/daemon/characters/${characterId}/knowledge/${entryId}`;
+        const releases: Array<() => void> = [];
+        const saves: Record<string, unknown>[] = [];
+        useArtifactsPage([
+          knowledgeList([entry]),
+          http.get(detailUrl, () =>
+            HttpResponse.json({ item: entry, summary: 'the harbor pilot' }),
+          ),
+          http.patch(detailUrl, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            saves.push(body);
+            await new Promise<void>((resolve) => {
+              releases.push(resolve);
+            });
+            return HttpResponse.json(
+              { success: false, error: { code: 'internal', message: 'write failed' } },
+              { status: 500 },
+            );
+          }),
+        ]);
+
+        const queryClient = productionQueryClient();
+        const user = userEvent.setup();
+        await openArtifacts(user, queryClient);
+
+        await screen.findByText('Mira');
+        await user.click(screen.getByRole('button', { name: 'Edit' }));
+        const form = await screen.findByRole('form', { name: 'Edit entry' });
+        await within(form).findByDisplayValue('Mira');
+
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(releases).toHaveLength(1));
+
+        // An invalidation starts while inFlight is 1; the request settles first.
+        const saveKey = queryKeys.characters.knowledge.saveState(characterId, entryId);
+        const invalidation = queryClient.invalidateQueries();
+        // The lifecycle has no queryFn: an invalidation never starts a fetch that
+        // could commit a stale inFlight snapshot over the settlement.
+        expect(queryClient.isFetching({ queryKey: saveKey })).toBe(0);
+        releases[0]();
+        await invalidation;
+        await act(async () => {
+          await Promise.resolve();
+        });
+        // A refetch that captured inFlight=1 must not resurrect it.
+        expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled();
+        expect(saves).toHaveLength(1);
+
+        // A new in-flight save survives an invalidation in the other order.
+        const nameInput = within(form).getByLabelText('Canonical name');
+        await user.clear(nameInput);
+        await user.type(nameInput, 'Mira Vale');
+        await user.click(within(form).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(releases).toHaveLength(2));
+
+        await act(async () => {
+          await queryClient.invalidateQueries();
+        });
+        expect(within(form).getByRole('button', { name: 'Saving…' })).toBeDisabled();
+
+        releases[1]();
+        await waitFor(() =>
+          expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled(),
+        );
+      });
+
       it('deletes an entry with the list revision as a query member', async () => {
         let deletedUrl = '';
         useArtifactsPage([
