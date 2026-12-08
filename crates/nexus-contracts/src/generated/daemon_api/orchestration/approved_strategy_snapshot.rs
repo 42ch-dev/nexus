@@ -259,7 +259,7 @@ impl<'de> ::serde::Deserialize<'de> for ApprovedStrategySnapshotStrategyId {
 pub struct NexusSimulationTrajectory {
     ///Node ids entered exactly one level through a declared non-default judge outcome (`go`, `nogo`, `conditional`, or a `linear` edge carrying a routing `label`; a bare `linear` edge is not an outcome) and not expanded further, sorted lexicographically in `str` order. One id per node, not per branch edge: two alternate edges into the same node list it once. Disjoint from `nodes_visited` because a target the explored closure also reaches counts as explored. A target that is not a node of the document is never listed.
     pub collapsed_nodes: ::std::vec::Vec<::std::string::String>,
-    ///Worst-case effect fence: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
+    ///Declared effect summary: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. This is a declared-class estimate of what the walk saw, not an upper bound on the document: effects beyond a collapsed node are excluded. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
     pub effect_summary: NexusSimulationTrajectoryEffectSummary,
     ///BLAKE3 canonical content hash recomputed over the request's candidate IR. Never echoed from an optional request `content_hash`.
     pub ir_content_hash: ::std::string::String,
@@ -279,7 +279,7 @@ impl NexusSimulationTrajectory {
         Default::default()
     }
 }
-///Worst-case effect fence: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
+///Declared effect summary: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. This is a declared-class estimate of what the walk saw, not an upper bound on the document: effects beyond a collapsed node are excluded. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -390,7 +390,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusSimulationTrajectorySchemaVersion {
             .map_err(|e| { <D::Error as ::serde::de::Error>::custom(e.to_string()) })
     }
 }
-///Workflow IR v0 — the single source of truth for the composed workflow document. A distinct document from `preset.yaml`: YAML is a projection, never a second grammar. Executable preset carriers (signals, roles, initial_action, cli_args, output_binding, every exit_when kind) are preserved; canvas-only nests, lifecycle state, effect fence and provenance are IR-only. `ir_version` stays 0 until P1 parity.
+///Workflow IR v0 — the single source of truth for the composed workflow document. A distinct document from `preset.yaml`: YAML is a projection, never a second grammar. Executable preset carriers (signals, roles, initial_action, cli_args, output_binding, every exit_when kind) are preserved; canvas-only nests, lifecycle state, effect summary and provenance are IR-only. `ir_version` stays 0 until P1 parity.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusWorkflowDocument {
@@ -401,7 +401,7 @@ pub struct NexusWorkflowDocument {
     pub content_hash: ::std::option::Option<::std::string::String>,
     ///Document edges.
     pub edges: ::std::vec::Vec<WorkflowEdge>,
-    ///Rolled-up effect fence for Simulate/Approve: the lattice join of every node and nested child effect class. Nesting never hides a write or external effect.
+    ///Rolled-up declared effect summary for Simulate/Approve: the lattice join of every node and nested child effect class. Nesting never hides a write or external effect.
     pub effect_summary: NexusWorkflowDocumentEffectSummary,
     ///Entry node id. Replaces `preset.initial`.
     pub entry: ::std::string::String,
@@ -435,7 +435,7 @@ impl NexusWorkflowDocument {
         Default::default()
     }
 }
-///Rolled-up effect fence for Simulate/Approve: the lattice join of every node and nested child effect class. Nesting never hides a write or external effect.
+///Rolled-up declared effect summary for Simulate/Approve: the lattice join of every node and nested child effect class. Nesting never hides a write or external effect.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,

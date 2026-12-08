@@ -50,7 +50,7 @@ export interface ApprovedStrategySnapshot {
   approved_at: string;
 }
 /**
- * Workflow IR v0 — the single source of truth for the composed workflow document. A distinct document from `preset.yaml`: YAML is a projection, never a second grammar. Executable preset carriers (signals, roles, initial_action, cli_args, output_binding, every exit_when kind) are preserved; canvas-only nests, lifecycle state, effect fence and provenance are IR-only. `ir_version` stays 0 until P1 parity.
+ * Workflow IR v0 — the single source of truth for the composed workflow document. A distinct document from `preset.yaml`: YAML is a projection, never a second grammar. Executable preset carriers (signals, roles, initial_action, cli_args, output_binding, every exit_when kind) are preserved; canvas-only nests, lifecycle state, effect summary and provenance are IR-only. `ir_version` stays 0 until P1 parity.
  */
 export interface NexusWorkflowDocument {
   /**
@@ -112,7 +112,7 @@ export interface NexusWorkflowDocument {
    */
   roles: WorkflowRoleDefinition[];
   /**
-   * Rolled-up effect fence for Simulate/Approve: the lattice join of every node and nested child effect class. Nesting never hides a write or external effect.
+   * Rolled-up declared effect summary for Simulate/Approve: the lattice join of every node and nested child effect class. Nesting never hides a write or external effect.
    */
   effect_summary: "pure" | "read" | "write_candidate" | "external";
   provenance: WorkflowProvenance;
@@ -644,7 +644,7 @@ export interface NexusSimulationTrajectory {
    */
   predicted_waits: SimulationPredictedWait[];
   /**
-   * Worst-case effect fence: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
+   * Declared effect summary: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. This is a declared-class estimate of what the walk saw, not an upper bound on the document: effects beyond a collapsed node are excluded. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
    */
   effect_summary: "pure" | "read" | "write_candidate" | "external";
   /**

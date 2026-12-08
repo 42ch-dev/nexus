@@ -87,6 +87,48 @@ describe('createStrategyCanvasAdapter — compose branch', () => {
     expect(toggled).toEqual(['collect-sources']);
   });
 
+  it('does not mark a containment child slot simulated from the trajectory', () => {
+    const adapter = createStrategyCanvasAdapter(ctxRef());
+    const document: WorkflowDocument = {
+      ...candidateDocument(),
+      nodes: [
+        ...candidateDocument().nodes,
+        {
+          id: 'collect',
+          kind: 'pattern_slot',
+          effect_class: 'external',
+          pattern: { registry_id: 'prompt-step', version: '1.0.0' },
+        },
+        {
+          id: 'collect/judge',
+          kind: 'pattern_slot',
+          effect_class: 'read',
+          pattern: { registry_id: 'prompt-step', version: '1.0.0' },
+        },
+      ],
+      edges: [
+        ...candidateDocument().edges,
+        { id: 'draft->collect', from: 'draft', to: 'collect', kind: 'linear' },
+      ],
+    };
+
+    const { nodes } = adapter.projectGraph({
+      revision: 0,
+      activeSession: null,
+      trajectory: simulationTrajectory({
+        nodes_visited: ['collect', 'collect/judge', 'done', 'draft', 'routing'],
+      }),
+      document,
+      expandedSlots: new Set(['collect']),
+      containment: new Map([['collect/judge', 'collect']]),
+    });
+
+    // The containment child is structural chrome: even a trajectory that names its id must not
+    // badge it, while the parent slot is a real walked node and keeps its marker.
+    expect(nodes.find((node) => node.id === 'collect/judge')?.data.simulated).toBeUndefined();
+    expect(nodes.find((node) => node.id === 'collect')?.data.simulated).toBe(true);
+  });
+
   it('projects the document it is given, with no YAML fallback to fall back to', () => {
     const adapter = createStrategyCanvasAdapter(ctxRef());
     const { nodes } = adapter.projectGraph({

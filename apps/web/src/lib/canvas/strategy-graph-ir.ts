@@ -268,6 +268,7 @@ export function buildStrategyGraphFromIr(
           isTerminal: false,
           isInitial: false,
           isGroup: false,
+          simulationStructuralProjection: true,
         },
         parentId: ownerId,
         extent: 'parent',
@@ -341,6 +342,7 @@ function pushSlotSubtree(
         isInitial: false,
         isGroup: false,
         slotBindingRow: row,
+        simulationStructuralProjection: true,
       },
     });
   }
@@ -367,6 +369,7 @@ function pushSlotSubtree(
         slotRows: rows,
         unboundRequired: rows.filter((row) => row.required && row.value === undefined).map((row) => row.name),
         expanded: false,
+        simulationStructuralProjection: true,
       },
     });
   }

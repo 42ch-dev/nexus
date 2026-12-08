@@ -88,7 +88,7 @@ export interface NewestApproval {
   approved_at: string;
 }
 /**
- * Workflow IR v0 — the single source of truth for the composed workflow document. A distinct document from `preset.yaml`: YAML is a projection, never a second grammar. Executable preset carriers (signals, roles, initial_action, cli_args, output_binding, every exit_when kind) are preserved; canvas-only nests, lifecycle state, effect fence and provenance are IR-only. `ir_version` stays 0 until P1 parity.
+ * Workflow IR v0 — the single source of truth for the composed workflow document. A distinct document from `preset.yaml`: YAML is a projection, never a second grammar. Executable preset carriers (signals, roles, initial_action, cli_args, output_binding, every exit_when kind) are preserved; canvas-only nests, lifecycle state, effect summary and provenance are IR-only. `ir_version` stays 0 until P1 parity.
  */
 export interface NexusWorkflowDocument {
   /**
@@ -150,7 +150,7 @@ export interface NexusWorkflowDocument {
    */
   roles: WorkflowRoleDefinition[];
   /**
-   * Rolled-up effect fence for Simulate/Approve: the lattice join of every node and nested child effect class. Nesting never hides a write or external effect.
+   * Rolled-up declared effect summary for Simulate/Approve: the lattice join of every node and nested child effect class. Nesting never hides a write or external effect.
    */
   effect_summary: "pure" | "read" | "write_candidate" | "external";
   provenance: WorkflowProvenance;

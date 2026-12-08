@@ -42,7 +42,9 @@ pub enum SimulationError {
     #[error("entry node `{0}` is not declared")]
     EntryNotFound(String),
     /// A judged node may declare at most one walkable `default` edge; never guess a branch.
-    /// Zero is allowed (a go/nogo judge with no fallback), more than one is ambiguous.
+    /// Zero is allowed (a go/nogo judge with no fallback), more than one is ambiguous. A bare
+    /// `linear` edge from a judged node is refused with `count: 0`: it is neither a followable
+    /// `default` nor a declared outcome, and following or collapsing it would invent semantics.
     #[error(
         "judge node `{node}` declares {count} walkable `default` edges; at most one is allowed"
     )]
@@ -60,8 +62,9 @@ pub enum SimulationError {
 /// # Errors
 ///
 /// Returns [`SimulationError`] when the entry is undeclared, a judged node declares more than one
-/// walkable `default` edge into this document, the trajectory contract revision cannot be
-/// represented by the generated schema const, or the canonical content hash cannot be computed.
+/// walkable `default` edge into this document or a bare `linear` outgoing edge whose semantics the
+/// walk refuses to guess, the trajectory contract revision cannot be represented by the generated
+/// schema const, or the canonical content hash cannot be computed.
 pub fn simulate_document(
     document: &WorkflowDocument,
 ) -> Result<SimulationTrajectory, SimulationError> {
@@ -183,6 +186,18 @@ fn successors<'a>(
     if !judged {
         return Ok(outgoing.iter().map(|edge| edge.to.as_str()).collect());
     }
+    // A bare `linear` edge from a judge is semantically undeclared: the walk may neither follow it
+    // (that would invent a fallback) nor collapse it (that would invent an outcome). Refusing keeps
+    // the reported closure honest instead of silently truncating it.
+    if outgoing
+        .iter()
+        .any(|edge| edge.kind == WorkflowEdgeKind::Linear && edge.label.is_none())
+    {
+        return Err(SimulationError::JudgeBranch {
+            node: node.id.clone(),
+            count: 0,
+        });
+    }
     let mut defaults: Vec<&'a str> = Vec::new();
     for edge in outgoing {
         let target = edge.to.as_str();
@@ -221,7 +236,7 @@ fn is_manual_wait(node: &WorkflowNode) -> bool {
 /// A `linear` edge counts only when it carries a routing `label`: that is the projected N-way
 /// outcome. A bare `linear` edge from an `llm_judge` is not a declared outcome — an unlabeled
 /// judge advance is projected as `default` by the importer — so direct candidate IR carrying one
-/// is neither collapsed nor allowed to contribute waits or effects.
+/// is refused by `successors` rather than followed, collapsed or allowed to contribute waits.
 const fn is_judge_outcome(edge: &WorkflowEdge) -> bool {
     match edge.kind {
         WorkflowEdgeKind::Go | WorkflowEdgeKind::Nogo | WorkflowEdgeKind::Conditional => true,

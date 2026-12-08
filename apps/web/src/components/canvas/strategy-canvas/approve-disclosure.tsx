@@ -271,7 +271,7 @@ export function ApproveDisclosure({
                 {t('strategy.approve.effectSummary')}
               </dt>
               <dd data-testid="approve-effect-summary" className="text-copy-13 text-gray-1000">
-                {t('strategy.approve.effectFence', { effect: trajectory.effect_summary })}
+                {t('strategy.approve.effectSummaryValue', { effect: trajectory.effect_summary })}
               </dd>
             </div>
 

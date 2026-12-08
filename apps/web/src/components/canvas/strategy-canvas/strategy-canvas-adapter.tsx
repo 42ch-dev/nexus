@@ -110,7 +110,9 @@ export function createStrategyCanvasAdapter(
       if (graph.trajectory) {
         const visited = new Set(graph.trajectory.nodes_visited);
         nodes = nodes.map((node) =>
-          node.type === 'strategy-pattern-slot' && visited.has(node.id)
+          node.type === 'strategy-pattern-slot' &&
+          node.data.simulationStructuralProjection !== true &&
+          visited.has(node.id)
             ? { ...node, data: { ...node.data, simulated: true } }
             : node,
         );

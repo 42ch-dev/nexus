@@ -31,9 +31,9 @@ export function applyTrajectoryOverlay(
   const collapsed = new Set(trajectory.collapsed_nodes);
 
   return nodes.map((node) => {
-    // A binding row's `stateId` is a slot binding name, not an IR node id: classifying
-    // it would badge it with that name's reachability or manual wait.
-    if (node.data.slotBindingRow) return node;
+    // Structural projection chrome (inner steps, slot rows, containment child slots) is not what
+    // the walk names; classifying it would badge it from an unrelated id or as unreached.
+    if (node.data.simulationStructuralProjection === true) return node;
     const { stateId } = node.data;
     const predictedWait = waitByNode.get(stateId);
     const isExplored = explored.has(stateId);

@@ -318,3 +318,117 @@ describe('simulation markers — synthetic slot binding rows', () => {
     expect(byId.get('collect')?.simulated).toBe(true);
   });
 });
+
+describe('simulation markers — structural projection nodes', () => {
+  function innerStepNode() {
+    const graph = buildStrategyGraphFromIr(
+      candidateDocument({
+        entry: 'draft',
+        nodes: [
+          { id: 'draft', kind: 'outer_state', effect_class: 'pure' },
+          {
+            id: 'workshop',
+            kind: 'outer_state',
+            effect_class: 'pure',
+            enter: [{ kind: 'inner_graph', name: 'workshop-graph' }],
+          },
+          { id: 'workshop-graph/describe', kind: 'inner_step', effect_class: 'external' },
+          { id: 'done', kind: 'terminal', effect_class: 'pure' },
+        ],
+        edges: [
+          { id: 'draft->workshop', from: 'draft', to: 'workshop', kind: 'linear' },
+          { id: 'workshop->done', from: 'workshop', to: 'done', kind: 'linear' },
+        ],
+      }),
+    );
+    const inner = graph.nodes.find((node) => node.id === 'workshop-graph/describe')!;
+    expect(inner.type).toBe('strategy-inner');
+    expect(inner.data.simulationStructuralProjection).toBe(true);
+    return inner;
+  }
+
+  it('never badges an inner step, whether the trajectory omits it or names it', () => {
+    const inner = innerStepNode();
+    const overlay = (trajectory: Parameters<typeof simulationTrajectory>[0]) =>
+      applyTrajectoryOverlay([inner], simulationTrajectory(trajectory))[0].data;
+
+    const omitted = overlay({ nodes_visited: [], collapsed_nodes: [], predicted_waits: [] });
+    expect(omitted.notReached).toBeUndefined();
+    expect(omitted.simulated).toBeUndefined();
+
+    const named = overlay({
+      nodes_visited: ['workshop-graph/describe'],
+      collapsed_nodes: [],
+      predicted_waits: [{ reason: 'manual', subject: 'workshop-graph/describe' }],
+    });
+    expect(named.simulated).toBeUndefined();
+    expect(named.predictedWait).toBeUndefined();
+
+    const collapsed = overlay({
+      nodes_visited: [],
+      collapsed_nodes: ['workshop-graph/describe'],
+      predicted_waits: [],
+    });
+    expect(collapsed.branchNotExplored).toBeUndefined();
+  });
+
+  it('never badges a containment child slot while the real outer slot stays classified', () => {
+    const patterns: SlotPatternSummary[] = [
+      { id: 'prompt-step', version: '1.0.0', effect_class: 'external', slots: [] },
+    ];
+    const graph = buildStrategyGraphFromIr(
+      candidateDocument({
+        entry: 'draft',
+        nodes: [
+          { id: 'draft', kind: 'outer_state', effect_class: 'pure' },
+          {
+            id: 'collect',
+            kind: 'pattern_slot',
+            effect_class: 'external',
+            pattern: { registry_id: 'prompt-step', version: '1.0.0' },
+          },
+          {
+            id: 'collect/judge',
+            kind: 'pattern_slot',
+            effect_class: 'read',
+            pattern: { registry_id: 'prompt-step', version: '1.0.0' },
+          },
+          { id: 'done', kind: 'terminal', effect_class: 'pure' },
+        ],
+        edges: [
+          { id: 'draft->collect', from: 'draft', to: 'collect', kind: 'linear' },
+          { id: 'collect->done', from: 'collect', to: 'done', kind: 'linear' },
+        ],
+      }),
+      {
+        expandedSlots: new Set(['collect']),
+        patterns,
+        containment: new Map([['collect/judge', 'collect']]),
+      },
+    );
+
+    const child = graph.nodes.find((node) => node.id === 'collect/judge')!;
+    expect(child.parentId).toBe('collect');
+    expect(child.data.simulationStructuralProjection).toBe(true);
+
+    const byId = new Map(
+      applyTrajectoryOverlay(
+        graph.nodes,
+        simulationTrajectory({
+          nodes_visited: ['collect', 'draft', 'done'],
+          collapsed_nodes: [],
+          predicted_waits: [{ reason: 'manual', subject: 'collect/judge' }],
+        }),
+      ).map((node) => [node.id, node.data]),
+    );
+
+    const childData = byId.get('collect/judge')!;
+    expect(childData.simulated).toBeUndefined();
+    expect(childData.predictedWait).toBeUndefined();
+    expect(childData.branchNotExplored).toBeUndefined();
+    expect(childData.notReached).toBeUndefined();
+
+    // The parent slot is a real, walked IR node: it keeps its classification.
+    expect(byId.get('collect')?.simulated).toBe(true);
+  });
+});
