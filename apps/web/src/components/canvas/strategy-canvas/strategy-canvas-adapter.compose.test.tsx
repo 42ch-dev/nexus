@@ -87,7 +87,7 @@ describe('createStrategyCanvasAdapter — compose branch', () => {
     expect(toggled).toEqual(['collect-sources']);
   });
 
-  it('does not mark a containment child slot simulated from the trajectory', () => {
+  it('marks a trajectory-named containment child slot simulated, expanded and hidden', () => {
     const adapter = createStrategyCanvasAdapter(ctxRef());
     const document: WorkflowDocument = {
       ...candidateDocument(),
@@ -123,12 +123,12 @@ describe('createStrategyCanvasAdapter — compose branch', () => {
       containment: new Map([['collect/judge', 'collect']]),
     });
 
-    // The containment child is structural chrome: even a trajectory that names its id must not
-    // badge it, while the parent slot is a real walked node and keeps its marker.
-    expect(nodes.find((node) => node.id === 'collect/judge')?.data.simulated).toBeUndefined();
+    // Containment children are real IR nodes: an exact trajectory id classifies them, while the
+    // parent slot keeps its own marker.
+    expect(nodes.find((node) => node.id === 'collect/judge')?.data.simulated).toBe(true);
     expect(nodes.find((node) => node.id === 'collect')?.data.simulated).toBe(true);
 
-    // Collapsed parent: the child is emitted hidden and must stay unclassified there too.
+    // Collapsed parent: the child is emitted hidden and is still classified by its exact id.
     const collapsed = adapter.projectGraph({
       revision: 0,
       activeSession: null,
@@ -140,7 +140,7 @@ describe('createStrategyCanvasAdapter — compose branch', () => {
     });
     const hiddenChild = collapsed.nodes.find((node) => node.id === 'collect/judge')!;
     expect(hiddenChild.hidden).toBe(true);
-    expect(hiddenChild.data.simulated).toBeUndefined();
+    expect(hiddenChild.data.simulated).toBe(true);
     expect(collapsed.nodes.find((node) => node.id === 'collect')?.data.simulated).toBe(true);
   });
 

@@ -124,13 +124,17 @@ pub fn simulate_document(
     collapsed_nodes.sort_unstable_by_key(|node| node.id.as_str());
 
     // Alternate-only nodes are entered one level, so they contribute their own predicted waits
-    // and effect class; nothing beyond them is walked.
+    // and effect class; nothing beyond them is walked. A collapsed judge is named here but never
+    // evaluated, so it is stubbed exactly like a walked one.
     for node in &collapsed_nodes {
         if is_manual_wait(node) {
             waits.push(SimulationPredictedWait {
                 reason: SimulationPredictedWaitReason::Manual,
                 subject: node.id.clone(),
             });
+        }
+        if is_judged(node) {
+            stubbed_judges.push(node.id.as_str());
         }
     }
 
@@ -152,6 +156,7 @@ pub fn simulate_document(
         .map(|node| (*node).to_string())
         .collect();
     stubbed_judges.sort_unstable();
+    stubbed_judges.dedup();
 
     let effect = visited
         .iter()
@@ -185,10 +190,7 @@ fn successors<'a>(
     collapsed: &mut HashSet<&'a str>,
     stubbed_judges: &mut Vec<&'a str>,
 ) -> Result<Vec<&'a str>, SimulationError> {
-    let judged = node
-        .exit_when
-        .as_ref()
-        .is_some_and(|exit| exit.kind == WorkflowExitWhenKind::LlmJudge);
+    let judged = is_judged(node);
     if !judged {
         return Ok(outgoing.iter().map(|edge| edge.to.as_str()).collect());
     }
@@ -225,6 +227,13 @@ fn successors<'a>(
     }
     stubbed_judges.push(node.id.as_str());
     Ok(defaults)
+}
+
+/// A node that exits on a judge decision.
+fn is_judged(node: &WorkflowNode) -> bool {
+    node.exit_when
+        .as_ref()
+        .is_some_and(|exit| exit.kind == WorkflowExitWhenKind::LlmJudge)
 }
 
 /// A node the walk parks at: an explicit manual wait, or a state that exits on `manual`.
