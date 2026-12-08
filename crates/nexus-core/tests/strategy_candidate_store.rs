@@ -369,10 +369,10 @@ states:
     )
 }
 
-/// A bundle the loader and the shared validator accept but the static walk
-/// cannot follow: a judged state with two labeled branches and no `default`
-/// edge, which the walk refuses rather than guessing a branch.
-fn unsimulatable_bundle() -> String {
+/// A bundle the loader and the shared validator accept: a judged state with two labeled
+/// branches and no `default` edge. I-000416 makes it simulatable — both outcomes are entered one
+/// level and reported as collapsed — so this is the now-valid shape, not a refusal fixture.
+fn no_default_judge_bundle() -> String {
     format!(
         r#"preset:
   id: {PARTNER}
@@ -531,28 +531,88 @@ async fn a_document_the_shared_validator_refuses_is_the_invalid_document_refusal
 }
 
 #[tokio::test]
-async fn a_document_the_walk_cannot_simulate_is_refused_with_its_reason() {
+async fn a_no_default_judge_bundle_imports_with_its_branches_collapsed() {
     let (tmp, core, principal) = setup().await;
     let bundle = tmp.path().join(PARTNER);
-    let before = write_bundle(&bundle, &unsimulatable_bundle());
+    write_bundle(&bundle, &no_default_judge_bundle());
 
-    let details = import_refusal(
-        core.import_strategy_candidate(&principal, &bundle)
-            .await
-            .unwrap_err(),
+    let imported = core
+        .import_strategy_candidate(&principal, &bundle)
+        .await
+        .expect("a judge with declared outcomes and no default is simulatable");
+
+    assert_eq!(imported.candidate.revision, 1);
+    assert_eq!(
+        imported.trajectory.collapsed_nodes,
+        ["left_branch", "right_branch"],
+        "both declared outcomes are entered one level"
     );
-
-    assert_eq!(details["code"], "preset_import_refused");
-    assert_eq!(details["reason"], "simulation_unavailable");
+    assert_eq!(
+        imported.trajectory.nodes_visited,
+        ["draft"],
+        "the judge has no followed default edge"
+    );
+    assert_eq!(imported.trajectory.stubbed_judges, ["draft"]);
     assert!(
-        details["simulation_reason"]
-            .as_str()
-            .is_some_and(|reason| reason.contains("default")),
-        "the walk's own refusal travels with the refusal: {details}"
+        stored_row(core.pool(), PARTNER).await.is_some(),
+        "the simulatable candidate is stored"
     );
-    assert!(stored_row(core.pool(), PARTNER).await.is_none());
-    assert_eq!(bundle_snapshot(&bundle), before);
     core.close().await.unwrap();
+}
+
+/// The walk's typed refusal survives an ambiguous judge: two walkable `default` edges. The preset
+/// importer cannot project that shape (the loader validates one entry, and the adapter emits at
+/// most one `default` per state), so the document is exercised directly at the walk.
+#[tokio::test]
+async fn a_document_the_walk_cannot_simulate_is_refused_with_its_reason() {
+    let two_defaults: WorkflowDocument = serde_json::from_value(serde_json::json!({
+        "ir_version": 0,
+        "id": "ambiguous-judge",
+        "version": 1,
+        "revision": 1,
+        "state": "candidate",
+        "meta": {
+            "description": "two walkable defaults",
+            "kind": "creator",
+            "run_intents": [],
+            "requires_capabilities": []
+        },
+        "entry": "draft",
+        "terminal": ["done"],
+        "nodes": [
+            {"id": "draft", "kind": "outer_state", "effect_class": "pure", "exit_when": {"kind": "llm_judge"}},
+            {"id": "left_branch", "kind": "outer_state", "effect_class": "pure"},
+            {"id": "right_branch", "kind": "outer_state", "effect_class": "pure"},
+            {"id": "done", "kind": "terminal", "effect_class": "pure"}
+        ],
+        "edges": [
+            {"id": "draft->left_branch", "from": "draft", "to": "left_branch", "kind": "default"},
+            {"id": "draft->right_branch", "from": "draft", "to": "right_branch", "kind": "default"},
+            {"id": "left_branch->done", "from": "left_branch", "to": "done", "kind": "linear"},
+            {"id": "right_branch->done", "from": "right_branch", "to": "done", "kind": "linear"}
+        ],
+        "nests": [],
+        "assets": [],
+        "signals": [],
+        "roles": [],
+        "effect_summary": "pure",
+        "provenance": {"source": "compose"}
+    }))
+    .expect("fixture is a valid document");
+
+    let error = nexus_workflow_simulate::simulate_document(&two_defaults)
+        .expect_err("two walkable defaults are ambiguous");
+    assert_eq!(
+        error,
+        nexus_workflow_simulate::SimulationError::JudgeBranch {
+            node: "draft".into(),
+            count: 2
+        }
+    );
+    assert!(
+        error.to_string().contains("at most one is allowed"),
+        "the walk's own refusal travels with the reason: {error}"
+    );
 }
 
 #[tokio::test]

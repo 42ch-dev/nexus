@@ -348,9 +348,10 @@ fn cycles_and_joins_terminate_without_revisiting_a_node() {
     let mut unique = trajectory.nodes_visited.clone();
     unique.dedup();
     assert_eq!(unique.len(), trajectory.nodes_visited.len());
-    assert!(trajectory.collapsed_nodes.iter().all(|node| !trajectory
-        .nodes_visited
-        .contains(node)));
+    assert!(trajectory
+        .collapsed_nodes
+        .iter()
+        .all(|node| !trajectory.nodes_visited.contains(node)));
 }
 
 #[test]

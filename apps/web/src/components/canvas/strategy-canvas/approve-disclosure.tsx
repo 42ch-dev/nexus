@@ -129,6 +129,9 @@ export function ApproveDisclosure({
   appliedStatusError = null,
 }: ApproveDisclosureProps) {
   const { t } = useTranslation('canvas');
+  // A `schema_version: 1` trajectory predates `collapsed_nodes`; reading it must reach the
+  // unsupported-level copy instead of throwing, so coverage renders from an empty fallback.
+  const collapsedNodes: string[] = trajectory?.collapsed_nodes ?? [];
   // `status` owns the banner; `isStale` only re-adds it while a newer fact
   // (`running`, `failed`) outranks staleness in `status`.
   const showStale = status === 'stale' || isStale;
@@ -239,19 +242,19 @@ export function ApproveDisclosure({
                   })}
                 </p>
                 <p>
-                  {trajectory.collapsed_nodes.length > 0
+                  {collapsedNodes.length > 0
                     ? t('strategy.approve.collapsedNodesCount', {
-                        count: trajectory.collapsed_nodes.length,
+                        count: collapsedNodes.length,
                       })
                     : t('strategy.approve.collapsedNodesEmpty')}
                 </p>
-                {trajectory.collapsed_nodes.length > 0 ? (
+                {collapsedNodes.length > 0 ? (
                   <details className="mt-1">
                     <summary className="cursor-pointer text-copy-13 text-purple-700">
                       {t('strategy.approve.collapsedNodesExpand')}
                     </summary>
                     <ul className="mt-1 flex flex-col gap-0.5 font-mono text-label-12 text-gray-900">
-                      {trajectory.collapsed_nodes.map((id) => (
+                      {collapsedNodes.map((id) => (
                         <li key={id}>{id}</li>
                       ))}
                     </ul>

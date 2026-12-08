@@ -51,8 +51,8 @@ states:
 }
 
 /// The same shape, but a judged state with two labeled branches and no `default`
-/// edge: the walk refuses to guess a branch.
-fn unsimulatable_bundle() -> String {
+/// edge: the walk enters both outcomes one level instead of guessing a branch.
+fn no_default_judge_bundle() -> String {
     format!(
         r#"preset:
   id: {PARTNER}
@@ -124,10 +124,10 @@ async fn preset_import_prints_the_candidate_and_the_trajectory_approve_accepts()
 }
 
 #[tokio::test]
-async fn preset_import_reports_a_bundle_it_cannot_simulate() {
+async fn preset_import_walks_a_no_default_judge_branches_as_collapsed() {
     let fixture = DirectFixture::new().await;
     let bundle = fixture.home.path().join(PARTNER);
-    write_bundle(&bundle, &unsimulatable_bundle());
+    write_bundle(&bundle, &no_default_judge_bundle());
 
     let output = fixture
         .command()
@@ -136,13 +136,42 @@ async fn preset_import_reports_a_bundle_it_cannot_simulate() {
         .expect("the import verb runs");
 
     assert!(
-        !output.status.success(),
-        "an unsimulatable bundle is refused"
+        output.status.success(),
+        "a judge with declared outcomes and no default is simulatable: {}",
+        stderr(&output)
     );
-    let stderr = stderr(&output);
-    assert!(
-        stderr.contains("preset_import_refused") && stderr.contains("simulation_unavailable"),
-        "the refusal names the import family and the reason: {stderr}"
+    let printed: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("the verb prints one JSON object");
+    assert_eq!(printed["candidate"]["revision"], 1);
+    assert_eq!(
+        printed["trajectory"]["simulation_level"],
+        "judge_branch_reachability"
+    );
+
+    let collapsed = printed["trajectory"]["collapsed_nodes"]
+        .as_array()
+        .expect("collapsed_nodes is a list");
+    let collapsed: Vec<&str> = collapsed
+        .iter()
+        .map(|node| node.as_str().expect("node ids are strings"))
+        .collect();
+    assert_eq!(
+        collapsed,
+        ["left_branch", "right_branch"],
+        "both declared outcomes are entered one level"
+    );
+
+    let visited = printed["trajectory"]["nodes_visited"]
+        .as_array()
+        .expect("nodes_visited is a list");
+    let visited: Vec<&str> = visited
+        .iter()
+        .map(|node| node.as_str().expect("node ids are strings"))
+        .collect();
+    assert_eq!(visited, ["draft"], "the judge has no followed default edge");
+    assert_eq!(
+        printed["trajectory"]["stubbed_judges"],
+        serde_json::json!(["draft"])
     );
 }
 

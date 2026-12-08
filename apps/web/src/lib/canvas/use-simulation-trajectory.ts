@@ -64,6 +64,12 @@ export interface SimulationState {
   trajectory: SimulationTrajectory | null;
   /** The refused simulate call, kept apart from "never simulated". */
   error: unknown;
+  /**
+   * Does the retained snapshot describe this document? The canonical identity comparison the
+   * staleness flag uses, exposed for a caller that displays a different document than the one it
+   * simulated (the applied view reads its graph from the current apply).
+   */
+  describesDocument: (doc: WorkflowDocument) => boolean;
   run: (candidate: WorkflowDocument) => Promise<void>;
   runStrategy: (strategyId: string) => Promise<void>;
   reset: () => void;
@@ -77,6 +83,12 @@ export function useSimulationTrajectory(
   const [movedOn, setMovedOn] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [isRunning, setIsRunning] = useState(false);
+
+  const describesDocument = useCallback(
+    (doc: WorkflowDocument) =>
+      snapshot !== null && identityOf(doc) === snapshot.identity,
+    [snapshot],
+  );
 
   const isStale = useMemo(() => {
     if (!snapshot) return false;
@@ -155,6 +167,7 @@ export function useSimulationTrajectory(
     isStale,
     trajectory: snapshot?.trajectory ?? null,
     error,
+    describesDocument,
     run,
     runStrategy,
     reset,

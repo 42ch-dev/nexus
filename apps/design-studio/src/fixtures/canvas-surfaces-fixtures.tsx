@@ -1398,6 +1398,55 @@ function NodeWidthChip({
 }
 
 /* ------------------------------------------------------------------ */
+/*  Strategy simulation coverage samples                                */
+/* ------------------------------------------------------------------ */
+
+type SimulationMarker = 'explored' | 'collapsed' | 'not-reached';
+
+const SIMULATION_MARKERS: Record<
+  SimulationMarker,
+  { label: string; className: string; testId: string }
+> = {
+  explored: {
+    label: 'Explored (static)',
+    className: 'bg-teal-100 text-gray-1000',
+    testId: 'canvas-sim-marker-explored',
+  },
+  collapsed: {
+    label: 'Collapsed branch (not expanded)',
+    className: 'bg-gray-alpha-100 text-gray-900',
+    testId: 'canvas-sim-marker-collapsed',
+  },
+  'not-reached': {
+    label: 'Not reached (static)',
+    className: 'border border-gray-alpha-400 text-gray-700',
+    testId: 'canvas-sim-marker-not-reached',
+  },
+};
+
+/** One Strategy state node with exactly one static-walk coverage marker. */
+function SimulationNodeSample({ label, marker }: { label: string; marker: SimulationMarker }) {
+  const sample = SIMULATION_MARKERS[marker];
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-label-12 font-medium text-gray-700">{label}</span>
+      <NodeChromeShell accent="strategy">
+        <span className="font-heading text-copy-14 font-semibold text-gray-1000">{label}</span>
+        <span className="mt-0.5 inline-block rounded-pill bg-gray-alpha-100 px-1.5 py-0.5 font-mono text-label-12 text-gray-700">
+          state
+        </span>
+        <span
+          data-testid={sample.testId}
+          className={`mt-0.5 inline-block rounded-pill px-1.5 py-0.5 text-label-12 ${sample.className}`}
+        >
+          {sample.label}
+        </span>
+      </NodeChromeShell>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /*  Public fixture component                                            */
 /* ------------------------------------------------------------------ */
 
@@ -1648,6 +1697,59 @@ export function CanvasSurfacesFixtures() {
             utilityClass="min-w-canvas-node-default"
             varName="--canvas-node-width-default"
           />
+        </div>
+      </FixtureFrame>
+
+      <FixtureFrame
+        title="Strategy simulation coverage"
+        description="Mirrors the App's static-walk coverage markers and the Approve disclosure's Simulation coverage block (I-000416). The explored closure, an alternate-only collapsed node, and a node the walk never reached are distinct pills; the disclosure counts unique nodes and states the one-level bound. Presentational only — no trajectory, daemon or model call."
+        testId="canvas-fixture-simulation-coverage"
+      >
+        <div className="flex flex-col gap-6 rounded-card bg-canvas-surface p-6">
+          <div className="flex flex-wrap gap-6" data-testid="canvas-simulation-variants">
+            <SimulationNodeSample label="Draft" marker="explored" />
+            <SimulationNodeSample label="Pause" marker="collapsed" />
+            <SimulationNodeSample label="Archive" marker="not-reached" />
+          </div>
+
+          <dl
+            className="flex max-w-[520px] flex-col gap-3 rounded-card border border-gray-alpha-400 bg-background-100 p-4"
+            data-testid="canvas-sim-approval-coverage"
+          >
+            <div>
+              <dt className="text-label-12 text-gray-700">Simulation coverage</dt>
+              <dd className="text-copy-13 text-gray-1000">
+                <p>Explored closure: 3 nodes</p>
+                <p>Collapsed alternate-only: 2 nodes (entered one level, not expanded)</p>
+                <ul className="mt-1 flex flex-col gap-0.5 font-mono text-label-12 text-gray-900">
+                  <li>pause</li>
+                  <li>recheck</li>
+                </ul>
+              </dd>
+            </div>
+            <div>
+              <dt className="text-label-12 text-gray-700">Judges not evaluated</dt>
+              <dd className="text-copy-13 text-gray-1000">
+                1 judge not evaluated (no model call)
+              </dd>
+            </div>
+            <div>
+              <dt className="text-label-12 text-gray-700">Effect summary</dt>
+              <dd className="text-copy-13 text-gray-1000">
+                Worst-case effect fence: write_candidate — a fence, not a forecast.
+              </dd>
+            </div>
+            <div>
+              <dt className="text-label-12 text-gray-700">Wait points</dt>
+              <dd className="text-copy-13 text-gray-1000">
+                <p>Predicted (static) waits: 1</p>
+                <p className="mt-1 text-label-12 text-gray-700">
+                  One-level bound: waits and the effect fence include collapsed nodes themselves;
+                  nodes beyond them are not walked.
+                </p>
+              </dd>
+            </div>
+          </dl>
         </div>
       </FixtureFrame>
     </div>
