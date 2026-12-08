@@ -107,15 +107,6 @@ export function createStrategyCanvasAdapter(
         });
       }
 
-      if (graph.trajectory) {
-        const visited = new Set(graph.trajectory.nodes_visited);
-        nodes = nodes.map((node) =>
-          node.type === 'strategy-pattern-slot' && visited.has(node.id)
-            ? { ...node, data: { ...node.data, simulated: true } }
-            : node,
-        );
-      }
-
       if (ctxRef.current.compose) {
         const toggle = ctxRef.current.compose.onToggleSlotExpanded;
         nodes = nodes.map((node) =>

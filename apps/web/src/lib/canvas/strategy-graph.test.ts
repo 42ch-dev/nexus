@@ -130,7 +130,11 @@ describe('buildStrategyGraph — YAML projection contract', () => {
   it('overlays predicted waits and stubbed judges from the trajectory', () => {
     const { result } = project(
       SAMPLE_YAML,
-      simulationTrajectory({ stubbed_judges: ['gathering'], predicted_waits: [] }),
+      simulationTrajectory({
+        stubbed_judges: ['gathering'],
+        collapsed_nodes: ['gathering'],
+        predicted_waits: [],
+      }),
     );
 
     const gathering = result.nodes.find((n) => n.id === 'gathering')!;

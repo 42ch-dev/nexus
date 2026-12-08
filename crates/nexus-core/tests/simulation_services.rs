@@ -107,11 +107,12 @@ async fn simulate_returns_the_trajectory_for_a_candidate_document() {
     assert_eq!(trajectory.nodes_visited, ["done", "start"]);
     assert!(trajectory.predicted_waits.is_empty());
     assert_eq!(trajectory.stubbed_judges, [] as [String; 0]);
+    assert_eq!(trajectory.collapsed_nodes, [] as [String; 0]);
     assert_eq!(
         trajectory.effect_summary,
         SimulationTrajectoryEffectSummary::Read
     );
-    assert_eq!(trajectory.simulation_level, "reachability");
+    assert_eq!(trajectory.simulation_level, "judge_branch_reachability");
 
     let ir: WorkflowDocument = serde_json::from_str(CANDIDATE).expect("fixture is a valid IR");
     assert_eq!(

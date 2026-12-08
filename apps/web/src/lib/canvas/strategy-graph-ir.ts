@@ -203,6 +203,10 @@ export function buildStrategyGraphFromIr(
       isGroup: expanded || innerGraphNameOf(node) !== undefined,
       description: node.ui?.description ?? undefined,
       ...(node.converge ? { convergeStrategy: node.converge.strategy } : {}),
+      // A contained slot whose parent is not expanded is emitted hidden so the canvas can later
+      // reveal it. Containment is not ordinary outer-walk membership, so absence from the walk is
+      // not read as unreached; an exact trajectory id still classifies it.
+      ...(hidden ? { simulationUnreachedNotInferable: true } : {}),
       ...(isSlot
         ? {
             patternId: node.pattern?.registry_id ?? '',
@@ -268,6 +272,7 @@ export function buildStrategyGraphFromIr(
           isTerminal: false,
           isInitial: false,
           isGroup: false,
+          simulationUnreachedNotInferable: true,
         },
         parentId: ownerId,
         extent: 'parent',
@@ -367,6 +372,7 @@ function pushSlotSubtree(
         slotRows: rows,
         unboundRequired: rows.filter((row) => row.required && row.value === undefined).map((row) => row.name),
         expanded: false,
+        simulationUnreachedNotInferable: true,
       },
     });
   }

@@ -3,14 +3,20 @@
  * (`.mstar/research/p2-simulator-limits.md` §3, five required elements).
  *
  * The modal is disclosure-first: the trajectory's `simulation_level`,
- * `stubbed_judges`, `effect_summary` and `predicted_waits` decide the copy.
+ * `stubbed_judges`, `collapsed_nodes`, `effect_summary` and `predicted_waits`
+ * decide the copy. Explored and collapsed nodes are disclosed separately: a
+ * collapsed node is reached one level and not expanded, so reading absence from
+ * `nodes_visited` as "unreached" would be wrong.
  * A status-only "simulated" badge is deliberately not renderable here — the
  * five elements either render from the trajectory or the surface is not
  * approval-ready.
  *
  * States are kept apart so none of them reads as approval-ready:
  * `idle` (not simulated), `failed` (simulate refused), `stale` (the candidate
- * changed after the run) and `runtime` share a disabled Approve.
+ * changed after the run) and `runtime` share a disabled Approve. The caller can
+ * additionally report `trajectoryMismatch` — a retained snapshot walked from a
+ * document other than the displayed one — which is stale for this surface even
+ * when the hook's staleness flag is clear.
  */
 import { useTranslation } from 'react-i18next';
 
@@ -37,6 +43,13 @@ export interface ApproveDisclosureProps {
    * `status` is complete, and the banner follows `status === 'stale'`.
    */
   isStale?: boolean;
+  /**
+   * The retained snapshot was walked from a document other than the one this
+   * surface displays (a Compose edit or a newer apply replaced it). While it
+   * holds, the trajectory is disclosed as stale, Approve stays disabled, and
+   * the re-run control is offered.
+   */
+  trajectoryMismatch?: boolean;
   trajectory: SimulationTrajectory | null;
   error: unknown;
   /**
@@ -108,6 +121,7 @@ export function ApproveDisclosure({
   onOpenChange,
   status,
   isStale = false,
+  trajectoryMismatch = false,
   trajectory,
   error,
   onApprove,
@@ -126,9 +140,16 @@ export function ApproveDisclosure({
   appliedStatusError = null,
 }: ApproveDisclosureProps) {
   const { t } = useTranslation('canvas');
-  // `status` owns the banner; `isStale` only re-adds it while a newer fact
-  // (`running`, `failed`) outranks staleness in `status`.
-  const showStale = status === 'stale' || isStale;
+  // The v2 wire contract always carries `collapsed_nodes`; no generated deserializer accepts a
+  // payload without it. One can still reach the browser as out-of-contract runtime data, so this
+  // surface renders it defensively: absence is not "zero collapsed nodes", it means the payload
+  // carries no collapse coverage at all.
+  const hasCollapsedCoverage = trajectory?.collapsed_nodes !== undefined;
+  const collapsedNodes: string[] = trajectory?.collapsed_nodes ?? [];
+  // `status` owns the banner; `isStale` re-adds it while a newer fact
+  // (`running`, `failed`) outranks staleness in `status`; a retained snapshot
+  // walked from another document is stale regardless of the hook's candidate.
+  const showStale = status === 'stale' || isStale || trajectoryMismatch;
   // Apply is aimed at a listed approval. Only an absent explicit selection
   // defaults to the newest; an explicitly aimed approval that a refetch no
   // longer lists is never silently re-aimed — a rollback must not become a
@@ -227,10 +248,49 @@ export function ApproveDisclosure({
 
             <div>
               <dt className="text-label-12 text-gray-700">
+                {t('strategy.approve.collapsedNodes')}
+              </dt>
+              <dd data-testid="approve-collapsed-nodes" className="text-copy-13 text-gray-1000">
+                <p>
+                  {t('strategy.approve.exploredNodesCount', {
+                    count: trajectory.nodes_visited.length,
+                  })}
+                </p>
+                <p>
+                  {!hasCollapsedCoverage
+                    ? t('strategy.approve.collapsedNodesUnavailable')
+                    : collapsedNodes.length > 0
+                      ? t('strategy.approve.collapsedNodesCount', {
+                          count: collapsedNodes.length,
+                        })
+                      : t('strategy.approve.collapsedNodesEmpty')}
+                </p>
+                {hasCollapsedCoverage && collapsedNodes.length > 0 ? (
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-copy-13 text-purple-700">
+                      {t('strategy.approve.collapsedNodesExpand')}
+                    </summary>
+                    <ul className="mt-1 flex flex-col gap-0.5 font-mono text-label-12 text-gray-900">
+                      {collapsedNodes.map((id) => (
+                        <li key={id}>{id}</li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+              </dd>
+            </div>
+
+            <div>
+              <dt className="text-label-12 text-gray-700">
                 {t('strategy.approve.effectSummary')}
               </dt>
               <dd data-testid="approve-effect-summary" className="text-copy-13 text-gray-1000">
-                {t('strategy.approve.effectFence', { effect: trajectory.effect_summary })}
+                {t(
+                  hasCollapsedCoverage
+                    ? 'strategy.approve.effectSummaryValue'
+                    : 'strategy.approve.effectSummaryNoCoverage',
+                  { effect: trajectory.effect_summary },
+                )}
               </dd>
             </div>
 
@@ -251,12 +311,14 @@ export function ApproveDisclosure({
                     ))}
                   </ul>
                 ) : null}
-                {trajectory.stubbed_judges.length > 0 ? (
+                {hasCollapsedCoverage &&
+                collapsedNodes.length > 0 &&
+                trajectory.stubbed_judges.length > 0 ? (
                   <p
                     data-testid="approve-predicted-waits-bound"
                     className="mt-1 text-label-12 text-gray-700"
                   >
-                    {t('strategy.approve.predictedWaitsDefaultPathOnly')}
+                    {t('strategy.approve.predictedWaitsBounds')}
                   </p>
                 ) : null}
               </dd>
@@ -521,7 +583,9 @@ export function ApproveDisclosure({
         ) : null}
 
         <div className="mt-4 flex justify-end gap-2">
-          {onRun && status !== 'ready' && status !== 'running' ? (
+          {onRun &&
+          status !== 'running' &&
+          (status !== 'ready' || trajectoryMismatch) ? (
             <button
               type="button"
               onClick={onRun}
@@ -533,7 +597,9 @@ export function ApproveDisclosure({
           <button
             type="button"
             onClick={onApprove}
-            disabled={status !== 'ready' || !onApprove || Boolean(gateReason)}
+            disabled={
+              status !== 'ready' || !onApprove || Boolean(gateReason) || trajectoryMismatch
+            }
             className="rounded-control bg-purple-700 px-3 py-1.5 text-button-12 text-white hover:bg-purple-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {t('strategy.approve.approve')}
@@ -560,5 +626,7 @@ function errorMessage(error: unknown): string {
 
 /** `simulation_level` → copy. Unknown levels are surfaced as unsupported, never assumed. */
 const LEVEL_COPY: Record<string, string> = {
+  // `reachability` is the pre-v2 level name: out-of-contract data, still rendered in words.
   reachability: 'strategy.approve.level.reachability',
+  judge_branch_reachability: 'strategy.approve.level.judgeBranchReachability',
 };

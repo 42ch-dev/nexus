@@ -68,7 +68,7 @@ describe('StrategyPatternSlotNode', () => {
 
   it('marks a slot the trajectory visited as simulated (T3b overlay)', () => {
     renderInApp(<StrategyPatternSlotNode {...slotProps({ simulated: true })} />);
-    expect(screen.getByTestId('pattern-slot-simulated')).toBeInTheDocument();
+    expect(screen.getByTestId('strategy-node-explored')).toBeInTheDocument();
   });
 
   it('toggles expand through the patched handler', () => {

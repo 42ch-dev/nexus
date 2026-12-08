@@ -6,13 +6,12 @@ import type { WorkflowDocument } from '@42ch/nexus-contracts';
 
 import { BrowserClient } from '@/lib/nexus';
 import { useHandlers } from '@/test/msw-server';
-import { candidateDocument, servedIrDocument, simulationTrajectory } from '@/test/simulation-fixture';
+import { candidateDocument, simulationTrajectory } from '@/test/simulation-fixture';
 import { renderInApp } from '@/test/test-providers';
 
 import { useSimulationTrajectory } from './use-simulation-trajectory';
 
 const SIMULATE_PATH = '/v1/daemon/strategies/:strategyId/simulate';
-const IR_PATH = '/v1/daemon/strategies/novel-writing/workflow-ir';
 
 function Harness({ entry = 'draft' }: { entry?: string }) {
   const candidate = candidateDocument({ entry });
@@ -40,80 +39,20 @@ function MutableHarness({ doc }: { doc: WorkflowDocument }) {
   );
 }
 
-function PresetHarness() {
+function DetachedHarness() {
+  const doc = candidateDocument();
   const simulation = useSimulationTrajectory(undefined);
   return (
     <div>
-      <span data-testid="preset-status">{simulation.status}</span>
-      <span data-testid="preset-level">{simulation.trajectory?.simulation_level ?? 'none'}</span>
-      <button type="button" onClick={() => void simulation.runStrategy('novel-writing')}>
-        Walk preset
+      <span data-testid="status">{simulation.status}</span>
+      <button type="button" onClick={() => void simulation.run(doc)}>
+        Run
       </button>
     </div>
   );
 }
 
 describe('useSimulationTrajectory', () => {
-  it('re-reads a fetched IR: unchanged content keeps the trajectory, changed content re-walks it', async () => {
-    let doc = servedIrDocument({ id: 'novel-writing' });
-    let walks = 0;
-    const posts = vi.fn(async () => {
-      walks += 1;
-      if (walks === 2) await delay(100);
-      return HttpResponse.json(simulationTrajectory());
-    });
-    useHandlers(
-      http.get('/v1/daemon/strategies/novel-writing/workflow-ir', () => HttpResponse.json(doc)),
-      http.post(SIMULATE_PATH, posts),
-    );
-
-    renderInApp(<PresetHarness />, { client: new BrowserClient() });
-    fireEvent.click(screen.getByRole('button', { name: 'Walk preset' }));
-    await waitFor(() => expect(screen.getByTestId('preset-status')).toHaveTextContent('ready'));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Walk preset' }));
-    await waitFor(() => expect(screen.getByTestId('preset-status')).toHaveTextContent('ready'));
-    expect(posts).toHaveBeenCalledTimes(1);
-
-    doc = servedIrDocument({ id: 'novel-writing', entry: 'routing' });
-    fireEvent.click(screen.getByRole('button', { name: 'Walk preset' }));
-
-    await waitFor(() => expect(screen.getByTestId('preset-status')).toHaveTextContent('running'));
-    await waitFor(() => expect(posts).toHaveBeenCalledTimes(2));
-    expect(posts).toHaveBeenCalledTimes(2);
-    await waitFor(() => expect(screen.getByTestId('preset-status')).toHaveTextContent('ready'));
-  });
-
-  it('clears the moved-on mark when the re-read matches the walked document again', async () => {
-    let doc = servedIrDocument({ id: 'novel-writing' });
-    let posts = 0;
-    useHandlers(
-      http.get(IR_PATH, () => HttpResponse.json(doc)),
-      http.post(SIMULATE_PATH, () => {
-        posts += 1;
-        return posts === 2
-          ? HttpResponse.json(
-              { error: { code: 'unavailable', message: 'walk refused' } },
-              { status: 503 },
-            )
-          : HttpResponse.json(simulationTrajectory());
-      }),
-    );
-
-    renderInApp(<PresetHarness />, { client: new BrowserClient() });
-    fireEvent.click(screen.getByRole('button', { name: 'Walk preset' }));
-    await waitFor(() => expect(screen.getByTestId('preset-status')).toHaveTextContent('ready'));
-
-    doc = servedIrDocument({ id: 'novel-writing', entry: 'routing' });
-    fireEvent.click(screen.getByRole('button', { name: 'Walk preset' }));
-    await waitFor(() => expect(screen.getByTestId('preset-status')).toHaveTextContent('failed'));
-
-    doc = servedIrDocument({ id: 'novel-writing' });
-    fireEvent.click(screen.getByRole('button', { name: 'Walk preset' }));
-    await waitFor(() => expect(screen.getByTestId('preset-status')).toHaveTextContent('ready'));
-    expect(posts).toBe(2);
-  });
-
   it('posts the candidate and exposes the returned trajectory', async () => {
     let requestBody: unknown = null;
     useHandlers(
@@ -145,6 +84,15 @@ describe('useSimulationTrajectory', () => {
     expect(screen.getByTestId('status')).toHaveTextContent('stale');
   });
 
+  it('makes no staleness claim when no candidate is supplied', async () => {
+    useHandlers(http.post(SIMULATE_PATH, () => HttpResponse.json(simulationTrajectory())));
+
+    renderInApp(<DetachedHarness />, { client: new BrowserClient() });
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('ready'));
+  });
+
   it('reports a refused simulate as failed, not as a never-simulated candidate', async () => {
     useHandlers(
       http.post(SIMULATE_PATH, () =>
@@ -162,6 +110,57 @@ describe('useSimulationTrajectory', () => {
     expect(screen.getByTestId('level')).toHaveTextContent('none');
   });
 
+  it('keeps the retained trajectory when a re-run is refused, and succeeds on retry', async () => {
+    let posts = 0;
+    useHandlers(
+      http.post(SIMULATE_PATH, () => {
+        posts += 1;
+        return posts === 2
+          ? HttpResponse.json(
+              { error: { code: 'unavailable', message: 'walk refused' } },
+              { status: 503 },
+            )
+          : HttpResponse.json(simulationTrajectory());
+      }),
+    );
+
+    renderInApp(<Harness />, { client: new BrowserClient() });
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('ready'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('failed'));
+    expect(screen.getByTestId('level')).toHaveTextContent('reachability');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('ready'));
+    expect(posts).toBe(3);
+  });
+
+  it('reports a document it cannot canonicalise as failed, then accepts a valid one', async () => {
+    const posts = vi.fn(() => HttpResponse.json(simulationTrajectory()));
+    useHandlers(http.post(SIMULATE_PATH, posts));
+
+    // A BigInt has no JSON form, so the identity taken before the POST throws.
+    const unserialisable = {
+      ...candidateDocument(),
+      meta: { ...candidateDocument().meta, extra: 1n },
+    } as unknown as WorkflowDocument;
+
+    const view = renderInApp(<MutableHarness doc={unserialisable} />, {
+      client: new BrowserClient(),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('failed'));
+    expect(posts).not.toHaveBeenCalled();
+
+    view.rerender(<MutableHarness doc={candidateDocument()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('ready'));
+    expect(posts).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores a second run while a walk is in flight', async () => {
     const posts = vi.fn(async () => {
       await delay(50);
@@ -176,39 +175,6 @@ describe('useSimulationTrajectory', () => {
 
     await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('ready'));
     expect(posts).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps the trajectory in hand when the re-read fails, and retries on the next open', async () => {
-    const posts = vi.fn(() => HttpResponse.json(simulationTrajectory()));
-    let irFails = false;
-    let doc = servedIrDocument({ id: 'novel-writing' });
-    useHandlers(
-      http.get(IR_PATH, () =>
-        irFails
-          ? HttpResponse.json(
-              { error: { code: 'unavailable', message: 'ir read failed' } },
-              { status: 503 },
-            )
-          : HttpResponse.json(doc),
-      ),
-      http.post(SIMULATE_PATH, posts),
-    );
-
-    renderInApp(<PresetHarness />, { client: new BrowserClient() });
-    fireEvent.click(screen.getByRole('button', { name: 'Walk preset' }));
-    await waitFor(() => expect(screen.getByTestId('preset-status')).toHaveTextContent('ready'));
-
-    doc = servedIrDocument({ id: 'novel-writing', entry: 'routing' });
-    irFails = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Walk preset' }));
-
-    await waitFor(() => expect(screen.getByTestId('preset-status')).toHaveTextContent('failed'));
-    expect(screen.getByTestId('preset-level')).toHaveTextContent('reachability');
-
-    irFails = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Walk preset' }));
-    await waitFor(() => expect(screen.getByTestId('preset-status')).toHaveTextContent('ready'));
-    expect(posts).toHaveBeenCalledTimes(2);
   });
 
   it('records the identity taken before the request, not the document after it', async () => {

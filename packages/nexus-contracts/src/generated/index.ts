@@ -295,7 +295,7 @@ export const SCHEMA_VERSIONS: Record<string, number> = {
   ListSessionsResponse: 2,
   SessionDetailResponse: 1,
   SessionSummary: 1,
-  SimulationTrajectory: 1,
+  SimulationTrajectory: 2,
   StrategyAppliedStatus: 2,
   StrategyApplyRequest: 1,
   StrategyApprovals: 1,

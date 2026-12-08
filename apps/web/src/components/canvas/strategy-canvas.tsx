@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Node } from '@xyflow/react';
 
-import type { StrategyApprovals, WorkflowDocument } from '@42ch/nexus-contracts';
+import type { StrategyApprovals } from '@42ch/nexus-contracts';
 
 import { CanvasShell } from '@/components/canvas/canvas-shell';
 import { ErrorState, LoadingState, UnavailableState } from '@/components/ui/states';
@@ -52,11 +52,10 @@ import type { IdeaArtifact } from '@/components/canvas/idea-input';
 
 export interface StrategyCanvasProps {
   presetId: string;
-  candidate?: WorkflowDocument;
   onApproveCandidate?: () => void;
 }
 
-export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: StrategyCanvasProps) {
+export function StrategyCanvas({ presetId, onApproveCandidate }: StrategyCanvasProps) {
   const { t } = useTranslation('canvas');
   const composeFlag = useStrategyCanvasComposeFlag();
   const [composeByUser, setComposeByUser] = useState(false);
@@ -74,10 +73,9 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
   const approval = useApproveStrategy(presetId);
   const application = useApplyStrategy(presetId);
   const approvals = useStrategyApprovals(presetId, composeEnabled);
-  const simulationCandidate = composeEnabled
-    ? (compose.workingDocument ?? undefined)
-    : candidate;
-  const simulation = useSimulationTrajectory(simulationCandidate);
+  // Simulate walks exactly the document this surface displays (compose precedence included): no
+  // prop can point it at a document the canvas is not showing.
+  const simulation = useSimulationTrajectory(document ?? undefined);
 
   const [artifacts, setArtifacts] = useState<IdeaArtifact[]>([]);
   const [isEditing, setIsEditing] = useState(false);
@@ -100,6 +98,21 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
   refetchApplied.current = () => void applied.refetch();
   const refetchSurface = useCallback(() => refetchApplied.current(), []);
 
+  // Graph markers are admitted only when the retained snapshot describes the document this
+  // surface displays: a Compose edit moves that document, and a newer apply replaces the applied
+  // one. The disclosure and approval keep receiving `simulation.trajectory`, but the mismatch is
+  // reported explicitly so the surface never presents it as current and approval cannot freeze it.
+  const trajectoryMismatch = useMemo(
+    () =>
+      simulation.trajectory !== null &&
+      (!document || !simulation.describesDocument(document)),
+    [document, simulation.trajectory, simulation.describesDocument],
+  );
+  const graphTrajectory = useMemo(() => {
+    if (!document || !simulation.trajectory || simulation.isStale) return null;
+    return simulation.describesDocument(document) ? simulation.trajectory : null;
+  }, [document, simulation.isStale, simulation.trajectory, simulation.describesDocument]);
+
   const surfaceQuery = useMemo<CanvasSurfaceQueryResult<StrategySurfaceGraph>>(() => {
     if (!document) {
       return {
@@ -114,7 +127,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
       data: {
         revision: document.revision,
         activeSession: strategyState.activeSession,
-        trajectory: simulation.trajectory,
+        trajectory: graphTrajectory,
         document,
         patterns: compose.patternsQuery.data?.items,
         expandedSlots: compose.expandedSlots,
@@ -129,7 +142,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
     document,
     refetchSurface,
     strategyState.activeSession,
-    simulation.trajectory,
+    graphTrajectory,
     compose.patternsQuery.data,
     compose.expandedSlots,
     compose.containment,
@@ -159,16 +172,6 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
     value: (typeof strategyState.form)[K],
   ) {
     strategyState.setForm((prev) => ({ ...prev, [field]: value }));
-  }
-
-  function handleSimulate() {
-    setApproveOpen(true);
-    if (simulation.status === 'running') return;
-    if (!simulationCandidate) {
-      void simulation.runStrategy(presetId);
-      return;
-    }
-    if (simulation.status !== 'ready') void simulation.run(simulationCandidate);
   }
 
   function handleApprove() {
@@ -327,6 +330,15 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
     );
   }
 
+  // Defined past the no-document early returns, so it only ever walks the document on screen.
+  const handleSimulate = () => {
+    setApproveOpen(true);
+    if (simulation.status === 'running') return;
+    if (simulation.status !== 'ready' || !simulation.describesDocument(document)) {
+      void simulation.run(document);
+    }
+  };
+
   const parsed = strategyState.parsed;
   const problems = parsed?.problems ?? [];
   const dangling = ctxRef.current.danglingTargets ?? [];
@@ -377,6 +389,7 @@ export function StrategyCanvas({ presetId, candidate, onApproveCandidate }: Stra
         onOpenChange={setApproveOpen}
         status={simulation.status}
         isStale={simulation.isStale}
+        trajectoryMismatch={trajectoryMismatch}
         trajectory={simulation.trajectory}
         error={simulation.error}
         onRun={handleSimulate}

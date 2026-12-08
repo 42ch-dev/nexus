@@ -128,7 +128,7 @@ statement, so a compose landing in the window cannot leave a snapshot attributin
 
 Approve freezes identity; it does not apply, bind a schedule or execute. **Approve never renders as an
 enabled no-op**: every surface that offers it shows what the current document hash's simulation level, the
-stubbed judges, the effect fence and the pins are, or it renders disabled with a reason.
+stubbed judges, the effect summary and the pins are, or it renders disabled with a reason.
 
 ### 5. Apply — the running identity
 
@@ -422,7 +422,7 @@ keeps `preset.yaml` supported, and names `nexus42 preset import <dir>` as the co
 - **Append, never mutate.** `strategy_applies` and `strategy_approvals` are read-only after write; the
   current apply is derived as the row with no successor, so rollback is another append.
 - **Approval is not a no-op surface.** Every control that offers approve shows the level, the stubbed
-  judges, the fence and the pins for the hash being approved, or renders disabled with a reason.
+  judges, the effect summary and the pins for the hash being approved, or renders disabled with a reason.
 
 ## Where it lives
 
