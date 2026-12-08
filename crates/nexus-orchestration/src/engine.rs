@@ -240,7 +240,6 @@ pub struct ChildSessionParams {
 /// graph-flow context (e.g. creator memory keys, preset input bindings).
 #[derive(Debug, Clone)]
 pub struct Context {
-    #[allow(dead_code)]
     inner: graph_flow::Context,
 }
 
@@ -2134,6 +2133,10 @@ impl EngineSharedState {
     /// The child checkpoint is recorded so `run_step_internal` can persist
     /// nested child rows atomically under the root transition.
     ///
+    /// The child keeps an inherited `_run_id`/`__trace_home` from
+    /// `initial_context` (`InnerGraphTask` copies both) and mints a run id
+    /// when none was supplied; a direct spawn without them is untraced.
+    ///
     /// # Errors
     ///
     /// Returns `EngineError` if the child session cannot be persisted, the
@@ -2722,6 +2725,11 @@ impl OrchestrationEngine for EngineProxy {
         let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
         let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
         session.context.set("_session_id", session_id.clone())?;
+        // `EngineSharedState` carries no trusted nexus home, so this in-memory
+        // path stamps only the run id; capability tracing stays disabled for
+        // it. The path refuses to run at all when a workflow store is present,
+        // so no durable run can lose its trace identity here.
+        crate::tasks::ensure_run_id(&session.context)?;
         if self.state.workflow_store.is_some() {
             return Err(EngineError::GraphFlow(graph_flow::GraphError::StorageError(
                 "start_session_with_graph cannot create a recoverable run without a preset descriptor"
@@ -3790,7 +3798,7 @@ impl GraphFlowEngine {
             let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
             let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
             session.context.set("_session_id", session_id.clone())?;
-            crate::tasks::ensure_run_id(&session.context)?;
+            self.seed_run_identity(&session.context)?;
             if !creator_id.is_empty() {
                 session.context.set("_creator_id", creator_id.to_string())?;
             }
@@ -3952,7 +3960,7 @@ impl GraphFlowEngine {
             let session =
                 graph_flow::Session::new_from_task(session_id.to_string(), &start_task_id);
             session.context.set("_session_id", session_id.to_string())?;
-            crate::tasks::ensure_run_id(&session.context)?;
+            self.seed_run_identity(&session.context)?;
             if !creator_id.is_empty() {
                 session.context.set("_creator_id", creator_id.to_string())?;
             }
@@ -4076,7 +4084,7 @@ impl GraphFlowEngine {
         let start_task_id = graph.start_task_id().unwrap_or_default().to_string();
         let session = graph_flow::Session::new_from_task(session_id.to_string(), &start_task_id);
         session.context.set("_session_id", session_id.to_string())?;
-        crate::tasks::ensure_run_id(&session.context)?;
+        self.seed_run_identity(&session.context)?;
         if !creator_id.is_empty() {
             session.context.set("_creator_id", creator_id.to_string())?;
         }
@@ -4125,6 +4133,22 @@ impl GraphFlowEngine {
         Ok(SessionId(session_id.to_string()))
     }
 
+    /// Seed run correlation on a new root context: `_run_id` (preserved when
+    /// supplied) and, only when this engine owns a trusted nexus home, the
+    /// hidden `__trace_home` marker the shared trace writer derives its
+    /// per-run file from. Without a trusted home the marker is absent, so
+    /// capability tracing is disabled for the run.
+    fn seed_run_identity(
+        &self,
+        context: &graph_flow::Context,
+    ) -> Result<(), graph_flow::GraphError> {
+        crate::tasks::ensure_run_id(context)?;
+        if let Some(home) = self.nexus_home.as_deref().and_then(std::path::Path::to_str) {
+            context.set(crate::tasks::TRACE_HOME_KEY, home)?;
+        }
+        Ok(())
+    }
+
     /// Start a session on a specific graph.
     ///
     /// Creates a [`graph_flow::Session`] seeded at the graph's start task,
@@ -4155,7 +4179,7 @@ impl GraphFlowEngine {
 
         let session = graph_flow::Session::new_from_task(session_id.clone(), &start_task_id);
         session.context.set("_session_id", session_id.clone())?;
-        crate::tasks::ensure_run_id(&session.context)?;
+        self.seed_run_identity(&session.context)?;
         if let Some(creator_id) = creator_id {
             session.context.set("_creator_id", creator_id.to_string())?;
         }
@@ -4287,15 +4311,18 @@ impl OrchestrationEngine for GraphFlowEngine {
         Ok(outcome)
     }
 
-    async fn new_session(&self, key: SessionKey, _ctx: Context) -> Result<SessionId, EngineError> {
+    async fn new_session(&self, key: SessionKey, ctx: Context) -> Result<SessionId, EngineError> {
         let session_id = format!("{}:{}", key.preset_id, key.instance_id);
 
         let session = graph_flow::Session::new_from_task(session_id.clone(), "");
         session.context.set("_session_id", session_id.clone())?;
         session.context.set("_creator_id", key.creator_id.clone())?;
-        // A session id is not a run correlation id; the wrapper `Context`
-        // exposes no caller value, so this path always mints its own.
-        crate::tasks::ensure_run_id(&session.context)?;
+        // Preserve a caller-supplied run id. `Context` is this module's
+        // wrapper, so its inner graph-flow context is readable here.
+        if let Some(run_id) = ctx.inner.get::<String>("_run_id") {
+            session.context.set("_run_id", run_id)?;
+        }
+        self.seed_run_identity(&session.context)?;
         if let Some(store) = &self.state.workflow_store {
             let (source, preset_version) = self.resolve_source_identity(&key.preset_id)?;
             let descriptor = RunDescriptorV1 {
@@ -4877,7 +4904,10 @@ mod tests {
     async fn start_session_stamps_run_id_and_children_inherit_it() {
         use graph_flow::Task as _;
 
-        let engine = Arc::new(test_engine());
+        let home = tempfile::TempDir::new().unwrap();
+        let mut engine = test_engine();
+        engine.set_nexus_home(home.path().to_path_buf());
+        let engine = Arc::new(engine);
         let graph = Arc::new(
             graph_flow::GraphBuilder::new("run-id-root")
                 .add_task(Arc::new(crate::tasks::ManualWaitTask))
@@ -4896,6 +4926,11 @@ mod tests {
         let ctx = engine.get_context(&session_id).await.expect("root context");
         let run_id: String = ctx.get("_run_id").expect("run id stamped");
         assert!(run_id.starts_with("run_"), "run id form: {run_id}");
+        assert_eq!(
+            ctx.get::<String>(crate::tasks::TRACE_HOME_KEY).as_deref(),
+            home.path().to_str(),
+            "the trusted home marker is seeded at root creation"
+        );
         let other_run_id: String = engine
             .get_context(&other_id)
             .await
@@ -4904,8 +4939,6 @@ mod tests {
             .expect("run id stamped on the second session");
         assert_ne!(other_run_id, run_id, "each root run gets its own id");
 
-        ctx.set("_trace_file", "/tmp/i-000628-trace.jsonl")
-            .expect("set trace file");
         let inner = Arc::new(
             graph_flow::GraphBuilder::new("run-id-inner")
                 .add_task(Arc::new(crate::tasks::ManualWaitTask))
@@ -4933,9 +4966,11 @@ mod tests {
             "nested child must inherit the run id"
         );
         assert_eq!(
-            child_ctx.get::<String>("_trace_file").as_deref(),
-            Some("/tmp/i-000628-trace.jsonl"),
-            "nested child must inherit the trace file"
+            child_ctx
+                .get::<String>(crate::tasks::TRACE_HOME_KEY)
+                .as_deref(),
+            home.path().to_str(),
+            "nested child must inherit the trusted trace home"
         );
     }
 
@@ -5047,12 +5082,31 @@ mod tests {
         run_id
     }
 
+    async fn assert_trace_home(
+        engine: &GraphFlowEngine,
+        session: &SessionId,
+        home: &std::path::Path,
+    ) {
+        assert_eq!(
+            engine
+                .get_context(session)
+                .await
+                .expect("run context")
+                .get::<String>(crate::tasks::TRACE_HOME_KEY)
+                .as_deref(),
+            home.to_str(),
+            "the trusted home marker must be seeded when the engine owns a home"
+        );
+    }
+
     /// I-000628 AC1: both durable preset-run entry points stamp `_run_id` on
     /// the persisted root checkpoint.
     #[tokio::test]
     async fn durable_preset_run_paths_stamp_run_id() {
         let db = tempfile::NamedTempFile::new().unwrap();
-        let (engine, _pool) = durable_engine(&db).await;
+        let home = tempfile::TempDir::new().unwrap();
+        let (mut engine, _pool) = durable_engine(&db).await;
+        engine.set_nexus_home(home.path().to_path_buf());
         let loaded = nexus_preset::load_embedded_preset("novel-writing", &engine.current_caps())
             .expect("embedded preset loads");
 
@@ -5061,6 +5115,7 @@ mod tests {
             .await
             .expect("start_preset_run");
         assert_run_id_stamped(&engine, &run).await;
+        assert_trace_home(&engine, &run, home.path()).await;
 
         let input_run = engine
             .start_preset_run_with_input(
@@ -5078,6 +5133,7 @@ mod tests {
             .await
             .expect("start_preset_run_with_input");
         assert_run_id_stamped(&engine, &input_run).await;
+        assert_trace_home(&engine, &input_run, home.path()).await;
     }
 
     /// I-000628 AC1: the schedule admission path stamps `_run_id` on the v1
@@ -5085,7 +5141,9 @@ mod tests {
     #[tokio::test]
     async fn admit_schedule_run_path_stamps_run_id() {
         let db = tempfile::NamedTempFile::new().unwrap();
-        let (engine, pool) = durable_engine(&db).await;
+        let home = tempfile::TempDir::new().unwrap();
+        let (mut engine, pool) = durable_engine(&db).await;
+        engine.set_nexus_home(home.path().to_path_buf());
         let loaded = nexus_preset::load_embedded_preset("novel-writing", &engine.current_caps())
             .expect("embedded preset loads");
 
@@ -5123,6 +5181,7 @@ mod tests {
             .await
             .expect("admit_schedule_run_with_input");
         assert_run_id_stamped(&engine, &run).await;
+        assert_trace_home(&engine, &run, home.path()).await;
     }
 
     /// I-000628 AC1: the trait `new_session` durable path stamps `_run_id` on
@@ -5130,20 +5189,115 @@ mod tests {
     #[tokio::test]
     async fn new_session_stamps_run_id() {
         let db = tempfile::NamedTempFile::new().unwrap();
-        let (engine, _pool) = durable_engine(&db).await;
+        let home = tempfile::TempDir::new().unwrap();
+        let (mut engine, _pool) = durable_engine(&db).await;
+        engine.set_nexus_home(home.path().to_path_buf());
+        let key = |instance: &str| SessionKey {
+            creator_id: "alice".to_string(),
+            preset_id: "novel-writing".to_string(),
+            instance_id: instance.to_string(),
+        };
 
         let session = engine
-            .new_session(
-                SessionKey {
-                    creator_id: "alice".to_string(),
-                    preset_id: "novel-writing".to_string(),
-                    instance_id: "new-session-run-id".to_string(),
-                },
-                Context::new(),
-            )
+            .new_session(key("new-session-run-id"), Context::new())
             .await
             .expect("new_session");
         assert_run_id_stamped(&engine, &session).await;
+        assert_trace_home(&engine, &session, home.path()).await;
+
+        let supplied_ctx = graph_flow::Context::new();
+        supplied_ctx
+            .set("_run_id", "run_supplied_session0000000000000001")
+            .expect("set supplied run id");
+        let supplied = engine
+            .new_session(
+                key("supplied-run-id"),
+                Context {
+                    inner: supplied_ctx,
+                },
+            )
+            .await
+            .expect("new_session with a supplied run id");
+        assert_eq!(
+            engine
+                .get_context(&supplied)
+                .await
+                .expect("supplied context")
+                .get::<String>("_run_id")
+                .as_deref(),
+            Some("run_supplied_session0000000000000001"),
+            "a caller-supplied run id must be preserved"
+        );
+    }
+
+    /// Seeds a capability invocation as the first step: the engine creates a
+    /// fresh root context, so the graph must seed the capability input itself.
+    struct SeedCapabilityInput;
+
+    #[async_trait]
+    impl graph_flow::Task for SeedCapabilityInput {
+        fn id(&self) -> &'static str {
+            "seed_capability_input"
+        }
+
+        async fn run(
+            &self,
+            context: graph_flow::Context,
+        ) -> Result<graph_flow::TaskResult, graph_flow::GraphError> {
+            context.set("_capability_name", "judge.rule")?;
+            context.set(
+                "_capability_input",
+                serde_json::json!({ "rule": "always_true", "contextData": {} }),
+            )?;
+            Ok(graph_flow::TaskResult::new(
+                None,
+                graph_flow::NextAction::Continue,
+            ))
+        }
+    }
+
+    /// I-000628 end to end: a durable root session running a capability task
+    /// writes start+finish events to the file derived from the trusted home.
+    #[tokio::test]
+    async fn root_session_capability_call_writes_trace_file() {
+        let db = tempfile::NamedTempFile::new().unwrap();
+        let home = tempfile::TempDir::new().unwrap();
+        let (mut engine, _pool) = durable_engine(&db).await;
+        engine.set_nexus_home(home.path().to_path_buf());
+
+        let graph = Arc::new(
+            graph_flow::GraphBuilder::new("trace-root")
+                .add_task(Arc::new(SeedCapabilityInput))
+                .add_task(Arc::new(crate::tasks::CapabilityTask {
+                    registry: Arc::new(CapabilityRegistry::with_builtins()),
+                }))
+                .add_edge("seed_capability_input", "capability_task")
+                .build()
+                .expect("trace graph"),
+        );
+        let session = engine
+            .start_session("novel-writing", graph)
+            .await
+            .expect("start session");
+        for _ in 0..2 {
+            engine.run_step(&session).await.expect("step runs");
+        }
+
+        let run_id: String = engine
+            .get_context(&session)
+            .await
+            .expect("run context")
+            .get("_run_id")
+            .expect("run id stamped");
+        let trace_path = nexus_home_layout::acp_run_trace_file(home.path(), &run_id);
+        let content = std::fs::read_to_string(&trace_path).expect("trace file written");
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 2, "start and finish events: {content}");
+        let started: serde_json::Value = serde_json::from_str(lines[0]).expect("start line");
+        let finished: serde_json::Value = serde_json::from_str(lines[1]).expect("finish line");
+        assert_eq!(started["event"], "capability_call_started");
+        assert_eq!(finished["event"], "capability_call_finished");
+        assert_eq!(finished["status"], "completed");
     }
 
     /// v1.195 P0-T6: the applied-version marker distinguishes a LEGACY run

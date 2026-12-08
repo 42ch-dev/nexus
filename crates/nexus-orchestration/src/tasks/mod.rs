@@ -8,25 +8,29 @@
 //!
 //! - `_run_id` is minted when a root session is created (`run_<uuid32>`),
 //!   preserved when a caller supplies one, and copied into nested child
-//!   sessions together with `_trace_file` (when the parent carries it) so
-//!   every capability call of a run correlates under one id and one file.
+//!   sessions so every capability call of a run correlates under one id.
+//! - Root creation also seeds the hidden `__trace_home` marker with the
+//!   engine's trusted nexus home — the only input the trace writer needs.
+//!   Without a trusted home the marker is absent and capability tracing is
+//!   disabled for the run (documented, never silently "configured").
 //! - Each `CapabilityTask::run` invocation mints a fresh `cap_<uuid32>` call
 //!   id, records it as `_last_capability_call_id`, and records the fixed
 //!   `{id, name, started_at}` metadata under `_capability_call` — including
-//!   invocations that fail.
-//! - When the context carries both `_run_id` and `_trace_file`, start/finish
-//!   events from `nexus-contracts::local::acp_runtime::trace` are appended to
-//!   that file as JSONL lines. Appends are best-effort: a write failure is
-//!   logged and never changes the task result.
+//!   invocations that fail or are cancelled.
+//! - When both `_run_id` and `__trace_home` are present, start/finish events
+//!   from `nexus-contracts::local::acp_runtime::trace` are appended through
+//!   the shared writer in [`nexus_home_layout::trace`], which validates the
+//!   run id and derives the per-run file from the trusted home. The runtime
+//!   never appends to a context-supplied path: a `_trace_file` key is
+//!   ignored.
+//! - Appends are best-effort and execute on the blocking pool (the writer
+//!   flushes each event), so a slow filesystem never occupies an async
+//!   worker; a write failure never changes the task result.
 //!
 //! Trace records carry fixed metadata only (ids, capability name, timestamps);
 //! capability input/output and error text are never written. Unavailable
 //! orchestration task/worker ids stay `None`, and the DTO's `session_id` — the
 //! ACP session identity, not the orchestration `_session_id` — stays `None`.
-//!
-//! `_run_id` also appears among `build_context_json`'s known keys
-//! (read-if-present), and that function forwards any user-set key not starting
-//! with `__`, so renderers must not depend on these keys.
 
 use crate::engine::OrchestrationEngine;
 use async_trait::async_trait;
@@ -37,15 +41,22 @@ use nexus_contracts::local::acp_runtime::trace::{
     NexusCapabilityCallFinished, NexusCapabilityCallId, NexusCapabilityCallStarted, NexusRunId,
     NexusTraceEvent, NexusTraceStatus,
 };
+use nexus_home_layout::trace as trace_writer;
 use nexus_preset::manifest::{ConvergeConfig, ConvergeStrategy};
 use nexus_preset::manifest::{EnterAction, ExitWhen, MergeKind, NextTarget, StateDefinition};
 use nexus_session_storage::SessionId;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
+
+/// Hidden context key carrying the trusted nexus home root for trace writes.
+///
+/// A double-underscore key is excluded from `build_context_json`, so it never
+/// reaches template/expression bindings. Only a trusted engine home is ever
+/// written here; the shared trace writer derives the per-run file from it.
+pub(crate) const TRACE_HOME_KEY: &str = "__trace_home";
 
 /// Errors from Task execution.
 #[derive(Error, Debug)]
@@ -60,64 +71,32 @@ pub enum TaskExecError {
     InvalidInput(String),
 }
 
-/// Generate a run-level correlation id: `run_<uuid32>`.
-pub(crate) fn generate_run_id() -> NexusRunId {
-    NexusRunId(format!("run_{}", uuid::Uuid::new_v4().simple()))
-}
-
 /// Stamp `_run_id` on a session context, preserving a supplied value so
 /// nested sessions stay under one run.
 pub(crate) fn ensure_run_id(context: &graph_flow::Context) -> Result<(), graph_flow::GraphError> {
     let existing: String = context.get("_run_id").unwrap_or_default();
     if existing.is_empty() {
-        context.set("_run_id", generate_run_id().0)?;
+        context.set("_run_id", trace_writer::generate_run_id().0)?;
     }
     Ok(())
-}
-
-fn generate_capability_call_id() -> NexusCapabilityCallId {
-    NexusCapabilityCallId(format!("cap_{}", uuid::Uuid::new_v4().simple()))
-}
-
-/// Append one JSONL trace line. Best-effort: a failure is logged and never
-/// propagated into the task result.
-fn append_trace_event(trace_file: &Path, event: &NexusTraceEvent) {
-    let Ok(line) = serde_json::to_string(event) else {
-        return;
-    };
-    let appended = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(trace_file)
-        .and_then(|mut file| {
-            file.write_all(line.as_bytes())?;
-            file.write_all(b"\n")
-        });
-    if let Err(e) = appended {
-        tracing::warn!(
-            trace_file = %trace_file.display(),
-            error = %e,
-            "capability trace append failed"
-        );
-    }
 }
 
 /// Trace context for one `CapabilityTask::run` invocation.
 struct CapabilityCallTrace {
     call_id: NexusCapabilityCallId,
     run_id: Option<NexusRunId>,
-    trace_file: Option<PathBuf>,
+    trace_home: Option<PathBuf>,
 }
 
 impl CapabilityCallTrace {
     /// Mint the call id, record the context metadata, and emit the start
-    /// event when tracing is configured.
-    fn start(
+    /// event when tracing is enabled for the run.
+    async fn start(
         context: &graph_flow::Context,
         capability_name: &str,
         started_at: &str,
     ) -> Result<Self, graph_flow::GraphError> {
-        let call_id = generate_capability_call_id();
+        let call_id = trace_writer::generate_capability_call_id();
         context.set("_last_capability_call_id", call_id.0.clone())?;
         context.set(
             "_capability_call",
@@ -128,21 +107,22 @@ impl CapabilityCallTrace {
             }),
         )?;
 
-        // Both keys are required: an event is only useful when it can name the
-        // run it belongs to and the file it goes to.
+        // Both keys are required: an event can only be written when it can
+        // name its run and the trusted home the writer derives the file from.
         let run_id: String = context.get("_run_id").unwrap_or_default();
-        let trace_file: String = context.get("_trace_file").unwrap_or_default();
-        let traced = !run_id.is_empty() && !trace_file.is_empty();
+        let trace_home: String = context.get(TRACE_HOME_KEY).unwrap_or_default();
+        let traced = !run_id.is_empty() && !trace_home.is_empty();
         let trace = Self {
             call_id,
             run_id: traced.then_some(NexusRunId(run_id)),
-            trace_file: traced.then(|| PathBuf::from(trace_file)),
+            trace_home: traced.then_some(PathBuf::from(trace_home)),
         };
 
-        if let (Some(run_id), Some(trace_file)) = (&trace.run_id, &trace.trace_file) {
-            append_trace_event(
-                trace_file,
-                &NexusTraceEvent::CapabilityCallStarted(NexusCapabilityCallStarted {
+        if let (Some(run_id), Some(trace_home)) = (&trace.run_id, &trace.trace_home) {
+            emit_trace_event(
+                trace_home,
+                run_id,
+                NexusTraceEvent::CapabilityCallStarted(NexusCapabilityCallStarted {
                     schema_version: 1,
                     run_id: run_id.clone(),
                     capability_call_id: trace.call_id.clone(),
@@ -155,19 +135,21 @@ impl CapabilityCallTrace {
                     worker_request_id: None,
                     timestamp: started_at.to_string(),
                 }),
-            );
+            )
+            .await;
         }
         Ok(trace)
     }
 
     /// Emit the finish event. The failure message is kept out of the trace.
-    fn finish(&self, status: &NexusTraceStatus) {
-        let (Some(run_id), Some(trace_file)) = (&self.run_id, &self.trace_file) else {
+    async fn finish(&self, status: &NexusTraceStatus) {
+        let (Some(run_id), Some(trace_home)) = (&self.run_id, &self.trace_home) else {
             return;
         };
-        append_trace_event(
-            trace_file,
-            &NexusTraceEvent::CapabilityCallFinished(NexusCapabilityCallFinished {
+        emit_trace_event(
+            trace_home,
+            run_id,
+            NexusTraceEvent::CapabilityCallFinished(NexusCapabilityCallFinished {
                 schema_version: 1,
                 run_id: run_id.clone(),
                 capability_call_id: self.call_id.clone(),
@@ -175,7 +157,29 @@ impl CapabilityCallTrace {
                 error: None,
                 timestamp: chrono::Utc::now().to_rfc3339(),
             }),
-        );
+        )
+        .await;
+    }
+}
+
+/// Append one event through the shared writer, off the async worker.
+///
+/// The blocking filesystem write runs on Tokio's blocking pool; the calling
+/// task awaits it only to keep its own start/finish events ordered and
+/// durable, so a slow disk never occupies an async worker and cancellation of
+/// other tasks stays responsive.
+async fn emit_trace_event(trace_home: &Path, run_id: &NexusRunId, event: NexusTraceEvent) {
+    let home = trace_home.to_path_buf();
+    let run_id = run_id.clone();
+    let write = move || {
+        // Best-effort by contract: the writer logs and swallows I/O failures.
+        let _ = trace_writer::append_trace_event(&home, &run_id, &event);
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            let _ = handle.spawn_blocking(write).await;
+        }
+        Err(_) => write(),
     }
 }
 
@@ -245,6 +249,13 @@ impl CapabilityTask {
                 ))
             }
             Err(e) => {
+                // Cancellation is a terminal trace status, not a failure; the
+                // task result shape stays exactly as before.
+                let status = if matches!(e, CapabilityError::Cancelled) {
+                    NexusTraceStatus::Cancelled
+                } else {
+                    NexusTraceStatus::Failed
+                };
                 context.set("_capability_error", format!("{e}"))?;
                 Ok((
                     TaskResult::new_with_status(
@@ -252,7 +263,7 @@ impl CapabilityTask {
                         NextAction::Continue,
                         Some(format!("capability '{name}' failed: {e}")),
                     ),
-                    NexusTraceStatus::Failed,
+                    status,
                 ))
             }
         }
@@ -271,14 +282,14 @@ impl Task for CapabilityTask {
     ) -> Result<TaskResult, graph_flow::GraphError> {
         let name: String = context.get("_capability_name").unwrap_or_default();
         let started_at = chrono::Utc::now().to_rfc3339();
-        let trace = CapabilityCallTrace::start(&context, &name, &started_at)?;
+        let trace = CapabilityCallTrace::start(&context, &name, &started_at).await?;
 
         let result = self.execute(&context).await;
         let status = match &result {
             Ok((_, status)) => status.clone(),
             Err(_) => NexusTraceStatus::Failed,
         };
-        trace.finish(&status);
+        trace.finish(&status).await;
 
         result.map(|(task_result, _)| task_result)
     }
@@ -450,7 +461,7 @@ impl Task for InnerGraphTask {
 
         // Carry the run identity into the child so every capability call in a
         // nested inner graph correlates under the same run and trace file.
-        for key in ["_run_id", "_trace_file"] {
+        for key in ["_run_id", TRACE_HOME_KEY] {
             if let Some(value) = context.get::<String>(key) {
                 child_ctx.set(key, value)?;
             }
@@ -4105,27 +4116,38 @@ mod tests {
             .collect()
     }
 
+    /// Capability context with a trusted trace home and a run id.
+    fn traced_context(
+        home: &std::path::Path,
+        run_id: &str,
+        capability: &str,
+        input: serde_json::Value,
+    ) -> graph_flow::Context {
+        let ctx = graph_flow::Context::new();
+        ctx.set("_run_id", run_id).unwrap();
+        ctx.set(TRACE_HOME_KEY, home.display().to_string()).unwrap();
+        ctx.set("_session_id", "sess-1").unwrap();
+        ctx.set("_capability_name", capability).unwrap();
+        ctx.set("_capability_input", input).unwrap();
+        ctx
+    }
+
     /// I-000628: one invocation records its call metadata and appends exactly
-    /// one start and one finish event to `_trace_file`.
+    /// one start and one finish event to the file the shared writer derives
+    /// from the trusted home.
     #[tokio::test]
     async fn capability_task_trace_records_start_and_finish() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let trace_file = dir.path().join("trace.jsonl");
+        let run_id = "run_00000000000000000000000000000001";
         let task = CapabilityTask {
             registry: Arc::new(CapabilityRegistry::with_builtins()),
         };
-        let ctx = graph_flow::Context::new();
-        ctx.set("_run_id", "run_00000000000000000000000000000001")
-            .unwrap();
-        ctx.set("_trace_file", trace_file.display().to_string())
-            .unwrap();
-        ctx.set("_session_id", "sess-1").unwrap();
-        ctx.set("_capability_name", "judge.rule").unwrap();
-        ctx.set(
-            "_capability_input",
+        let ctx = traced_context(
+            dir.path(),
+            run_id,
+            "judge.rule",
             serde_json::json!({ "rule": "always_true", "contextData": {} }),
-        )
-        .unwrap();
+        );
 
         task.run(ctx.clone()).await.expect("capability runs");
 
@@ -4140,13 +4162,13 @@ mod tests {
             .as_str()
             .is_some_and(|started_at| !started_at.is_empty()));
 
-        let events = read_trace_events(&trace_file);
+        let events = read_trace_events(&nexus_home_layout::acp_run_trace_file(dir.path(), run_id));
         assert_eq!(events.len(), 2, "one start and one finish event");
         match &events[0] {
             NexusTraceEvent::CapabilityCallStarted(started) => {
                 assert_eq!(started.capability_call_id.0, call_id);
                 assert_eq!(started.capability_name, "judge.rule");
-                assert_eq!(started.run_id.0, "run_00000000000000000000000000000001");
+                assert_eq!(started.run_id.0, run_id);
                 assert!(
                     started.session_id.is_none(),
                     "orchestration _session_id must not be traced as an ACP session id"
@@ -4170,25 +4192,20 @@ mod tests {
     #[tokio::test]
     async fn capability_task_trace_marks_failed_call() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let trace_file = dir.path().join("trace.jsonl");
+        let run_id = "run_00000000000000000000000000000002";
         let task = CapabilityTask {
             registry: Arc::new(CapabilityRegistry::with_builtins()),
         };
-        let ctx = graph_flow::Context::new();
-        ctx.set("_run_id", "run_00000000000000000000000000000002")
-            .unwrap();
-        ctx.set("_trace_file", trace_file.display().to_string())
-            .unwrap();
-        ctx.set("_capability_name", "acp.prompt").unwrap();
-        ctx.set(
-            "_capability_input",
+        let ctx = traced_context(
+            dir.path(),
+            run_id,
+            "acp.prompt",
             serde_json::json!({
                 "prompt": "hello",
                 "tool_policy": "deny_all",
                 "_session_id": "sess-2",
             }),
-        )
-        .unwrap();
+        );
 
         let result = task
             .run(ctx.clone())
@@ -4203,12 +4220,73 @@ mod tests {
         let call_id: String = ctx
             .get("_last_capability_call_id")
             .expect("call id recorded on a failed call");
-        let events = read_trace_events(&trace_file);
+        let events = read_trace_events(&nexus_home_layout::acp_run_trace_file(dir.path(), run_id));
         assert_eq!(events.len(), 2, "a failed call is started and finished");
         match &events[1] {
             NexusTraceEvent::CapabilityCallFinished(finished) => {
                 assert_eq!(finished.capability_call_id.0, call_id);
                 assert_eq!(finished.status, NexusTraceStatus::Failed);
+            }
+            other => panic!("expected a finish event, got {other:?}"),
+        }
+    }
+
+    /// A capability that reports cancellation through its own error channel.
+    struct CancelledCapability;
+
+    #[async_trait]
+    impl nexus_capability::Capability for CancelledCapability {
+        fn name(&self) -> &'static str {
+            "test.cancelled"
+        }
+        fn input_schema(&self) -> &'static str {
+            "{}"
+        }
+        fn output_schema(&self) -> &'static str {
+            "{}"
+        }
+        async fn run(&self, _input: Value) -> Result<Value, CapabilityError> {
+            Err(CapabilityError::Cancelled)
+        }
+    }
+
+    /// I-000628: cancellation is traced as `cancelled` while the task result
+    /// keeps its pre-existing failure shape.
+    #[tokio::test]
+    async fn capability_task_trace_marks_cancelled_call() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let run_id = "run_00000000000000000000000000000003";
+        let task = CapabilityTask {
+            registry: Arc::new(CapabilityRegistry::with_capabilities(vec![Box::new(
+                CancelledCapability,
+            )])),
+        };
+        let ctx = traced_context(dir.path(), run_id, "test.cancelled", serde_json::json!({}));
+
+        let result = task
+            .run(ctx.clone())
+            .await
+            .expect("cancellation is a task result, not a task error");
+        assert!(matches!(result.next_action, NextAction::Continue));
+        assert_eq!(
+            result.response.as_deref(),
+            Some("capability error: cancelled"),
+            "the task result shape must not change for cancellation"
+        );
+        assert_eq!(
+            ctx.get::<String>("_capability_error").as_deref(),
+            Some("cancelled")
+        );
+
+        let call_id: String = ctx
+            .get("_last_capability_call_id")
+            .expect("call id recorded on a cancelled call");
+        let events = read_trace_events(&nexus_home_layout::acp_run_trace_file(dir.path(), run_id));
+        assert_eq!(events.len(), 2, "a cancelled call is started and finished");
+        match &events[1] {
+            NexusTraceEvent::CapabilityCallFinished(finished) => {
+                assert_eq!(finished.capability_call_id.0, call_id);
+                assert_eq!(finished.status, NexusTraceStatus::Cancelled);
             }
             other => panic!("expected a finish event, got {other:?}"),
         }
@@ -4231,26 +4309,54 @@ mod tests {
         assert_ne!(first, second, "call ids must be unique per invocation");
     }
 
-    /// I-000628: without a run id there is nothing to correlate, so no trace
-    /// file is written even when `_trace_file` is set.
+    /// I-000628: without a run id there is nothing to correlate, so nothing
+    /// is written under the trusted home.
     #[tokio::test]
     async fn capability_task_without_run_id_writes_no_trace() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let trace_file = dir.path().join("trace.jsonl");
         let task = CapabilityTask {
             registry: Arc::new(CapabilityRegistry::with_builtins()),
         };
         let ctx = graph_flow::Context::new();
-        ctx.set("_trace_file", trace_file.display().to_string())
+        ctx.set(TRACE_HOME_KEY, dir.path().display().to_string())
             .unwrap();
         ctx.set("_capability_name", "workspace.open").unwrap();
         ctx.set("_capability_input", serde_json::json!({})).unwrap();
 
         task.run(ctx).await.expect("capability runs");
         assert!(
-            !trace_file.exists(),
+            !dir.path().join("acp").exists(),
             "no trace write when the run id is unconfigured"
         );
+    }
+
+    /// I-000628 security: a context-supplied `_trace_file` never redirects a
+    /// trace write; only the trusted home the engine threaded is used.
+    #[tokio::test]
+    async fn capability_task_ignores_context_trace_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let run_id = "run_00000000000000000000000000000004";
+        let arbitrary = dir.path().join("attacker-chosen.jsonl");
+        let task = CapabilityTask {
+            registry: Arc::new(CapabilityRegistry::with_builtins()),
+        };
+        let ctx = traced_context(
+            dir.path(),
+            run_id,
+            "judge.rule",
+            serde_json::json!({ "rule": "always_true", "contextData": {} }),
+        );
+        ctx.set("_trace_file", arbitrary.display().to_string())
+            .unwrap();
+
+        task.run(ctx).await.expect("capability runs");
+
+        assert!(
+            !arbitrary.exists(),
+            "an arbitrary context path must never receive trace events"
+        );
+        let events = read_trace_events(&nexus_home_layout::acp_run_trace_file(dir.path(), run_id));
+        assert_eq!(events.len(), 2, "events go to the derived trusted path");
     }
 
     fn empty_session_cancels() -> std::sync::Arc<

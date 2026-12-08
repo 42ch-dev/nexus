@@ -12,6 +12,8 @@ pub mod active_context;
 pub mod config_lock;
 pub mod device_id;
 pub mod strategy_intake;
+/// Shared ACP run/capability-call trace writer (`acp/runs/<run_id>/trace.jsonl`).
+pub mod trace;
 
 pub use active_context::MemoryProviderConfig;
 
