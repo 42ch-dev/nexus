@@ -9,7 +9,7 @@
  * message, so `already_applied` never renders as a generic failure. Nothing
  * auto-retries; the applied identity comes from the response, never a reload.
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import type { StrategyAppliedStatus } from '@42ch/nexus-contracts';
@@ -47,40 +47,47 @@ export function applyRefusalMessage(error: NexusClientError): string {
  * identity and is subject to the newest-wins guard.
  */
 type TargetRow = { visit: number; state: ApplyRenderState };
+type InFlightRequest = { requestId: number; promise?: Promise<AppliedStrategy> };
 
 export function useApplyStrategy(presetId: string) {
   const client = useNexusClient();
   const queryClient = useQueryClient();
   const [rows, setRows] = useState<Map<string, TargetRow>>(() => new Map());
+  const [visits, setVisits] = useState<Map<string, number>>(() => new Map());
+  const visitsRef = useRef(visits);
+  const committedPreset = useRef<string | null>(null);
   const latestRequest = useRef(new Map<string, number>());
-  const inFlight = useRef(
-    new Map<string, Map<string, { requestId: number; promise: Promise<AppliedStrategy> }>>(),
-  );
-  const visits = useRef(new Map<string, number>());
-  const renderedPreset = useRef<string | null>(null);
+  const inFlight = useRef(new Map<string, Map<string, InFlightRequest>>());
   const requestCounter = useRef(0);
 
-  // A preset gets a new visit each time it becomes the rendered target; a settled
-  // row stamped with an earlier visit is a stale confirmation, not a status.
-  if (renderedPreset.current !== presetId) {
-    renderedPreset.current = presetId;
-    visits.current.set(presetId, (visits.current.get(presetId) ?? 0) + 1);
-  }
+  // Visit bookkeeping only advances on commit. An aborted render of another
+  // target neither bumps a counter nor makes an earlier visit look new.
+  useEffect(() => {
+    committedPreset.current = presetId;
+    const next = new Map(visitsRef.current);
+    next.set(presetId, (next.get(presetId) ?? 0) + 1);
+    visitsRef.current = next;
+    setVisits(next);
+  }, [presetId]);
 
   const row = rows.get(presetId);
   const application =
-    row === undefined ||
-    (row.state.kind !== 'pending' && row.visit !== (visits.current.get(presetId) ?? 0))
+    row === undefined
       ? null
-      : row.state;
+      : row.state.kind === 'pending'
+        ? row.state
+        : committedPreset.current === presetId &&
+            row.visit === (visits.get(presetId) ?? 0)
+          ? row.state
+          : null;
 
   const writeIfLatest = useCallback(
     (target: string, requestId: number, state: ApplyRenderState) => {
       // Only the target's newest request may settle its row, present or dismissed.
       if (latestRequest.current.get(target) !== requestId) return;
-      setRows((prev) =>
-        new Map(prev).set(target, { visit: visits.current.get(target) ?? 0, state }),
-      );
+      // Captured before enqueueing the write; the updater stays free of ref reads.
+      const visit = visitsRef.current.get(target) ?? 0;
+      setRows((prev) => new Map(prev).set(target, { visit, state }));
     },
     [],
   );
@@ -89,28 +96,28 @@ export function useApplyStrategy(presetId: string) {
     (approval: { content_hash: string }): Promise<AppliedStrategy> => {
       const target = presetId;
       const { content_hash: contentHash } = approval;
-      const pending = inFlight.current.get(target)?.get(contentHash);
-      if (pending !== undefined) {
+      const byHash = inFlight.current.get(target);
+      const pending = byHash?.get(contentHash);
+      if (pending?.promise !== undefined) {
         // A re-apply after dismissal must look like the request it is: pending
         // again, and the owner again, without sending a duplicate to the daemon.
         latestRequest.current.set(target, pending.requestId);
+        const visit = visitsRef.current.get(target) ?? 0;
         setRows((prev) =>
-          new Map(prev).set(target, {
-            visit: visits.current.get(target) ?? 0,
-            state: { kind: 'pending' },
-          }),
+          new Map(prev).set(target, { visit, state: { kind: 'pending' } }),
         );
         return pending.promise;
       }
 
       const requestId = ++requestCounter.current;
       latestRequest.current.set(target, requestId);
-      setRows((prev) =>
-        new Map(prev).set(target, {
-          visit: visits.current.get(target) ?? 0,
-          state: { kind: 'pending' },
-        }),
-      );
+      const visit = visitsRef.current.get(target) ?? 0;
+      setRows((prev) => new Map(prev).set(target, { visit, state: { kind: 'pending' } }));
+
+      const store = byHash ?? new Map<string, InFlightRequest>();
+      const entry: InFlightRequest = { requestId };
+      store.set(contentHash, entry);
+      inFlight.current.set(target, store);
 
       const request = (async () => {
         try {
@@ -132,19 +139,16 @@ export function useApplyStrategy(presetId: string) {
                   : String(error),
           });
           throw error;
+        } finally {
+          // Cleanup belongs to the operation itself, so the returned promise can
+          // never settle while a settled entry is still discoverable.
+          if (store.get(contentHash) === entry) store.delete(contentHash);
+          if (store.size === 0 && inFlight.current.get(target) === store) {
+            inFlight.current.delete(target);
+          }
         }
       })();
-
-      const byHash = inFlight.current.get(target) ?? new Map();
-      byHash.set(contentHash, { requestId, promise: request });
-      inFlight.current.set(target, byHash);
-      void request
-        .finally(() => {
-          if (inFlight.current.get(target)?.get(contentHash)?.promise === request) {
-            inFlight.current.get(target)?.delete(contentHash);
-          }
-        })
-        .catch(() => {});
+      entry.promise = request;
       return request;
     },
     [client, presetId, queryClient, writeIfLatest],

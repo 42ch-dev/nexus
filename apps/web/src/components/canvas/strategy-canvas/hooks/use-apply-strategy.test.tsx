@@ -330,6 +330,86 @@ describe('useApplyStrategy', () => {
     });
   });
 
+  it('never hands out a settled shared promise to a re-apply', async () => {
+    const first = withResolvers<AppliedStrategy>();
+    const second = withResolvers<AppliedStrategy>();
+    applyStrategy
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let firstCall!: Promise<AppliedStrategy>;
+    act(() => {
+      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+
+    let reapply!: Promise<AppliedStrategy>;
+    // Runs in the microtask where the daemon call settles: after the settlement
+    // write is enqueued, before the hook's caller has consumed the result.
+    first.promise.then(() => {
+      reapply = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+
+    await act(async () => {
+      first.resolve(appliedRow('apl_first'));
+      await firstCall;
+    });
+
+    // The settled entry is already gone, so this is a real new request.
+    expect(applyStrategy).toHaveBeenCalledTimes(2);
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    await act(async () => {
+      second.resolve(appliedRow('apl_second'));
+      await reapply;
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_second'),
+    });
+  });
+
+  it('re-owns the latest request when an earlier approval is re-applied while a newer one is in flight', async () => {
+    const first = withResolvers<AppliedStrategy>();
+    const second = withResolvers<AppliedStrategy>();
+    applyStrategy
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise);
+
+    const { result } = renderHook(() => useApplyStrategy('preset-a'), { wrapper });
+
+    let firstCall!: Promise<AppliedStrategy>;
+    act(() => {
+      firstCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    let secondCall!: Promise<AppliedStrategy>;
+    act(() => {
+      secondCall = result.current.apply({ content_hash: 'b'.repeat(64) });
+    });
+    let replayCall!: Promise<AppliedStrategy>;
+    act(() => {
+      replayCall = result.current.apply({ content_hash: 'a'.repeat(64) });
+    });
+    expect(applyStrategy).toHaveBeenCalledTimes(2);
+
+    // Re-applying A makes it the newest intention again: B's late result is ignored.
+    await act(async () => {
+      second.resolve(appliedRow('apl_b'));
+      await secondCall;
+    });
+    expect(result.current.application).toEqual({ kind: 'pending' });
+
+    await act(async () => {
+      first.resolve(appliedRow('apl_a'));
+      await Promise.all([firstCall, replayCall]);
+    });
+    expect(result.current.application).toEqual({
+      kind: 'applied',
+      applied: appliedRow('apl_a'),
+    });
+  });
+
   it('supports a preset whose id collides with Object.prototype', async () => {
     applyStrategy.mockResolvedValue(appliedRow('apl_constructor'));
 
