@@ -1812,18 +1812,7 @@ fn synthetic_registry_output() -> serde_json::Value {
     })
 }
 
-/// Build a JSON object from context keys for expression evaluation.
-///
-/// V1.56 P2 fix-wave (M-003): extended to expose user-set context values
-/// in addition to the fixed set of orchestration keys. All key-value pairs
-/// in the context's data map are now included.
-///
-/// V1.56 P3: also exposes `__registry_refresh_output` as a nested
-/// `registry_refresh` object and `__workspace_state` as a nested
-/// `workspace` object when the runtime has populated those context keys.
-/// Internal context keys (`__`-prefixed) carry engine wiring — raw state
-/// blobs, the trusted trace home — and are never rendered into the expression
-/// context.
+/// Internal (`__`-prefixed) keys carry engine wiring and are never rendered.
 fn is_hidden_context_key(key: &str) -> bool {
     key.starts_with("__")
 }
@@ -1850,6 +1839,16 @@ fn expression_context_entries(
         .unwrap_or_default()
 }
 
+/// Build a JSON object from context keys for expression evaluation.
+///
+/// V1.56 P2 fix-wave (M-003): extended to expose user-set context values
+/// in addition to the fixed set of orchestration keys. All key-value pairs
+/// in the context's data map are now included, except internal
+/// (`__`-prefixed) engine keys, which are never rendered.
+///
+/// V1.56 P3: also exposes `__registry_refresh_output` as a nested
+/// `registry_refresh` object and `__workspace_state` as a nested
+/// `workspace` object when the runtime has populated those context keys.
 fn build_context_json(context: &graph_flow::Context) -> serde_json::Value {
     // Known orchestration keys that expressions may reference.
     let known_keys = [

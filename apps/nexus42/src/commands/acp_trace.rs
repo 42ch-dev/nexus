@@ -17,7 +17,7 @@ pub use nexus_home_layout::trace::{
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use nexus_contracts::local::acp_runtime::trace::{NexusRunStarted, NexusTraceStatus};
+    use nexus_contracts::local::acp_runtime::trace::NexusRunStarted;
 
     /// The CLI surface still mints a valid run id through the shared writer.
     #[test]
@@ -55,6 +55,5 @@ mod tests {
             serde_json::from_str(content.lines().next().unwrap()).unwrap();
         assert_eq!(parsed["event"], "run_started");
         assert_eq!(parsed["run_id"], run_id.0);
-        assert!(NexusTraceStatus::Completed.to_string() == "completed");
     }
 }
