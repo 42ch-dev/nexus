@@ -1305,8 +1305,9 @@ describe('CharactersPage', () => {
           }),
         ]);
 
+        const queryClient = productionQueryClient();
         const user = userEvent.setup();
-        await openArtifacts(user, productionQueryClient());
+        await openArtifacts(user, queryClient);
 
         const rowA = (await screen.findByText('Mira')).closest('li') as HTMLElement | null;
         const rowB = screen.getByText('Neri').closest('li') as HTMLElement | null;
@@ -1328,10 +1329,16 @@ describe('CharactersPage', () => {
         releasesB[0]();
         await within(formB).findByText('Could not update the entry.');
 
-        // The older session's refusal must not erase B's own error.
+        // The older session's refusal must not erase B's own error. Wait for A's
+        // settlement itself (mutation idle + its detail row evicted) before
+        // reading B, so a slow callback cannot make this pass by accident.
+        const detailKeyA = queryKeys.characters.knowledge.detail(characterId, entryId);
         releasesA[0]();
+        await waitFor(() => expect(queryClient.getQueryData(detailKeyA)).toBeUndefined());
         await waitFor(() =>
-          expect(within(formB).getByRole('button', { name: 'Save' })).toBeEnabled(),
+          expect(
+            queryClient.getMutationCache().getAll().some((m) => m.state.status === 'pending'),
+          ).toBe(false),
         );
         await within(formB).findByText('Could not update the entry.');
         expect(screen.queryByText(/changed before your save was applied/)).toBeNull();
