@@ -554,6 +554,7 @@ impl ScaffoldBatch {
         work_ref: &str,
     ) -> Result<(), CapabilityError> {
         let staged = std::mem::take(&mut self.pending);
+        let expected = staged.len();
         let artifacts = staged
             .into_iter()
             .map(|write| (write.rel_child, write.content, write.replace))
@@ -568,10 +569,15 @@ impl ScaffoldBatch {
         match outcome {
             Ok(landed) => {
                 self.progress = None;
-                // A custom executor may report fewer landings than it was
-                // handed: only the reported prefix changed the tree.
+                // Only the reported prefix changed the tree; arm it for the
+                // caller's rollback before rejecting the incomplete batch.
                 self.arm_through(landed);
                 self.planned.clear();
+                if landed != expected && !self.recording {
+                    return Err(CapabilityError::Internal(format!(
+                        "scaffold batch landed {landed} of {expected} artifacts"
+                    )));
+                }
                 Ok(())
             }
             Err(failure) => {
@@ -1697,10 +1703,10 @@ mod tests {
         }
     }
 
-    /// A batch that reports fewer landings than it was handed arms only the
-    /// reported prefix: an unattempted path is never armed for deletion.
+    /// A batch that reports fewer landings than it was handed fails the
+    /// scaffold flush and arms only the reported prefix for rollback.
     #[tokio::test]
-    async fn a_short_ok_batch_arms_only_the_reported_prefix() {
+    async fn a_short_ok_batch_fails_and_arms_only_the_reported_prefix() {
         let tmp = tempfile::tempdir().expect("tmpdir");
         let workspace = tmp.path();
         let executor = ShortOkBatch {
@@ -1714,10 +1720,15 @@ mod tests {
             .write_file(workspace, "demo", Path::new("AGENTS.md"), "# agents\n")
             .expect("stage the second artifact");
 
-        batch
+        let error = batch
             .flush(&executor, workspace, "demo")
             .await
-            .expect("a short ok is a success");
+            .expect_err("a short ok must not publish an incomplete scaffold");
+        match &error {
+            CapabilityError::Internal(message)
+                if message == "scaffold batch landed 1 of 2 artifacts" => {}
+            other => panic!("the incomplete count is surfaced, got: {other}"),
+        }
         assert_eq!(
             batch.created_files,
             vec![workspace.join("Works/demo/README.md")],
@@ -1738,6 +1749,52 @@ mod tests {
             "# another writer\n",
             "an unattempted entry is never armed for deletion"
         );
+    }
+
+    /// Recording batches intentionally report zero landed artifacts; a dry run
+    /// must still succeed and must not arm rollback.
+    #[tokio::test]
+    async fn a_recording_short_ok_batch_remains_a_success() {
+        struct ZeroLanded;
+        #[async_trait::async_trait]
+        impl WorkspaceExecutor for ZeroLanded {
+            fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+                Ok(PathBuf::new())
+            }
+            async fn open(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+            async fn commit(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+            async fn commit_work_artifact_batch(
+                &self,
+                _batch: WorkArtifactBatchInput,
+            ) -> Result<usize, WorkArtifactBatchError> {
+                Ok(0)
+            }
+        }
+
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let workspace = tmp.path();
+        let mut batch = ScaffoldBatch::new(true);
+        batch
+            .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+            .expect("stage");
+
+        batch
+            .flush(&ZeroLanded, workspace, "demo")
+            .await
+            .expect("recording batches land zero by contract");
+        assert_eq!(batch.created_files, [] as [std::path::PathBuf; 0]);
     }
 
     /// A custom executor that lands every artifact, reports the whole batch as
