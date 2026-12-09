@@ -62,6 +62,14 @@ function failingDirs(root) {
   return () => chmodSync(root, 0o700);
 }
 
+// Root bypasses directory permission checks, so the chmod-based injection above
+// removes the directories instead of failing; those cases cannot assert anything
+// meaningful there and are skipped rather than silently weakened.
+const PERMISSION_FAILURES_UNSUPPORTED =
+  process.getuid?.() === 0
+    ? 'root bypasses directory permissions, so chmod cannot inject an rmSync failure'
+    : false;
+
 function child(t, source) {
   const tmp = privateTmp(t, 'child');
   const root = tmp.enter(tmp.make());
@@ -130,7 +138,10 @@ test('removeTempDirs is idempotent, including with nothing tracked', (t) => {
   assert.equal(existsSync(second), false);
 });
 
-test('a single removal failure is rethrown unchanged and only confirmed removals unregister', (t) => {
+test(
+  'a single removal failure is rethrown unchanged and only confirmed removals unregister',
+  { skip: PERMISSION_FAILURES_UNSUPPORTED },
+  (t) => {
   const tmp = privateTmp(t, 'single');
   const brokenRoot = tmp.make('single-broken');
   tmp.enter(brokenRoot);
@@ -157,7 +168,10 @@ test('a single removal failure is rethrown unchanged and only confirmed removals
   assert.equal(existsSync(broken), false);
 });
 
-test('every tracked directory is attempted before the failures are aggregated', (t) => {
+test(
+  'every tracked directory is attempted before the failures are aggregated',
+  { skip: PERMISSION_FAILURES_UNSUPPORTED },
+  (t) => {
   const tmp = privateTmp(t, 'attempt-all');
   const root = tmp.enter(tmp.make());
   const dirs = [0, 1, 2].map((index) => tempDir(`nexus-tempdirs-attempt-${index}-`));
@@ -209,7 +223,10 @@ test('a teardown failure is rethrown unchanged when removal succeeds', async (t)
   );
 });
 
-test('a cleanup failure is rethrown unchanged when teardown succeeds', async (t) => {
+test(
+  'a cleanup failure is rethrown unchanged when teardown succeeds',
+  { skip: PERMISSION_FAILURES_UNSUPPORTED },
+  async (t) => {
   const tmp = privateTmp(t, 'cleanup-only');
   const root = tmp.enter(tmp.make());
   tempDir('nexus-tempdirs-cleanup-only-');
@@ -229,7 +246,10 @@ test('a cleanup failure is rethrown unchanged when teardown succeeds', async (t)
   removeTempDirs();
 });
 
-test('recorded, direct and cleanup failures aggregate in that order', async (t) => {
+test(
+  'recorded, direct and cleanup failures aggregate in that order',
+  { skip: PERMISSION_FAILURES_UNSUPPORTED },
+  async (t) => {
   const tmp = privateTmp(t, 'dual');
   const root = tmp.enter(tmp.make());
   tempDir('nexus-tempdirs-dual-');
