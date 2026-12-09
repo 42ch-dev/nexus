@@ -11,13 +11,17 @@ function freshKey(label) {
   return `NEXUS_SETENV_PROBE_${label}_${process.pid}_${keySeq}`;
 }
 
-// t.after runs even when an assertion fails, so the ambient environment stays
-// clean for the suites sharing this process.
-function ownKey(t, key, priorValue) {
+// Capture the ambient value, clear the key so each test starts from absent, and
+// register the restore with t.after — which runs even when an assertion fails, so
+// the suites sharing this process see the environment they were given.
+function ownKey(t, key) {
+  const had = Object.prototype.hasOwnProperty.call(process.env, key);
+  const priorValue = process.env[key];
   t.after(() => {
-    if (priorValue === undefined) delete process.env[key];
-    else process.env[key] = priorValue;
+    if (had) process.env[key] = priorValue;
+    else delete process.env[key];
   });
+  delete process.env[key];
 }
 
 test('restores a key that was absent back to absent', (t) => {
