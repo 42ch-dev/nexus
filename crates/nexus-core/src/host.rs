@@ -2243,6 +2243,75 @@ mod scan_tests {
         }
     }
 
+    /// `EnvRestore` must put both variables back exactly — present value or
+    /// absence — even when the guarded scope ends through a panic.
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn env_restore_restores_present_and_absent_values_on_drop_and_unwind() {
+        use std::ffi::OsString;
+
+        let _outer = EnvRestore::capture();
+        let present_path = OsString::from("/tmp/env-restore-present-path");
+        let present_dsh = OsString::from("/tmp/env-restore-present-dsh");
+        let mutated_path = OsString::from("/tmp/env-restore-mutated-path");
+        let mutated_dsh = OsString::from("/tmp/env-restore-mutated-dsh");
+
+        // Present values are restored when the guarded scope drops normally.
+        std::env::set_var("PATH", &present_path);
+        std::env::set_var("DSH_RUNTIME_BIN", &present_dsh);
+        {
+            let _inner = EnvRestore::capture();
+            std::env::set_var("PATH", &mutated_path);
+            std::env::set_var("DSH_RUNTIME_BIN", &mutated_dsh);
+        }
+        assert_eq!(std::env::var_os("PATH").as_ref(), Some(&present_path));
+        assert_eq!(
+            std::env::var_os("DSH_RUNTIME_BIN").as_ref(),
+            Some(&present_dsh)
+        );
+
+        // Absence is restored when the guarded scope drops normally.
+        std::env::remove_var("PATH");
+        std::env::remove_var("DSH_RUNTIME_BIN");
+        {
+            let _inner = EnvRestore::capture();
+            std::env::set_var("PATH", &mutated_path);
+            std::env::set_var("DSH_RUNTIME_BIN", &mutated_dsh);
+        }
+        assert_eq!(std::env::var_os("PATH"), None);
+        assert_eq!(std::env::var_os("DSH_RUNTIME_BIN"), None);
+
+        // Present values are restored when the guarded scope unwinds.
+        std::env::set_var("PATH", &present_path);
+        std::env::set_var("DSH_RUNTIME_BIN", &present_dsh);
+        let unwound = std::panic::catch_unwind(|| {
+            let _inner = EnvRestore::capture();
+            std::env::set_var("PATH", &mutated_path);
+            std::env::set_var("DSH_RUNTIME_BIN", &mutated_dsh);
+            panic!("the guarded scope must unwind");
+        });
+        assert!(unwound.is_err(), "the guarded scope must unwind");
+        assert_eq!(std::env::var_os("PATH").as_ref(), Some(&present_path));
+        assert_eq!(
+            std::env::var_os("DSH_RUNTIME_BIN").as_ref(),
+            Some(&present_dsh)
+        );
+
+        // Absence is restored when the guarded scope unwinds.
+        std::env::remove_var("PATH");
+        std::env::remove_var("DSH_RUNTIME_BIN");
+        let unwound = std::panic::catch_unwind(|| {
+            let _inner = EnvRestore::capture();
+            std::env::set_var("PATH", &mutated_path);
+            std::env::set_var("DSH_RUNTIME_BIN", &mutated_dsh);
+            panic!("the guarded scope must unwind");
+        });
+        assert!(unwound.is_err(), "the guarded scope must unwind");
+        assert_eq!(std::env::var_os("PATH"), None);
+        assert_eq!(std::env::var_os("DSH_RUNTIME_BIN"), None);
+    }
+
     #[cfg(unix)]
     #[test]
     #[serial_test::serial]
