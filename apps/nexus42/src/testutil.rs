@@ -77,6 +77,7 @@ impl Drop for EnvDomainGuard {
 /// domain.
 ///
 /// Restores the exact prior state on drop: the previous value, or absence.
+/// Nested guards for the same key must be dropped in reverse acquisition order.
 pub struct EnvVar {
     key: &'static str,
     previous: Option<OsString>,
@@ -174,6 +175,7 @@ pub fn isolated_home() -> IsolatedHome {
 }
 
 /// RAII guard that restores `HOME` when dropped.
+/// Nested HOME guards must be dropped in reverse acquisition order.
 pub struct IsolatedHome {
     tmp: tempfile::TempDir,
     original_home: Option<OsString>,
