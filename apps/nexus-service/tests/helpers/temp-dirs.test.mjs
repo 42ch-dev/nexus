@@ -68,8 +68,13 @@ function child(t, source) {
   const env = { ...process.env, TMPDIR: root, PROBE_DIR: root };
   // Inherited test-worker context would make node:test expect a parent IPC channel.
   delete env.NODE_TEST_CONTEXT;
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], { encoding: 'utf8', env });
-  assert.equal(result.error, undefined);
+  // A hung child would otherwise surface as a killed signal and could be mistaken
+  // for the expected failure, so the timeout is finite and callers assert signal/error.
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+    encoding: 'utf8',
+    env,
+    timeout: 10000,
+  });
   return { root, result };
 }
 
@@ -270,6 +275,8 @@ test('recorded, direct and cleanup failures aggregate in that order', async (t) 
 test('a failing suite still removes its temp dir through the file after hook', (t) => {
   const { root, result } = child(t, ASSERTION_FAILURE_CHILD);
 
+  assert.equal(result.error, undefined);
+  assert.equal(result.signal, null);
   assert.notEqual(result.status, 0, `expected a failing suite, stdout: ${result.stdout}`);
   const dir = readFileSync(join(root, 'dir'), 'utf8');
   assert.equal(existsSync(dir), false);
@@ -279,6 +286,8 @@ test('a failing suite still removes its temp dir through the file after hook', (
 test('an explicit process.exit still removes tracked temp dirs through the exit listener', (t) => {
   const { root, result } = child(t, EXPLICIT_EXIT_CHILD);
 
+  assert.equal(result.error, undefined);
+  assert.equal(result.signal, null);
   assert.equal(result.status, 0, result.stderr);
   const dir = readFileSync(join(root, 'dir'), 'utf8');
   assert.equal(existsSync(dir), false);
