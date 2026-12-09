@@ -571,6 +571,7 @@ fn crate_name_from_cargo_toml(module_dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::EnvVar;
     use serde_json::json;
     use std::ffi::OsStr;
 
@@ -743,10 +744,8 @@ mod tests {
     }
 
     #[test]
-    #[serial_test::serial]
     fn artifact_path_uses_local_target_dir() {
-        let original = std::env::var_os("CARGO_TARGET_DIR");
-        std::env::remove_var("CARGO_TARGET_DIR");
+        let _target = EnvVar::remove("CARGO_TARGET_DIR");
         let dir = Path::new("/mods/basic-combat");
         let p = artifact_path(dir, "release", "basic_combat");
         assert_eq!(
@@ -755,24 +754,16 @@ mod tests {
                 "/mods/basic-combat/target/wasm32-unknown-unknown/release/basic_combat.wasm"
             )
         );
-        if let Some(v) = original {
-            std::env::set_var("CARGO_TARGET_DIR", v);
-        }
     }
 
     #[test]
-    #[serial_test::serial]
     fn artifact_path_honors_cargo_target_dir() {
-        let original = std::env::var_os("CARGO_TARGET_DIR");
-        std::env::set_var("CARGO_TARGET_DIR", "/shared/cache");
+        let _target = EnvVar::set("CARGO_TARGET_DIR", "/shared/cache");
         let p = artifact_path(Path::new("/mods/basic-combat"), "debug", "basic_combat");
         assert_eq!(
             p,
             PathBuf::from("/shared/cache/wasm32-unknown-unknown/debug/basic_combat.wasm")
         );
-        if let Some(v) = original {
-            std::env::set_var("CARGO_TARGET_DIR", v);
-        }
     }
 
     #[test]
@@ -810,81 +801,33 @@ mod tests {
         dir
     }
 
-    /// Prepends a stub directory to this process's `PATH` until dropped.
-    #[cfg(unix)]
-    struct StubPath(Option<std::ffi::OsString>);
-
-    #[cfg(unix)]
-    impl StubPath {
-        fn prepend(dir: &Path) -> Self {
-            let previous = std::env::var_os("PATH");
-            let mut value = dir.as_os_str().to_os_string();
-            if let Some(previous) = &previous {
-                value.push(":");
-                value.push(previous);
-            }
-            std::env::set_var("PATH", value);
-            Self(previous)
-        }
-    }
-
-    #[cfg(unix)]
-    impl Drop for StubPath {
-        fn drop(&mut self) {
-            match &self.0 {
-                Some(previous) => std::env::set_var("PATH", previous),
-                None => std::env::remove_var("PATH"),
-            }
-        }
-    }
-
-    /// Overrides `HOME` and the two toolchain-home variables, restoring every
-    /// original on drop so a panic cannot leak the overrides into siblings.
+    /// Overrides `HOME` and the two toolchain-home variables inside the shared
+    /// test-env domain, so every original value — or absence — is restored on
+    /// drop and a panic cannot leak the overrides into siblings.
     /// Values are `OsStr` so a case can pin a non-Unicode path.
     #[cfg(unix)]
     struct HomeEnv {
-        home: Option<std::ffi::OsString>,
-        rustup: Option<std::ffi::OsString>,
-        cargo: Option<std::ffi::OsString>,
+        _home: EnvVar,
+        _rustup: EnvVar,
+        _cargo: EnvVar,
     }
 
     #[cfg(unix)]
     impl HomeEnv {
         fn set(home: &Path, rustup: Option<&OsStr>, cargo: Option<&OsStr>) -> Self {
-            let guard = Self {
-                home: std::env::var_os("HOME"),
-                rustup: std::env::var_os("RUSTUP_HOME"),
-                cargo: std::env::var_os("CARGO_HOME"),
-            };
-            std::env::set_var("HOME", home);
-            match rustup {
-                Some(value) => std::env::set_var("RUSTUP_HOME", value),
-                None => std::env::remove_var("RUSTUP_HOME"),
+            Self {
+                _home: EnvVar::set("HOME", home),
+                _rustup: optional_env("RUSTUP_HOME", rustup),
+                _cargo: optional_env("CARGO_HOME", cargo),
             }
-            match cargo {
-                Some(value) => std::env::set_var("CARGO_HOME", value),
-                None => std::env::remove_var("CARGO_HOME"),
-            }
-            guard
         }
     }
 
+    /// Set `key` when a value is pinned, remove it (restoring it on drop)
+    /// otherwise.
     #[cfg(unix)]
-    impl Drop for HomeEnv {
-        fn drop(&mut self) {
-            match &self.home {
-                Some(value) => std::env::set_var("HOME", value),
-                None => std::env::remove_var("HOME"),
-            }
-            match &self.rustup {
-                Some(value) => std::env::set_var("RUSTUP_HOME", value),
-                None => std::env::remove_var("RUSTUP_HOME"),
-            }
-            match &self.cargo {
-                Some(value) => std::env::set_var("CARGO_HOME", value),
-                None => std::env::remove_var("CARGO_HOME"),
-            }
-        }
+    fn optional_env(key: &'static str, value: Option<&OsStr>) -> EnvVar {
+        value.map_or_else(|| EnvVar::remove(key), |value| EnvVar::set(key, value))
     }
 
     /// Writes `basic-combat`'s manifest into `dir` and returns its path.
@@ -904,11 +847,10 @@ mod tests {
     /// the remediation.
     #[cfg(unix)]
     #[test]
-    #[serial_test::serial]
     fn build_failure_names_the_defaulted_toolchain_home_resolution() {
         let _home = crate::testutil::isolated_home();
         let stub = stub_cargo(1, "error: stub cargo failure");
-        let _path = StubPath::prepend(stub.path());
+        let _path = crate::testutil::prepend_path(stub.path());
         let home = tempfile::tempdir().expect("temp home");
         let _env = HomeEnv::set(home.path(), None, None);
         let manifest_path = write_build_manifest(home.path());
@@ -947,11 +889,10 @@ mod tests {
     /// same failure reports the inherited values, not `$HOME` defaults.
     #[cfg(unix)]
     #[test]
-    #[serial_test::serial]
     fn build_failure_reports_inherited_toolchain_homes() {
         let _home = crate::testutil::isolated_home();
         let stub = stub_cargo(1, "error: stub cargo failure");
-        let _path = StubPath::prepend(stub.path());
+        let _path = crate::testutil::prepend_path(stub.path());
         let home = tempfile::tempdir().expect("temp home");
         let _env = HomeEnv::set(
             home.path(),
@@ -981,12 +922,11 @@ mod tests {
     /// present-but-empty and default-triggering, never as absent.
     #[cfg(unix)]
     #[test]
-    #[serial_test::serial]
     fn build_failure_reports_present_values_that_are_not_plain_text() {
         use std::os::unix::ffi::OsStrExt as _;
         let _home = crate::testutil::isolated_home();
         let stub = stub_cargo(1, "error: stub cargo failure");
-        let _path = StubPath::prepend(stub.path());
+        let _path = crate::testutil::prepend_path(stub.path());
         let home = tempfile::tempdir().expect("temp home");
         let pin = OsStr::from_bytes(b"/pinned/\xffrustup");
         let env = HomeEnv::set(home.path(), Some(pin), Some(OsStr::new("")));
