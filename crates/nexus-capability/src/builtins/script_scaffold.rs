@@ -13,9 +13,9 @@
 //!    is in flight at any time.
 //! 2. No external process is mutating `Works/<work_ref>/` while this runs.
 //!
-//! # `ScaffoldTransaction` (V1.55 P3 / R-V154P1-W001 + P3 fix-wave)
+//! # `ScaffoldBatch` (V1.55 P3 / R-V154P1-W001 + P3 fix-wave)
 //!
-//! Wraps FS writes + DB PATCH in a `ScaffoldTransaction` with Drop-based FS
+//! Wraps FS writes + DB PATCH in a `ScaffoldBatch` with Drop-based FS
 //! rollback. Tracks create vs overwrite separately: on rollback, created
 //! files are deleted and overwritten files are restored from snapshot.
 //! Writes commit through the injected Work artifact port (Work lock +
@@ -28,10 +28,10 @@
 
 use super::novel_scaffold_sanitize::validate_work_ref;
 use super::work_commit::{
-    claim_work_ref_with_recording, commit_work_bytes, publish_work_identity_with_recording,
-    require_executor, resolve_works_dirs,
+    claim_work_ref_with_recording, publish_work_identity_with_recording, require_executor,
+    resolve_works_dirs, ScaffoldBatch,
 };
-use crate::{path_is_occupied, Capability, CapabilityError, WorkspaceExecutor};
+use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -94,158 +94,6 @@ fn render_template(tmpl: &ScriptTemplate) -> String {
 
 // Writes commit through the Work artifact port; rollback (Drop) restores or
 // removes what this run wrote.
-
-struct ScaffoldTransaction {
-    /// Files that did NOT exist before — deleted on rollback.
-    created_files: Vec<PathBuf>,
-    /// Files that existed before — original content restored on rollback.
-    overwritten_files: Vec<(PathBuf, Vec<u8>)>,
-    /// Directories created — removed in reverse on rollback.
-    created_dirs: Vec<PathBuf>,
-    /// Temp files that may need cleanup on rollback (write started but rename didn't complete).
-    temp_files: Vec<PathBuf>,
-    /// Whether the executor records its writes instead of landing them. Such a
-    /// run never owns a path on disk, so its rollback is inert.
-    recording: bool,
-    committed: bool,
-}
-
-impl ScaffoldTransaction {
-    const fn new(recording: bool) -> Self {
-        Self {
-            created_files: Vec::new(),
-            overwritten_files: Vec::new(),
-            created_dirs: Vec::new(),
-            temp_files: Vec::new(),
-            recording,
-            committed: false,
-        }
-    }
-
-    const fn commit(&mut self) {
-        self.committed = true;
-    }
-
-    /// Create a directory if it doesn't exist. Returns `true` if freshly created.
-    ///
-    /// Under a recording executor the checks still run — an occupied path
-    /// refuses exactly as it does in a real run — but nothing is created: the
-    /// bytes those directories would hold never land, so leaving them behind
-    /// would change the tree a dry run promises to leave alone.
-    fn create_dir(&mut self, dir: &Path) -> Result<bool, CapabilityError> {
-        if dir.is_dir() {
-            return Ok(false);
-        }
-        if path_is_occupied(dir) {
-            return Err(CapabilityError::Internal(format!(
-                "mkdir {}: occupied by a non-directory",
-                dir.display()
-            )));
-        }
-        if self.recording {
-            return Ok(false);
-        }
-        std::fs::create_dir_all(dir)
-            .map_err(|e| CapabilityError::Internal(format!("mkdir {}: {e}", dir.display())))?;
-        self.created_dirs.push(dir.to_path_buf());
-        Ok(true)
-    }
-
-    /// Commit a file through the Work artifact port.
-    ///
-    /// If the file already exists, its original content is saved so rollback
-    /// can restore it. The bytes land through the injected executor (Work
-    /// lock + durable atomic write); rollback bookkeeping stays here.
-    async fn write_file(
-        &mut self,
-        executor: &dyn WorkspaceExecutor,
-        workspace_root: &Path,
-        work_ref: &str,
-        rel_child: &Path,
-        content: &str,
-    ) -> Result<(), CapabilityError> {
-        let path = workspace_root.join("Works").join(work_ref).join(rel_child);
-
-        let original = if path_is_occupied(&path) {
-            let data = std::fs::read(&path).map_err(|e| {
-                CapabilityError::Internal(format!("read original {}: {e}", path.display()))
-            })?;
-            Some(data)
-        } else {
-            None
-        };
-
-        commit_work_bytes(executor, workspace_root, work_ref, rel_child, content).await?;
-
-        let is_create = original.is_none();
-        // A recording run lands nothing, so it owns nothing: reporting these
-        // paths as created would name files that do not exist.
-        if !self.recording {
-            match original {
-                Some(data) => self.overwritten_files.push((path.clone(), data)),
-                None => self.created_files.push(path.clone()),
-            }
-        }
-
-        info!(
-            path = %path.display(),
-            is_create,
-            "script_scaffold.write_file: ok"
-        );
-        Ok(())
-    }
-}
-
-impl Drop for ScaffoldTransaction {
-    fn drop(&mut self) {
-        if self.committed || self.recording {
-            return;
-        }
-        for tmp in &self.temp_files {
-            if let Err(e) = std::fs::remove_file(tmp) {
-                tracing::warn!(
-                    path = %tmp.display(),
-                    error = %e,
-                    "ScaffoldTransaction rollback: remove temp file failed"
-                );
-            }
-        }
-        for (path, original) in &self.overwritten_files {
-            if let Err(e) = std::fs::write(path, original) {
-                tracing::warn!(
-                    path = %path.display(),
-                    error = %e,
-                    "ScaffoldTransaction rollback: restore original failed"
-                );
-            }
-        }
-        for f in &self.created_files {
-            if let Err(e) = std::fs::remove_file(f) {
-                tracing::warn!(
-                    path = %f.display(),
-                    error = %e,
-                    "ScaffoldTransaction rollback: remove_file failed"
-                );
-            }
-        }
-        for d in self.created_dirs.iter().rev() {
-            if let Err(e) = std::fs::remove_dir(d) {
-                tracing::warn!(
-                    path = %d.display(),
-                    error = %e,
-                    "ScaffoldTransaction rollback: remove_dir failed (likely non-empty — expected)"
-                );
-            }
-        }
-        tracing::warn!(
-            created_files = self.created_files.len(),
-            overwritten_files = self.overwritten_files.len(),
-            created_dirs = self.created_dirs.len(),
-            temp_files = self.temp_files.len(),
-            "script.project_scaffold: rolled back filesystem state"
-        );
-    }
-}
 
 /// `script.project_scaffold` capability.
 pub struct ScriptProjectScaffold {
@@ -349,9 +197,9 @@ impl Capability for ScriptProjectScaffold {
         .await?;
 
         let result: Result<(Vec<String>, Vec<String>), CapabilityError> = async {
-            let mut tx = ScaffoldTransaction::new(recording);
+            let mut tx = ScaffoldBatch::new(recording);
 
-            for dir in [
+            let dirs = [
                 &work_dir,
                 &scripts_dir,
                 &beats_dir,
@@ -359,7 +207,14 @@ impl Capability for ScriptProjectScaffold {
                 &logs_dir,
                 &logs_write_dir,
                 &logs_review_dir,
-            ] {
+            ];
+            // Every path this run will create must resolve inside the Work: a
+            // symlinked Work root or fixed child is refused here, before the
+            // first `create_dir`, through the run's awaited rollback path.
+            for dir in dirs {
+                executor.validate_work_boundary(&work_dir, dir).await?;
+            }
+            for dir in dirs {
                 tx.create_dir(dir)?;
             }
 
@@ -369,43 +224,39 @@ impl Capability for ScriptProjectScaffold {
                 work_id = inp.work_id,
             );
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("README.md"),
                 &readme_content,
-            )
-            .await?;
+            )?;
 
             let script_content = render_template(&SCRIPT_TEMPLATES[0]);
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Scripts/script.md"),
                 &script_content,
-            )
-            .await?;
+            )?;
 
             let beat_content = render_template(&SCRIPT_TEMPLATES[1]);
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Beats/beat-sheet.md"),
                 &beat_content,
-            )
-            .await?;
+            )?;
 
             let characters_content = render_template(&SCRIPT_TEMPLATES[2]);
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Characters/characters.md"),
                 &characters_content,
-            )
-            .await?;
+            )?;
+
+            // One flush for the whole scaffold: the port resolves the Work and
+            // takes its runtime lock once, before the identity is published.
+            tx.flush(executor, &workspace_root, &work_ref).await?;
 
             publish_work_identity_with_recording(
                 self.pool.as_ref(),
@@ -469,7 +320,7 @@ impl Capability for ScriptProjectScaffold {
 #[cfg(test)]
 mod tests {
     use super::super::work_commit::test_support::{
-        pool_with_work, stored_identity, RecordingExecutor,
+        pool_with_work, stored_identity, BatchProbeExecutor, RecordingExecutor,
     };
     use super::*;
     use std::collections::BTreeMap;
@@ -621,7 +472,7 @@ mod tests {
         let sub_dir = work_dir.join("subdir");
         std::fs::create_dir_all(&sub_dir).expect("mkdir subdir");
 
-        let mut tx = ScaffoldTransaction::new(false);
+        let mut tx = ScaffoldBatch::new(false);
         tx.created_files.push(file_path.clone());
         tx.created_dirs.push(sub_dir.clone());
 
@@ -652,7 +503,7 @@ mod tests {
         let file_path = work_dir.join("keep.txt");
         std::fs::write(&file_path, "keep").expect("write");
 
-        let mut tx = ScaffoldTransaction::new(false);
+        let mut tx = ScaffoldBatch::new(false);
         tx.created_files.push(file_path.clone());
         tx.created_dirs.push(work_dir);
         tx.commit();
@@ -676,19 +527,25 @@ mod tests {
         std::fs::write(&readme_path, user_content).expect("write user README");
 
         let executor = RecordingExecutor::new();
-        let mut tx = ScaffoldTransaction::new(false);
+        let mut tx = ScaffoldBatch::new(false);
         tx.create_dir(&work_dir).unwrap();
 
         let scaffold_content = "# Overwritten\n\nScaffold template content.\n";
         tx.write_file(
-            executor.as_ref(),
             tmp.path(),
             "user-data-survival",
             Path::new("README.md"),
             scaffold_content,
         )
-        .await
-        .expect("write scaffold README");
+        .expect("stage scaffold README");
+        tx.flush(executor.as_ref(), tmp.path(), "user-data-survival")
+            .await
+            .expect("flush the staged README over the user file");
+        assert_eq!(
+            std::fs::read_to_string(&readme_path).expect("read flushed README"),
+            scaffold_content,
+            "the flush lands the staged bytes before rollback"
+        );
 
         drop(tx);
 
@@ -741,7 +598,7 @@ mod tests {
 
         let final_path = work_dir.join("template.md");
 
-        let mut tx = ScaffoldTransaction::new(false);
+        let mut tx = ScaffoldBatch::new(false);
         let tmp_path = final_path.with_extension("tmp");
         std::fs::write(&tmp_path, "partial content").expect("write temp");
         tx.temp_files.push(tmp_path.clone());
@@ -808,6 +665,41 @@ mod tests {
         assert!(scaffold_path.join("Scripts/script.md").is_file());
         assert!(scaffold_path.join("Beats/beat-sheet.md").is_file());
         assert!(scaffold_path.join("Characters/characters.md").is_file());
+    }
+
+    /// A README another writer creates between staging and the flush is
+    /// refused, keeps its bytes, and is not deleted by rollback.
+    #[tokio::test]
+    async fn a_late_created_readme_is_refused_and_preserved() {
+        use tempfile::TempDir;
+        let tmp = TempDir::new().expect("tmpdir");
+        let root = tmp.path().join("Works");
+        let executor =
+            BatchProbeExecutor::late_creating(tmp.path(), "README.md", "# another writer\n");
+        let cap = ScriptProjectScaffold {
+            pool: None,
+            works_root: root.clone(),
+            executor: Some(executor),
+        };
+
+        let err = cap
+            .run(serde_json::json!({
+                "creator_id": "creator_test",
+                "work_id": "wrk_script_late",
+                "work_ref": "late-script",
+                "title": "Late Script",
+            }))
+            .await
+            .expect_err("the late-created README must be refused");
+        assert!(
+            matches!(err, CapabilityError::Forbidden(_)),
+            "expected the target-exists refusal, got: {err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("late-script/README.md")).expect("read README"),
+            "# another writer\n",
+            "the late writer's bytes survive the refused scaffold"
+        );
     }
 
     #[tokio::test]

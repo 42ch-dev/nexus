@@ -10,7 +10,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nexus_capability::{CapabilityError, WorkspaceExecutor};
+use nexus_capability::{
+    CapabilityError, WorkArtifactBatchError, WorkArtifactBatchInput, WorkArtifactBatchProgress,
+    WorkArtifactWriteError, WorkspaceExecutor,
+};
 use nexus_contracts::local::orchestration::{
     WorkArtifactCommitInput, WorkArtifactCommitOutput, WorkspaceCommitInput, WorkspaceCommitOutput,
     WorkspaceOpenInput, WorkspaceOpenOutput, WorkspaceOpenSnapshot,
@@ -18,8 +21,8 @@ use nexus_contracts::local::orchestration::{
 use nexus_home_layout;
 
 use super::work_artifact::{
-    FsWorkArtifactPort, RecordedMutation, RecordingWorkArtifactPort, WorkArtifactPort,
-    WorkArtifactWrite,
+    check_works_boundary, BatchCommitError, FsWorkArtifactPort, OverwritePolicy, RecordedMutation,
+    RecordingWorkArtifactPort, WorkArtifactPort, WorkArtifactWrite, WriteRefusal,
 };
 use crate::error::CoreError as NexusApiError;
 use crate::error::CoreResult;
@@ -43,6 +46,61 @@ enum WorkArtifactBinding {
     Filesystem(PathBuf),
     /// Simulate: record the intended writes and touch nothing.
     Recording(Arc<RecordingWorkArtifactPort>),
+    /// Test-only filesystem-shaped port: returns its own refusal, so the
+    /// executor's error mapping runs on the real seam without a real
+    /// filesystem failure.
+    #[cfg(test)]
+    TestFilesystem(Arc<TestFilesystemPort>),
+}
+
+/// Test-only filesystem-shaped port: returns the port's structured
+/// `not_supported` refusal without needing a filesystem that cannot hard-link.
+#[cfg(test)]
+pub(crate) struct TestFilesystemPort;
+
+/// The refusal `FsWorkArtifactPort` reports for a no-replace publication the
+/// filesystem cannot hard-link.
+#[cfg(test)]
+fn not_supported_refusal() -> NexusApiError {
+    NexusApiError::Coded {
+        code: "not_supported".to_string(),
+        message: "FILE_NO_REPLACE_UNSUPPORTED: cannot publish /ws/Works/demo/README.md \
+                  without replacing it: the filesystem refused the hard link \
+                  (Operation not supported). A no-replace Work write requires a \
+                  filesystem that supports hard links."
+            .to_string(),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unused_async_trait_impl)]
+impl WorkArtifactPort for TestFilesystemPort {
+    async fn commit(&self, _write: WorkArtifactWrite<'_>) -> Result<(), NexusApiError> {
+        Err(not_supported_refusal())
+    }
+
+    async fn commit_batch(
+        &self,
+        _workspace_root: &Path,
+        _work_ref: &str,
+        _artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
+        _progress: &WorkArtifactBatchProgress,
+    ) -> Result<usize, BatchCommitError> {
+        Err(BatchCommitError {
+            landed: 1,
+            error: not_supported_refusal(),
+        })
+    }
+
+    async fn reconcile(
+        &self,
+        _request: crate::owner::work_artifact::WorkReconcile<'_>,
+        _recheck: &(dyn Fn() -> Result<(), NexusApiError> + Send + Sync),
+    ) -> Result<nexus_local_db::work_chapters::ReconcileReport, NexusApiError> {
+        Err(NexusApiError::Internal {
+            category: "SIMULATE_UNSUPPORTED: reconcile".to_string(),
+        })
+    }
 }
 
 impl WorkspaceCommitExecutor {
@@ -100,6 +158,8 @@ impl WorkspaceCommitExecutor {
         match &self.work_artifact {
             WorkArtifactBinding::Recording(port) => Some(port.mutations()),
             WorkArtifactBinding::Filesystem(_) | WorkArtifactBinding::Unbound => None,
+            #[cfg(test)]
+            WorkArtifactBinding::TestFilesystem(_) => None,
         }
     }
 }
@@ -121,9 +181,101 @@ impl WorkspaceCommitExecutor {
             WorkArtifactBinding::Recording(port) => {
                 port.commit(write).await.map_err(map_port_error)
             }
+            #[cfg(test)]
+            WorkArtifactBinding::TestFilesystem(port) => {
+                port.commit(write).await.map_err(map_port_error)
+            }
             WorkArtifactBinding::Unbound => Err(CapabilityError::InputInvalid(
                 "work artifact commit not wired".into(),
             )),
+        }
+    }
+
+    /// Commit one Work artifact through the selected port's reported seam.
+    async fn commit_into_selected_port_reported(
+        &self,
+        write: WorkArtifactWrite<'_>,
+    ) -> Result<(), WorkArtifactWriteError> {
+        match &self.work_artifact {
+            WorkArtifactBinding::Filesystem(nexus_home) => {
+                let pool = self.session_manager.pool();
+                FsWorkArtifactPort::new((*pool).clone(), nexus_home.clone())
+                    .commit_reported(write)
+                    .await
+                    .map_err(WriteRefusal::into_write_error)
+            }
+            WorkArtifactBinding::Recording(port) => {
+                port.commit(write)
+                    .await
+                    .map_err(|error| WorkArtifactWriteError {
+                        landed: false,
+                        error: map_port_error(error),
+                    })
+            }
+            #[cfg(test)]
+            WorkArtifactBinding::TestFilesystem(port) => port
+                .commit_reported(write)
+                .await
+                .map_err(WriteRefusal::into_write_error),
+            WorkArtifactBinding::Unbound => Err(WorkArtifactWriteError {
+                landed: false,
+                error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
+            }),
+        }
+    }
+
+    /// Commit a batch of Work artifact writes through the selected port.
+    ///
+    /// The production port resolves the Work and acquires its runtime lock
+    /// once for the whole batch; the recording port keeps recording each write
+    /// and lands nothing. Both report the landed prefix on a refusal.
+    async fn commit_batch_into_selected_port(
+        &self,
+        workspace_root: &Path,
+        work_ref: &str,
+        artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
+        progress: &WorkArtifactBatchProgress,
+    ) -> Result<usize, WorkArtifactBatchError> {
+        match &self.work_artifact {
+            WorkArtifactBinding::Filesystem(nexus_home) => {
+                let pool = self.session_manager.pool();
+                FsWorkArtifactPort::new((*pool).clone(), nexus_home.clone())
+                    .commit_batch(workspace_root, work_ref, artifacts, progress)
+                    .await
+                    .map_err(WorkArtifactBatchError::from)
+            }
+            WorkArtifactBinding::Recording(port) => port
+                .commit_batch(workspace_root, work_ref, artifacts, progress)
+                .await
+                .map_err(WorkArtifactBatchError::from),
+            #[cfg(test)]
+            WorkArtifactBinding::TestFilesystem(port) => port
+                .commit_batch(workspace_root, work_ref, artifacts, progress)
+                .await
+                .map_err(WorkArtifactBatchError::from),
+            WorkArtifactBinding::Unbound => Err(WorkArtifactBatchError {
+                landed: 0,
+                error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
+            }),
+        }
+    }
+}
+
+impl WriteRefusal {
+    /// Map the port's refusal to the capability reported-write seam.
+    fn into_write_error(self) -> WorkArtifactWriteError {
+        WorkArtifactWriteError {
+            landed: self.landed,
+            error: map_port_error(self.error),
+        }
+    }
+}
+
+impl From<BatchCommitError> for WorkArtifactBatchError {
+    fn from(failure: BatchCommitError) -> Self {
+        Self {
+            landed: failure.landed,
+            error: map_port_error(failure.error),
         }
     }
 }
@@ -206,6 +358,11 @@ fn map_port_error(err: NexusApiError) -> CapabilityError {
         NexusApiError::InvalidInput { field, reason } => {
             CapabilityError::InputInvalid(format!("{field} — {reason}"))
         }
+        // The port's `not_supported` is a structured class on the capability
+        // surface, not an internal failure: keep it for the caller.
+        NexusApiError::Coded { code, message } if code == "not_supported" => {
+            CapabilityError::NotSupported(message)
+        }
         other => CapabilityError::Internal(other.to_string()),
     }
 }
@@ -287,40 +444,9 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
                 "work artifact commit not wired".into(),
             ));
         }
-        let Ok(canonical_root) = Path::new(&self.canonical_workspace_root).canonicalize() else {
-            return Err(CapabilityError::Internal(
-                "workspace root does not resolve".into(),
-            ));
-        };
-        let input_root = Path::new(&input.workspace_root);
-        let requested_root = if input_root.is_absolute() {
-            input_root.to_path_buf()
-        } else {
-            canonical_root.join(input_root)
-        };
-        let Ok(requested_root) = requested_root.canonicalize() else {
-            return Err(CapabilityError::Forbidden(format!(
-                "workspace root '{}' is not this executor's workspace root",
-                input.workspace_root
-            )));
-        };
-        if requested_root != canonical_root {
-            return Err(CapabilityError::Forbidden(format!(
-                "workspace root '{}' is not this executor's workspace root",
-                input.workspace_root
-            )));
-        }
-        let rel_child = Path::new(&input.rel_child);
-        if rel_child.is_absolute()
-            || rel_child
-                .components()
-                .any(|component| matches!(component, Component::ParentDir))
-        {
-            return Err(CapabilityError::InputInvalid(format!(
-                "rel_child '{}' must be a relative path below Works/<work_ref>/",
-                input.rel_child
-            )));
-        }
+        let requested_root =
+            requested_workspace_root(&self.canonical_workspace_root, &input.workspace_root)?;
+        let rel_child = validate_rel_child(&input.rel_child)?;
         self.commit_into_selected_port(WorkArtifactWrite {
             workspace_root: &requested_root,
             work_ref: &input.work_ref,
@@ -330,11 +456,148 @@ impl WorkspaceExecutor for WorkspaceCommitExecutor {
         .await?;
         Ok(WorkArtifactCommitOutput { committed: true })
     }
+
+    async fn commit_work_artifact_reported(
+        &self,
+        input: WorkArtifactCommitInput,
+    ) -> Result<WorkArtifactCommitOutput, WorkArtifactWriteError> {
+        if matches!(self.work_artifact, WorkArtifactBinding::Unbound) {
+            return Err(WorkArtifactWriteError {
+                landed: false,
+                error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
+            });
+        }
+        let requested_root =
+            requested_workspace_root(&self.canonical_workspace_root, &input.workspace_root)
+                .map_err(|error| WorkArtifactWriteError {
+                    landed: false,
+                    error,
+                })?;
+        let rel_child =
+            validate_rel_child(&input.rel_child).map_err(|error| WorkArtifactWriteError {
+                landed: false,
+                error,
+            })?;
+        self.commit_into_selected_port_reported(WorkArtifactWrite {
+            workspace_root: &requested_root,
+            work_ref: &input.work_ref,
+            rel_child,
+            content: input.content,
+        })
+        .await?;
+        Ok(WorkArtifactCommitOutput { committed: true })
+    }
+
+    async fn validate_work_boundary(
+        &self,
+        work_root: &Path,
+        target: &Path,
+    ) -> Result<(), CapabilityError> {
+        let Some(work_ref) = work_root.file_name().and_then(|name| name.to_str()) else {
+            return Err(CapabilityError::InputInvalid(
+                "work root has no directory name".into(),
+            ));
+        };
+        let canonical_root = Path::new(&self.canonical_workspace_root)
+            .canonicalize()
+            .map_err(|_| CapabilityError::Internal("workspace root does not resolve".into()))?;
+        let target = target.to_path_buf();
+        let work_ref = work_ref.to_string();
+        tokio::task::spawn_blocking(move || {
+            check_works_boundary(&canonical_root, &work_ref, &target)
+        })
+        .await
+        .map_err(|e| CapabilityError::Internal(format!("path guard task panicked: {e}")))?
+        .map_err(map_port_error)
+    }
+
+    async fn commit_work_artifact_batch(
+        &self,
+        batch: WorkArtifactBatchInput,
+    ) -> Result<usize, WorkArtifactBatchError> {
+        if matches!(self.work_artifact, WorkArtifactBinding::Unbound) {
+            return Err(WorkArtifactBatchError {
+                landed: 0,
+                error: CapabilityError::InputInvalid("work artifact commit not wired".into()),
+            });
+        }
+        let WorkArtifactBatchInput {
+            workspace_root,
+            work_ref,
+            artifacts,
+            progress,
+        } = batch;
+        let requested_root =
+            requested_workspace_root(&self.canonical_workspace_root, &workspace_root)
+                .map_err(|error| WorkArtifactBatchError { landed: 0, error })?;
+        let mut staged = Vec::with_capacity(artifacts.len());
+        for artifact in artifacts {
+            validate_rel_child(&artifact.rel_child)
+                .map_err(|error| WorkArtifactBatchError { landed: 0, error })?;
+            staged.push((
+                PathBuf::from(artifact.rel_child),
+                artifact.content,
+                OverwritePolicy::from_replace(artifact.replace),
+            ));
+        }
+        self.commit_batch_into_selected_port(&requested_root, &work_ref, staged, &progress)
+            .await
+    }
+}
+
+/// The one workspace root a Work artifact commit addresses.
+///
+/// A relative root resolves against the executor's own root; the result must
+/// canonicalize to that root, so a foreign or escaping root is refused before
+/// any child or byte is considered.
+fn requested_workspace_root(
+    canonical_workspace_root: &str,
+    workspace_root: &str,
+) -> Result<PathBuf, CapabilityError> {
+    let Ok(canonical_root) = Path::new(canonical_workspace_root).canonicalize() else {
+        return Err(CapabilityError::Internal(
+            "workspace root does not resolve".into(),
+        ));
+    };
+    let input_root = Path::new(workspace_root);
+    let requested_root = if input_root.is_absolute() {
+        input_root.to_path_buf()
+    } else {
+        canonical_root.join(input_root)
+    };
+    let Ok(requested_root) = requested_root.canonicalize() else {
+        return Err(CapabilityError::Forbidden(format!(
+            "workspace root '{workspace_root}' is not this executor's workspace root"
+        )));
+    };
+    if requested_root != canonical_root {
+        return Err(CapabilityError::Forbidden(format!(
+            "workspace root '{workspace_root}' is not this executor's workspace root"
+        )));
+    }
+    Ok(requested_root)
+}
+
+/// Refuse a child that is absolute or walks out of `Works/<work_ref>/`.
+fn validate_rel_child(rel_child: &str) -> Result<&Path, CapabilityError> {
+    let rel_child = Path::new(rel_child);
+    if rel_child.is_absolute()
+        || rel_child
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(CapabilityError::InputInvalid(format!(
+            "rel_child '{}' must be a relative path below Works/<work_ref>/",
+            rel_child.display()
+        )));
+    }
+    Ok(rel_child)
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use nexus_capability::{Capability, WorkArtifactBatchEntry};
     use nexus_local_db::works;
 
     use super::*;
@@ -342,6 +605,38 @@ mod tests {
     const CREATOR: &str = "ctr_seam";
     const WORK_ID: &str = "wrk_seam";
     const WORK_REF: &str = "demo";
+
+    /// Record every `works.runtime_lock_holder` transition in this fixture's
+    /// isolated database, so a batch test observes the real acquire/release
+    /// sequence at the production executor boundary.
+    async fn record_lock_transitions(pool: &sqlx::SqlitePool) {
+        for sql in [
+            "CREATE TABLE lock_transitions (
+                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                 old_holder TEXT,
+                 new_holder TEXT
+             )",
+            "CREATE TRIGGER record_lock_transition
+             AFTER UPDATE OF runtime_lock_holder ON works
+             WHEN OLD.runtime_lock_holder IS NOT NEW.runtime_lock_holder
+             BEGIN
+                 INSERT INTO lock_transitions (old_holder, new_holder)
+                 VALUES (OLD.runtime_lock_holder, NEW.runtime_lock_holder);
+             END",
+        ] {
+            sqlx::query(sql)
+                .execute(pool)
+                .await
+                .expect("lock transition recorder");
+        }
+    }
+
+    async fn lock_transitions(pool: &sqlx::SqlitePool) -> Vec<(Option<String>, Option<String>)> {
+        sqlx::query_as("SELECT old_holder, new_holder FROM lock_transitions ORDER BY seq")
+            .fetch_all(pool)
+            .await
+            .expect("lock transitions")
+    }
 
     /// The shape a scaffold builtin holds: the orchestration trait handle,
     /// received at construction, never a `nexus_core` type.
@@ -394,6 +689,74 @@ mod tests {
         )
         .expect("artifact bytes");
         assert_eq!(written, "# Chapter 1\n");
+    }
+
+    /// The production executor keeps the port's `not_supported` class on the
+    /// capability surface, with the landed prefix intact.
+    #[tokio::test]
+    async fn commit_batch_preserves_the_not_supported_refusal() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let pool = nexus_local_db::init_engine_pool(&home.path().join("state.db"))
+            .await
+            .expect("engine pool")
+            .clone_pool();
+        let mut executor = WorkspaceCommitExecutor::new(
+            Arc::new(WorkspaceSessionManager::new(Arc::new(pool))),
+            workspace.path().to_string_lossy().into_owned(),
+        );
+        executor.work_artifact = WorkArtifactBinding::TestFilesystem(Arc::new(TestFilesystemPort));
+
+        let error = executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: workspace.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                artifacts: vec![WorkArtifactBatchEntry {
+                    rel_child: "README.md".to_string(),
+                    content: "# Scaffold\n".to_string(),
+                    replace: false,
+                }],
+                progress: WorkArtifactBatchProgress::new(),
+            })
+            .await
+            .expect_err("the port refuses the publication");
+
+        assert_eq!(
+            error.landed, 1,
+            "the landed prefix survives the executor conversion"
+        );
+        assert!(
+            matches!(&error.error, CapabilityError::NotSupported(_)),
+            "the not_supported class survives the executor conversion: {:?}",
+            error.error
+        );
+    }
+
+    /// Only `not_supported` becomes a structured capability refusal; every
+    /// other coded error stays internal.
+    #[test]
+    fn map_port_error_preserves_only_the_not_supported_code() {
+        let mapped = map_port_error(NexusApiError::Coded {
+            code: "not_supported".to_string(),
+            message: "FILE_NO_REPLACE_UNSUPPORTED: no hard links".to_string(),
+        });
+        assert!(
+            matches!(
+                mapped,
+                CapabilityError::NotSupported(ref message)
+                    if message.contains("FILE_NO_REPLACE_UNSUPPORTED")
+            ),
+            "not_supported keeps its class: {mapped:?}"
+        );
+
+        let mapped = map_port_error(NexusApiError::Coded {
+            code: "policy_blocked".to_string(),
+            message: "blocked".to_string(),
+        });
+        assert!(
+            matches!(mapped, CapabilityError::Internal(_)),
+            "other codes stay internal: {mapped:?}"
+        );
     }
 
     #[tokio::test]
@@ -501,6 +864,535 @@ mod tests {
             !unrelated.path().join("leak.md").exists(),
             "nothing may be written outside the Work tree"
         );
+    }
+
+    #[tokio::test]
+    async fn commit_work_artifact_batch_acquires_and_releases_the_work_lock_once() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        record_lock_transitions(&pool).await;
+
+        let landed = executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: workspace.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                progress: WorkArtifactBatchProgress::new(),
+                artifacts: vec![
+                    WorkArtifactBatchEntry {
+                        rel_child: "Body/chapter-01.md".to_string(),
+                        content: "# Chapter 1\n".to_string(),
+                        replace: true,
+                    },
+                    WorkArtifactBatchEntry {
+                        rel_child: "Body/chapter-02.md".to_string(),
+                        content: "# Chapter 2\n".to_string(),
+                        replace: true,
+                    },
+                    WorkArtifactBatchEntry {
+                        rel_child: "README.md".to_string(),
+                        content: "# Demo\n".to_string(),
+                        replace: true,
+                    },
+                ],
+            })
+            .await
+            .expect("batch commit");
+        assert_eq!(landed, 3, "every artifact of the batch landed");
+
+        for (rel, expected) in [
+            ("Body/chapter-01.md", "# Chapter 1\n"),
+            ("Body/chapter-02.md", "# Chapter 2\n"),
+            ("README.md", "# Demo\n"),
+        ] {
+            assert_eq!(
+                std::fs::read_to_string(workspace.path().join("Works/demo").join(rel))
+                    .expect("read"),
+                expected
+            );
+        }
+
+        // The database itself reports one acquire (`NULL → holder`) followed by
+        // one release of that same holder. A per-file dispatch would log a
+        // cycle per artifact.
+        let transitions = lock_transitions(&pool).await;
+        assert_eq!(
+            transitions.len(),
+            2,
+            "exactly one acquire and one release: {transitions:?}"
+        );
+        let (old, new) = &transitions[0];
+        assert!(old.is_none(), "the batch starts unheld: {transitions:?}");
+        let held = new.as_deref().expect("the first transition takes a holder");
+        assert!(
+            held.starts_with("cli:tool:fs_write:"),
+            "the batch's own holder: {held}"
+        );
+        assert_eq!(
+            transitions[1],
+            (Some(held.to_string()), None),
+            "the release clears the holder the batch acquired"
+        );
+        assert_eq!(
+            nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read"),
+            None,
+            "the batch releases the lock"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_work_artifact_batch_refuses_a_foreign_root_and_an_invalid_child() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let unrelated = tempfile::tempdir().expect("unrelated directory");
+        let (_pool, executor) = seam(home.path(), workspace.path()).await;
+        let entry = WorkArtifactBatchEntry {
+            rel_child: "Body/chapter-01.md".to_string(),
+            content: "# Leak\n".to_string(),
+            replace: true,
+        };
+
+        let err = executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: unrelated.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                progress: WorkArtifactBatchProgress::new(),
+                artifacts: vec![entry.clone()],
+            })
+            .await
+            .expect_err("a foreign workspace root must be refused");
+        assert_eq!(err.landed, 0, "nothing lands in a refused root");
+        assert!(
+            matches!(err.error, CapabilityError::Forbidden(_)),
+            "expected the confinement refusal, got: {}",
+            err.error
+        );
+
+        let err = executor
+            .commit_work_artifact_batch(WorkArtifactBatchInput {
+                workspace_root: workspace.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                progress: WorkArtifactBatchProgress::new(),
+                artifacts: vec![
+                    entry,
+                    WorkArtifactBatchEntry {
+                        rel_child: "../sibling/chapter-02.md".to_string(),
+                        content: "# Leak\n".to_string(),
+                        replace: true,
+                    },
+                ],
+            })
+            .await
+            .expect_err("a parent-relative child must be refused");
+        assert_eq!(err.landed, 0, "a shape refusal precedes every write");
+        assert!(
+            matches!(err.error, CapabilityError::InputInvalid(_)),
+            "expected the shape refusal, got: {}",
+            err.error
+        );
+        assert!(
+            !unrelated.path().join("Works").exists(),
+            "nothing may be created in the foreign root"
+        );
+        assert!(
+            !workspace.path().join("Works").exists(),
+            "no child before the refused one is written"
+        );
+    }
+
+    /// A post-rename failure is counted as landed, so the scaffold's rollback
+    /// restores the bytes it already replaced and removes the file it already
+    /// created. The failure is a bounded fault injection at the write boundary,
+    /// not a platform-specific fsync failure.
+    #[tokio::test]
+    async fn an_essay_rollback_undoes_a_failed_but_renamed_artifact() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+        let work_dir = root.join("Works").join(WORK_REF);
+        std::fs::create_dir_all(&work_dir).expect("work dir");
+        std::fs::write(work_dir.join("README.md"), "ORIGINAL\n").expect("seed readme");
+        let outline = work_dir.join("Outlines/outline.md");
+        crate::content::inject_post_rename_failure(&outline);
+
+        let essay = nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+            .with_workspace_executor(Some(executor));
+        let error = essay
+            .run(serde_json::json!({
+                "creator_id": CREATOR,
+                "work_id": WORK_ID,
+                "work_ref": WORK_REF,
+                "title": "Post-rename Essay",
+            }))
+            .await
+            .expect_err("the injected post-rename failure fails the scaffold");
+        assert!(
+            matches!(error, CapabilityError::Internal(_)),
+            "expected the write refusal, got: {error}"
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(work_dir.join("README.md")).expect("read readme"),
+            "ORIGINAL\n",
+            "the landed overwrite is restored"
+        );
+        assert!(
+            !outline.exists(),
+            "the failed-but-renamed file is rolled back"
+        );
+        assert!(
+            !work_dir.join("Drafts").exists(),
+            "directories this run created are removed"
+        );
+        assert_eq!(
+            nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read"),
+            None,
+            "the failed batch releases the lock"
+        );
+    }
+
+    /// A worker suspended after preparing its temp, then cancelled before it can
+    /// publish, must settle *before* the rollback runs: the temp removal happens
+    /// under the publication gate and cancellation waits for the worker. Looped
+    /// so the ordering is exercised repeatedly.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_worker_cancelled_before_publication_settles_before_rollback() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+
+        for iteration in 0..20 {
+            let work_id = format!("wrk_cancel_pre_publish_{iteration}");
+            let work_ref = format!("cancel-pre-publish-{iteration}");
+            works::create_work(
+                &pool,
+                &crate::owner::fixtures::work_record(
+                    &work_id,
+                    CREATOR,
+                    &work_ref,
+                    "Cancelled Before Publish",
+                    "Prove the ordering",
+                    "A temp",
+                ),
+            )
+            .await
+            .expect("works row");
+
+            let work_dir = root.join("Works").join(&work_ref);
+            std::fs::create_dir_all(&work_dir).expect("work dir");
+            let readme = work_dir.join("README.md");
+            std::fs::write(&readme, "ORIGINAL\n").expect("seed readme");
+            let outline = work_dir.join("Outlines/outline.md");
+            let entered = crate::content::suspend_before_publish(&outline);
+
+            let essay = Arc::new(
+                nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+                    .with_workspace_executor(Some(Arc::clone(&executor))),
+            );
+            let cancel_work_id = work_id.clone();
+            let handle = tokio::spawn(async move {
+                essay
+                    .run(serde_json::json!({
+                        "creator_id": CREATOR,
+                        "work_id": work_id,
+                        "work_ref": work_ref,
+                        "title": "Cancelled Before Publish",
+                    }))
+                    .await
+            });
+
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                tokio::task::spawn_blocking(move || {
+                    entered.recv_timeout(std::time::Duration::from_secs(10))
+                }),
+            )
+            .await
+            .expect("the worker must reach its pre-publication point")
+            .expect("join the suspension probe")
+            .expect("the worker reports entering");
+
+            handle.abort();
+            assert!(
+                handle
+                    .await
+                    .expect_err("the abort cancels the run")
+                    .is_cancelled(),
+                "iteration {iteration}: the task is cancelled"
+            );
+
+            assert_eq!(
+                std::fs::read_to_string(&readme).expect("read readme"),
+                "ORIGINAL\n",
+                "iteration {iteration}: the landed prefix is restored"
+            );
+            assert!(
+                !work_dir.join("Outlines").exists(),
+                "iteration {iteration}: the settled worker emptied the directory, so rollback removes it"
+            );
+            let leftovers: Vec<String> = std::fs::read_dir(&work_dir)
+                .expect("work dir readable")
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with(".nexus-atomic-"))
+                .collect();
+            assert!(
+                leftovers.is_empty(),
+                "iteration {iteration}: no temp remains after settlement: {leftovers:?}"
+            );
+
+            let holder =
+                nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, &cancel_work_id)
+                    .await
+                    .expect("holder read")
+                    .expect("the cancelled batch leaves its lock to the TTL");
+            nexus_local_db::release_runtime_lock(&pool, CREATOR, &cancel_work_id, &holder)
+                .await
+                .expect("release the cancelled batch's lock");
+        }
+    }
+
+    /// A worker cancelled while its temp is being prepared settles before the
+    /// rollback: the prepare registration is drained, the temp it created is
+    /// gone, and the directory rolls back. Looped to exercise the ordering.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_worker_cancelled_while_preparing_settles_before_rollback() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+
+        for iteration in 0..10 {
+            let work_id = format!("wrk_cancel_prepare_{iteration}");
+            let work_ref = format!("cancel-prepare-{iteration}");
+            works::create_work(
+                &pool,
+                &crate::owner::fixtures::work_record(
+                    &work_id,
+                    CREATOR,
+                    &work_ref,
+                    "Cancelled While Preparing",
+                    "Prove the ordering",
+                    "A temp",
+                ),
+            )
+            .await
+            .expect("works row");
+
+            let work_dir = root.join("Works").join(&work_ref);
+            std::fs::create_dir_all(&work_dir).expect("work dir");
+            let readme = work_dir.join("README.md");
+            std::fs::write(&readme, "ORIGINAL\n").expect("seed readme");
+            let entered = crate::content::suspend_after_temp_created_in(&work_dir.join("Outlines"));
+
+            let cancel_work_id = work_id.clone();
+            let essay = Arc::new(
+                nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+                    .with_workspace_executor(Some(Arc::clone(&executor))),
+            );
+            let handle = tokio::spawn(async move {
+                essay
+                    .run(serde_json::json!({
+                        "creator_id": CREATOR,
+                        "work_id": work_id,
+                        "work_ref": work_ref,
+                        "title": "Cancelled While Preparing",
+                    }))
+                    .await
+            });
+
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                tokio::task::spawn_blocking(move || {
+                    entered.recv_timeout(std::time::Duration::from_secs(10))
+                }),
+            )
+            .await
+            .expect("the prepare must reach its post-temp point")
+            .expect("join the suspension probe")
+            .expect("the prepare worker reports entering");
+
+            handle.abort();
+            assert!(
+                handle
+                    .await
+                    .expect_err("the abort cancels the run")
+                    .is_cancelled(),
+                "iteration {iteration}: the task is cancelled"
+            );
+
+            assert_eq!(
+                std::fs::read_to_string(&readme).expect("read readme"),
+                "ORIGINAL\n",
+                "iteration {iteration}: the landed prefix is restored"
+            );
+            assert!(
+                !work_dir.join("Outlines").exists(),
+                "iteration {iteration}: settlement drained the prepare, so the directory rolls back"
+            );
+            let leftovers: Vec<String> = std::fs::read_dir(&work_dir)
+                .expect("work dir readable")
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with(".nexus-atomic-"))
+                .collect();
+            assert!(
+                leftovers.is_empty(),
+                "iteration {iteration}: no temp remains after settlement: {leftovers:?}"
+            );
+
+            let holder =
+                nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, &cancel_work_id)
+                    .await
+                    .expect("holder read");
+            if let Some(holder) = holder {
+                nexus_local_db::release_runtime_lock(&pool, CREATOR, &cancel_work_id, &holder)
+                    .await
+                    .expect("release the cancelled batch's lock");
+            }
+        }
+    }
+
+    /// The production single-write reported seam sees a post-rename failure as
+    /// landed, so a default batch built on it cannot undercount.
+    #[tokio::test]
+    async fn the_reported_single_write_counts_a_failed_but_renamed_artifact() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+        let target = root.join("Works").join(WORK_REF).join("README.md");
+        std::fs::create_dir_all(target.parent().expect("target parent")).expect("work dir");
+        crate::content::inject_post_rename_failure(&target);
+
+        let refusal = executor
+            .commit_work_artifact_reported(WorkArtifactCommitInput {
+                workspace_root: workspace.path().to_string_lossy().into_owned(),
+                work_ref: WORK_REF.to_string(),
+                rel_child: "README.md".to_string(),
+                content: "# new\n".to_string(),
+            })
+            .await
+            .expect_err("the injected post-rename failure refuses the single write");
+
+        assert!(
+            refusal.landed,
+            "the bytes are already in place, so the refusal is landed"
+        );
+        assert!(
+            matches!(refusal.error, CapabilityError::Internal(_)),
+            "expected the write refusal, got: {}",
+            refusal.error
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "# new\n",
+            "the injection fails after the publication"
+        );
+        assert_eq!(
+            nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read"),
+            None,
+            "the single write releases its lock"
+        );
+    }
+
+    /// A publication that renamed before the batch was cancelled must still be
+    /// rolled back: the shared gate makes the canceller wait for the in-flight
+    /// commit, so no renamed byte is missed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_publication_renamed_before_cancellation_is_observed() {
+        let home = tempfile::tempdir().expect("temp home");
+        let workspace = tempfile::tempdir().expect("temp workspace");
+        let (pool, executor) = seam(home.path(), workspace.path()).await;
+        let root = workspace
+            .path()
+            .canonicalize()
+            .expect("canonical workspace root");
+        let work_dir = root.join("Works").join(WORK_REF);
+        std::fs::create_dir_all(&work_dir).expect("work dir");
+        let readme = work_dir.join("README.md");
+        std::fs::write(&readme, "ORIGINAL\n").expect("seed readme");
+        let entered = crate::content::suspend_after_rename(&readme);
+
+        let essay = Arc::new(
+            nexus_capability::builtins::EssayProjectScaffold::with_pool(pool.clone())
+                .with_workspace_executor(Some(executor)),
+        );
+        let handle = tokio::spawn(async move {
+            essay
+                .run(serde_json::json!({
+                    "creator_id": CREATOR,
+                    "work_id": WORK_ID,
+                    "work_ref": WORK_REF,
+                    "title": "Cancelled Rename",
+                }))
+                .await
+        });
+
+        // The publication renamed README and is suspended under the gate.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tokio::task::spawn_blocking(move || {
+                entered.recv_timeout(std::time::Duration::from_secs(10))
+            }),
+        )
+        .await
+        .expect("the publication must reach its post-rename point")
+        .expect("join the suspension probe")
+        .expect("the publication reports entering");
+
+        handle.abort();
+        assert!(
+            handle
+                .await
+                .expect_err("the abort cancels the run")
+                .is_cancelled(),
+            "the task is cancelled, not completed"
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(&readme).expect("read readme"),
+            "ORIGINAL\n",
+            "the renamed-but-cancelled write is rolled back"
+        );
+        assert!(
+            !work_dir.join("Outlines").exists() && !work_dir.join("Logs").exists(),
+            "no later artifact and no created directory survives"
+        );
+
+        // Explicit guarantee: the dropped batch future never ran its release, so
+        // the Work lock is left to its TTL. Clean it up for the fixture.
+        let holder = nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+            .await
+            .expect("holder read")
+            .expect("the cancelled batch's holder is left to its TTL");
+        assert!(
+            holder.starts_with("cli:tool:fs_write:"),
+            "the batch's own holder: {holder}"
+        );
+        nexus_local_db::release_runtime_lock(&pool, CREATOR, WORK_ID, &holder)
+            .await
+            .expect("release the cancelled batch's lock");
     }
 
     /// The production shape: a home carrying the CLI selection, an engine pool

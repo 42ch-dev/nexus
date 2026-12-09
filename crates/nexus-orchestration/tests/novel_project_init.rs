@@ -770,7 +770,7 @@ async fn t7g_db_failure_rolls_back_filesystem_scaffold() {
     let scaffold_root = works_root.join("atomic-test");
     assert!(
         !scaffold_root.exists(),
-        "F2: ScaffoldTransaction must have removed the partial scaffold at {}",
+        "F2: the scaffold rollback must have removed the partial scaffold at {}",
         scaffold_root.display()
     );
 }

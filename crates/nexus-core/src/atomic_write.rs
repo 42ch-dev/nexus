@@ -27,6 +27,9 @@ pub enum Stage {
     TempSync,
     /// Renaming the temp file over the target failed.
     Rename,
+    /// Hard-linking the temp file to a free target name failed (the no-replace
+    /// publication refuses an existing target here).
+    Link,
     /// Opening or `sync_all` on the renamed target failed
     /// (only when final-file fsync is enabled).
     FinalSync,
@@ -72,6 +75,19 @@ impl AtomicWriteError {
     /// [`temp_created`](Self::temp_created) before calling this.
     pub fn into_io(self) -> io::Error {
         self.source
+    }
+
+    /// Whether the target already holds this call's bytes.
+    ///
+    /// The rename is the commit point: a `FinalSync`, `DirOpen` or `DirSync`
+    /// failure happens after it, so the new content is published even though
+    /// the call reports an error. A caller that tracks which writes changed
+    /// the tree must count such a write as landed.
+    pub const fn renamed(&self) -> bool {
+        matches!(
+            self.stage,
+            Stage::FinalSync | Stage::DirOpen | Stage::DirSync
+        )
     }
 }
 
@@ -134,6 +150,46 @@ pub fn commit(
             .map_err(AtomicWriteError::after_create(Stage::DirSync))?;
     }
 
+    Ok(())
+}
+
+/// Stage two without replacement: hard-link `tmp_path` to `target_path`, so an
+/// existing target is refused with `AlreadyExists` instead of being replaced,
+/// then fsync the linked file and the parent directory and unlink the temp name.
+///
+/// The link is the commit point: a `FinalSync`, `DirOpen` or `DirSync` failure
+/// happens after the target holds the new bytes. A `Link` failure publishes
+/// nothing, and the caller's cleanup policy removes its own temp file.
+///
+/// This publication requires a filesystem that supports hard links. Where it
+/// does not (some network or removable mounts) `hard_link` fails with a
+/// non-`AlreadyExists` error (e.g. `EPERM`/`EOPNOTSUPP`); the caller reports
+/// that as `FILE_NO_REPLACE_UNSUPPORTED` rather than replacing the target.
+pub fn commit_no_replace(
+    target_path: &Path,
+    tmp_path: &Path,
+    fsync_final: bool,
+) -> Result<(), AtomicWriteError> {
+    std::fs::hard_link(tmp_path, target_path)
+        .map_err(AtomicWriteError::after_create(Stage::Link))?;
+
+    if fsync_final {
+        let linked = std::fs::File::open(target_path)
+            .map_err(AtomicWriteError::after_create(Stage::FinalSync))?;
+        linked
+            .sync_all()
+            .map_err(AtomicWriteError::after_create(Stage::FinalSync))?;
+    }
+
+    if let Some(parent) = target_path.parent() {
+        let dir =
+            std::fs::File::open(parent).map_err(AtomicWriteError::after_create(Stage::DirOpen))?;
+        dir.sync_all()
+            .map_err(AtomicWriteError::after_create(Stage::DirSync))?;
+    }
+
+    // The target now owns the bytes; this call's temp name is redundant.
+    let _ = std::fs::remove_file(tmp_path);
     Ok(())
 }
 
@@ -244,5 +300,72 @@ mod tests {
             b"do not touch",
             "the symlink target is untouched"
         );
+    }
+
+    /// The no-replace publication refuses an existing target instead of
+    /// replacing it; the caller's cleanup policy still owns the temp file.
+    #[test]
+    fn commit_no_replace_leaves_an_existing_target_untouched() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join("agents.md");
+        std::fs::write(&target, b"user bytes").expect("seed target");
+        let tmp = dir.path().join("staged.tmp");
+        prepare_temp(&tmp, b"template bytes").expect("prepare");
+
+        let error = commit_no_replace(&target, &tmp, true).expect_err("an existing target refuses");
+
+        assert!(matches!(error.stage, Stage::Link));
+        assert_eq!(
+            std::fs::read(&target).expect("read target"),
+            b"user bytes",
+            "the existing target is untouched"
+        );
+        assert!(tmp.exists(), "the caller's cleanup policy owns the temp");
+    }
+
+    /// A free target is created, and this call unlinks its own temp name.
+    #[test]
+    fn commit_no_replace_creates_a_free_target_and_drops_the_temp() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join("agents.md");
+        let tmp = dir.path().join("staged.tmp");
+        prepare_temp(&tmp, b"template bytes").expect("prepare");
+
+        commit_no_replace(&target, &tmp, true).expect("a free target is created");
+
+        assert_eq!(
+            std::fs::read(&target).expect("read target"),
+            b"template bytes"
+        );
+        assert!(!tmp.exists(), "the temp name is unlinked after the link");
+    }
+
+    /// The rename is the commit point: only stages after it leave the new bytes
+    /// published. A batch that counts landed writes reads this classification
+    /// instead of guessing from the target's bytes.
+    #[test]
+    fn only_post_rename_stages_report_the_bytes_as_landed() {
+        let cases = [
+            (Stage::Write, false),
+            (Stage::TempSync, false),
+            (Stage::Rename, false),
+            (Stage::Link, false),
+            (Stage::FinalSync, true),
+            (Stage::DirOpen, true),
+            (Stage::DirSync, true),
+        ];
+        for (stage, landed) in cases {
+            let error = AtomicWriteError {
+                stage,
+                source: io::Error::other("injected stage failure"),
+                temp_created: true,
+            };
+            assert_eq!(
+                error.renamed(),
+                landed,
+                "{:?} must report landed = {landed}",
+                error.stage
+            );
+        }
     }
 }

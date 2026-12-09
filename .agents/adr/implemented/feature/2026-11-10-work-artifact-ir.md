@@ -270,18 +270,17 @@ The inventory is six named modules plus one glob:
 
 Those entries live in four crates — `nexus-core`, `nexus-local-db`, `nexus-orchestration`, and `nexus-capability`. The workspace has 34 members; the remaining 30 are unscanned: the crates `nexus-acp-host`, `nexus-agent-host`, `nexus-cloud-domain`, `nexus-cloud-sync`, `nexus-compute-policy`, `nexus-config-metadata`, `nexus-connect`, `nexus-contracts`, `nexus-core-node`, `nexus-creator`, `nexus-creator-memory`, `nexus-embedding`, `nexus-execution`, `nexus-home-layout`, `nexus-knowledge`, `nexus-memory-conformance`, `nexus-memory-provider`, `nexus-moment-context-assembly`, `nexus-narrative`, `nexus-pattern`, `nexus-preset`, `nexus-provider-conformance`, `nexus-provider-ports`, `nexus-session-storage`, `nexus-spoke-adapter`, `nexus-storage-guard`, `nexus-wasm-host`, `nexus-workflow-ir`, `nexus-workflow-simulate`, and the `apps/nexus42` application. The guard is therefore not repository-wide Work-writer coverage, and no claim in this record treats a write outside the inventory as guarded.
 
-The allowlist contains exactly four exemptions — three synchronous scaffold rollback restores and one test-support recorder:
+The allowlist contains exactly three exemptions — one merged scaffold rollback restore and two test-support recorders:
 
-| Exact path | Exact symbol | Disposition |
-| --- | --- | --- |
-| `crates/nexus-capability/src/builtins/essay_scaffold.rs` | `ScaffoldTransaction::drop` | Restore only pre-existing bytes during rollback; never create content |
-| `crates/nexus-capability/src/builtins/game_bible_scaffold.rs` | `ScaffoldTransaction::drop` | Restore only pre-existing bytes during rollback; never create content |
-| `crates/nexus-capability/src/builtins/script_scaffold.rs` | `ScaffoldTransaction::drop` | Restore only pre-existing bytes during rollback; never create content |
-| `crates/nexus-capability/src/builtins/work_commit.rs` | `RecordingExecutor::commit_work_artifact` | Test-support fixture recorder; its module is gated `cfg(any(test, feature = "test-hooks"))`, so the guard still scans it, and its writes land only in consumer-owned fixture directories |
+| Exact path | Exact symbol | Count | Disposition |
+| --- | --- | --- | --- |
+| `crates/nexus-capability/src/builtins/work_commit.rs` | `ScaffoldBatch::drop` | 1 | Rollback restore merged from the essay, game-bible, script and novel scaffolds (P2 rows 10/12/17); a synchronous `Drop` cannot await, so it restores only pre-existing bytes and removes only paths this run created |
+| `crates/nexus-capability/src/builtins/work_commit.rs` | `BatchProbeExecutor::commit_work_artifact_batch` | 2 | Test-only fixture recorder; its module is gated `cfg(any(test, feature = "test-hooks"))`, so the guard still scans it, and its writes land only in fixture-created temporary Works trees |
+| `crates/nexus-capability/src/builtins/work_commit.rs` | `RecordingExecutor::commit_work_artifact` | 1 | Test-support fixture recorder; its module is gated `cfg(any(test, feature = "test-hooks"))`, so the guard still scans it, and its write lands only in a fixture-created temporary Works tree |
 
-Those four rows are the allowlist's entire exemption set, but they are not the guard's only acceptance path. The script also accepts exactly one direct write through `EXACT_FALLBACK`: `crates/nexus-core/src/owner/capabilities.rs` `execute_write_file` at count 1, validated by the same exact path+symbol+count discipline. That call is the guarded-write else-branch reached only after `WorkPath::Artifact` has been routed to `WorkArtifactPort::commit`; it covers the non-Work fallback that §3 keeps outside this IR. A second `fs::write` in the same function, or the same symbol count drifting, fails the guard, and the row must still match or the run fails — so it is not a waiver for other functions in that file.
+Those three rows are the allowlist's entire exemption set, but they are not the guard's only acceptance path. The script also accepts exactly one direct write through `EXACT_FALLBACK`: `crates/nexus-core/src/owner/capabilities.rs` `execute_write_file` at count 1, validated by the same exact path+symbol+count discipline. That call is the guarded-write else-branch reached only after `WorkPath::Artifact` has been routed to `WorkArtifactPort::commit`; it covers the non-Work fallback that §3 keeps outside this IR. A second `fs::write` in the same function, or the same symbol count drifting, fails the guard, and the row must still match or the run fails — so it is not a waiver for other functions in that file.
 
-Each exemption is keyed by the same exact path and symbol in `tooling/work-artifact-write-allowlist.tsv`, with an exact observed hit count; a stale row, duplicate row, or count mismatch fails the guard. The three rollback rows leave when scaffold rollback gains an async/port-based restore path; the recorder row leaves when that module stops compiling outside `cfg(test)`. The removed `rules_history.rs` writer and the migrated `work_chapters.rs` write have no exemptions. P5 does not claim that P3 production Simulate stub selection has shipped.
+Each exemption is keyed by the same exact path and symbol in `tooling/work-artifact-write-allowlist.tsv`, with an exact observed hit count; a stale row, duplicate row, or count mismatch fails the guard. The rollback row leaves when scaffold rollback gains an async/port-based restore path; the recorder rows leave when their module is `cfg(test)`-only or the recorders route through the port — `cfg(any(test, feature = "test-hooks"))` still compiles in non-test builds and must keep its exemptions. The removed `rules_history.rs` writer and the migrated `work_chapters.rs` write have no exemptions. P5 does not claim that P3 production Simulate stub selection has shipped.
 
 ## Alternatives considered
 
@@ -309,7 +308,7 @@ The resulting standing behavior is:
 4. Novel sync still discovers canonical `Stories/*.md`.
 5. The Work port has no Workflow IR compile/runtime dependency.
 6. First-write parent creation matches prior tool behavior.
-7. The P5 guard rejects new direct writes outside its four exact exemptions — three scaffold rollback restores and the `work_commit.rs` test-support recorder — and its one separately validated non-Work fallback (`execute_write_file`, reached only after Work paths route to the port); the inventory is the six named modules plus the `crates/nexus-capability/src/builtins/*.rs` glob, and the other 30 workspace members, including `apps/nexus42`, are unscanned.
+7. The P5 guard rejects new direct writes outside its three exact exemptions — one merged `ScaffoldBatch::drop` rollback restore and two test-support recorders — and its one separately validated non-Work fallback (`execute_write_file`, reached only after Work paths route to the port); the inventory is the six named modules plus the `crates/nexus-capability/src/builtins/*.rs` glob, and the other 30 workspace members, including `apps/nexus42`, are unscanned.
 
 The open costs and design sensitivities are explicit:
 
@@ -320,7 +319,7 @@ The open costs and design sensitivities are explicit:
 5. Layout freezing versus profile-specific path maps must preserve sync and preset assumptions.
 6. Review-report parsing stays pure; the port owns I/O.
 7. Multi-volume paths use validated builders or patterns without duplicating path rules.
-8. Scaffold rollback and mixed FS+DB transaction ordering must remain atomic around IR revision changes; the three exact rollback exemptions are the bounded residue.
+8. Scaffold rollback and mixed FS+DB transaction ordering must remain atomic around IR revision changes; the one merged rollback exemption is the bounded residue.
 9. `WorkLock` holder-kind conventions distinguish tool, HTTP, and CLI acquisitions without weakening serialization.
 
 References for the implementation anchors and sibling contracts are [orchestration-engine.md](../../../../docs/specs/orchestration/orchestration-engine.md), the profile/specification documents linked above, and the Work Artifact IR implementation under `crates/nexus-core/src/owner/`, `crates/nexus-orchestration/src/`, and `crates/nexus-local-db/src/work_chapters.rs`.

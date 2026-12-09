@@ -3799,6 +3799,7 @@ dependencies = [
  "nexus-workflow-simulate",
  "nix 0.32.0",
  "parking_lot 0.13.0",
+ "rustix",
  "serde",
  "serde_json",
  "serde_yaml",

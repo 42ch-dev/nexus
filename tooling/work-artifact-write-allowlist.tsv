@@ -5,7 +5,6 @@
 # mismatch, duplicate row or stale row fails the guard.
 # An opt-out row (`path<TAB>-<TAB>0<TAB>disposition`) is required to skip a
 # file in the inventoried builtins glob; no file opts out today.
-crates/nexus-capability/src/builtins/essay_scaffold.rs	ScaffoldTransaction::drop	1	rollback-restore (P2 row 10): synchronous Drop cannot await; restores only pre-existing bytes, never creates content
-crates/nexus-capability/src/builtins/game_bible_scaffold.rs	ScaffoldTransaction::drop	1	rollback-restore (P2 row 12): synchronous Drop cannot await; restores only pre-existing bytes, never creates content
-crates/nexus-capability/src/builtins/script_scaffold.rs	ScaffoldTransaction::drop	1	rollback-restore (P2 row 17): synchronous Drop cannot await; restores only pre-existing bytes, never creates content
-crates/nexus-capability/src/builtins/work_commit.rs	RecordingExecutor::commit_work_artifact	1	test-support fixture recorder: its module is `cfg(any(test, feature = "test-hooks"))`, which also compiles under the test-hooks feature, so the guard keeps scanning it (I-000408); the write only lands in consumer-owned fixture dirs and never in a Work
+crates/nexus-capability/src/builtins/work_commit.rs	ScaffoldBatch::drop	1	rollback-restore (P2 rows 10/12/17 merged): synchronous Drop cannot await; restores only pre-existing bytes and removes only paths this run created
+crates/nexus-capability/src/builtins/work_commit.rs	BatchProbeExecutor::commit_work_artifact_batch	2	test-only fixture recorder: its module is `cfg(any(test, feature = "test-hooks"))`, which also compiles under the test-hooks feature, so the guard keeps scanning it; the two writes land only in fixture-created temporary Works trees
+crates/nexus-capability/src/builtins/work_commit.rs	RecordingExecutor::commit_work_artifact	1	test-support fixture recorder: its module is `cfg(any(test, feature = "test-hooks"))`, which also compiles under the test-hooks feature, so the guard keeps scanning it (I-000408); the write lands only in a fixture-created temporary Works tree

@@ -880,7 +880,7 @@ jobs:
           # expected-count check (exemption keys carry an exact hit count).
           count_dir="$tmpdir/count"
           mkdir -p "$count_dir/crates/nexus-capability/src/builtins"
-          printf 'struct ScaffoldTransaction;\nimpl Drop for ScaffoldTransaction {\n    fn drop(&mut self) {\n        std::fs::write(path, original);\n        std::fs::write(path, other);\n    }\n}\n' > "$count_dir/crates/nexus-capability/src/builtins/essay_scaffold.rs"
+          printf 'struct ScaffoldBatch;\nimpl Drop for ScaffoldBatch {\n    fn drop(&mut self) {\n        std::fs::write(path, original);\n        std::fs::write(path, other);\n    }\n}\n' > "$count_dir/crates/nexus-capability/src/builtins/work_commit.rs"
           out="$tmpdir/count.out"
           if bash tooling/check-work-artifact-writes.sh "$count_dir" >"$out" 2>&1; then
             echo "::error::work artifact write guard ignored a second direct write in an exempt symbol"
@@ -897,7 +897,7 @@ jobs:
           # Two direct writes on one line must count as two occurrences.
           same_line="$tmpdir/same-line"
           mkdir -p "$same_line/crates/nexus-capability/src/builtins"
-          printf 'struct ScaffoldTransaction;\nimpl Drop for ScaffoldTransaction {\n    fn drop(&mut self) {\n        std::fs::write(path, original); std::fs::write(path, other);\n    }\n}\n' > "$same_line/crates/nexus-capability/src/builtins/essay_scaffold.rs"
+          printf 'struct ScaffoldBatch;\nimpl Drop for ScaffoldBatch {\n    fn drop(&mut self) {\n        std::fs::write(path, original); std::fs::write(path, other);\n    }\n}\n' > "$same_line/crates/nexus-capability/src/builtins/work_commit.rs"
           out="$tmpdir/same-line.out"
           if bash tooling/check-work-artifact-writes.sh "$same_line" >"$out" 2>&1; then
             echo "::error::work artifact write guard counted one line as one write"

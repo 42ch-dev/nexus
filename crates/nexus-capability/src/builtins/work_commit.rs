@@ -10,8 +10,12 @@ use std::path::{Path, PathBuf};
 
 use nexus_contracts::local::orchestration::WorkArtifactCommitInput;
 use sqlx::SqlitePool;
+use tracing::info;
 
-use crate::{CapabilityError, WorkspaceExecutor};
+use crate::{
+    path_is_occupied, CapabilityError, WorkArtifactBatchEntry, WorkArtifactBatchError,
+    WorkArtifactBatchInput, WorkArtifactBatchProgress, WorkspaceExecutor,
+};
 
 /// The injected executor, or the house "provider not wired" refusal.
 ///
@@ -346,6 +350,408 @@ pub async fn commit_work_bytes(
         .map(|_| ())
 }
 
+/// What one staged write needs undone once the batch reports it landed.
+enum PlannedUndo {
+    /// The write creates the file; rollback removes it.
+    Create(PathBuf),
+    /// The write replaces the file; rollback restores these bytes.
+    Overwrite(PathBuf, Vec<u8>),
+}
+
+/// One staged artifact write and whether it may replace an existing target.
+struct StagedWrite {
+    rel_child: PathBuf,
+    content: String,
+    replace: bool,
+}
+
+/// One scaffold run's staged artifact writes, committed as ONE Work batch.
+///
+/// Shared by the essay, game-bible, script and novel scaffolds: each stages its
+/// files, calls [`Self::flush`] once, then [`Self::commit`]s. Rollback is armed
+/// only for the writes the port reported as landed, so a refused or cancelled
+/// batch undoes exactly its landed prefix and never touches a path the port
+/// refused — including from [`Drop`] when the run is cancelled mid-flush.
+///
+/// A target classified `Create` at staging (absent then) is published with
+/// `replace = false`, so a file another writer created before the flush is
+/// refused instead of being overwritten and then deleted by rollback. An
+/// `Overwrite` entry keeps `replace = true` (the existing re-init semantics),
+/// which still relies on the existing single-writer model: one scaffold per
+/// Work is in flight, and no external process mutates its tree.
+pub struct ScaffoldBatch {
+    /// Staged artifact writes, in commit order. Nothing lands until [`flush`].
+    ///
+    /// [`flush`]: ScaffoldBatch::flush
+    pending: Vec<StagedWrite>,
+    /// What each staged write needs undone, in `pending` order — a snapshot,
+    /// not armed rollback state. Only [`Self::flush`] arms it, and only for the
+    /// writes the batch reports as landed: a run that fails before (or during)
+    /// the flush must undo no file at all.
+    planned: Vec<PlannedUndo>,
+    /// Landed progress of the batch this batch is currently awaiting.
+    ///
+    /// Present only while `flush` is in flight: a cancelled future returns no
+    /// count, so `Drop` arms rollback from what this receipt observed.
+    progress: Option<WorkArtifactBatchProgress>,
+    /// How many entries at the front of `planned` are already armed.
+    ///
+    /// `flush` arms the refusal's own prefix before it awaits settlement, and
+    /// `Drop` may then run on a cancelled future: both arm through this count,
+    /// so no entry is armed twice.
+    armed: usize,
+    /// Files that did NOT exist before — deleted on rollback.
+    pub(crate) created_files: Vec<PathBuf>,
+    /// Files that existed before — original content restored on rollback.
+    pub(crate) overwritten_files: Vec<(PathBuf, Vec<u8>)>,
+    /// Directories created — removed in reverse on rollback.
+    pub(crate) created_dirs: Vec<PathBuf>,
+    /// Temp files a caller armed for cleanup (a half-written local stage).
+    pub(crate) temp_files: Vec<PathBuf>,
+    /// Whether the executor records its writes instead of landing them. Such a
+    /// run never owns a path on disk, so its rollback is inert.
+    recording: bool,
+    committed: bool,
+}
+
+impl ScaffoldBatch {
+    /// A batch over a recording (dry) or landing executor.
+    #[must_use]
+    pub const fn new(recording: bool) -> Self {
+        Self {
+            pending: Vec::new(),
+            planned: Vec::new(),
+            progress: None,
+            armed: 0,
+            created_files: Vec::new(),
+            overwritten_files: Vec::new(),
+            created_dirs: Vec::new(),
+            temp_files: Vec::new(),
+            recording,
+            committed: false,
+        }
+    }
+
+    /// Mark the scaffold as committed; the [`Drop`] rollback becomes a no-op.
+    /// Call only after the run's DB writes succeeded.
+    pub const fn commit(&mut self) {
+        self.committed = true;
+    }
+
+    /// Create a directory if it doesn't exist.
+    ///
+    /// Under a recording executor the checks still run — an occupied path
+    /// refuses exactly as it does in a real run — but nothing is created: the
+    /// bytes those directories would hold never land, so leaving them behind
+    /// would change the tree a dry run promises to leave alone.
+    ///
+    /// # Errors
+    /// [`CapabilityError::Internal`] when the path is occupied by a
+    /// non-directory or the directory cannot be created.
+    pub fn create_dir(&mut self, dir: &Path) -> Result<(), CapabilityError> {
+        if dir.is_dir() {
+            return Ok(());
+        }
+        if path_is_occupied(dir) {
+            return Err(CapabilityError::Internal(format!(
+                "mkdir {}: occupied by a non-directory",
+                dir.display()
+            )));
+        }
+        if self.recording {
+            return Ok(());
+        }
+        std::fs::create_dir_all(dir)
+            .map_err(|e| CapabilityError::Internal(format!("mkdir {}: {e}", dir.display())))?;
+        self.created_dirs.push(dir.to_path_buf());
+        Ok(())
+    }
+
+    /// Stage a write that may replace an existing target.
+    ///
+    /// If the file already exists, its original content is saved, but only as a
+    /// snapshot: [`Self::flush`] arms it for rollback once the batch reports the
+    /// write landed. Nothing lands here, and a run that fails before its flush
+    /// rolls back no file at all.
+    ///
+    /// # Errors
+    /// [`CapabilityError::Internal`] when an existing target cannot be read.
+    pub fn write_file(
+        &mut self,
+        workspace_root: &Path,
+        work_ref: &str,
+        rel_child: &Path,
+        content: &str,
+    ) -> Result<(), CapabilityError> {
+        let path = workspace_root.join("Works").join(work_ref).join(rel_child);
+        let original = if path_is_occupied(&path) {
+            let data = std::fs::read(&path).map_err(|e| {
+                CapabilityError::Internal(format!("read original {}: {e}", path.display()))
+            })?;
+            Some(data)
+        } else {
+            None
+        };
+        let is_create = original.is_none();
+        info!(path = %path.display(), is_create, "scaffold.write_file: staged");
+        self.stage(path, rel_child, content, original);
+        Ok(())
+    }
+
+    /// Stage a write that must not replace an existing target — an occupied
+    /// path is skipped, exactly as the per-file writer skipped it.
+    pub fn stage_file(
+        &mut self,
+        workspace_root: &Path,
+        work_ref: &str,
+        rel_child: &Path,
+        content: &str,
+    ) {
+        let path = workspace_root.join("Works").join(work_ref).join(rel_child);
+        if path_is_occupied(&path) {
+            info!(path = %path.display(), "scaffold.stage_file: skip (occupied)");
+            return;
+        }
+        self.stage(path, rel_child, content, None);
+    }
+
+    /// Record one staged write and, for a real run, its rollback snapshot.
+    fn stage(&mut self, path: PathBuf, rel_child: &Path, content: &str, original: Option<Vec<u8>>) {
+        // The `replace` flag follows the staging-time classification: a target
+        // absent now may not be overwritten if it appears before the flush.
+        self.pending.push(StagedWrite {
+            rel_child: rel_child.to_path_buf(),
+            content: content.to_string(),
+            replace: original.is_some(),
+        });
+        // A recording run lands nothing, so it owns nothing: reporting these
+        // paths as created would name files that do not exist. A real run only
+        // arms them once the batch reports them landed.
+        if !self.recording {
+            self.planned.push(match original {
+                Some(data) => PlannedUndo::Overwrite(path, data),
+                None => PlannedUndo::Create(path),
+            });
+        }
+    }
+
+    /// Commit every staged write as ONE Work batch, so the port resolves the
+    /// Work and takes its runtime lock once instead of once per file.
+    ///
+    /// Only writes the batch reports as landed are armed for rollback, so a
+    /// refused batch keeps exactly its landed prefix and a run that fails before
+    /// the flush restores nothing: an unattempted path must not be removed, and
+    /// an occupied path the port refused must not be restored through — that
+    /// write would land outside the Work.
+    ///
+    /// # Errors
+    /// The port's refusal for the first artifact it refuses; the landed prefix
+    /// is still armed so [`Drop`] can undo exactly that much.
+    pub async fn flush(
+        &mut self,
+        executor: &dyn WorkspaceExecutor,
+        workspace_root: &Path,
+        work_ref: &str,
+    ) -> Result<(), CapabilityError> {
+        let staged = std::mem::take(&mut self.pending);
+        let expected = staged.len();
+        let artifacts = staged
+            .into_iter()
+            .map(|write| (write.rel_child, write.content, write.replace))
+            .collect();
+        let progress = WorkArtifactBatchProgress::new();
+        // Visible to `Drop` while the batch runs: a cancelled future never sees
+        // the returned count, only this receipt.
+        self.progress = Some(progress.clone());
+        self.armed = 0;
+        let outcome =
+            commit_work_bytes_batch(executor, workspace_root, work_ref, artifacts, progress).await;
+        match outcome {
+            Ok(landed) => {
+                self.progress = None;
+                // Only the reported prefix changed the tree; arm it for the
+                // caller's rollback before rejecting the incomplete batch.
+                self.arm_through(landed);
+                self.planned.clear();
+                if landed != expected && !self.recording {
+                    return Err(CapabilityError::Internal(format!(
+                        "scaffold batch landed {landed} of {expected} artifacts"
+                    )));
+                }
+                Ok(())
+            }
+            Err(failure) => {
+                // The refusal's own prefix is authoritative over the receipt,
+                // and it is armed before the await: a future cancelled while
+                // settling must not depend on `Drop` recovering it.
+                let floor = failure.landed;
+                self.arm_through(floor);
+                // Signal cancellation here, on the async thread: a publication
+                // worker may be holding the last blocking slot while it waits
+                // for this signal, so queueing it behind the pool would wait
+                // for the worker it has to release.
+                let settlement = self.progress.clone();
+                let settled = match &settlement {
+                    Some(progress) => {
+                        progress.cancel_signal();
+                        // One deadline covers the queue delay, the settlement
+                        // and this join: a worker that cannot finish must not
+                        // hold the refusal past the bound.
+                        let deadline =
+                            std::time::Instant::now() + crate::PUBLICATION_SETTLEMENT_TIMEOUT;
+                        let retained = progress.clone();
+                        let settling = progress.clone();
+                        let join =
+                            tokio::task::spawn_blocking(move || settling.settle_within(deadline));
+                        match tokio::time::timeout_at(deadline.into(), join).await {
+                            Ok(Ok(observed)) => observed,
+                            Ok(Err(_join)) => retained.confirmed().max(floor),
+                            Err(_elapsed) => retained.confirmed().max(floor),
+                        }
+                    }
+                    None => floor,
+                };
+                self.arm_through(settled.max(floor));
+                self.progress = None;
+                self.planned.clear();
+                Err(failure.error)
+            }
+        }
+    }
+
+    /// Arm the planned undos up to `landed`, never arming one twice.
+    ///
+    /// `flush` and [`Drop`] can both run for one batch, so the count is
+    /// relative to what is already armed; entries past it stay planned for
+    /// `Drop` to decide.
+    fn arm_through(&mut self, landed: usize) {
+        let additional = landed.saturating_sub(self.armed).min(self.planned.len());
+        if additional == 0 {
+            return;
+        }
+        let undos: Vec<PlannedUndo> = self.planned.drain(..additional).collect();
+        self.armed += undos.len();
+        self.arm(undos);
+    }
+
+    /// Arm rollback for the staged writes the batch reported as landed.
+    ///
+    /// Only those changed the tree, so only those may be undone. Everything else
+    /// — never attempted, or refused at the port boundary — is dropped with its
+    /// snapshot, so `Drop` can never write through a refused path.
+    fn arm(&mut self, planned: Vec<PlannedUndo>) {
+        for undo in planned {
+            match undo {
+                PlannedUndo::Create(path) => self.created_files.push(path),
+                PlannedUndo::Overwrite(path, original) => {
+                    self.overwritten_files.push((path, original));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for ScaffoldBatch {
+    fn drop(&mut self) {
+        if self.committed || self.recording {
+            return;
+        }
+        // A run cancelled mid-flush never saw the batch result. Cancel the
+        // shared receipt first: it waits for any in-flight publication, so every
+        // renamed write is observed and exactly the prefix not armed yet is
+        // added. The wait is bounded; a worker that cannot settle is left to its
+        // own temp cleanup, exactly as before.
+        if let Some(progress) = self.progress.take() {
+            let observed = progress.cancel_and_observed();
+            self.arm_through(observed);
+        }
+        for tmp in &self.temp_files {
+            if let Err(e) = std::fs::remove_file(tmp) {
+                tracing::warn!(
+                    path = %tmp.display(),
+                    error = %e,
+                    "scaffold rollback: remove temp file failed"
+                );
+            }
+        }
+        for (path, original) in &self.overwritten_files {
+            if let Err(e) = std::fs::write(path, original) {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "scaffold rollback: restore original failed"
+                );
+            }
+        }
+        for f in &self.created_files {
+            if let Err(e) = std::fs::remove_file(f) {
+                tracing::warn!(
+                    path = %f.display(),
+                    error = %e,
+                    "scaffold rollback: remove_file failed"
+                );
+            }
+        }
+        for d in self.created_dirs.iter().rev() {
+            if let Err(e) = std::fs::remove_dir(d) {
+                tracing::warn!(
+                    path = %d.display(),
+                    error = %e,
+                    "scaffold rollback: remove_dir failed (likely non-empty — expected)"
+                );
+            }
+        }
+        tracing::warn!(
+            created_files = self.created_files.len(),
+            overwritten_files = self.overwritten_files.len(),
+            created_dirs = self.created_dirs.len(),
+            temp_files = self.temp_files.len(),
+            "scaffold: rolled back filesystem state"
+        );
+    }
+}
+
+/// Commit a scaffold's staged artifact writes for ONE Work as one batch.
+///
+/// The executor resolves the Work and takes its runtime lock once for the whole
+/// batch instead of once per file; an executor without a batch implementation
+/// falls back to one commit per artifact.
+///
+/// Returns how many artifacts landed. A refusal carries the landed prefix so a
+/// caller can undo exactly the writes that changed the tree, and `progress`
+/// reports the same prefix while the batch is still running, so a cancelled
+/// caller reads it without a return value. Each entry's `replace` flag is its
+/// staging-time classification: `false` publishes only when the target does not
+/// exist yet, so a file that appeared after staging is refused instead of
+/// overwritten.
+///
+/// # Errors
+/// Propagates the executor's refusal for the first artifact it refuses;
+/// nothing after it is committed.
+pub async fn commit_work_bytes_batch(
+    executor: &dyn WorkspaceExecutor,
+    workspace_root: &Path,
+    work_ref: &str,
+    artifacts: Vec<(PathBuf, String, bool)>,
+    progress: WorkArtifactBatchProgress,
+) -> Result<usize, WorkArtifactBatchError> {
+    executor
+        .commit_work_artifact_batch(WorkArtifactBatchInput {
+            workspace_root: workspace_root.to_string_lossy().into_owned(),
+            work_ref: work_ref.to_string(),
+            artifacts: artifacts
+                .into_iter()
+                .map(|(rel_child, content, replace)| WorkArtifactBatchEntry {
+                    rel_child: rel_child.to_string_lossy().into_owned(),
+                    content,
+                    replace,
+                })
+                .collect(),
+            progress,
+        })
+        .await
+}
+
 /// Recording test executor for the builtin modules' own tests.
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod test_support {
@@ -357,7 +763,9 @@ pub mod test_support {
         WorkspaceCommitOutput, WorkspaceOpenInput, WorkspaceOpenOutput,
     };
 
-    use crate::{CapabilityError, WorkspaceExecutor};
+    use crate::{
+        CapabilityError, WorkArtifactBatchError, WorkArtifactBatchInput, WorkspaceExecutor,
+    };
 
     /// Writes each artifact where the core port would put it and records the
     /// commit; `fail_on` simulates the port's missing-work-row refusal.
@@ -489,6 +897,128 @@ pub mod test_support {
         }
     }
 
+    /// Lands batch entries under the real no-replace contract and records each
+    /// entry's staging-time `replace` flag.
+    ///
+    /// `late` simulates another writer creating one target between the
+    /// scaffold's staging and its flush.
+    pub struct BatchProbeExecutor {
+        workspace_root: std::path::PathBuf,
+        late: Option<(&'static str, &'static str)>,
+        observed: std::sync::Mutex<Vec<(String, bool)>>,
+    }
+
+    impl BatchProbeExecutor {
+        /// A probe bound to `workspace_root` that lands every entry.
+        #[must_use]
+        pub fn at(workspace_root: impl Into<std::path::PathBuf>) -> std::sync::Arc<Self> {
+            std::sync::Arc::new(Self {
+                workspace_root: workspace_root.into(),
+                late: None,
+                observed: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        /// A probe that first creates `rel_child` with `content`, like a writer
+        /// that wins the race after the scaffold staged that path.
+        #[must_use]
+        pub fn late_creating(
+            workspace_root: impl Into<std::path::PathBuf>,
+            rel_child: &'static str,
+            content: &'static str,
+        ) -> std::sync::Arc<Self> {
+            std::sync::Arc::new(Self {
+                workspace_root: workspace_root.into(),
+                late: Some((rel_child, content)),
+                observed: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        /// Every `(rel_child, replace)` the batch was handed, in batch order.
+        #[must_use]
+        pub fn observed(&self) -> Vec<(String, bool)> {
+            self.observed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    #[async_trait]
+    impl WorkspaceExecutor for BatchProbeExecutor {
+        fn workspace_root(&self) -> Result<std::path::PathBuf, CapabilityError> {
+            Ok(self.workspace_root.clone())
+        }
+
+        async fn open(
+            &self,
+            _input: WorkspaceOpenInput,
+        ) -> Result<WorkspaceOpenOutput, CapabilityError> {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit(
+            &self,
+            _input: WorkspaceCommitInput,
+        ) -> Result<WorkspaceCommitOutput, CapabilityError> {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact_batch(
+            &self,
+            batch: WorkArtifactBatchInput,
+        ) -> Result<usize, WorkArtifactBatchError> {
+            let work_dir = Path::new(&batch.workspace_root)
+                .join("Works")
+                .join(&batch.work_ref);
+            std::fs::create_dir_all(&work_dir).map_err(|e| WorkArtifactBatchError {
+                landed: 0,
+                error: CapabilityError::Internal(format!("mkdir {}: {e}", work_dir.display())),
+            })?;
+            if let Some((rel_child, content)) = self.late {
+                std::fs::write(work_dir.join(rel_child), content).map_err(|e| {
+                    WorkArtifactBatchError {
+                        landed: 0,
+                        error: CapabilityError::Internal(format!("late write {rel_child}: {e}")),
+                    }
+                })?;
+            }
+            let mut landed = 0;
+            for artifact in batch.artifacts {
+                self.observed
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((artifact.rel_child.clone(), artifact.replace));
+                let target = work_dir.join(&artifact.rel_child);
+                if !artifact.replace && std::fs::symlink_metadata(&target).is_ok() {
+                    return Err(WorkArtifactBatchError {
+                        landed,
+                        error: CapabilityError::Forbidden(format!(
+                            "file: '{}' already exists",
+                            target.display()
+                        )),
+                    });
+                }
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| WorkArtifactBatchError {
+                        landed,
+                        error: CapabilityError::Internal(format!(
+                            "mkdir {}: {e}",
+                            parent.display()
+                        )),
+                    })?;
+                }
+                std::fs::write(&target, &artifact.content).map_err(|e| WorkArtifactBatchError {
+                    landed,
+                    error: CapabilityError::Internal(format!("write {}: {e}", target.display())),
+                })?;
+                landed += 1;
+                batch.progress.record(landed);
+            }
+            Ok(landed)
+        }
+    }
+
     /// One works row, written through the real engine pool.
     pub fn work_record(
         work_id: &str,
@@ -577,7 +1107,7 @@ pub mod test_support {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::test_support::RecordingExecutor;
+    use super::test_support::{BatchProbeExecutor, RecordingExecutor};
     use super::*;
     use crate::builtins::{EssayProjectScaffold, NovelProjectScaffold};
     use crate::Capability;
@@ -913,6 +1443,643 @@ mod tests {
 
         refuses_works_root(&workspace, tmp.path().join("other").join("Works")).await;
         refuses_works_root(&workspace, workspace.join("nested").join("Works")).await;
+    }
+
+    #[tokio::test]
+    async fn commit_work_bytes_batch_falls_back_to_one_commit_per_artifact() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let workspace = tmp.path().join("ws");
+        std::fs::create_dir_all(&workspace).expect("workspace dir");
+        let executor = RecordingExecutor::at(workspace.clone());
+
+        commit_work_bytes_batch(
+            executor.as_ref(),
+            &workspace,
+            "demo",
+            vec![
+                (PathBuf::from("Stories/ch1.md"), "# One\n".to_string(), true),
+                (PathBuf::from("README.md"), "# Demo\n".to_string(), true),
+            ],
+            WorkArtifactBatchProgress::new(),
+        )
+        .await
+        .expect("the default batch falls back to per-file commits");
+
+        let commits = executor.commits();
+        let rel_children: Vec<&str> = commits
+            .iter()
+            .map(|commit| commit.rel_child.as_str())
+            .collect();
+        assert_eq!(
+            rel_children,
+            ["Stories/ch1.md", "README.md"],
+            "one commit per artifact, in batch order"
+        );
+        let expected_root = workspace.to_string_lossy().into_owned();
+        assert!(
+            commits
+                .iter()
+                .all(|commit| commit.workspace_root == expected_root && commit.work_ref == "demo"),
+            "every fallback commit addresses the batch's root and Work"
+        );
+        assert_eq!(
+            std::fs::read_to_string(workspace.join("Works/demo/Stories/ch1.md")).expect("read"),
+            "# One\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_default_batch_counts_a_single_write_that_failed_after_publication() {
+        /// A custom executor that leaves the default batch in place and reports
+        /// its second artifact as refused after publication.
+        struct LandedFailure;
+
+        #[async_trait::async_trait]
+        impl WorkspaceExecutor for LandedFailure {
+            async fn open(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit_work_artifact_reported(
+                &self,
+                input: nexus_contracts::local::orchestration::WorkArtifactCommitInput,
+            ) -> Result<
+                nexus_contracts::local::orchestration::WorkArtifactCommitOutput,
+                crate::WorkArtifactWriteError,
+            > {
+                if input.rel_child == "AGENTS.md" {
+                    return Err(crate::WorkArtifactWriteError {
+                        landed: true,
+                        error: CapabilityError::Internal(
+                            "durability failed after publication".into(),
+                        ),
+                    });
+                }
+                Ok(
+                    nexus_contracts::local::orchestration::WorkArtifactCommitOutput {
+                        committed: true,
+                    },
+                )
+            }
+        }
+
+        let executor = LandedFailure;
+        let progress = WorkArtifactBatchProgress::new();
+        let error = commit_work_bytes_batch(
+            &executor,
+            Path::new("/unused"),
+            "demo",
+            vec![
+                (PathBuf::from("README.md"), "# One\n".to_string(), true),
+                (PathBuf::from("AGENTS.md"), "# Two\n".to_string(), true),
+            ],
+            progress.clone(),
+        )
+        .await
+        .expect_err("the reported failure stops the default batch");
+
+        assert_eq!(
+            error.landed, 2,
+            "the failed write already published, so it is counted as landed"
+        );
+        assert_eq!(
+            progress.observed(),
+            2,
+            "the receipt advanced for the published failure"
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_work_bytes_batch_with_no_artifacts_commits_nothing() {
+        let executor = RecordingExecutor::new();
+
+        commit_work_bytes_batch(
+            executor.as_ref(),
+            Path::new("/unused"),
+            "demo",
+            Vec::new(),
+            WorkArtifactBatchProgress::new(),
+        )
+        .await
+        .expect("an empty batch is a no-op");
+
+        assert!(executor.commits().is_empty(), "no commit is attempted");
+    }
+
+    /// A path classified `Create` at staging is published no-replace: a file
+    /// another writer creates before the flush is refused, keeps its bytes, and
+    /// is never armed for rollback deletion.
+    #[tokio::test]
+    async fn a_create_refuses_and_preserves_a_late_created_target() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let workspace = tmp.path();
+        let executor =
+            BatchProbeExecutor::late_creating(workspace, "README.md", "# another writer\n");
+        let target = workspace.join("Works/demo/README.md");
+
+        let mut batch = ScaffoldBatch::new(false);
+        batch
+            .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+            .expect("stage the create");
+        assert!(batch.created_files.is_empty(), "staging arms nothing");
+
+        let err = batch
+            .flush(executor.as_ref(), workspace, "demo")
+            .await
+            .expect_err("the late-created target is refused");
+        assert!(
+            matches!(err, CapabilityError::Forbidden(_)),
+            "expected the target-exists refusal, got: {err}"
+        );
+        assert_eq!(
+            executor.observed(),
+            vec![("README.md".to_string(), false)],
+            "a create is staged no-replace"
+        );
+        assert!(
+            batch.created_files.is_empty(),
+            "a refused write is not armed"
+        );
+
+        drop(batch);
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "# another writer\n",
+            "the late writer's bytes survive the refusal and the rollback"
+        );
+    }
+
+    /// An `Overwrite` entry keeps `replace = true`, and its snapshot is
+    /// restored by rollback.
+    #[tokio::test]
+    async fn an_overwrite_still_replaces_and_restores() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let workspace = tmp.path();
+        let target = workspace.join("Works/demo/README.md");
+        std::fs::create_dir_all(target.parent().expect("parent")).expect("work dir");
+        std::fs::write(&target, "# user\n").expect("user file");
+        let executor = BatchProbeExecutor::at(workspace);
+
+        let mut batch = ScaffoldBatch::new(false);
+        batch
+            .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+            .expect("stage the overwrite");
+        batch
+            .flush(executor.as_ref(), workspace, "demo")
+            .await
+            .expect("the overwrite lands");
+
+        assert_eq!(
+            executor.observed(),
+            vec![("README.md".to_string(), true)],
+            "an overwrite keeps replacing, under the single-writer model"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "# scaffold\n"
+        );
+
+        drop(batch);
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "# user\n",
+            "rollback restores the snapshot"
+        );
+    }
+
+    /// A custom executor whose batch lands only the first artifact and reports
+    /// exactly that one, leaving the rest unattempted.
+    struct ShortOkBatch {
+        workspace_root: PathBuf,
+    }
+
+    #[async_trait::async_trait]
+    impl WorkspaceExecutor for ShortOkBatch {
+        fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+            Ok(self.workspace_root.clone())
+        }
+
+        async fn open(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact_batch(
+            &self,
+            batch: WorkArtifactBatchInput,
+        ) -> Result<usize, WorkArtifactBatchError> {
+            let first = batch.artifacts.first().expect("one staged artifact");
+            let target = Path::new(&batch.workspace_root)
+                .join("Works")
+                .join(&batch.work_ref)
+                .join(&first.rel_child);
+            std::fs::create_dir_all(target.parent().expect("parent")).expect("work dir");
+            std::fs::write(&target, &first.content).expect("land the first artifact");
+            batch.progress.record(1);
+            Ok(1)
+        }
+    }
+
+    /// A batch that reports fewer landings than it was handed fails the
+    /// scaffold flush and arms only the reported prefix for rollback.
+    #[tokio::test]
+    async fn a_short_ok_batch_fails_and_arms_only_the_reported_prefix() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let workspace = tmp.path();
+        let executor = ShortOkBatch {
+            workspace_root: workspace.to_path_buf(),
+        };
+        let mut batch = ScaffoldBatch::new(false);
+        batch
+            .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+            .expect("stage the first artifact");
+        batch
+            .write_file(workspace, "demo", Path::new("AGENTS.md"), "# agents\n")
+            .expect("stage the second artifact");
+
+        let error = batch
+            .flush(&executor, workspace, "demo")
+            .await
+            .expect_err("a short ok must not publish an incomplete scaffold");
+        match &error {
+            CapabilityError::Internal(message)
+                if message == "scaffold batch landed 1 of 2 artifacts" => {}
+            other => panic!("the incomplete count is surfaced, got: {other}"),
+        }
+        assert_eq!(
+            batch.created_files,
+            vec![workspace.join("Works/demo/README.md")],
+            "only the reported prefix is armed"
+        );
+
+        // Another writer takes the unattempted path before rollback runs.
+        let unattempted = workspace.join("Works/demo/AGENTS.md");
+        std::fs::write(&unattempted, "# another writer\n").expect("late writer");
+
+        drop(batch);
+        assert!(
+            !workspace.join("Works/demo/README.md").exists(),
+            "the reported prefix is still rolled back"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&unattempted).expect("read target"),
+            "# another writer\n",
+            "an unattempted entry is never armed for deletion"
+        );
+    }
+
+    /// Recording batches intentionally report zero landed artifacts; a dry run
+    /// must still succeed and must not arm rollback.
+    #[tokio::test]
+    async fn a_recording_short_ok_batch_remains_a_success() {
+        struct ZeroLanded;
+        #[async_trait::async_trait]
+        impl WorkspaceExecutor for ZeroLanded {
+            fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+                Ok(PathBuf::new())
+            }
+            async fn open(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+            async fn commit(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+            async fn commit_work_artifact_batch(
+                &self,
+                _batch: WorkArtifactBatchInput,
+            ) -> Result<usize, WorkArtifactBatchError> {
+                Ok(0)
+            }
+        }
+
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let workspace = tmp.path();
+        let mut batch = ScaffoldBatch::new(true);
+        batch
+            .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+            .expect("stage");
+
+        batch
+            .flush(&ZeroLanded, workspace, "demo")
+            .await
+            .expect("recording batches land zero by contract");
+        assert_eq!(batch.created_files, [] as [std::path::PathBuf; 0]);
+    }
+
+    /// A custom executor that lands every artifact, reports the whole batch as
+    /// landed, records only one on the receipt, and leaves a registered worker
+    /// in flight so the settlement has to wait.
+    struct RefusalBeyondReceipt {
+        workspace_root: PathBuf,
+        release: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl WorkspaceExecutor for RefusalBeyondReceipt {
+        fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+            Ok(self.workspace_root.clone())
+        }
+
+        async fn open(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact_batch(
+            &self,
+            batch: WorkArtifactBatchInput,
+        ) -> Result<usize, WorkArtifactBatchError> {
+            let root = Path::new(&batch.workspace_root)
+                .join("Works")
+                .join(&batch.work_ref);
+            std::fs::create_dir_all(&root).expect("work dir");
+            for artifact in &batch.artifacts {
+                std::fs::write(root.join(&artifact.rel_child), &artifact.content)
+                    .expect("land every artifact");
+            }
+            // The receipt records one landing; the refusal reports both.
+            batch.progress.record(1);
+            let registration = batch.progress.register_publication();
+            let release = self
+                .release
+                .lock()
+                .expect("release receiver")
+                .take()
+                .expect("one release receiver");
+            std::thread::spawn(move || {
+                let _registration = registration;
+                let _ = release.recv_timeout(std::time::Duration::from_secs(10));
+            });
+            Err(WorkArtifactBatchError {
+                landed: 2,
+                error: CapabilityError::Forbidden("refused after two landings".into()),
+            })
+        }
+    }
+
+    /// A flush cancelled during settlement must still roll back the refusal's
+    /// own landed prefix, not only what the receipt recorded.
+    #[tokio::test]
+    async fn a_cancelled_settlement_still_rolls_back_the_refusal_prefix() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let workspace = tmp.path();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let executor = RefusalBeyondReceipt {
+            workspace_root: workspace.to_path_buf(),
+            release: std::sync::Mutex::new(Some(release_rx)),
+        };
+        let mut batch = ScaffoldBatch::new(false);
+        batch
+            .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+            .expect("stage the first artifact");
+        batch
+            .write_file(workspace, "demo", Path::new("AGENTS.md"), "# agents\n")
+            .expect("stage the second artifact");
+
+        let aborted = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            batch.flush(&executor, workspace, "demo"),
+        )
+        .await;
+        assert!(
+            aborted.is_err(),
+            "the settlement waits on the registered worker"
+        );
+        assert!(workspace.join("Works/demo/README.md").is_file());
+        assert!(workspace.join("Works/demo/AGENTS.md").is_file());
+
+        drop(batch);
+        assert!(
+            !workspace.join("Works/demo/README.md").exists(),
+            "the first landing is rolled back"
+        );
+        assert!(
+            !workspace.join("Works/demo/AGENTS.md").exists(),
+            "the refusal's own prefix is rolled back even though the receipt recorded one"
+        );
+        release_tx.send(()).expect("release the registered worker");
+    }
+
+    /// One publication worker waits for the receipt's cancellation while it
+    /// occupies the whole blocking pool.
+    struct BlockingPoolWaiter;
+
+    #[async_trait::async_trait]
+    impl WorkspaceExecutor for BlockingPoolWaiter {
+        async fn open(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact_batch(
+            &self,
+            batch: WorkArtifactBatchInput,
+        ) -> Result<usize, WorkArtifactBatchError> {
+            let progress = batch.progress.clone();
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                let _registration = progress.register_publication();
+                let _ = started_tx.send(());
+                // Holds the only blocking slot until the receipt is cancelled.
+                let _ = progress.wait_until_cancelled(std::time::Duration::from_secs(2));
+            });
+            started_rx.await.expect("the pool worker registered");
+            Err(WorkArtifactBatchError {
+                landed: 0,
+                error: CapabilityError::Forbidden("refused with the pool held".into()),
+            })
+        }
+    }
+
+    /// The cancellation signal must not queue behind the blocking work it has
+    /// to release: with the single blocking slot held by a worker waiting for
+    /// that signal, the refusal still returns inside the settlement budget.
+    #[test]
+    fn a_cancellation_signal_reaches_a_worker_holding_the_blocking_pool() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .expect("test runtime");
+
+        runtime.block_on(async {
+            let tmp = tempfile::tempdir().expect("tmpdir");
+            let workspace = tmp.path();
+            let executor = BlockingPoolWaiter;
+            let mut batch = ScaffoldBatch::new(false);
+            batch
+                .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+                .expect("stage the artifact");
+
+            let refusal = tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                batch.flush(&executor, workspace, "demo"),
+            )
+            .await
+            .expect("the signal reaches the pool worker without a settlement slot")
+            .expect_err("the batch refuses");
+            assert!(
+                matches!(refusal, CapabilityError::Forbidden(_)),
+                "expected the injected refusal, got: {refusal}"
+            );
+            assert!(
+                !workspace.join("Works/demo/README.md").exists(),
+                "the refusal landed nothing"
+            );
+            drop(batch);
+        });
+    }
+
+    /// A publication worker that receives the cancellation signal and then
+    /// keeps the only blocking slot past the settlement deadline.
+    struct CancelThenHoldSlot;
+
+    #[async_trait::async_trait]
+    impl WorkspaceExecutor for CancelThenHoldSlot {
+        async fn open(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact_batch(
+            &self,
+            batch: WorkArtifactBatchInput,
+        ) -> Result<usize, WorkArtifactBatchError> {
+            let first = batch.artifacts.first().expect("one staged artifact");
+            let target = Path::new(&batch.workspace_root)
+                .join("Works")
+                .join(&batch.work_ref)
+                .join(&first.rel_child);
+            std::fs::create_dir_all(target.parent().expect("parent")).expect("work dir");
+            std::fs::write(&target, &first.content).expect("land the first artifact");
+
+            let progress = batch.progress.clone();
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                let _registration = progress.register_publication();
+                let _ = started_tx.send(());
+                let _ = progress.wait_until_cancelled(std::time::Duration::from_secs(2));
+                // Cancelled, yet deliberately holds the slot past the deadline.
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            });
+            started_rx.await.expect("the pool worker registered");
+            Err(WorkArtifactBatchError {
+                landed: 1,
+                error: CapabilityError::Forbidden("refused while the pool stays held".into()),
+            })
+        }
+    }
+
+    /// A settlement job that cannot run before the deadline must not hold the
+    /// refusal: the join is bounded, and the prefix is already armed.
+    #[test]
+    fn a_join_that_outlives_the_settlement_deadline_keeps_the_armed_prefix() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .expect("test runtime");
+
+        runtime.block_on(async {
+            let tmp = tempfile::tempdir().expect("tmpdir");
+            let workspace = tmp.path();
+            let executor = CancelThenHoldSlot;
+            let mut batch = ScaffoldBatch::new(false);
+            batch
+                .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+                .expect("stage the first artifact");
+            batch
+                .write_file(workspace, "demo", Path::new("AGENTS.md"), "# agents\n")
+                .expect("stage the second artifact");
+            let target = workspace.join("Works/demo/README.md");
+
+            let refusal = tokio::time::timeout(
+                crate::PUBLICATION_SETTLEMENT_TIMEOUT + std::time::Duration::from_secs(1),
+                batch.flush(&executor, workspace, "demo"),
+            )
+            .await
+            .expect("the refusal returns inside the settlement bound")
+            .expect_err("the batch refuses");
+            assert!(
+                matches!(refusal, CapabilityError::Forbidden(_)),
+                "expected the injected refusal, got: {refusal}"
+            );
+            assert_eq!(
+                batch.created_files,
+                vec![target.clone()],
+                "the refusal's prefix is armed and stays armed"
+            );
+            assert!(target.is_file(), "rollback has not run yet");
+
+            drop(batch);
+            assert!(!target.exists(), "rollback removes the armed prefix");
+        });
     }
 
     #[tokio::test]

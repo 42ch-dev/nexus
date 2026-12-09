@@ -1,7 +1,7 @@
 //! `essay.project_scaffold` capability.
 //!
 //! V1.52 T-A P2: first non-novel profile scaffold.
-//! V1.63 P0: upgraded with `ScaffoldTransaction` + `validate_work_ref`.
+//! V1.63 P0: upgraded with `ScaffoldBatch` + `validate_work_ref`.
 //! Creates `Works/<work_ref>/Outlines/outline.md` and `Drafts/draft.md`
 //! from embedded templates, a README.md, and `PATCH`es the works row
 //! to set `work_profile = 'essay'` and `work_ref`.
@@ -13,9 +13,9 @@
 //!    is in flight at any time.
 //! 2. No external process is mutating `Works/<work_ref>/` while this runs.
 //!
-//! # `ScaffoldTransaction` (V1.63 P0)
+//! # `ScaffoldBatch` (V1.63 P0)
 //!
-//! Wraps FS writes + DB PATCH in a `ScaffoldTransaction` with Drop-based FS
+//! Wraps FS writes + DB PATCH in a `ScaffoldBatch` with Drop-based FS
 //! rollback. Tracks create vs overwrite separately: on rollback, created
 //! files are deleted and overwritten files are restored from snapshot.
 //! Writes commit through the injected Work artifact port (Work lock +
@@ -28,10 +28,10 @@
 
 use super::novel_scaffold_sanitize::validate_work_ref;
 use super::work_commit::{
-    claim_work_ref_with_recording, commit_work_bytes, publish_work_identity_with_recording,
-    require_executor, resolve_works_dirs,
+    claim_work_ref_with_recording, publish_work_identity_with_recording, require_executor,
+    resolve_works_dirs, ScaffoldBatch,
 };
-use crate::{path_is_occupied, Capability, CapabilityError, WorkspaceExecutor};
+use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -67,158 +67,6 @@ struct ScaffoldOutput {
 //
 // Writes commit through the Work artifact port; rollback (Drop) restores or
 // removes what this run wrote.
-
-struct ScaffoldTransaction {
-    /// Files that did NOT exist before — deleted on rollback.
-    created_files: Vec<PathBuf>,
-    /// Files that existed before — original content restored on rollback.
-    overwritten_files: Vec<(PathBuf, Vec<u8>)>,
-    /// Directories created — removed in reverse on rollback.
-    created_dirs: Vec<PathBuf>,
-    /// Temp files that may need cleanup on rollback (write started but rename didn't complete).
-    temp_files: Vec<PathBuf>,
-    /// Whether the executor records its writes instead of landing them. Such a
-    /// run never owns a path on disk, so its rollback is inert.
-    recording: bool,
-    committed: bool,
-}
-
-impl ScaffoldTransaction {
-    const fn new(recording: bool) -> Self {
-        Self {
-            created_files: Vec::new(),
-            overwritten_files: Vec::new(),
-            created_dirs: Vec::new(),
-            temp_files: Vec::new(),
-            recording,
-            committed: false,
-        }
-    }
-
-    const fn commit(&mut self) {
-        self.committed = true;
-    }
-
-    /// Create a directory if it doesn't exist. Returns `true` if freshly created.
-    ///
-    /// Under a recording executor the checks still run — an occupied path
-    /// refuses exactly as it does in a real run — but nothing is created: the
-    /// bytes those directories would hold never land, so leaving them behind
-    /// would change the tree a dry run promises to leave alone.
-    fn create_dir(&mut self, dir: &Path) -> Result<bool, CapabilityError> {
-        if dir.is_dir() {
-            return Ok(false);
-        }
-        if path_is_occupied(dir) {
-            return Err(CapabilityError::Internal(format!(
-                "mkdir {}: occupied by a non-directory",
-                dir.display()
-            )));
-        }
-        if self.recording {
-            return Ok(false);
-        }
-        std::fs::create_dir_all(dir)
-            .map_err(|e| CapabilityError::Internal(format!("mkdir {}: {e}", dir.display())))?;
-        self.created_dirs.push(dir.to_path_buf());
-        Ok(true)
-    }
-
-    /// Commit a file through the Work artifact port.
-    ///
-    /// If the file already exists, its original content is saved so rollback
-    /// can restore it. The bytes land through the injected executor (Work
-    /// lock + durable atomic write); rollback bookkeeping stays here.
-    async fn write_file(
-        &mut self,
-        executor: &dyn WorkspaceExecutor,
-        workspace_root: &Path,
-        work_ref: &str,
-        rel_child: &Path,
-        content: &str,
-    ) -> Result<(), CapabilityError> {
-        let path = workspace_root.join("Works").join(work_ref).join(rel_child);
-
-        let original = if path_is_occupied(&path) {
-            let data = std::fs::read(&path).map_err(|e| {
-                CapabilityError::Internal(format!("read original {}: {e}", path.display()))
-            })?;
-            Some(data)
-        } else {
-            None
-        };
-
-        commit_work_bytes(executor, workspace_root, work_ref, rel_child, content).await?;
-
-        let is_create = original.is_none();
-        // A recording run lands nothing, so it owns nothing: reporting these
-        // paths as created would name files that do not exist.
-        if !self.recording {
-            match original {
-                Some(data) => self.overwritten_files.push((path.clone(), data)),
-                None => self.created_files.push(path.clone()),
-            }
-        }
-
-        info!(
-            path = %path.display(),
-            is_create,
-            "essay_scaffold.write_file: ok"
-        );
-        Ok(())
-    }
-}
-
-impl Drop for ScaffoldTransaction {
-    fn drop(&mut self) {
-        if self.committed || self.recording {
-            return;
-        }
-        for tmp in &self.temp_files {
-            if let Err(e) = std::fs::remove_file(tmp) {
-                tracing::warn!(
-                    path = %tmp.display(),
-                    error = %e,
-                    "ScaffoldTransaction rollback: remove temp file failed"
-                );
-            }
-        }
-        for (path, original) in &self.overwritten_files {
-            if let Err(e) = std::fs::write(path, original) {
-                tracing::warn!(
-                    path = %path.display(),
-                    error = %e,
-                    "ScaffoldTransaction rollback: restore original failed"
-                );
-            }
-        }
-        for f in &self.created_files {
-            if let Err(e) = std::fs::remove_file(f) {
-                tracing::warn!(
-                    path = %f.display(),
-                    error = %e,
-                    "ScaffoldTransaction rollback: remove_file failed"
-                );
-            }
-        }
-        for d in self.created_dirs.iter().rev() {
-            if let Err(e) = std::fs::remove_dir(d) {
-                tracing::warn!(
-                    path = %d.display(),
-                    error = %e,
-                    "ScaffoldTransaction rollback: remove_dir failed (likely non-empty — expected)"
-                );
-            }
-        }
-        tracing::warn!(
-            created_files = self.created_files.len(),
-            overwritten_files = self.overwritten_files.len(),
-            created_dirs = self.created_dirs.len(),
-            temp_files = self.temp_files.len(),
-            "essay.project_scaffold: rolled back filesystem state"
-        );
-    }
-}
 
 /// `essay.project_scaffold` capability.
 pub struct EssayProjectScaffold {
@@ -318,7 +166,7 @@ impl Capability for EssayProjectScaffold {
         .await?;
 
         let result: Result<(Vec<String>, Vec<String>), CapabilityError> = async {
-            let mut tx = ScaffoldTransaction::new(recording);
+            let mut tx = ScaffoldBatch::new(recording);
 
             let outlines_dir = work_dir.join("Outlines");
             let drafts_dir = work_dir.join("Drafts");
@@ -326,52 +174,52 @@ impl Capability for EssayProjectScaffold {
             let logs_write_dir = logs_dir.join("write");
             let logs_review_dir = logs_dir.join("review");
 
-            for dir in [
+            let dirs = [
                 &work_dir,
                 &outlines_dir,
                 &drafts_dir,
                 &logs_dir,
                 &logs_write_dir,
                 &logs_review_dir,
-            ] {
+            ];
+            // Every path this run will create must resolve inside the Work: a
+            // symlinked Work root or fixed child is refused here, before the
+            // first `create_dir`, through the run's awaited rollback path.
+            for dir in dirs {
+                executor.validate_work_boundary(&work_dir, dir).await?;
+            }
+            for dir in dirs {
                 tx.create_dir(dir)?;
             }
 
             let readme_content = format!(
                 "# {title}\n\nEssay project.\n\n- **Work ID**: {work_id_for_fs}\n- **Profile**: essay\n",
             );
-            tx.write_file(
-                executor,
-                &workspace_root,
-                &work_ref,
-                Path::new("README.md"),
-                &readme_content,
-            )
-            .await?;
+            tx.write_file(&workspace_root, &work_ref, Path::new("README.md"), &readme_content)?;
 
             let outline_content = format!(
                 "---\ntitle: {title}\nstatus: outline\n---\n\n# Thesis\n\n# Audience\n\n# Structure\n\n1. Opening hook\n2. Core argument\n3. Supporting evidence\n4. Counterpoint / nuance\n5. Ending takeaway\n",
             );
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Outlines/outline.md"),
                 &outline_content,
-            )
-            .await?;
+            )?;
 
             let draft_content = format!(
                 "---\ntitle: {title}\nstatus: draft\nword_count: 0\n---\n\n# {title}\n\nWrite your essay here.\n",
             );
             tx.write_file(
-                executor,
                 &workspace_root,
                 &work_ref,
                 Path::new("Drafts/draft.md"),
                 &draft_content,
-            )
-            .await?;
+            )?;
+
+            // One flush for the whole scaffold: the port resolves the Work and
+            // takes its runtime lock once, before the identity is published.
+            tx.flush(executor, &workspace_root, &work_ref).await?;
 
             publish_work_identity_with_recording(
                 self.pool.as_ref(),
@@ -435,9 +283,10 @@ impl Capability for EssayProjectScaffold {
 #[cfg(test)]
 mod tests {
     use super::super::work_commit::test_support::{
-        pool_with_work, stored_identity, RecordingExecutor,
+        pool_with_work, stored_identity, BatchProbeExecutor, RecordingExecutor,
     };
     use super::*;
+    use crate::WorkArtifactBatchProgress;
     use std::collections::BTreeMap;
 
     /// Capability over a temp `Works/` root with a recording executor.
@@ -555,7 +404,7 @@ mod tests {
         let sub_dir = work_dir.join("subdir");
         std::fs::create_dir_all(&sub_dir).expect("mkdir subdir");
 
-        let mut tx = ScaffoldTransaction::new(false);
+        let mut tx = ScaffoldBatch::new(false);
         tx.created_files.push(file_path.clone());
         tx.created_dirs.push(sub_dir.clone());
 
@@ -586,7 +435,7 @@ mod tests {
         let file_path = work_dir.join("keep.txt");
         std::fs::write(&file_path, "keep").expect("write");
 
-        let mut tx = ScaffoldTransaction::new(false);
+        let mut tx = ScaffoldBatch::new(false);
         tx.created_files.push(file_path.clone());
         tx.created_dirs.push(work_dir);
         tx.commit();
@@ -609,18 +458,24 @@ mod tests {
         std::fs::write(&readme_path, user_content).expect("write user README");
 
         let executor = RecordingExecutor::new();
-        let mut tx = ScaffoldTransaction::new(false);
+        let mut tx = ScaffoldBatch::new(false);
         tx.create_dir(&work_dir).unwrap();
         let scaffold_content = "# Overwritten\n\nScaffold template.\n";
         tx.write_file(
-            executor.as_ref(),
             tmp.path(),
             "essay-user-data-survival",
             Path::new("README.md"),
             scaffold_content,
         )
-        .await
-        .expect("write scaffold README");
+        .expect("stage scaffold README");
+        tx.flush(executor.as_ref(), tmp.path(), "essay-user-data-survival")
+            .await
+            .expect("flush the staged README over the user file");
+        assert_eq!(
+            std::fs::read_to_string(&readme_path).expect("read flushed README"),
+            scaffold_content,
+            "the flush lands the staged bytes before rollback"
+        );
 
         drop(tx);
 
@@ -672,7 +527,7 @@ mod tests {
         let tmp_path = final_path.with_extension("tmp");
         std::fs::write(&tmp_path, "partial content").expect("write temp");
 
-        let mut tx = ScaffoldTransaction::new(false);
+        let mut tx = ScaffoldBatch::new(false);
         tx.temp_files.push(tmp_path.clone());
 
         drop(tx);
@@ -682,6 +537,310 @@ mod tests {
             "temp file must be cleaned up on rollback"
         );
         assert!(!final_path.exists(), "final path must not exist");
+    }
+
+    /// A refusal returned while a publication is already in flight settles before
+    /// rollback, so every observed landed artifact is undone and the late writer
+    /// cannot publish again.
+    #[allow(clippy::too_many_lines)] // one inline double plus its scenario
+    #[tokio::test]
+    async fn refusal_settles_an_in_flight_publication_before_rollback() {
+        use crate::WorkArtifactBatchError;
+        use nexus_contracts::local::orchestration::{
+            WorkArtifactCommitInput, WorkArtifactCommitOutput,
+        };
+        use tempfile::TempDir;
+
+        /// A custom executor that publishes the first artifact directly on the
+        /// receipt, then returns a refusal that reports a zero prefix.
+        struct LatePublicationRefusal {
+            root: PathBuf,
+            receipt: Arc<std::sync::Mutex<Option<WorkArtifactBatchProgress>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl WorkspaceExecutor for LatePublicationRefusal {
+            fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+                Ok(self.root.clone())
+            }
+
+            async fn open(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit(
+                &self,
+                _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+            ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+            {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit_work_artifact(
+                &self,
+                _input: WorkArtifactCommitInput,
+            ) -> Result<WorkArtifactCommitOutput, CapabilityError> {
+                Err(CapabilityError::WorkerUnavailable)
+            }
+
+            async fn commit_work_artifact_batch(
+                &self,
+                batch: crate::WorkArtifactBatchInput,
+            ) -> Result<usize, WorkArtifactBatchError> {
+                let progress = batch.progress.clone();
+                let target = Path::new(&batch.workspace_root)
+                    .join("Works")
+                    .join(&batch.work_ref)
+                    .join("README.md");
+                progress
+                    .publish(
+                        || {
+                            if let Some(parent) = target.parent() {
+                                std::fs::create_dir_all(parent).expect("target parent");
+                            }
+                            std::fs::write(&target, "late publication\n").expect("late write");
+                            ((), true)
+                        },
+                        || {},
+                    )
+                    .expect("the batch is not cancelled yet");
+                *self.receipt.lock().expect("receipt") = Some(progress);
+                Err(WorkArtifactBatchError {
+                    landed: 0,
+                    error: CapabilityError::Forbidden("injected refusal".into()),
+                })
+            }
+        }
+
+        let tmp = TempDir::new().expect("tmpdir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace dir");
+        let work_ref = "essay-settle";
+        let work_dir = root.join("Works").join(work_ref);
+        let receipt = Arc::new(std::sync::Mutex::new(None));
+        let executor: Arc<dyn WorkspaceExecutor> = Arc::new(LatePublicationRefusal {
+            root: root.clone(),
+            receipt: Arc::clone(&receipt),
+        });
+        let cap = EssayProjectScaffold {
+            pool: None,
+            works_root: root.join("Works"),
+            executor: Some(executor),
+        };
+
+        let err = cap
+            .run(serde_json::json!({
+                "creator_id": "creator_test",
+                "work_id": "wrk_essay_settle",
+                "work_ref": work_ref,
+                "title": "Settle Essay",
+            }))
+            .await
+            .expect_err("the injected refusal fails the scaffold");
+        assert!(
+            matches!(err, CapabilityError::Forbidden(_)),
+            "expected the refusal to propagate, got: {err}"
+        );
+
+        assert!(
+            !work_dir.join("README.md").exists(),
+            "the observed publication is rolled back even though the refusal reported zero"
+        );
+        assert!(
+            !work_dir.join("Drafts").exists(),
+            "directories this run created are removed"
+        );
+
+        let progress = receipt
+            .lock()
+            .expect("receipt")
+            .clone()
+            .expect("the batch handed its receipt over");
+        assert!(
+            progress.is_cancelled(),
+            "the flush cancelled the receipt before arming rollback"
+        );
+        let published = std::cell::Cell::new(false);
+        assert!(
+            progress
+                .publish(
+                    || {
+                        published.set(true);
+                        ((), true)
+                    },
+                    || {},
+                )
+                .is_err(),
+            "a later publication is refused"
+        );
+        assert!(!published.get(), "the later publication never runs");
+    }
+
+    /// A custom executor that publishes and confirms the first artifact, then
+    /// holds the landed gate with a second publication past the settlement
+    /// deadline before refusing with an unrecorded count.
+    struct ConfirmedPrefixThenHold {
+        root: PathBuf,
+        release: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        held: Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
+        receipt: Arc<std::sync::Mutex<Option<WorkArtifactBatchProgress>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl WorkspaceExecutor for ConfirmedPrefixThenHold {
+        fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+            Ok(self.root.clone())
+        }
+
+        async fn open(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkArtifactCommitInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkArtifactCommitOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact_batch(
+            &self,
+            batch: crate::WorkArtifactBatchInput,
+        ) -> Result<usize, crate::WorkArtifactBatchError> {
+            let progress = batch.progress.clone();
+            let work_dir = Path::new(&batch.workspace_root)
+                .join("Works")
+                .join(&batch.work_ref);
+            progress
+                .publish(
+                    || {
+                        std::fs::create_dir_all(&work_dir).expect("work dir");
+                        std::fs::write(work_dir.join("README.md"), "confirmed prefix\n")
+                            .expect("first artifact");
+                        ((), true)
+                    },
+                    || {},
+                )
+                .expect("the first publication is not cancelled yet");
+            let release = self
+                .release
+                .lock()
+                .expect("release receiver")
+                .take()
+                .expect("one release receiver");
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let holder = progress.clone();
+            let held = std::thread::spawn(move || {
+                let _ = holder.publish(
+                    || {
+                        let _ = entered_tx.send(());
+                        let _ = release.recv_timeout(std::time::Duration::from_secs(10));
+                        ((), true)
+                    },
+                    || {},
+                );
+            });
+            entered_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the second publication holds the gate");
+            *self.held.lock().expect("held handle") = Some(held);
+            *self.receipt.lock().expect("receipt") = Some(progress);
+            // The refusal loses the prefix count: only the receipt's confirmed
+            // landing can keep the first artifact in rollback.
+            Err(crate::WorkArtifactBatchError {
+                landed: 0,
+                error: CapabilityError::Forbidden("injected after the confirmed prefix".into()),
+            })
+        }
+    }
+
+    /// A gate held past the deadline must not drop the prefix already
+    /// confirmed: the first artifact stays in rollback, only the in-flight one
+    /// is best-effort.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_held_gate_keeps_the_confirmed_prefix_in_rollback() {
+        use tempfile::TempDir;
+
+        let tmp = TempDir::new().expect("tmpdir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace dir");
+        let work_ref = "essay-confirmed";
+        let work_dir = root.join("Works").join(work_ref);
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let held = Arc::new(std::sync::Mutex::new(None));
+        let receipt = Arc::new(std::sync::Mutex::new(None));
+        let executor: Arc<dyn WorkspaceExecutor> = Arc::new(ConfirmedPrefixThenHold {
+            root: root.clone(),
+            release: std::sync::Mutex::new(Some(release_rx)),
+            held: Arc::clone(&held),
+            receipt: Arc::clone(&receipt),
+        });
+        let cap = EssayProjectScaffold {
+            pool: None,
+            works_root: root.join("Works"),
+            executor: Some(executor),
+        };
+
+        let err = cap
+            .run(serde_json::json!({
+                "creator_id": "creator_test",
+                "work_id": "wrk_essay_confirmed",
+                "work_ref": work_ref,
+                "title": "Confirmed Essay",
+            }))
+            .await
+            .expect_err("the injected refusal fails the scaffold");
+        assert!(matches!(err, CapabilityError::Forbidden(_)));
+        assert!(
+            !work_dir.join("README.md").exists(),
+            "the confirmed first artifact is rolled back even though the gate was held"
+        );
+
+        release_tx.send(()).expect("release the held publication");
+        held.lock()
+            .expect("held handle")
+            .take()
+            .expect("the held publication")
+            .join()
+            .expect("join the held publication");
+
+        let progress = receipt
+            .lock()
+            .expect("receipt")
+            .clone()
+            .expect("the batch handed its receipt over");
+        assert!(progress.is_cancelled(), "the flush cancelled the receipt");
+        let published = std::cell::Cell::new(false);
+        assert!(
+            progress
+                .publish(
+                    || {
+                        published.set(true);
+                        ((), true)
+                    },
+                    || {},
+                )
+                .is_err(),
+            "a new publication is refused"
+        );
+        assert!(!published.get(), "the new publication never runs");
     }
 
     #[tokio::test]
@@ -736,6 +895,41 @@ mod tests {
         let draft_content = std::fs::read_to_string(scaffold_path.join("Drafts/draft.md")).unwrap();
         assert!(draft_content.contains("status: draft"));
         assert!(draft_content.contains("word_count: 0"));
+    }
+
+    /// A README another writer creates between staging and the flush is
+    /// refused, keeps its bytes, and is not deleted by rollback.
+    #[tokio::test]
+    async fn a_late_created_readme_is_refused_and_preserved() {
+        use tempfile::TempDir;
+        let tmp = TempDir::new().expect("tmpdir");
+        let root = tmp.path().join("Works");
+        let executor =
+            BatchProbeExecutor::late_creating(tmp.path(), "README.md", "# another writer\n");
+        let cap = EssayProjectScaffold {
+            pool: None,
+            works_root: root.clone(),
+            executor: Some(executor),
+        };
+
+        let err = cap
+            .run(serde_json::json!({
+                "creator_id": "creator_test",
+                "work_id": "wrk_essay_late",
+                "work_ref": "late-essay",
+                "title": "Late Essay",
+            }))
+            .await
+            .expect_err("the late-created README must be refused");
+        assert!(
+            matches!(err, CapabilityError::Forbidden(_)),
+            "expected the target-exists refusal, got: {err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("late-essay/README.md")).expect("read README"),
+            "# another writer\n",
+            "the late writer's bytes survive the refused scaffold"
+        );
     }
 
     #[tokio::test]

@@ -907,7 +907,9 @@ fn atomic_write_with_dir_fsync(
                     "FILE_SYNC_ERROR",
                     format!("cannot fsync temp file: {}", e.source),
                 )),
-                Stage::Rename => {
+                // `Link` is unreachable here (this adapter only replaces), so the
+                // arm keeps the rename message rather than changing behaviour.
+                Stage::Rename | Stage::Link => {
                     let _ = std::fs::remove_file(tmp_path);
                     Err(internal(
                         "FILE_RENAME_ERROR",
