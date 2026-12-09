@@ -176,10 +176,6 @@ nix = { version = "0.32.0", features = ["signal", "process"], optional = true }
 assert_cmd = "2.0"
 predicates = "3.1"
 wiremock = "0.6"
-# `serial_test` serializes tests that mutate process-global state (env vars).
-# Without it, the artifact_path_* tests race on CARGO_TARGET_DIR
-# under cargo's default parallel runner and intermittently fail on CI.
-serial_test = "4"
 # V1.153 P2 T1: spawned-binary smoke test (`tests/nexus_runtime_smoke.rs`).
 # The Connect dialing lives in the `runtime_smoke_probe` EXAMPLE (regular
 # connect-host deps — the default test graph stays libp2p-free); the test
