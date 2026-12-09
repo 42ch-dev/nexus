@@ -10,7 +10,7 @@ import { describe, test, before, after } from 'node:test';
 
 import { setEnv } from './helpers/env.mjs';
 import { spawnChecked } from './helpers/spawn.mjs';
-import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 after(() => cleanupTempDirs(async () => {}));
 
@@ -366,10 +366,10 @@ describe('security-stream (P4-T2)', () => {
     assert.equal(status.payload.runtime_mode, 'provider_enabled');
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     const failure = await settleTeardown(null, () => destroyTrackedSockets(), () => stopSharedService());
     if (failure) throw failure;
-  });
+  }));
 
   test('configured key, wrong key, origin, SSE, and TLS are denied before fixture mutation', async () => {
     requireServiceClean();

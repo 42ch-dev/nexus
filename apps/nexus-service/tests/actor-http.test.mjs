@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
-import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 after(() => cleanupTempDirs(async () => {}));
 
@@ -65,9 +65,9 @@ describe('actor-http (P5-T2)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('actor-knowledge create rejects unknown fields in all known audience arms', async () => {
     for (const audience of [
@@ -668,9 +668,9 @@ describe('actor-http Agent-Host Actor journey (P0-T6)', { concurrency: 1 }, () =
     assert.equal(sessionA.status, 200, sessionA.text);
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('an Actor session is created from the stored pair, echoes it, and reuses its exact key', async () => {
     const created = sessionA.payload;

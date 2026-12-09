@@ -9,7 +9,7 @@ import net from 'node:net';
 import { describe, test, before, after } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
-import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 after(() => cleanupTempDirs(async () => {}));
 
@@ -127,11 +127,11 @@ describe('world-kb-http (P4-T1)', () => {
     assert.equal(candidates.payload.items.length, 2, 'fixture must expose two pending candidates');
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) {
       await service.close();
     }
-  });
+  }));
 
   test('keyless loopback allows runtime health with request id', async () => {
     const res = await jsonFetch(`${baseUrl}/v1/daemon/runtime/health`, {
@@ -376,11 +376,11 @@ describe('world-kb-http provider readiness (P4-T1)', () => {
     });
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) {
       await service.close();
     }
-  });
+  }));
 
   test('reports degraded readiness when no provider is available', async () => {
     const status = await jsonFetch(`${service.url}/v1/daemon/runtime/status`);
@@ -415,11 +415,11 @@ describe('world-kb-http uninitialized profile (P4-T1)', () => {
     service = await startDomainService(home, 0);
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) {
       await service.close();
     }
-  });
+  }));
 
   test('publishes uninitialized status instead of failing startup', async () => {
     const health = await jsonFetch(`${service.url}/v1/daemon/runtime/health`);
@@ -512,11 +512,11 @@ describe('world-kb-http transport bounds (P4-T1)', () => {
     service = await startDomainService(home, 0);
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) {
       await service.close();
     }
-  });
+  }));
 
   test('slow headers hit the configured 5s server deadline without native effects', async () => {
     const [, port] = service.url.replace('http://', '').split(':');
@@ -624,11 +624,11 @@ describe('world-kb-http tls (P4-T1)', () => {
     });
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) {
       await service.close();
     }
-  });
+  }));
 
   test('serves HTTPS and reports the DER certificate fingerprint', async () => {
     assert.match(service.url, /^https:\/\/127\.0\.0\.1:\d+$/);

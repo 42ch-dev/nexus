@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
-import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 after(() => cleanupTempDirs(async () => {}));
 
@@ -163,9 +163,9 @@ describe('compute-http (v1.195 P2-T3)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('compute lifecycle: real module schema, zero-effect run, review reads and one accept', async () => {
     const discovery = await jsonFetch(`${baseUrl}/v1/daemon/compute/modules`);

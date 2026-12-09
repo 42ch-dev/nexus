@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
-import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 after(() => cleanupTempDirs(async () => {}));
 
@@ -85,9 +85,9 @@ describe('ref-less work write refusal over HTTP (v1.210 P2 T2)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('each write route refuses a ref-less Work with the typed 400 discriminator', async () => {
     const created = await jsonFetch(`${baseUrl}/v1/daemon/works`, {

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
-import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 after(() => cleanupTempDirs(async () => {}));
 
@@ -60,9 +60,9 @@ describe('preset reload (POST /v1/daemon/presets/{id}:reload)', () => {
     });
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('reload re-reads the manifest from disk on every call', async () => {
     const url = `${service.url}/v1/daemon/presets/${PRESET_ID}:reload`;

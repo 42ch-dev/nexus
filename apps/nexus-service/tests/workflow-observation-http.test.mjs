@@ -8,7 +8,7 @@ import { after, before, describe, test } from 'node:test';
 
 import { setEnv } from './helpers/env.mjs';
 import { spawnChecked } from './helpers/spawn.mjs';
-import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 after(() => cleanupTempDirs(async () => {}));
 
@@ -527,10 +527,10 @@ describe('workflow-observation-http (v1.195 P1-T3 same-run SSE transport)', () =
     }));
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     restoreEnv?.();
     if (service) await service.close();
-  });
+  }));
 
   test('same run replay: retained frames carry the inspected root run id and the cursor is exact', async () => {
     const inspected = await jsonFetch(`${base}/v1/daemon/orchestration/sessions/${parkRunId}`);

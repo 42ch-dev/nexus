@@ -14,7 +14,7 @@ import { after, before, describe, test } from 'node:test';
 import { parse, stringify } from 'smol-toml';
 
 import { spawnChecked } from './helpers/spawn.mjs';
-import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 after(() => cleanupTempDirs(async () => {}));
 
@@ -61,9 +61,9 @@ describe('agent-profile (I-000064)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('GET answers null before any profile is saved', async () => {
     const res = await jsonFetch(`${baseUrl}${PROFILE_URL_PATH}`);

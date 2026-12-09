@@ -23,13 +23,26 @@ function track(dir) {
   return dir;
 }
 function removeTempDirs() {
+  const failures = [];
   for (const dir of [...tempDirs]) {
-    tempDirs.delete(dir);
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      tempDirs.delete(dir);
+    } catch (error) {
+      failures.push(error);
+    }
   }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'temp-dir cleanup failed');
 }
 after(removeTempDirs);
-process.once('exit', removeTempDirs);
+process.once('exit', () => {
+  try {
+    removeTempDirs();
+  } catch (error) {
+    console.error('temp-dir cleanup failed on exit', error);
+  }
+});
 
 const PRODUCT_VERSION = (() => {
   const manifest = JSON.parse(
