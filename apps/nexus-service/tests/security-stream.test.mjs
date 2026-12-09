@@ -9,6 +9,7 @@ import tls from 'node:tls';
 import https from 'node:https';
 import { describe, test, before, after } from 'node:test';
 
+import { setEnv } from './helpers/env.mjs';
 import { spawnChecked } from './helpers/spawn.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -134,12 +135,12 @@ function closeLocalAndRestart(pending, local, home, ...cleanup) {
   return closeLocalAndRestartWith(startSharedService, pending, local, home, ...cleanup);
 }
 
-async function startSharedService(home, port = 0, apiKey, tlsOpts, startProvider = startProviderService) {
+async function startSharedService(home, port = 0, tlsOpts, startProvider = startProviderService) {
   if (unconfirmedClose) throw unconfirmedClose;
   let lastError;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     try {
-      service = await startProvider(home, port, apiKey, tlsOpts);
+      service = await startProvider(home, port, tlsOpts);
       sharedUrl = service.url;
       return service;
     } catch (error) {
@@ -309,8 +310,7 @@ function rawHttpStatusLine(baseUrl, path, { headers = {}, timeoutMs = 2_000 } = 
   });
 }
 
-async function startProviderService(home, port, apiKey, tlsOpts) {
-  if (apiKey) process.env.NEXUS42_DAEMON_API_KEY = apiKey;
+async function startProviderService(home, port, tlsOpts) {
   const { startService } = await import(join(serviceRoot, 'dist/index.js'));
   const opts = { home, host: '127.0.0.1', port, allowRemote: false, domainOnly: false };
   if (tlsOpts) { opts.tlsCert = tlsOpts.cert; opts.tlsKey = tlsOpts.key; }
@@ -373,15 +373,15 @@ describe('security-stream (P4-T2)', () => {
     requireServiceClean();
     await stopSharedService();
     const deniedHome = seedHome();
-    const previous = process.env.NEXUS42_DAEMON_API_KEY;
-    process.env.NEXUS42_DAEMON_API_KEY = 'stream-secret';
-    let local = await startProviderService(deniedHome.home, 0, 'stream-secret');
+    const restoreEnv = setEnv({ NEXUS42_DAEMON_API_KEY: 'stream-secret' });
+    let local;
     let localClosed = false;
     let tlsStarted = false;
     let tlsClosed = false;
-    const logAfterReady = readFixtureLog(deniedHome.log).length;
     let bodyFailure;
     try {
+      local = await startProviderService(deniedHome.home, 0);
+      const logAfterReady = readFixtureLog(deniedHome.log).length;
       const missing = await jsonFetch(`${local.url}/v1/daemon/agent-host/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: { provider_id: 'mock-acp' } });
       assert.equal(missing.status, 401);
       assert.equal(missing.payload.error.code, 'auth_required');
@@ -402,7 +402,7 @@ describe('security-stream (P4-T2)', () => {
       const cert = join(tlsDir, 'cert.pem');
       const key = join(tlsDir, 'key.pem');
       execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1']);
-      const tlsService = await startProviderService(tlsHome.home, 0, 'stream-secret', { cert, key });
+      const tlsService = await startProviderService(tlsHome.home, 0, { cert, key });
       tlsStarted = true;
       let tlsBodyFailure;
       try {
@@ -419,8 +419,9 @@ describe('security-stream (P4-T2)', () => {
       assert.ok(readFixtureLog(deniedHome.log).some((e) => e.event === 'session_new'));
     } catch (error) {
       bodyFailure = error;
+    } finally {
+      restoreEnv();
     }
-    if (previous === undefined) delete process.env.NEXUS42_DAEMON_API_KEY; else process.env.NEXUS42_DAEMON_API_KEY = previous;
     if (local) {
       bodyFailure = await settleTeardown(bodyFailure, async () => {
         await closeServiceBounded(local);
@@ -447,15 +448,13 @@ describe('security-stream (P4-T2)', () => {
     requireServiceClean();
     await stopSharedService();
     const envHome = seedHome({ OVERSIZED_UPDATE: '1' });
-    const prevHwm = process.env.NEXUS_SSE_SOCKET_HWM;
-    const prevPullDelay = process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
-    process.env.NEXUS_SSE_SOCKET_HWM = '128';
-    process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = '1800';
-    const local = await startProviderService(envHome.home, 0);
-    const { sseTestHooks } = await import(join(serviceRoot, 'dist/sse.js'));
-    sseTestHooks.providerPullCount = 0; sseTestHooks.writeBlockedCount = 0;
+    const restoreEnv = setEnv({ NEXUS_SSE_SOCKET_HWM: '128', NEXUS_SSE_FIRST_PULL_DELAY_MS: '1800' });
+    let local;
     let bodyFailure;
     try {
+      local = await startProviderService(envHome.home, 0);
+      const { sseTestHooks } = await import(join(serviceRoot, 'dist/sse.js'));
+      sseTestHooks.providerPullCount = 0; sseTestHooks.writeBlockedCount = 0;
       const { sessionId, operationId } = await providerFlow(local.url);
       const pullsBefore = sseTestHooks.providerPullCount;
       const socketPromise = rawSseGet(local.url, `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`, { pauseImmediately: true, stallMs: 1500 });
@@ -475,10 +474,10 @@ describe('security-stream (P4-T2)', () => {
       assert.ok(['started', 'running', 'finished', 'failed', 'completed'].includes(inspect.payload.status), inspect.payload.status);
     } catch (error) {
       bodyFailure = error;
+    } finally {
+      restoreEnv();
     }
-    if (prevHwm === undefined) delete process.env.NEXUS_SSE_SOCKET_HWM; else process.env.NEXUS_SSE_SOCKET_HWM = prevHwm;
-    if (prevPullDelay === undefined) delete process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS; else process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = prevPullDelay;
-    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (local) bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
     if (bodyFailure) throw bodyFailure;
   });
 
@@ -532,11 +531,11 @@ describe('security-stream (P4-T2)', () => {
     await stopSharedService();
     const envHome = seedHome();
     const sockets = [];
-    const prevPullDelay = process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
-    process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = '8000';
-    const local = await startProviderService(envHome.home, 0);
+    const restoreEnv = setEnv({ NEXUS_SSE_FIRST_PULL_DELAY_MS: '8000' });
+    let local;
     let bodyFailure;
     try {
+      local = await startProviderService(envHome.home, 0);
       const { sessionId, operationId } = await providerFlow(local.url);
       const path = `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`;
       const url = new URL(path, local.url);
@@ -553,13 +552,13 @@ describe('security-stream (P4-T2)', () => {
       assert.equal((await fetch(`${local.url}${path}`)).status, 409);
     } catch (error) {
       bodyFailure = error;
+    } finally {
+      restoreEnv();
     }
-    if (prevPullDelay === undefined) delete process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
-    else process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = prevPullDelay;
     for (const socket of sockets) {
       try { socket.destroy(); } catch {}
     }
-    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (local) bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
     if (bodyFailure) throw bodyFailure;
   });
 
@@ -583,11 +582,11 @@ describe('security-stream (P4-T2)', () => {
     const envHome = seedHome();
     const held = [];
     let probe;
-    const prevPullDelay = process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
-    process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = '8000';
-    const local = await startProviderService(envHome.home, 0);
+    const restoreEnv = setEnv({ NEXUS_SSE_FIRST_PULL_DELAY_MS: '8000' });
+    let local;
     let bodyFailure;
     try {
+      local = await startProviderService(envHome.home, 0);
       const { sessionId, operationId } = await providerFlow(local.url);
       const completedPath = `/v1/daemon/agent-host/sessions/${sessionId}/events?operation_id=${operationId}`;
       const completed = await fetch(`${local.url}${completedPath}`, { headers: { Accept: 'text/event-stream' }, signal: AbortSignal.timeout(20_000) });
@@ -620,13 +619,13 @@ describe('security-stream (P4-T2)', () => {
       }
     } catch (error) {
       bodyFailure = error;
+    } finally {
+      restoreEnv();
     }
-    if (prevPullDelay === undefined) delete process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
-    else process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = prevPullDelay;
     for (const socket of held) {
       try { socket.destroy(); } catch {}
     }
-    bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
+    if (local) bodyFailure = await closeLocalAndRestart(bodyFailure, local, homeCtx.home);
     if (bodyFailure) throw bodyFailure;
   });
 
@@ -1360,16 +1359,23 @@ describe('security-stream (P4-T2)', () => {
 
   test('NEXUS_SSE_SOCKET_HWM is lower-only and capped at 64 KiB', async () => {
     const { resolveSseSocketHighWaterMark, SSE_SOCKET_HIGH_WATER_MARK } = await import(join(serviceRoot, 'dist/config.js'));
-    const prev = process.env.NEXUS_SSE_SOCKET_HWM;
+    const restoreEnv = setEnv({ NEXUS_SSE_SOCKET_HWM: String(1024 * 1024) });
     try {
-      process.env.NEXUS_SSE_SOCKET_HWM = String(1024 * 1024);
       assert.equal(resolveSseSocketHighWaterMark(), SSE_SOCKET_HIGH_WATER_MARK, 'an over-cap value must clamp to 64 KiB');
-      process.env.NEXUS_SSE_SOCKET_HWM = '1024';
-      assert.equal(resolveSseSocketHighWaterMark(), 1024, 'a lower value must be honored');
-      delete process.env.NEXUS_SSE_SOCKET_HWM;
-      assert.equal(resolveSseSocketHighWaterMark(), SSE_SOCKET_HIGH_WATER_MARK);
+      const restoreLower = setEnv({ NEXUS_SSE_SOCKET_HWM: '1024' });
+      try {
+        assert.equal(resolveSseSocketHighWaterMark(), 1024, 'a lower value must be honored');
+      } finally {
+        restoreLower();
+      }
+      const restoreAbsent = setEnv({ NEXUS_SSE_SOCKET_HWM: undefined });
+      try {
+        assert.equal(resolveSseSocketHighWaterMark(), SSE_SOCKET_HIGH_WATER_MARK);
+      } finally {
+        restoreAbsent();
+      }
     } finally {
-      if (prev === undefined) delete process.env.NEXUS_SSE_SOCKET_HWM; else process.env.NEXUS_SSE_SOCKET_HWM = prev;
+      restoreEnv();
     }
   });
 
@@ -1805,7 +1811,7 @@ describe('security-stream (P4-T2)', () => {
       const starts = [];
       const fakeService = { url: 'http://127.0.0.1:1/injected-shared', close: async () => ({ state: 'closed', cleanup_confirmed: true }) };
       await assert.rejects(
-        () => startSharedService(homeCtx.home, 0, undefined, undefined, async () => { starts.push('start'); return fakeService; }),
+        () => startSharedService(homeCtx.home, 0, undefined, async () => { starts.push('start'); return fakeService; }),
         (error) => error === injected,
         'a later shared start refuses with the original close error',
       );

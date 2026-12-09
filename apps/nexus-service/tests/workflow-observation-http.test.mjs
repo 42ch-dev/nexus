@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
 
+import { setEnv } from './helpers/env.mjs';
 import { spawnChecked } from './helpers/spawn.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -445,6 +446,7 @@ describe('workflow-observation-http (v1.195 P1-T3 same-run SSE transport)', () =
   let trimRunId;
   let sseTestHooks;
   let drainTimeoutMs;
+  let restoreEnv;
 
   /**
    * `concurrency` is passed through when a case needs an INDEPENDENT run: the
@@ -505,7 +507,7 @@ describe('workflow-observation-http (v1.195 P1-T3 same-run SSE transport)', () =
   }
 
   before(async () => {
-    process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS = '1';
+    restoreEnv = setEnv({ NEXUS_SSE_FIRST_PULL_DELAY_MS: '1' });
     ({ sseTestHooks } = await import(join(serviceRoot, 'dist/sse.js')));
     ({ SSE_DRAIN_TIMEOUT_MS: drainTimeoutMs } = await import(join(serviceRoot, 'dist/config.js')));
     home = seededHome();
@@ -524,7 +526,7 @@ describe('workflow-observation-http (v1.195 P1-T3 same-run SSE transport)', () =
   });
 
   after(async () => {
-    delete process.env.NEXUS_SSE_FIRST_PULL_DELAY_MS;
+    restoreEnv?.();
     if (service) await service.close();
   });
 
