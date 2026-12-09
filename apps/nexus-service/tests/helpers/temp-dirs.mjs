@@ -77,6 +77,7 @@ export async function cleanupTempDirs(teardown) {
 
   const recorded = teardownErrors.splice(0);
   if (cleanupFailed) {
+    if (recorded.length === 0 && !directFailed) throw cleanupFailure;
     const errors = [...recorded];
     if (directFailed) errors.push(directFailure);
     errors.push(cleanupFailure);
