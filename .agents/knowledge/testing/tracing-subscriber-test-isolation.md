@@ -1,22 +1,24 @@
 ---
-module: nexus workspace test suite (tracing subscribers, parallel harness)
+module: nexus workspace test suite (tracing subscribers, process-global state, parallel harness)
 date: 2026-11-09
-problem_type: bug
-category: testing
+problem_type: testing_pattern
+category: testing-patterns
 severity: medium
 source_iteration: 2026-11-09-followup-critical-high
 created: 2026-11-09
-last_updated: 2026-11-09
+last_updated: 2026-12-09
 status: active
 tags:
   - tracing
   - tracing-subscriber
   - flaky-tests
   - parallel-tests
+  - environment-variables
   - ci
 applies_when:
   - '"A test asserts on captured tracing events via a per-test subscriber and passes locally but fails on CI"'
   - '"Reviewing or writing tests that install `tracing::subscriber::with_default` under the default parallel harness"'
+  - '"A test mutates process environment variables (`PATH`, `DSH_RUNTIME_BIN`) that sibling tests in the same binary read"'
 ---
 
 # Tracing-capture tests are process-global; isolate them like any other global
@@ -33,6 +35,7 @@ applies_when:
 3. **Serialize the tests that share one callsite** with a process-wide test mutex (the repo's `TRACE_TEST_LOCK` precedent in `apps/nexus42/src/commands/acp_trace.rs`). Serializing only the *writer-touching* tests is enough — do not force `--test-threads=1` globally.
 4. **Keep the behavioural assertion.** The fix removes the race, not the check: the captured-log assertion and the verdict-dimension assertions both stay. Removing or narrowing the assertion is the failure mode to avoid ("suppress the flake").
 5. **When a new CI leg runs a feature-gated test target, check that the leg actually enables the feature the tests are `cfg`'d on.** A `required-features` target or a `#[cfg(all(test, feature = "..."))]` module is silently skipped by `cargo test -p <pkg>` without the feature; the guard then exists only locally. Pair every gated target with an explicit feature-enabled CI step in an existing job (no new cache key).
+6. **Environment variables are the same process-global boundary.** A test that sets `PATH` or `DSH_RUNTIME_BIN` races every sibling in the same binary that reads them — including readers that never write — so serialize all of them in one lock domain (`#[serial_test::serial]` shares the crate-wide default key; a hand-rolled mutex must be taken by readers and writers alike, not only by the writers). Capture each variable's exact prior state with `var_os` into an `Option<OsString>` — a present value and its absence are distinct states — before mutating, and restore from `Drop` so a panic unwinds through the restore instead of leaking the mutation. Do not reach for global `--test-threads=1` and do not delete the assertion: the shared lock plus exact restore removes the interference, and the assertion is the contract under test.
 
 ## Why This Matters
 
@@ -40,9 +43,10 @@ A non-deterministic capture test is worse than a missing test: it blocks unrelat
 
 ## When to Apply
 
-Any test asserting on `tracing` output through a locally installed subscriber, in any crate, whenever the default parallel harness runs siblings that also emit the same callsite.
+Any test asserting on `tracing` output through a locally installed subscriber, in any crate, whenever the default parallel harness runs siblings that also emit the same callsite — and, by the same reasoning, any test that mutates process environment variables a sibling in the same binary reads.
 
 ## Examples
 
 - 2026-11-09 follow-up (`feature/followup-critical-high`): `quality_loop::tests::outline_five_q_nogo_info_logs_dimensions` — added a process-wide `TRACING_TEST_LOCK` over the five tests that share the `outline_five_q_check` INFO callsite, plus `rebuild_interest_cache()` inside `with_default`; the log-content assertion is unchanged; CI leg unaffected.
+- 2026-12-09 (`nexus-core-test-process-state-isolation`): `crates/nexus-core/src/host.rs` `scan_tests::EnvRestore` — `capture()` records `PATH` and `DSH_RUNTIME_BIN` as `Option<OsString>`, `Drop` re-sets an originally present value and removes an originally absent one, the env-mutating scan tests carry `#[serial_test::serial]` so they share the crate-wide lock domain, and `env_restore_restores_present_and_absent_values_on_drop_and_unwind` exercises all four restore paths (present/absent × normal drop/`catch_unwind`).
 - Related precedent: I-000329/`acp_trace.rs` writer-singleton race — same shape (process-global state), same medicine (per-test mutex + behaviour assertions), different global.
