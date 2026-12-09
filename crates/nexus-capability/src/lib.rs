@@ -419,31 +419,61 @@ impl WorkArtifactBatchProgress {
         Ok(value)
     }
 
+    /// Deliver the cancellation signal without waiting for any worker.
+    ///
+    /// The flag is set first, then the cancel gate is notified, so a worker
+    /// blocked in [`Self::wait_until_cancelled`] wakes immediately — even when
+    /// every blocking thread is busy. A caller that must then settle can queue
+    /// that wait without deadlocking behind the worker it has to release.
+    pub fn cancel_signal(&self) {
+        self.state
+            .cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        // The predicate update and the notify stay one critical section.
+        let mut cancelled = self
+            .state
+            .cancel_gate
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *cancelled = true;
+        self.state.cancel_gate.1.notify_all();
+        drop(cancelled);
+    }
+
     /// Cancel the batch and return the artifacts landed so far.
     ///
     /// The flag is set first, then the lock is taken: a publication already in
     /// flight records itself before this returns, so no renamed write is
     /// missed.
+    #[must_use]
     pub fn cancel_and_observed(&self) -> usize {
-        self.state
-            .cancelled
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        {
-            let mut cancelled = self
-                .state
-                .cancel_gate
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *cancelled = true;
-            self.state.cancel_gate.1.notify_all();
-            drop(cancelled);
-        }
+        self.cancel_signal();
         // One deadline bounds both waits: registered workers settling (and
         // removing their own prepared temps) and the final landed read.
-        let deadline = std::time::Instant::now() + PUBLICATION_SETTLEMENT_TIMEOUT;
+        self.settle_within(std::time::Instant::now() + PUBLICATION_SETTLEMENT_TIMEOUT)
+    }
+
+    /// Settle every registered publication and read the landed count, bounded
+    /// by a caller-owned `deadline`.
+    ///
+    /// The deadline is the caller's, so it covers the delay of handing this
+    /// wait to a blocking pool instead of starting only once that job runs.
+    #[must_use]
+    pub fn settle_within(&self, deadline: std::time::Instant) -> usize {
         let _ = self.wait_publications_idle_until(deadline);
         self.observed_within(deadline)
+    }
+
+    /// The last confirmed landed count, readable without the publication gate.
+    ///
+    /// Every record and publication stores this before releasing the gate, so
+    /// a held gate never hides an earlier landing.
+    #[must_use]
+    pub fn confirmed(&self) -> usize {
+        self.state
+            .confirmed
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The landed count, read without waiting past `deadline`.

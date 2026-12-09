@@ -278,9 +278,6 @@ pub(crate) trait WorkArtifactPort {
     /// Returns how many artifacts landed; a refusal carries the prefix already
     /// written before it, so a caller can undo exactly that much.
     ///
-    /// The default commits one artifact at a time, so a port that does not
-    /// batch keeps per-file behavior.
-    ///
     /// # Errors
     ///
     /// The same refusals as [`Self::commit`], for the first artifact that
@@ -291,50 +288,7 @@ pub(crate) trait WorkArtifactPort {
         work_ref: &str,
         artifacts: Vec<(PathBuf, String, OverwritePolicy)>,
         progress: &WorkArtifactBatchProgress,
-    ) -> Result<usize, BatchCommitError> {
-        let mut landed = 0;
-        for (rel_child, content, policy) in artifacts {
-            if policy == OverwritePolicy::NoReplace {
-                // The default has no atomic no-replace publication: this exact
-                // target check is a best-effort boundary for a custom executor,
-                // not the production hard-link guarantee.
-                let target = workspace_root.join("Works").join(work_ref).join(&rel_child);
-                if std::fs::symlink_metadata(&target).is_ok() {
-                    return Err(BatchCommitError {
-                        landed,
-                        error: NexusApiError::Forbidden {
-                            resource: format!("file: '{}' already exists", target.display()),
-                        },
-                    });
-                }
-            }
-            match self
-                .commit_reported(WorkArtifactWrite {
-                    workspace_root,
-                    work_ref,
-                    rel_child: &rel_child,
-                    content,
-                })
-                .await
-            {
-                Ok(()) => {
-                    landed += 1;
-                    progress.record(landed);
-                }
-                Err(refusal) => {
-                    if refusal.landed {
-                        landed += 1;
-                        progress.record(landed);
-                    }
-                    return Err(BatchCommitError {
-                        landed,
-                        error: refusal.error,
-                    });
-                }
-            }
-        }
-        Ok(landed)
-    }
+    ) -> Result<usize, BatchCommitError>;
 
     /// Reconcile one Work's `work_chapters` index with its Markdown tree.
     ///
@@ -701,7 +655,7 @@ impl FsWorkArtifactPort {
                 )
                 .await
             }
-            None => fsync_write_atomic_reported(target.clone(), write.content).await,
+            None => fsync_write_atomic_reported(target.clone(), write.content, no_replace).await,
         };
         written.map_err(|failure| {
             // A no-replace publication that found a target is a boundary
@@ -924,8 +878,8 @@ impl WorkArtifactPort for RecordingWorkArtifactPort {
     /// must undo nothing and the shared progress must not advance.
     ///
     /// A `NoReplace` entry whose target already exists refuses before it — and
-    /// everything after it — is recorded, exactly as the default batch does: a
-    /// dry run must meet the same refusal the real run would.
+    /// everything after it — is recorded, exactly as the filesystem port does:
+    /// a dry run must meet the same refusal the real run would.
     #[allow(clippy::unused_async_trait_impl)]
     async fn commit_batch(
         &self,
@@ -1886,6 +1840,39 @@ mod tests {
             std::fs::read_to_string(workspace.path().join("Works/demo/README.md")).expect("read"),
             "# user\n",
             "the existing file is left untouched"
+        );
+    }
+
+    /// A receipt-less no-replace write refuses an existing target: the
+    /// single-file path must keep the boundary the gated batch path has.
+    #[tokio::test]
+    async fn a_no_replace_write_without_a_receipt_refuses_an_existing_target() {
+        let fixture = fixture(false).await;
+        std::fs::create_dir_all(fixture.workspace.path().join("Works/demo")).expect("work dir");
+        let target = fixture.workspace.path().join("Works/demo/README.md");
+        std::fs::write(&target, "# user\n").expect("existing target");
+
+        let refusal = fixture
+            .port
+            .write_locked(
+                write(&fixture, Path::new("README.md"), "# scaffold\n"),
+                OverwritePolicy::NoReplace,
+                None,
+            )
+            .await
+            .expect_err("an existing no-replace target is refused");
+
+        assert!(!refusal.landed, "the refusal published nothing");
+        match refusal.error {
+            NexusApiError::Forbidden { resource } => {
+                assert!(resource.contains("already exists"), "{resource}");
+            }
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read"),
+            "# user\n",
+            "the existing file is untouched"
         );
     }
 
