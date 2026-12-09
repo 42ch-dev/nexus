@@ -125,15 +125,15 @@ case "$out" in
         ;;
 esac
 
-# Valid opt-out: a builtin that HAS a direct write, whose single exemption row
-# is removed from the copy, still passes only because the file is skipped. If
-# the opt-out were printed but the file still scanned, that write would be an
+# Valid opt-out: an inventoried builtin that HAS a direct write and at least
+# one exemption row. Every row for it is removed from the copy, so the file
+# must violate; a single opt-out row then skips it and the scan passes. If the
+# opt-out were printed but the file still scanned, that write would be an
 # unexempted violation, so exit 0 pins the skip rather than the message.
-VALID_OPT_OUT="crates/nexus-capability/src/builtins/essay_scaffold.rs"
+VALID_OPT_OUT="$(awk -F'\t' '$1 != "" && $1 !~ /^#/ && $2 != "-" { print $1; exit }' "$ALLOWLIST")"
 row_count="$(awk -F'\t' -v path="$VALID_OPT_OUT" '$1 == path' "$ALLOWLIST" | wc -l | tr -d ' ')"
-if [ "$row_count" -ne 1 ]; then
-    printf 'FAIL valid opt-out: %s has %s allowlist row(s), want exactly 1\n' \
-        "$VALID_OPT_OUT" "$row_count"
+if [ -z "$VALID_OPT_OUT" ] || [ "$row_count" -lt 1 ]; then
+    printf 'FAIL valid opt-out: allowlist has no inventoried exemption row to exercise\n'
     failures=$((failures + 1))
 else
     # Control: with that row stripped and no opt-out, the write must violate.
