@@ -558,19 +558,30 @@ impl ScaffoldBatch {
         let outcome =
             commit_work_bytes_batch(executor, workspace_root, work_ref, artifacts, progress).await;
         match outcome {
-            Ok(_) => {
+            Ok(landed) => {
                 self.progress = None;
-                let planned = std::mem::take(&mut self.planned);
+                let mut planned = std::mem::take(&mut self.planned);
+                // A custom executor may report fewer landings than it was
+                // handed: only the reported prefix changed the tree.
+                planned.truncate(landed);
                 self.arm(planned);
                 Ok(())
             }
             Err(failure) => {
                 // Settle any worker the refusal left in flight before arming:
                 // it may have published after the batch reported its prefix.
-                let settled = self.progress.as_ref().map_or(
-                    failure.landed,
-                    WorkArtifactBatchProgress::cancel_and_observed,
-                );
+                // The settlement waits for a held publication gate, so it runs
+                // on the blocking pool instead of stalling this async worker;
+                // `Drop` keeps the synchronous form for cancellation.
+                let settlement = self.progress.clone();
+                let settled = match settlement {
+                    Some(progress) => {
+                        tokio::task::spawn_blocking(move || progress.cancel_and_observed())
+                            .await
+                            .unwrap_or(failure.landed)
+                    }
+                    None => failure.landed,
+                };
                 self.progress = None;
                 let mut planned = std::mem::take(&mut self.planned);
                 planned.truncate(settled.max(failure.landed));
@@ -1602,6 +1613,93 @@ mod tests {
             std::fs::read_to_string(&target).expect("read target"),
             "# user\n",
             "rollback restores the snapshot"
+        );
+    }
+
+    /// A custom executor whose batch lands only the first artifact and reports
+    /// exactly that one, leaving the rest unattempted.
+    struct ShortOkBatch {
+        workspace_root: PathBuf,
+    }
+
+    #[async_trait::async_trait]
+    impl WorkspaceExecutor for ShortOkBatch {
+        fn workspace_root(&self) -> Result<PathBuf, CapabilityError> {
+            Ok(self.workspace_root.clone())
+        }
+
+        async fn open(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact_batch(
+            &self,
+            batch: WorkArtifactBatchInput,
+        ) -> Result<usize, WorkArtifactBatchError> {
+            let first = batch.artifacts.first().expect("one staged artifact");
+            let target = Path::new(&batch.workspace_root)
+                .join("Works")
+                .join(&batch.work_ref)
+                .join(&first.rel_child);
+            std::fs::create_dir_all(target.parent().expect("parent")).expect("work dir");
+            std::fs::write(&target, &first.content).expect("land the first artifact");
+            batch.progress.record(1);
+            Ok(1)
+        }
+    }
+
+    /// A batch that reports fewer landings than it was handed arms only the
+    /// reported prefix: an unattempted path is never armed for deletion.
+    #[tokio::test]
+    async fn a_short_ok_batch_arms_only_the_reported_prefix() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let workspace = tmp.path();
+        let executor = ShortOkBatch {
+            workspace_root: workspace.to_path_buf(),
+        };
+        let mut batch = ScaffoldBatch::new(false);
+        batch
+            .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+            .expect("stage the first artifact");
+        batch
+            .write_file(workspace, "demo", Path::new("AGENTS.md"), "# agents\n")
+            .expect("stage the second artifact");
+
+        batch
+            .flush(&executor, workspace, "demo")
+            .await
+            .expect("a short ok is a success");
+        assert_eq!(
+            batch.created_files,
+            vec![workspace.join("Works/demo/README.md")],
+            "only the reported prefix is armed"
+        );
+
+        // Another writer takes the unattempted path before rollback runs.
+        let unattempted = workspace.join("Works/demo/AGENTS.md");
+        std::fs::write(&unattempted, "# another writer\n").expect("late writer");
+
+        drop(batch);
+        assert!(
+            !workspace.join("Works/demo/README.md").exists(),
+            "the reported prefix is still rolled back"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&unattempted).expect("read target"),
+            "# another writer\n",
+            "an unattempted entry is never armed for deletion"
         );
     }
 

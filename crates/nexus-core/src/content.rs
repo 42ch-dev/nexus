@@ -354,7 +354,7 @@ fn staged_temp_path(target: &Path) -> PathBuf {
 /// like the old `tokio::fs::rename`. A panic mid-commit would surface as a
 /// join error with the rename potentially already applied, not a rollback.
 pub async fn fsync_write_atomic(target: PathBuf, content: String) -> std::io::Result<()> {
-    fsync_write_atomic_reported(target, content)
+    fsync_write_atomic_reported(target, content, false)
         .await
         .map_err(|failure| failure.error)
 }
@@ -366,12 +366,17 @@ pub async fn fsync_write_atomic(target: PathBuf, content: String) -> std::io::Re
 /// failure happens after it, so the target holds the new content even though
 /// the write reports an error. A caller that tracks which writes changed the
 /// tree must count such a write as landed instead of assuming it did not.
+///
+/// `no_replace` publishes only when the target does not exist yet; every
+/// receipt-less caller that commits an `OverwritePolicy::NoReplace` entry
+/// passes it here, exactly like the guarded form.
 pub async fn fsync_write_atomic_reported(
     target: PathBuf,
     content: String,
+    no_replace: bool,
 ) -> Result<(), AtomicWriteFailure> {
     let temp_path = staged_temp_path(&target);
-    fsync_write_atomic_reported_at(target, temp_path, content, None, false).await
+    fsync_write_atomic_reported_at(target, temp_path, content, None, no_replace).await
 }
 
 /// [`fsync_write_atomic_reported`] under a batch's publication gate.
@@ -1897,7 +1902,7 @@ mod tests {
         std::fs::write(&target, "old bytes").expect("seed target");
         inject_post_rename_failure(&target);
 
-        let failure = fsync_write_atomic_reported(target.clone(), "new bytes".to_string())
+        let failure = fsync_write_atomic_reported(target.clone(), "new bytes".to_string(), false)
             .await
             .expect_err("the injected failure reports after the rename");
 
@@ -1909,7 +1914,7 @@ mod tests {
         );
 
         // One-shot: the next write to the same target succeeds.
-        fsync_write_atomic_reported(target.clone(), "later bytes".to_string())
+        fsync_write_atomic_reported(target.clone(), "later bytes".to_string(), false)
             .await
             .expect("the injection is consumed");
         assert_eq!(

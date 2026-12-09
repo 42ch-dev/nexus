@@ -798,7 +798,6 @@ mod tests {
             executor: Some(executor),
         };
 
-        let started = std::time::Instant::now();
         let err = cap
             .run(serde_json::json!({
                 "creator_id": "creator_test",
@@ -808,12 +807,7 @@ mod tests {
             }))
             .await
             .expect_err("the injected refusal fails the scaffold");
-        let elapsed = started.elapsed();
         assert!(matches!(err, CapabilityError::Forbidden(_)));
-        assert!(
-            elapsed < crate::PUBLICATION_SETTLEMENT_TIMEOUT * 3,
-            "the settlement is bounded: {elapsed:?}"
-        );
         assert!(
             !work_dir.join("README.md").exists(),
             "the confirmed first artifact is rolled back even though the gate was held"

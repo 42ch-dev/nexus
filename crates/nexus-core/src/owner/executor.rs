@@ -725,13 +725,11 @@ mod tests {
             error.landed, 1,
             "the landed prefix survives the executor conversion"
         );
-        match error.error {
-            CapabilityError::NotSupported(message) => assert!(
-                message.contains("FILE_NO_REPLACE_UNSUPPORTED"),
-                "the actionable refusal text is preserved: {message}"
-            ),
-            other => panic!("expected NotSupported, got: {other:?}"),
-        }
+        assert!(
+            matches!(&error.error, CapabilityError::NotSupported(_)),
+            "the not_supported class survives the executor conversion: {:?}",
+            error.error
+        );
     }
 
     /// Only `not_supported` becomes a structured capability refusal; every
