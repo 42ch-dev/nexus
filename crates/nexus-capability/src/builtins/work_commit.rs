@@ -588,14 +588,20 @@ impl ScaffoldBatch {
                 let settled = match &settlement {
                     Some(progress) => {
                         progress.cancel_signal();
-                        // One deadline covers the queue delay and both waits.
+                        // One deadline covers the queue delay, the settlement
+                        // and this join: a worker that cannot finish must not
+                        // hold the refusal past the bound.
                         let deadline =
                             std::time::Instant::now() + crate::PUBLICATION_SETTLEMENT_TIMEOUT;
                         let retained = progress.clone();
                         let settling = progress.clone();
-                        tokio::task::spawn_blocking(move || settling.settle_within(deadline))
-                            .await
-                            .unwrap_or_else(|_| retained.confirmed().max(floor))
+                        let join =
+                            tokio::task::spawn_blocking(move || settling.settle_within(deadline));
+                        match tokio::time::timeout_at(deadline.into(), join).await {
+                            Ok(Ok(observed)) => observed,
+                            Ok(Err(_join)) => retained.confirmed().max(floor),
+                            Err(_elapsed) => retained.confirmed().max(floor),
+                        }
                     }
                     None => floor,
                 };
@@ -1918,6 +1924,104 @@ mod tests {
                 "the refusal landed nothing"
             );
             drop(batch);
+        });
+    }
+
+    /// A publication worker that receives the cancellation signal and then
+    /// keeps the only blocking slot past the settlement deadline.
+    struct CancelThenHoldSlot;
+
+    #[async_trait::async_trait]
+    impl WorkspaceExecutor for CancelThenHoldSlot {
+        async fn open(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceOpenInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceOpenOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit(
+            &self,
+            _input: nexus_contracts::local::orchestration::WorkspaceCommitInput,
+        ) -> Result<nexus_contracts::local::orchestration::WorkspaceCommitOutput, CapabilityError>
+        {
+            Err(CapabilityError::WorkerUnavailable)
+        }
+
+        async fn commit_work_artifact_batch(
+            &self,
+            batch: WorkArtifactBatchInput,
+        ) -> Result<usize, WorkArtifactBatchError> {
+            let first = batch.artifacts.first().expect("one staged artifact");
+            let target = Path::new(&batch.workspace_root)
+                .join("Works")
+                .join(&batch.work_ref)
+                .join(&first.rel_child);
+            std::fs::create_dir_all(target.parent().expect("parent")).expect("work dir");
+            std::fs::write(&target, &first.content).expect("land the first artifact");
+
+            let progress = batch.progress.clone();
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                let _registration = progress.register_publication();
+                let _ = started_tx.send(());
+                let _ = progress.wait_until_cancelled(std::time::Duration::from_secs(2));
+                // Cancelled, yet deliberately holds the slot past the deadline.
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            });
+            started_rx.await.expect("the pool worker registered");
+            Err(WorkArtifactBatchError {
+                landed: 1,
+                error: CapabilityError::Forbidden("refused while the pool stays held".into()),
+            })
+        }
+    }
+
+    /// A settlement job that cannot run before the deadline must not hold the
+    /// refusal: the join is bounded, and the prefix is already armed.
+    #[test]
+    fn a_join_that_outlives_the_settlement_deadline_keeps_the_armed_prefix() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .expect("test runtime");
+
+        runtime.block_on(async {
+            let tmp = tempfile::tempdir().expect("tmpdir");
+            let workspace = tmp.path();
+            let executor = CancelThenHoldSlot;
+            let mut batch = ScaffoldBatch::new(false);
+            batch
+                .write_file(workspace, "demo", Path::new("README.md"), "# scaffold\n")
+                .expect("stage the first artifact");
+            batch
+                .write_file(workspace, "demo", Path::new("AGENTS.md"), "# agents\n")
+                .expect("stage the second artifact");
+            let target = workspace.join("Works/demo/README.md");
+
+            let refusal = tokio::time::timeout(
+                crate::PUBLICATION_SETTLEMENT_TIMEOUT + std::time::Duration::from_secs(1),
+                batch.flush(&executor, workspace, "demo"),
+            )
+            .await
+            .expect("the refusal returns inside the settlement bound")
+            .expect_err("the batch refuses");
+            assert!(
+                matches!(refusal, CapabilityError::Forbidden(_)),
+                "expected the injected refusal, got: {refusal}"
+            );
+            assert_eq!(
+                batch.created_files,
+                vec![target.clone()],
+                "the refusal's prefix is armed and stays armed"
+            );
+            assert!(target.is_file(), "rollback has not run yet");
+
+            drop(batch);
+            assert!(!target.exists(), "rollback removes the armed prefix");
         });
     }
 
