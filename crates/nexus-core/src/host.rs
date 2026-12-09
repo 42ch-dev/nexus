@@ -2210,8 +2210,111 @@ impl ActorSessionKey {
 mod scan_tests {
     use super::*;
 
+    /// Restores `PATH` and `DSH_RUNTIME_BIN` to their exact prior state on drop,
+    /// absence included, so a failed assertion cannot leak env into another test.
+    #[cfg(unix)]
+    struct EnvRestore {
+        path: Option<std::ffi::OsString>,
+        dsh_runtime_bin: Option<std::ffi::OsString>,
+    }
+
+    #[cfg(unix)]
+    impl EnvRestore {
+        fn capture() -> Self {
+            Self {
+                path: std::env::var_os("PATH"),
+                dsh_runtime_bin: std::env::var_os("DSH_RUNTIME_BIN"),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            for (name, value) in [
+                ("PATH", self.path.take()),
+                ("DSH_RUNTIME_BIN", self.dsh_runtime_bin.take()),
+            ] {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+
+    /// `EnvRestore` must put both variables back exactly — present value or
+    /// absence — even when the guarded scope ends through a panic.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
+    fn env_restore_restores_present_and_absent_values_on_drop_and_unwind() {
+        use std::ffi::OsString;
+
+        let _outer = EnvRestore::capture();
+        let present_path = OsString::from("/tmp/env-restore-present-path");
+        let present_dsh = OsString::from("/tmp/env-restore-present-dsh");
+        let mutated_path = OsString::from("/tmp/env-restore-mutated-path");
+        let mutated_dsh = OsString::from("/tmp/env-restore-mutated-dsh");
+
+        // Present values are restored when the guarded scope drops normally.
+        std::env::set_var("PATH", &present_path);
+        std::env::set_var("DSH_RUNTIME_BIN", &present_dsh);
+        {
+            let _inner = EnvRestore::capture();
+            std::env::set_var("PATH", &mutated_path);
+            std::env::set_var("DSH_RUNTIME_BIN", &mutated_dsh);
+        }
+        assert_eq!(std::env::var_os("PATH").as_ref(), Some(&present_path));
+        assert_eq!(
+            std::env::var_os("DSH_RUNTIME_BIN").as_ref(),
+            Some(&present_dsh)
+        );
+
+        // Absence is restored when the guarded scope drops normally.
+        std::env::remove_var("PATH");
+        std::env::remove_var("DSH_RUNTIME_BIN");
+        {
+            let _inner = EnvRestore::capture();
+            std::env::set_var("PATH", &mutated_path);
+            std::env::set_var("DSH_RUNTIME_BIN", &mutated_dsh);
+        }
+        assert_eq!(std::env::var_os("PATH"), None);
+        assert_eq!(std::env::var_os("DSH_RUNTIME_BIN"), None);
+
+        // Present values are restored when the guarded scope unwinds.
+        std::env::set_var("PATH", &present_path);
+        std::env::set_var("DSH_RUNTIME_BIN", &present_dsh);
+        let unwound = std::panic::catch_unwind(|| {
+            let _inner = EnvRestore::capture();
+            std::env::set_var("PATH", &mutated_path);
+            std::env::set_var("DSH_RUNTIME_BIN", &mutated_dsh);
+            panic!("the guarded scope must unwind");
+        });
+        assert!(unwound.is_err(), "the guarded scope must unwind");
+        assert_eq!(std::env::var_os("PATH").as_ref(), Some(&present_path));
+        assert_eq!(
+            std::env::var_os("DSH_RUNTIME_BIN").as_ref(),
+            Some(&present_dsh)
+        );
+
+        // Absence is restored when the guarded scope unwinds.
+        std::env::remove_var("PATH");
+        std::env::remove_var("DSH_RUNTIME_BIN");
+        let unwound = std::panic::catch_unwind(|| {
+            let _inner = EnvRestore::capture();
+            std::env::set_var("PATH", &mutated_path);
+            std::env::set_var("DSH_RUNTIME_BIN", &mutated_dsh);
+            panic!("the guarded scope must unwind");
+        });
+        assert!(unwound.is_err(), "the guarded scope must unwind");
+        assert_eq!(std::env::var_os("PATH"), None);
+        assert_eq!(std::env::var_os("DSH_RUNTIME_BIN"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
     fn repair_scan_lists_a_working_candidate_over_a_stale_enabled_entry() {
         let dir = tempfile::tempdir().expect("tempdir");
         let binary = dir.path().join("claude");
@@ -2349,13 +2452,11 @@ mod scan_tests {
     /// bare existing file would save a provider the launcher cannot start.
     #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn dsh_env_override_is_installed_only_when_executable() {
         use std::os::unix::fs::PermissionsExt;
 
-        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = ENV_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _env = EnvRestore::capture();
 
         let dir = tempfile::tempdir().expect("tempdir");
         let empty_path = dir.path().join("empty-path");
@@ -2367,7 +2468,6 @@ mod scan_tests {
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755))
             .expect("chmod");
 
-        let previous_path = std::env::var_os("PATH");
         std::env::set_var("PATH", &empty_path);
         let scan = |value: &std::path::Path| {
             std::env::set_var("DSH_RUNTIME_BIN", value);
@@ -2380,11 +2480,5 @@ mod scan_tests {
 
         assert!(!scan(&plain).installed, "non-executable override");
         assert!(scan(&executable).installed, "executable override");
-
-        std::env::remove_var("DSH_RUNTIME_BIN");
-        match previous_path {
-            Some(path) => std::env::set_var("PATH", path),
-            None => std::env::remove_var("PATH"),
-        }
     }
 }
