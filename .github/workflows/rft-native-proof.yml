@@ -78,7 +78,7 @@ on:
     # fastest row, so this is the drift check that covers the other rows.
     - cron: '30 2 * * *'
   push:
-    branches: [main, iteration/v1.189]
+    branches: [main]
     paths: &proof-paths
       - 'packages/nexus-native/**'
       - 'packages/nexus-native-*/**'
@@ -86,7 +86,7 @@ on:
       - 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py'
       - '.github/workflows/rft-native-proof.yml'
   pull_request:
-    branches: [main, iteration/v1.189]
+    branches: [main]
     paths: *proof-paths
 
 concurrency:
