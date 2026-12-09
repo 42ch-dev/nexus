@@ -125,6 +125,7 @@ impl Drop for EnvVar {
 ///
 /// The snapshot that drop restores and the write both happen inside one domain
 /// acquisition, so no sibling test can swap `PATH` in between.
+#[cfg(unix)]
 #[must_use]
 pub fn prepend_path(dir: &Path) -> EnvVar {
     let guard = EnvVar::capture("PATH");
