@@ -1,9 +1,13 @@
 ---
 module: nexus workspace test suite (tracing subscribers, process-global state, parallel harness)
 date: 2026-11-09
-problem_type: testing_pattern
+problem_type: test_failure
 category: testing
 severity: medium
+symptoms:
+  - Tests asserting on process-global state pass alone but fail under the parallel test harness.
+root_cause: Process-global state is shared by sibling tests without a common lock domain or exact restoration.
+resolution_type: test_fix
 source_iteration: 2026-11-09-followup-critical-high
 created: 2026-11-09
 last_updated: 2026-12-09
