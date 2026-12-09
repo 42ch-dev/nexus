@@ -3,8 +3,8 @@ import { test } from 'node:test';
 
 import { setEnv } from './env.mjs';
 
-// Each probe key carries the pid and a per-process sequence number, so it cannot
-// collide with ambient configuration or another test in this file.
+// Each probe key carries the pid and a per-process sequence number, which keeps
+// this file's tests apart; ownKey captures and preserves any inherited collision.
 let keySeq = 0;
 function freshKey(label) {
   keySeq += 1;
