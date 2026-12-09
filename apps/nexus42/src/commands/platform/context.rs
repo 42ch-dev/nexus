@@ -1755,16 +1755,21 @@ mod tests {
 
     #[test]
     fn lore_activation_off_switch_env_wrapper() {
-        std::env::remove_var("NEXUS_MCA_LORE_ACTIVATION");
-        assert!(
-            !lore_activation_env_is_off(),
-            "unset must keep activation on"
-        );
-        std::env::set_var("NEXUS_MCA_LORE_ACTIVATION", "off");
-        assert!(lore_activation_env_is_off(), "off must disable activation");
-        std::env::set_var("NEXUS_MCA_LORE_ACTIVATION", "1");
-        assert!(!lore_activation_env_is_off(), "=1 must keep activation on");
-        std::env::remove_var("NEXUS_MCA_LORE_ACTIVATION");
+        {
+            let _unset = crate::testutil::EnvVar::remove("NEXUS_MCA_LORE_ACTIVATION");
+            assert!(
+                !lore_activation_env_is_off(),
+                "unset must keep activation on"
+            );
+        }
+        {
+            let _off = crate::testutil::EnvVar::set("NEXUS_MCA_LORE_ACTIVATION", "off");
+            assert!(lore_activation_env_is_off(), "off must disable activation");
+        }
+        {
+            let _on = crate::testutil::EnvVar::set("NEXUS_MCA_LORE_ACTIVATION", "1");
+            assert!(!lore_activation_env_is_off(), "=1 must keep activation on");
+        }
     }
 
     /// Build a `MomentContext` carrying the full enriched surface (activation

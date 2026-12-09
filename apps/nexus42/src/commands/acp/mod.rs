@@ -1039,8 +1039,7 @@ mod tests {
         let result = cmd_agent_use("test-agent", &config);
         assert!(result.is_err());
 
-        let tmp = tempfile::tempdir().expect("tempdir");
-        std::env::set_var("HOME", tmp.path());
+        let _home = crate::testutil::isolated_home();
         config.active_creator_id = Some("ctr_test".to_string());
         let result = cmd_agent_use("test-agent", &config);
         drop(result);

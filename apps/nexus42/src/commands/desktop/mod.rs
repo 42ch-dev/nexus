@@ -119,9 +119,9 @@ fn repo_root() -> Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::cli::{Cli, Commands};
+    use crate::testutil::{prepend_path, EnvVar};
     use clap::error::ErrorKind;
     use clap::Parser;
-    use std::ffi::OsString;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -148,31 +148,6 @@ mod tests {
             .lines()
             .map(str::to_owned)
             .collect()
-    }
-
-    /// Prepends a stub directory to this process's `PATH` until dropped.
-    struct StubPath(Option<OsString>);
-
-    impl StubPath {
-        fn prepend(dir: &Path) -> Self {
-            let previous = std::env::var_os("PATH");
-            let mut value = dir.as_os_str().to_os_string();
-            if let Some(previous) = &previous {
-                value.push(":");
-                value.push(previous);
-            }
-            std::env::set_var("PATH", value);
-            Self(previous)
-        }
-    }
-
-    impl Drop for StubPath {
-        fn drop(&mut self) {
-            match &self.0 {
-                Some(previous) => std::env::set_var("PATH", previous),
-                None => std::env::remove_var("PATH"),
-            }
-        }
     }
 
     fn host_arch() -> &'static str {
@@ -239,10 +214,9 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial]
     async fn bundle_forwards_arch_to_the_packaging_entry_at_repo_root() {
         let stub = stub_pnpm(0);
-        let _path = StubPath::prepend(stub.path());
+        let _path = prepend_path(stub.path());
 
         run(DesktopCommand::Bundle {
             arch: Some("x64".to_string()),
@@ -265,10 +239,9 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial]
     async fn bundle_defaults_to_the_host_architecture() {
         let stub = stub_pnpm(0);
-        let _path = StubPath::prepend(stub.path());
+        let _path = prepend_path(stub.path());
 
         run(DesktopCommand::Bundle { arch: None })
             .await
@@ -281,10 +254,9 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial]
     async fn bundle_propagates_packaging_failure() {
         let stub = stub_pnpm(7);
-        let _path = StubPath::prepend(stub.path());
+        let _path = prepend_path(stub.path());
 
         let error = run(DesktopCommand::Bundle {
             arch: Some("arm64".to_string()),
@@ -314,24 +286,17 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial]
     async fn bundle_ignores_ambient_signing_environment() {
         let stub = stub_pnpm(0);
-        let _path = StubPath::prepend(stub.path());
-        let previous = std::env::var_os("APPLE_SIGNING_IDENTITY");
-        std::env::set_var(
+        let _path = prepend_path(stub.path());
+        let _signing = EnvVar::set(
             "APPLE_SIGNING_IDENTITY",
             "Developer ID Application: Acme (TEAMID)",
         );
 
-        let outcome = run(DesktopCommand::Bundle { arch: None }).await;
-
-        match previous {
-            Some(previous) => std::env::set_var("APPLE_SIGNING_IDENTITY", previous),
-            None => std::env::remove_var("APPLE_SIGNING_IDENTITY"),
-        }
-
-        outcome.expect("ambient signing credentials do not change the unsigned lane");
+        run(DesktopCommand::Bundle { arch: None })
+            .await
+            .expect("ambient signing credentials do not change the unsigned lane");
         assert_eq!(
             recorded_invocation(stub.path())[1..],
             ["build:desktop", "--", "--arch", host_arch()],
