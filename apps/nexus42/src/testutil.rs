@@ -4,7 +4,9 @@
 //! management to prevent race conditions under parallel test execution.
 
 use std::ffi::{OsStr, OsString};
+use std::marker::PhantomData;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 
@@ -44,12 +46,17 @@ fn acquire_env_domain() -> EnvDomainGuard {
     }
     state.owner = Some(me);
     state.depth += 1;
-    EnvDomainGuard
+    drop(state);
+    EnvDomainGuard(PhantomData)
 }
 
 /// One acquisition of the shared environment domain, released once the last
 /// nested guard drops.
-struct EnvDomainGuard;
+///
+/// Not `Send`: the domain is re-entrant per thread, so a guard must be dropped
+/// on the thread that took it — the same constraint the `MutexGuard` it
+/// replaced carried.
+struct EnvDomainGuard(PhantomData<Rc<()>>);
 
 impl Drop for EnvDomainGuard {
     fn drop(&mut self) {
