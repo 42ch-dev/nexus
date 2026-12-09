@@ -847,6 +847,7 @@ mod tests {
     /// `None` for commands not on PATH (not hanging, not panicking).
     #[test]
     fn find_command_returns_none_for_missing_command() {
+        let _lock = crate::test_support::PROCESS_ENV_LOCK.blocking_lock();
         let result = find_command(&[], "nexus42_nonexistent_command_99999");
         assert!(
             result.is_none(),
