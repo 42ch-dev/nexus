@@ -7,6 +7,8 @@ import { after, before, describe, test } from 'node:test';
 import { spawnChecked } from './helpers/spawn.mjs';
 import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
+after(() => cleanupTempDirs(async () => {}));
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const serviceRoot = join(__dirname, '..');
 
@@ -60,9 +62,9 @@ describe('domain-http (P5-T1)', () => {
     baseUrl = service.url;
   });
 
-  after(() => cleanupTempDirs(async () => {
+  after(async () => {
     if (service) await service.close();
-  }));
+  });
 
   test('retired reference/kb routes answer a typed 501 route_not_migrated', async () => {
     for (const path of [

@@ -6,6 +6,8 @@ import { after, before, describe, test } from 'node:test';
 import { spawnChecked } from './helpers/spawn.mjs';
 import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
+after(() => cleanupTempDirs(async () => {}));
+
 /**
  * The curated discriminator rides `error.details.field`: the wire vocabulary
  * has no `world_id_required` code, so the core guard's
@@ -71,9 +73,9 @@ describe('create-work world_id curated refusal (v1.215 P1 T2)', () => {
     baseUrl = service.url;
   });
 
-  after(() => cleanupTempDirs(async () => {
+  after(async () => {
     if (service) await service.close();
-  }));
+  });
 
   test('an absent world_id key lands on the curated world_id_required 400', async () => {
     const { world_id: _omitted, ...withoutWorld } = WORK_BODY;

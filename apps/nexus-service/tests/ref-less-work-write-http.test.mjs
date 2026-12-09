@@ -7,6 +7,8 @@ import { after, before, describe, test } from 'node:test';
 import { spawnChecked } from './helpers/spawn.mjs';
 import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
+after(() => cleanupTempDirs(async () => {}));
+
 /**
  * This is a self-contained file per the `apps/nexus-service/tests/` convention:
  * each file owns its service fixture (it seeds and starts its own bounded
@@ -83,9 +85,9 @@ describe('ref-less work write refusal over HTTP (v1.210 P2 T2)', () => {
     baseUrl = service.url;
   });
 
-  after(() => cleanupTempDirs(async () => {
+  after(async () => {
     if (service) await service.close();
-  }));
+  });
 
   test('each write route refuses a ref-less Work with the typed 400 discriminator', async () => {
     const created = await jsonFetch(`${baseUrl}/v1/daemon/works`, {

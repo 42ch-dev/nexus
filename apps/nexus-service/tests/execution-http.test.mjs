@@ -9,6 +9,8 @@ import { after, before, describe, test } from 'node:test';
 import { spawnChecked } from './helpers/spawn.mjs';
 import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
+after(() => cleanupTempDirs(async () => {}));
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
@@ -71,9 +73,9 @@ describe('execution-http (P5-T3)', () => {
     baseUrl = service.url;
   });
 
-  after(() => cleanupTempDirs(async () => {
+  after(async () => {
     if (service) await service.close();
-  }));
+  });
 
   test('provider selection and interrupted execution', async () => {
     const catalog = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/providers`);

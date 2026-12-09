@@ -10,6 +10,8 @@ import { setEnv } from './helpers/env.mjs';
 import { spawnChecked } from './helpers/spawn.mjs';
 import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
+after(() => cleanupTempDirs(async () => {}));
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
@@ -525,10 +527,10 @@ describe('workflow-observation-http (v1.195 P1-T3 same-run SSE transport)', () =
     }));
   });
 
-  after(() => cleanupTempDirs(async () => {
+  after(async () => {
     restoreEnv?.();
     if (service) await service.close();
-  }));
+  });
 
   test('same run replay: retained frames carry the inspected root run id and the cursor is exact', async () => {
     const inspected = await jsonFetch(`${base}/v1/daemon/orchestration/sessions/${parkRunId}`);

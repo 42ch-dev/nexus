@@ -12,6 +12,8 @@ import { setEnv } from './helpers/env.mjs';
 import { spawnChecked } from './helpers/spawn.mjs';
 import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
+after(() => cleanupTempDirs(async () => {}));
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
@@ -364,10 +366,10 @@ describe('security-stream (P4-T2)', () => {
     assert.equal(status.payload.runtime_mode, 'provider_enabled');
   });
 
-  after(() => cleanupTempDirs(async () => {
+  after(async () => {
     const failure = await settleTeardown(null, () => destroyTrackedSockets(), () => stopSharedService());
     if (failure) throw failure;
-  }));
+  });
 
   test('configured key, wrong key, origin, SSE, and TLS are denied before fixture mutation', async () => {
     requireServiceClean();
