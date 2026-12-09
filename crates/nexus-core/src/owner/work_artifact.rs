@@ -156,8 +156,10 @@ pub(crate) enum OverwritePolicy {
     /// The write publishes only when the target does not exist yet.
     ///
     /// Publication is a hard link, so it requires a filesystem that supports
-    /// them; one that refuses is reported as `FILE_NO_REPLACE_UNSUPPORTED`
-    /// and the target is left untouched.
+    /// them; one that refuses the link itself is reported as
+    /// `FILE_NO_REPLACE_UNSUPPORTED` and the target is left untouched. An
+    /// existing target, a permission denial and a storage failure keep their
+    /// own refusals.
     NoReplace,
 }
 
@@ -217,21 +219,48 @@ impl From<WriteRefusal> for NexusApiError {
 /// link itself.
 ///
 /// A target that appeared since staging is the refusal the policy promises.
-/// Any other link failure (EPERM/EOPNOTSUPP/… — a filesystem that cannot
-/// hard-link) is a distinct, actionable refusal, never a silent replacement.
+/// Only an error kind the hard link itself cannot work around
+/// (`Unsupported`/`InvalidInput`, e.g. EOPNOTSUPP/EINVAL — a filesystem or
+/// path shape that cannot hard-link) is the permanent
+/// `FILE_NO_REPLACE_UNSUPPORTED` refusal. A permission denial is forbidden but
+/// not permanent-unsupported, and every storage or transient condition
+/// (ENOSPC/EDQUOT/EMLINK/ENOENT/ENOTDIR/…) is an internal write failure: none
+/// of them may read as "this filesystem will never hard-link".
 fn no_replace_link_refusal(target: &Path, failure: &AtomicWriteFailure) -> Option<NexusApiError> {
     if !failure.link_refused {
         return None;
     }
-    if failure.error.kind() == std::io::ErrorKind::AlreadyExists {
+    let kind = failure.error.kind();
+    if kind == std::io::ErrorKind::AlreadyExists {
         return Some(NexusApiError::Forbidden {
             resource: format!("file: '{}' already exists", target.display()),
         });
     }
-    Some(NexusApiError::Coded {
-        code: "not_supported".to_string(),
-        message: format!(
-            "FILE_NO_REPLACE_UNSUPPORTED: cannot publish {} without replacing it: the filesystem refused the hard link ({}). A no-replace Work write requires a filesystem that supports hard links.",
+    if kind == std::io::ErrorKind::PermissionDenied {
+        return Some(NexusApiError::Forbidden {
+            resource: format!(
+                "file: '{}': permission denied publishing without replacing it ({})",
+                target.display(),
+                failure.error
+            ),
+        });
+    }
+    if matches!(
+        kind,
+        std::io::ErrorKind::Unsupported | std::io::ErrorKind::InvalidInput
+    ) {
+        return Some(NexusApiError::Coded {
+            code: "not_supported".to_string(),
+            message: format!(
+                "FILE_NO_REPLACE_UNSUPPORTED: cannot publish {} without replacing it: the filesystem refused the hard link ({}). A no-replace Work write requires a filesystem that supports hard links.",
+                target.display(),
+                failure.error
+            ),
+        });
+    }
+    Some(NexusApiError::Internal {
+        category: format!(
+            "FILE_WRITE_FAILED: failed to publish {} without replacing it: {}",
             target.display(),
             failure.error
         ),
@@ -1876,37 +1905,78 @@ mod tests {
         );
     }
 
-    /// A no-replace refusal is classified from the link stage: an existing
-    /// target keeps the target-exists refusal, and a filesystem that cannot
-    /// hard-link gets the distinct unsupported refusal.
+    /// A no-replace refusal is classified from the link stage's I/O kind: an
+    /// existing target and a permission denial stay forbidden, only a
+    /// filesystem that cannot hard-link gets the permanent unsupported
+    /// refusal, and every storage/transient failure stays a write failure.
     #[test]
-    fn a_no_replace_link_refusal_is_classified() {
-        let failure = |kind, link_refused| AtomicWriteFailure {
+    fn a_no_replace_link_refusal_is_classified_by_its_io_kind() {
+        let target = Path::new("Works/demo/README.md");
+        let failure = |kind| AtomicWriteFailure {
             landed: false,
             error: std::io::Error::from(kind),
-            link_refused,
+            link_refused: true,
         };
-        let target = Path::new("Works/demo/README.md");
+
+        for (kind, expected) in [
+            (std::io::ErrorKind::AlreadyExists, "already exists"),
+            (std::io::ErrorKind::PermissionDenied, "permission denied"),
+        ] {
+            match no_replace_link_refusal(target, &failure(kind)) {
+                Some(NexusApiError::Forbidden { resource }) => {
+                    assert!(resource.contains(expected), "{kind:?}: {resource}");
+                }
+                other => panic!("{kind:?}: expected Forbidden, got {other:?}"),
+            }
+        }
+
+        for kind in [
+            std::io::ErrorKind::Unsupported,
+            std::io::ErrorKind::InvalidInput,
+        ] {
+            match no_replace_link_refusal(target, &failure(kind)) {
+                Some(NexusApiError::Coded { code, message }) => {
+                    assert_eq!(code, "not_supported", "{kind:?}");
+                    assert!(
+                        message.contains("FILE_NO_REPLACE_UNSUPPORTED"),
+                        "{kind:?}: {message}"
+                    );
+                }
+                other => {
+                    panic!("{kind:?}: expected the unsupported classification, got {other:?}")
+                }
+            }
+        }
+
+        for kind in [
+            std::io::ErrorKind::StorageFull,
+            std::io::ErrorKind::QuotaExceeded,
+            std::io::ErrorKind::TooManyLinks,
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::NotADirectory,
+            std::io::ErrorKind::Other,
+        ] {
+            match no_replace_link_refusal(target, &failure(kind)) {
+                Some(NexusApiError::Internal { category }) => {
+                    assert!(
+                        category.starts_with("FILE_WRITE_FAILED"),
+                        "{kind:?}: {category}"
+                    );
+                }
+                other => panic!("{kind:?}: expected Internal FILE_WRITE_FAILED, got {other:?}"),
+            }
+        }
 
         assert!(
-            matches!(
-                no_replace_link_refusal(target, &failure(std::io::ErrorKind::AlreadyExists, true)),
-                Some(NexusApiError::Forbidden { .. })
-            ),
-            "an existing target keeps the target-exists refusal"
-        );
-        let unsupported =
-            no_replace_link_refusal(target, &failure(std::io::ErrorKind::Unsupported, true));
-        match unsupported {
-            Some(NexusApiError::Coded { code, message }) => {
-                assert_eq!(code, "not_supported");
-                assert!(message.contains("FILE_NO_REPLACE_UNSUPPORTED"), "{message}");
-            }
-            other => panic!("expected the unsupported classification, got {other:?}"),
-        }
-        assert!(
-            no_replace_link_refusal(target, &failure(std::io::ErrorKind::Unsupported, false))
-                .is_none(),
+            no_replace_link_refusal(
+                target,
+                &AtomicWriteFailure {
+                    landed: false,
+                    error: std::io::Error::from(std::io::ErrorKind::Unsupported),
+                    link_refused: false,
+                }
+            )
+            .is_none(),
             "a failure outside the link stage is not a no-replace refusal"
         );
     }
