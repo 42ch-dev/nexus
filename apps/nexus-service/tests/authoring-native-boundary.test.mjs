@@ -18,6 +18,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 
+import { setEnv } from './helpers/env.mjs';
+
 import { spawnChecked } from './helpers/spawn.mjs';
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -145,9 +147,10 @@ enabled = true
 describe('native authoring boundary', () => {
   let home;
   let service;
+  let restoreEnv;
 
   before(async () => {
-    delete process.env.NEXUS42_DAEMON_API_KEY;
+    restoreEnv = setEnv({ NEXUS42_DAEMON_API_KEY: undefined });
     home = mkdtempSync(join(tmpdir(), 'nexus-authoring-native-'));
     seedHome(home);
     const { startService } = await import(join(serviceRoot, 'dist', 'index.js'));
@@ -155,6 +158,7 @@ describe('native authoring boundary', () => {
   });
 
   after(async () => {
+    restoreEnv?.();
     if (service) await service.close().catch(() => undefined);
     if (home) rmSync(home, { recursive: true, force: true });
   });

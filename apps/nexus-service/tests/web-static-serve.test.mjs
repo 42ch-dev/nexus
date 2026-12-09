@@ -16,6 +16,8 @@ import { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, mock, test } from 'node:test';
 
+import { setEnv } from './helpers/env.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
@@ -465,16 +467,17 @@ describe('web static serve (20261019-web-static-serve)', () => {
   });
 
   describe('enabled mode (keyed)', () => {
+    let restoreEnv;
     let service;
 
     before(async () => {
-      process.env.NEXUS42_DAEMON_API_KEY = 'web-static-test-key';
+      restoreEnv = setEnv({ NEXUS42_DAEMON_API_KEY: 'web-static-test-key' });
       service = await startFixtureService(0, { webDist: webDistFixture() });
       KEYED_PORT = Number(new URL(service.url).port);
     });
 
     after(async () => {
-      delete process.env.NEXUS42_DAEMON_API_KEY;
+      restoreEnv?.();
       if (service) await withTimeout(service.close(), 8_000);
     });
 
