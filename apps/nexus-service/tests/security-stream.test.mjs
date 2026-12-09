@@ -1362,10 +1362,18 @@ describe('security-stream (P4-T2)', () => {
     const restoreEnv = setEnv({ NEXUS_SSE_SOCKET_HWM: String(1024 * 1024) });
     try {
       assert.equal(resolveSseSocketHighWaterMark(), SSE_SOCKET_HIGH_WATER_MARK, 'an over-cap value must clamp to 64 KiB');
-      process.env.NEXUS_SSE_SOCKET_HWM = '1024';
-      assert.equal(resolveSseSocketHighWaterMark(), 1024, 'a lower value must be honored');
-      delete process.env.NEXUS_SSE_SOCKET_HWM;
-      assert.equal(resolveSseSocketHighWaterMark(), SSE_SOCKET_HIGH_WATER_MARK);
+      const restoreLower = setEnv({ NEXUS_SSE_SOCKET_HWM: '1024' });
+      try {
+        assert.equal(resolveSseSocketHighWaterMark(), 1024, 'a lower value must be honored');
+      } finally {
+        restoreLower();
+      }
+      const restoreAbsent = setEnv({ NEXUS_SSE_SOCKET_HWM: undefined });
+      try {
+        assert.equal(resolveSseSocketHighWaterMark(), SSE_SOCKET_HIGH_WATER_MARK);
+      } finally {
+        restoreAbsent();
+      }
     } finally {
       restoreEnv();
     }
