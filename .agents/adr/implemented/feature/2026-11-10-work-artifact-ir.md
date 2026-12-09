@@ -308,7 +308,7 @@ The resulting standing behavior is:
 4. Novel sync still discovers canonical `Stories/*.md`.
 5. The Work port has no Workflow IR compile/runtime dependency.
 6. First-write parent creation matches prior tool behavior.
-7. The P5 guard rejects new direct writes outside its four exact exemptions — three scaffold rollback restores and the `work_commit.rs` test-support recorder — and its one separately validated non-Work fallback (`execute_write_file`, reached only after Work paths route to the port); the inventory is the six named modules plus the `crates/nexus-capability/src/builtins/*.rs` glob, and the other 30 workspace members, including `apps/nexus42`, are unscanned.
+7. The P5 guard rejects new direct writes outside its three exact exemptions — one merged `ScaffoldBatch::drop` rollback restore and two test-support recorders — and its one separately validated non-Work fallback (`execute_write_file`, reached only after Work paths route to the port); the inventory is the six named modules plus the `crates/nexus-capability/src/builtins/*.rs` glob, and the other 30 workspace members, including `apps/nexus42`, are unscanned.
 
 The open costs and design sensitivities are explicit:
 
@@ -319,7 +319,7 @@ The open costs and design sensitivities are explicit:
 5. Layout freezing versus profile-specific path maps must preserve sync and preset assumptions.
 6. Review-report parsing stays pure; the port owns I/O.
 7. Multi-volume paths use validated builders or patterns without duplicating path rules.
-8. Scaffold rollback and mixed FS+DB transaction ordering must remain atomic around IR revision changes; the three exact rollback exemptions are the bounded residue.
+8. Scaffold rollback and mixed FS+DB transaction ordering must remain atomic around IR revision changes; the one merged rollback exemption is the bounded residue.
 9. `WorkLock` holder-kind conventions distinguish tool, HTTP, and CLI acquisitions without weakening serialization.
 
 References for the implementation anchors and sibling contracts are [orchestration-engine.md](../../../../docs/specs/orchestration/orchestration-engine.md), the profile/specification documents linked above, and the Work Artifact IR implementation under `crates/nexus-core/src/owner/`, `crates/nexus-orchestration/src/`, and `crates/nexus-local-db/src/work_chapters.rs`.
