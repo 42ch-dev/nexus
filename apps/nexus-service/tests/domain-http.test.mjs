@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
+import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const serviceRoot = join(__dirname, '..');
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-service-domain-'));
+  const home = tempDir('nexus-service-domain-');
   spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -60,9 +60,9 @@ describe('domain-http (P5-T1)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => cleanupTempDirs(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('retired reference/kb routes answer a typed 501 route_not_migrated', async () => {
     for (const path of [
@@ -244,7 +244,7 @@ describe('domain-http (P5-T1)', () => {
   });
 
   test('scene/beat authoring reaches the core owner over HTTP and persists', async () => {
-    const creativeRoot = mkdtempSync(join(tmpdir(), 'nexus-service-creative-'));
+    const creativeRoot = tempDir('nexus-service-creative-');
     const workspaceDir = join(
       home,
       '.nexus42',
@@ -365,7 +365,7 @@ describe('domain-http (P5-T1)', () => {
   });
 
   test('cross-surface World event binding binds, persists, unbinds and refuses a bad referent', async () => {
-    const creativeRoot = mkdtempSync(join(tmpdir(), 'nexus-service-binding-'));
+    const creativeRoot = tempDir('nexus-service-binding-');
     const workspaceDir = join(
       home,
       '.nexus42',

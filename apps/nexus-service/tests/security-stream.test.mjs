@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
@@ -11,6 +10,7 @@ import { describe, test, before, after } from 'node:test';
 
 import { setEnv } from './helpers/env.mjs';
 import { spawnChecked } from './helpers/spawn.mjs';
+import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
@@ -174,7 +174,7 @@ function resolvePython() {
 }
 
 function seedHome(extraEnv = {}, extraProviders = '', maxSessions = 0) {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-security-stream-'));
+  const home = tempDir('nexus-security-stream-');
   spawnChecked('cargo', ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home], { stdio: 'inherit' });
   const creativeRoot = join(home, 'creative', SEEDED_CREATOR, 'default');
   mkdirSync(creativeRoot, { recursive: true });
@@ -364,10 +364,10 @@ describe('security-stream (P4-T2)', () => {
     assert.equal(status.payload.runtime_mode, 'provider_enabled');
   });
 
-  after(async () => {
+  after(() => cleanupTempDirs(async () => {
     const failure = await settleTeardown(null, () => destroyTrackedSockets(), () => stopSharedService());
     if (failure) throw failure;
-  });
+  }));
 
   test('configured key, wrong key, origin, SSE, and TLS are denied before fixture mutation', async () => {
     requireServiceClean();
@@ -398,7 +398,7 @@ describe('security-stream (P4-T2)', () => {
       const localToClose = local; local = undefined; await closeServiceBounded(localToClose);
       localClosed = true;
       const tlsHome = seedHome();
-      const tlsDir = mkdtempSync(join(tmpdir(), 'nexus-tls-'));
+      const tlsDir = tempDir('nexus-tls-');
       const cert = join(tlsDir, 'cert.pem');
       const key = join(tlsDir, 'key.pem');
       execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1']);
@@ -1412,7 +1412,7 @@ describe('security-stream (P4-T2)', () => {
   test('Character journey uses pinned cwd and truthful ACP outcomes', async () => {
     requireServiceClean();
     await stopSharedService();
-    const journeyDir = mkdtempSync(join(tmpdir(), 'nexus-character-journey-'));
+    const journeyDir = tempDir('nexus-character-journey-');
     const journeyLog = join(journeyDir, 'fixture.log');
     const home = seedHome({}, characterProviderConfig(journeyLog), 16);
     const local = await startProviderService(home.home, 0);

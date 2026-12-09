@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
+import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 /**
  * This is a self-contained file per the `apps/nexus-service/tests/` convention:
@@ -20,7 +20,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const serviceRoot = join(__dirname, '..');
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-service-ref-less-'));
+  const home = tempDir('nexus-service-ref-less-');
   spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -66,7 +66,7 @@ describe('ref-less work write refusal over HTTP (v1.210 P2 T2)', () => {
 
   before(async () => {
     home = seedHome();
-    creativeRoot = mkdtempSync(join(tmpdir(), 'nexus-service-ref-less-creative-'));
+    creativeRoot = tempDir('nexus-service-ref-less-creative-');
     const workspaceDir = join(
       home,
       '.nexus42',
@@ -83,9 +83,9 @@ describe('ref-less work write refusal over HTTP (v1.210 P2 T2)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => cleanupTempDirs(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('each write route refuses a ref-less Work with the typed 400 discriminator', async () => {
     const created = await jsonFetch(`${baseUrl}/v1/daemon/works`, {

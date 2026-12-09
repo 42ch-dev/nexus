@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
+import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
@@ -29,7 +29,7 @@ const FOREIGN_WORLD = 'wld_foreign';
  * timeline reads (C9) — this suite invents no second timeline API.
  */
 function seededHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-compute-http-'));
+  const home = tempDir('nexus-compute-http-');
   spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -161,9 +161,9 @@ describe('compute-http (v1.195 P2-T3)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => cleanupTempDirs(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('compute lifecycle: real module schema, zero-effect run, review reads and one accept', async () => {
     const discovery = await jsonFetch(`${baseUrl}/v1/daemon/compute/modules`);

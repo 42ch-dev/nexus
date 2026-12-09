@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
+import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const serviceRoot = join(__dirname, '..');
@@ -16,7 +16,7 @@ const repoRoot = join(__dirname, '..', '..', '..');
 const acpFixture = join(repoRoot, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-service-actor-'));
+  const home = tempDir('nexus-service-actor-');
   spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -63,9 +63,9 @@ describe('actor-http (P5-T2)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => cleanupTempDirs(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('actor-knowledge create rejects unknown fields in all known audience arms', async () => {
     for (const audience of [
@@ -429,7 +429,7 @@ function realpathOf(path) {
  * Host's workspace boundary) + the ACP families, with `max_sessions` raised so
  * the journey's live-session count is not the thing under test. */
 function seedJourneyHome(label) {
-  const home = mkdtempSync(join(tmpdir(), `nexus-actor-http-${label}-`));
+  const home = tempDir(`nexus-actor-http-${label}-`);
   spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -666,9 +666,9 @@ describe('actor-http Agent-Host Actor journey (P0-T6)', { concurrency: 1 }, () =
     assert.equal(sessionA.status, 200, sessionA.text);
   });
 
-  after(async () => {
+  after(() => cleanupTempDirs(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('an Actor session is created from the stored pair, echoes it, and reuses its exact key', async () => {
     const created = sessionA.payload;

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
+import { tempDir, cleanupTempDirs } from './helpers/temp-dirs.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const serviceRoot = join(__dirname, '..');
@@ -29,7 +29,7 @@ states:
 `;
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-service-preset-reload-'));
+  const home = tempDir('nexus-service-preset-reload-');
   spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -58,9 +58,9 @@ describe('preset reload (POST /v1/daemon/presets/{id}:reload)', () => {
     });
   });
 
-  after(async () => {
+  after(() => cleanupTempDirs(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('reload re-reads the manifest from disk on every call', async () => {
     const url = `${service.url}/v1/daemon/presets/${PRESET_ID}:reload`;
