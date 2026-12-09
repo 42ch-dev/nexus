@@ -674,6 +674,9 @@ impl FsWorkArtifactPort {
             })
         })?;
         let no_replace = policy == OverwritePolicy::NoReplace;
+        if no_replace {
+            preflight_no_replace(parent, progress).await?;
+        }
         let written = match progress {
             Some(progress) => {
                 crate::content::fsync_write_atomic_reported_guarded(
@@ -707,6 +710,130 @@ impl FsWorkArtifactPort {
         })?;
         Ok(())
     }
+}
+
+/// Probe the publication filesystem before a no-replace artifact lands.
+/// The probe registers with the batch receipt, so cancellation drains it before
+/// rollback. Both names are exclusively owned and removed on every path.
+/// EOPNOTSUPP/EINVAL are permanent capability refusals; ambiguous EPERM and
+/// storage/transient failures keep their conservative classifications.
+async fn preflight_no_replace(
+    dir: &Path,
+    progress: Option<&WorkArtifactBatchProgress>,
+) -> Result<(), WriteRefusal> {
+    preflight_no_replace_with(dir, progress, |source, target| {
+        std::fs::hard_link(source, target)
+    })
+    .await
+}
+
+fn no_replace_preflight_error(
+    target: &Path,
+    error: &std::io::Error,
+    no_hard_links: bool,
+) -> NexusApiError {
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::Unsupported | std::io::ErrorKind::InvalidInput
+    ) || (no_hard_links && error.kind() == std::io::ErrorKind::PermissionDenied)
+    {
+        NexusApiError::Coded {
+            code: "not_supported".into(),
+            message: format!(
+                "FILE_NO_REPLACE_UNSUPPORTED: no-replace Work writes require hard-link publication: {error}"
+            ),
+        }
+    } else if error.kind() == std::io::ErrorKind::PermissionDenied {
+        NexusApiError::Forbidden {
+            resource: format!(
+                "file: '{}': no-replace preflight: {error}",
+                target.display()
+            ),
+        }
+    } else {
+        NexusApiError::Internal {
+            category: format!("FILE_WRITE_FAILED: no-replace preflight: {error}"),
+        }
+    }
+}
+
+/// Linux filesystem IDs for filesystems without hard-link support. The
+/// `statfs` result, not errno alone, makes an EPERM capability classification.
+#[cfg(target_os = "linux")]
+fn filesystem_lacks_hard_links(dir: &Path) -> bool {
+    // Linux UAPI values; literals infer rustix's platform-specific FsWord.
+    rustix::fs::statfs(dir).is_ok_and(|stat| matches!(stat.f_type, 0x0000_4d44 | 0x2011_bab0))
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn filesystem_lacks_hard_links(_dir: &Path) -> bool {
+    false
+}
+
+async fn preflight_no_replace_with(
+    dir: &Path,
+    progress: Option<&WorkArtifactBatchProgress>,
+    link: impl FnOnce(&Path, &Path) -> std::io::Result<()> + Send + 'static,
+) -> Result<(), WriteRefusal> {
+    let dir = dir.to_path_buf();
+    let progress = progress.cloned();
+    let registration = progress
+        .as_ref()
+        .map(WorkArtifactBatchProgress::register_publication);
+    let result = tokio::task::spawn_blocking(move || {
+        let _registration = registration;
+        if progress
+            .as_ref()
+            .is_some_and(WorkArtifactBatchProgress::is_cancelled)
+        {
+            return Err(WriteRefusal::before_write(NexusApiError::Internal {
+                category: "FILE_WRITE_FAILED: batch cancelled before no-replace preflight".into(),
+            }));
+        }
+        let stem = format!(".nexus-no-replace-probe-{}", uuid::Uuid::new_v4());
+        let source = dir.join(format!("{stem}.tmp"));
+        let target = dir.join(format!("{stem}.target"));
+        let source_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&source)
+            .map_err(|error| {
+                WriteRefusal::before_write(NexusApiError::Internal {
+                    category: format!("FILE_WRITE_FAILED: no-replace preflight: {error}"),
+                })
+            })?;
+        let result = link(&source, &target).map_err(|error| {
+            // EPERM alone is ambiguous. On Linux, statfs can prove that the
+            // publication filesystem is VFAT/exFAT, whose link operation is
+            // absent; a policy denial on any other filesystem stays Forbidden.
+            let no_hard_links = cfg!(target_os = "linux")
+                && error.kind() == std::io::ErrorKind::PermissionDenied
+                && filesystem_lacks_hard_links(&dir);
+            WriteRefusal::before_write(no_replace_preflight_error(&target, &error, no_hard_links))
+        });
+        drop(source_file);
+        // Only a successful link makes the target ours to remove.
+        if result.is_ok() {
+            let _ = std::fs::remove_file(&target);
+        }
+        let _ = std::fs::remove_file(&source);
+        if progress
+            .as_ref()
+            .is_some_and(WorkArtifactBatchProgress::is_cancelled)
+        {
+            return Err(WriteRefusal::before_write(NexusApiError::Internal {
+                category: "FILE_WRITE_FAILED: batch cancelled during no-replace preflight".into(),
+            }));
+        }
+        result
+    })
+    .await
+    .map_err(|error| {
+        WriteRefusal::before_write(NexusApiError::Internal {
+            category: format!("FILE_WRITE_FAILED: no-replace preflight task panicked: {error}"),
+        })
+    })?;
+    result
 }
 
 impl WorkArtifactPort for FsWorkArtifactPort {
@@ -1902,6 +2029,139 @@ mod tests {
             std::fs::read_to_string(&target).expect("read"),
             "# user\n",
             "the existing file is untouched"
+        );
+    }
+
+    /// The one-per-batch capability probe publishes no artifact and removes
+    /// both of its exclusively owned names.
+    #[tokio::test]
+    async fn a_no_replace_preflight_leaves_no_files_behind() {
+        let fixture = fixture(true).await;
+        let work = fixture.workspace.path().join("Works/demo");
+        std::fs::create_dir_all(&work).expect("work root");
+        preflight_no_replace_with(&work, None, |source, target| {
+            std::fs::hard_link(source, target)
+        })
+        .await
+        .unwrap_or_else(|refusal| panic!("probe refused: {:?}", refusal.error));
+        assert!(work.is_dir(), "the work root exists");
+        assert_eq!(
+            std::fs::read_dir(&work).expect("read work root").count(),
+            0,
+            "the capability probe cleans up both names"
+        );
+    }
+
+    /// An unsupported filesystem is refused by the preflight, before any
+    /// artifact can land, and the probe's own files are still removed.
+    #[tokio::test]
+    async fn a_no_replace_preflight_refuses_unsupported_without_residue() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let refusal = preflight_no_replace_with(dir.path(), None, |_, _| {
+            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+        })
+        .await
+        .expect_err("hard-link capability refusal");
+        assert!(!refusal.landed, "the probe publishes no artifact");
+
+        match refusal.error {
+            NexusApiError::Coded { code, message } => {
+                assert_eq!(code, "not_supported");
+                assert!(message.contains("FILE_NO_REPLACE_UNSUPPORTED"), "{message}");
+            }
+            other => panic!("expected not_supported, got {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read_dir(dir.path())
+                .expect("read probe dir")
+                .count(),
+            0,
+            "the failed probe cleans up its source"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_no_replace_preflight_distinguishes_eperm_from_eacces() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let refusal = preflight_no_replace_with(dir.path(), None, |_, _| {
+            Err(std::io::Error::from_raw_os_error(1))
+        })
+        .await
+        .expect_err("capability refusal");
+        match refusal.error {
+            NexusApiError::Forbidden { .. } => {}
+            other => panic!("ambiguous EPERM must not claim permanent support, got {other:?}"),
+        }
+
+        let refusal = preflight_no_replace_with(dir.path(), None, |_, _| {
+            Err(std::io::Error::from_raw_os_error(13))
+        })
+        .await
+        .expect_err("permission refusal");
+        match refusal.error {
+            NexusApiError::Forbidden { .. } => {}
+            other => panic!("EACCES must be forbidden, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_no_replace_preflight_uses_filesystem_evidence_for_eperm() {
+        let target = Path::new("Works/demo/README.md");
+        match no_replace_preflight_error(target, &std::io::Error::from_raw_os_error(1), true) {
+            NexusApiError::Coded { code, .. } => assert_eq!(code, "not_supported"),
+            other => panic!("known filesystem capability must be unsupported, got {other:?}"),
+        }
+        match no_replace_preflight_error(target, &std::io::Error::from_raw_os_error(1), false) {
+            NexusApiError::Forbidden { .. } => {}
+            other => panic!("ambiguous EPERM must stay forbidden, got {other:?}"),
+        }
+        match no_replace_preflight_error(
+            target,
+            &std::io::Error::from(std::io::ErrorKind::StorageFull),
+            true,
+        ) {
+            NexusApiError::Internal { category } => {
+                assert!(category.starts_with("FILE_WRITE_FAILED"), "{category}");
+            }
+            other => panic!("storage failure must stay internal, got {other:?}"),
+        }
+    }
+
+    /// Cancellation waits for an in-flight probe and leaves no probe files.
+    #[tokio::test]
+    async fn a_cancelled_no_replace_preflight_settles_without_residue() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let progress = WorkArtifactBatchProgress::new();
+        let probe_progress = progress.clone();
+        let probe_dir = dir.path().to_path_buf();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let probe = async move {
+            preflight_no_replace_with(&probe_dir, Some(&probe_progress), move |_, _| {
+                started_tx.send(()).expect("started");
+                release_rx.recv().expect("release");
+                Ok(())
+            })
+            .await
+        };
+        let handle = tokio::spawn(probe);
+        tokio::task::spawn_blocking(move || started_rx.recv().expect("probe started"))
+            .await
+            .expect("started");
+        progress.cancel_signal();
+        release_tx.send(()).expect("released");
+        handle
+            .await
+            .expect("probe task")
+            .expect_err("cancelled preflight refuses");
+        assert_eq!(
+            std::fs::read_dir(dir.path())
+                .expect("read probe dir")
+                .count(),
+            0,
+            "settled probe leaves no files"
         );
     }
 
