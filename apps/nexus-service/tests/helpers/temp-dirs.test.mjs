@@ -26,13 +26,28 @@ function privateTmp(t, label) {
       process.env.TMPDIR = root;
       return root;
     },
-    restore() {
+    async restore() {
       if (prior === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = prior;
+      for (const root of roots) if (existsSync(root)) chmodSync(root, 0o700);
+
+      // The helper's module state outlives one test, so a failure before a test's
+      // own drain would leak tracked dirs or recorded teardown errors into the
+      // next test. Neither step may block root deletion or mask the test's own
+      // failure, so both report and continue.
+      try {
+        removeTempDirs();
+      } catch (error) {
+        console.error('regression teardown: temp-dir removal failed', error);
+      }
+      try {
+        await cleanupTempDirs(async () => {});
+      } catch (error) {
+        console.error('regression teardown: recorded teardown errors could not be drained', error);
+      }
+
       for (const root of roots) {
-        if (!existsSync(root)) continue;
-        chmodSync(root, 0o700);
-        rmSync(root, { recursive: true, force: true });
+        if (existsSync(root)) rmSync(root, { recursive: true, force: true });
       }
     },
   };
@@ -203,7 +218,7 @@ test('a cleanup failure is rethrown unchanged when teardown succeeds', async (t)
   }
   assert.ok(thrown instanceof Error);
   assert.equal(thrown instanceof AggregateError, false);
-  assert.equal(typeof thrown.code, 'string');
+  assert.equal(thrown.code, 'EACCES');
 
   heal();
   removeTempDirs();
@@ -246,7 +261,7 @@ test('recorded, direct and cleanup failures aggregate in that order', async (t) 
   assert.equal(thrown.errors[1], recordedSecond);
   assert.equal(thrown.errors[2], direct);
   assert.equal(thrown.errors[3] instanceof AggregateError, false);
-  assert.equal(typeof thrown.errors[3].code, 'string');
+  assert.equal(thrown.errors[3].code, 'EACCES');
 
   heal();
   removeTempDirs();
