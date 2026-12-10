@@ -23,7 +23,6 @@ use crate::core::session::SessionRegistry;
 use crate::error::{HostError, HostResult};
 use crate::ids::{HostOperationId, HostSessionId, ProviderId};
 use crate::policy::admission::AdmissionPolicy;
-use crate::policy::permission::HostPermissionResolver;
 use crate::ProviderAdapter;
 use nexus_acp_host::LocalSetBridge;
 
@@ -469,22 +468,18 @@ impl crate::HostFacade for HostManager {
 
         *self.workspace_root.write().await = Some(canonical_workspace_root.clone());
 
-        let permission_resolver = HostPermissionResolver::new_native_only(&host_config.policy);
-
         let pre_registered = !self.providers.read().await.is_empty();
         if !pre_registered {
             let discovered = if let Some(catalog) = config.admitted_catalog.as_ref() {
                 crate::core::readiness::build_provider_entries_from_catalog(
                     catalog,
                     &host_config.timeouts,
-                    &permission_resolver,
                     &self.localset_bridge(),
                 )?
             } else {
                 discover_provider_entries(
                     &host_config,
                     &host_config.timeouts,
-                    &permission_resolver,
                     &self.localset_bridge(),
                 )?
             };

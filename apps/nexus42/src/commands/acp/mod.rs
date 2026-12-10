@@ -19,10 +19,6 @@
 //!     └─► Agent(List)       ──► RegistryClient::get_registry()
 //! ```
 //!
-pub mod permission;
-pub mod policy;
-pub mod session;
-
 use std::path::PathBuf;
 
 use crate::config::CliConfig;
@@ -109,24 +105,6 @@ pub enum AcpCommand {
         command: AgentSubcommand,
     },
 
-    /// ACP session persistence management
-    Session {
-        #[command(subcommand)]
-        command: session::SessionCommand,
-    },
-
-    /// Global permission policy management
-    Policy {
-        #[command(subcommand)]
-        command: policy::PolicyCommand,
-    },
-
-    /// Agent-scoped permission rules
-    Permission {
-        #[command(subcommand)]
-        command: permission::PermissionCommand,
-    },
-
     /// Run an ACP agent interactively or with a single message
     Run {
         /// Agent reference (id or name, partial match supported)
@@ -166,9 +144,6 @@ pub async fn run(cmd: AcpCommand, config: &CliConfig) -> Result<()> {
                 result
             }
         },
-        AcpCommand::Session { command } => session::run(command, config),
-        AcpCommand::Policy { command } => policy::run(command),
-        AcpCommand::Permission { command } => permission::run(command),
         AcpCommand::Run {
             agent_ref,
             message,

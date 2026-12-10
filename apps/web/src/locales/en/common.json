@@ -103,6 +103,7 @@
     "couldNotAcceptRun": "Could not apply compute result",
     "couldNotDiscardRun": "Could not discard compute result",
     "couldNotClearRuns": "Could not clear runs",
+    "couldNotShutdownSession": "Could not shut down session",
     "openExternalFailed": "Could not open the link. Try opening it manually in your browser."
   },
   "toast": {

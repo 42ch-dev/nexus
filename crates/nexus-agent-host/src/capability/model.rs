@@ -26,10 +26,14 @@ pub enum ProtocolKind {
 
 /// Narrowing permission scope for a Host prompt operation (A1).
 ///
-/// Intersected with Host configuration per operation; a provider unable to
-/// honor a requested scope refuses `not_supported` rather than silently
-/// discarding the policy. `None` preserves the standalone Host/Character
-/// policy and never means unrestricted.
+/// Enforcement is provider-specific and no native CLI provider intersects it
+/// with Host configuration. `claude`/`codex` reject every explicit scope with
+/// `capability_unsupported`; `dsh` runs the ordinary recipe for `None`, maps
+/// only the all-false scope to its sealed deny-all recipe, and rejects
+/// partially permissive scopes. The ACP provider denies every
+/// `session/request_permission` and ignores this input instead of refusing the
+/// prompt. `None` preserves the standalone Host/Character policy and never
+/// means unrestricted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromptPermissionScope {
     /// Read-only tools allowed.
@@ -53,9 +57,10 @@ pub enum HostOperation {
         op_id: HostOperationId,
         /// Content blocks comprising the prompt.
         content: Vec<HostContentBlock>,
-        /// Narrowing permission scope (A1). `None` preserves the standalone
-        /// Host/Character policy; a provider unable to honor a requested
-        /// scope refuses `not_supported`.
+        /// Narrowing permission scope (A1). `None` runs the provider default;
+        /// native CLI providers reject every explicit scope (dsh excepts the
+        /// all-false deny-all recipe), and ACP ignores it because every
+        /// permission request is denied.
         permission_scope: Option<PromptPermissionScope>,
     },
     /// Switch the model for the current session.

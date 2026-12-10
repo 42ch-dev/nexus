@@ -29,6 +29,7 @@ import type {
   AddScheduleRequest,
   AddScheduleResponse,
   AgentHostConfig,
+  AgentHostListSessionsQuery,
   BatchUpdateFindingsRequest,
   BatchUpdateFindingsResponse,
   CertFingerprintResponse,
@@ -41,6 +42,7 @@ import type {
   CountPendingReviewsResponse,
   CreateForkRequest,
   CreateForkResponse,
+  CreateSessionRequest,
   CreateWorkRequest,
   CreateWorkResponse,
   CreateWorldRequest,
@@ -104,8 +106,11 @@ import type {
   AgentProfile,
   AgentProfileResponse,
   SessionDetailResponse,
+  SessionListResponse,
+  SessionResponse,
   SetActiveCreatorRequest,
   SetActiveCreatorResponse,
+  ShutdownSessionResponse,
   SignalScheduleRequest,
   SignalScheduleResponse,
   SoulNarrativeRequest,
@@ -516,6 +521,15 @@ export interface NexusClient extends CoreSliceClient {
   saveAgentProfile(profile: AgentProfile): Promise<AgentProfileResponse>;
   getAgentHostConfig(): Promise<AgentHostConfig>;
   saveAgentHostConfig(config: AgentHostConfig): Promise<AgentHostConfig>;
+
+  /** `POST /v1/daemon/agent-host/sessions` — create a managed agent session (also on `CoreSliceClient`). */
+  createAgentHostSession(request: CreateSessionRequest): Promise<SessionResponse>;
+  /** `GET /v1/daemon/agent-host/sessions` — cursor list of live agent sessions (also on `CoreSliceClient`). */
+  listAgentHostSessions(query?: AgentHostListSessionsQuery): Promise<SessionListResponse>;
+  /** `GET /v1/daemon/agent-host/sessions/{session_id}` — live session summary (also on `CoreSliceClient`). */
+  getAgentHostSession(sessionId: string): Promise<SessionResponse>;
+  /** `DELETE /v1/daemon/agent-host/sessions/{session_id}` — shut down a live session (also on `CoreSliceClient`). */
+  shutdownAgentHostSession(sessionId: string): Promise<ShutdownSessionResponse>;
 
   /** `GET /v1/daemon/works` — cursor list (F-P1/F-P3/F-F1; canonical `items` key). */
   listWorks(query?: ListWorksQuery): Promise<ListWorksResponse>;

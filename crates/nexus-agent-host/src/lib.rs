@@ -50,7 +50,7 @@ pub use ids::{HostOperationId, HostSessionId, ProviderId};
 
 pub use core::{HostManager, HostSession, SessionRegistry, SessionState, TransitionResult};
 pub use discovery::ProviderCatalog;
-pub use policy::{AdmissionPolicy, HostPermissionResolver, PermissionOutcome};
+pub use policy::AdmissionPolicy;
 pub use telemetry::TelemetryContext;
 
 use capability::model::{

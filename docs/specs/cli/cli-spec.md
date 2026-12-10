@@ -217,7 +217,7 @@ V2 命令面按以下顶层执行（pre-release 允许破坏性调整）。
 
 设计约束：
 
-- 无 CLI daemon 运行控制；`acp` 保留 registry/probe/agent/session/policy/permission/run，不提供 `acp status|doctor` loopback 诊断。
+- 无 CLI daemon 运行控制；`acp` 保留 registry/probe/agent/run，不提供 `acp status|doctor` loopback 诊断。`acp session|policy|permission` 已移除：ACP 权限按请求无状态裁决，活跃会话经宿主 `/v1/daemon/agent-host/sessions` API 在 Web Settings 中管理。
 - `creator` 统一承载 Creator 本地知识资产：`soul` / `memory` / `world kb` 作为 Creator 子命令，不再分散为平级心智入口。
 - KB 操作入口只有 canonical `creator world kb ...`（`nexus-knowledge` + `nexus-narrative`）。work-scope `creator kb` 命令组及其文件索引已退役（V1.231，ADR K1），User/global knowledge 同样已退役；两者都没有兼容别名或替代命令组。
 
@@ -1004,6 +1004,7 @@ Implementation authorities: `apps/nexus42/src/commands/ops.rs`,
 - `nexus42 acp status|doctor|probe`
 - `nexus42 acp registry list|inspect`
 - `nexus42 acp agent use|list`
+- *Removed:* no `nexus42 acp session|policy|permission` commands — ACP `request_permission` is unconditionally denied (`RejectOnce` → `RejectAlways` → cancel in the Rust host; `reject_once` → cancel in the TS provider), no host config or `PromptPermissionScope` enables ACP approval, and live sessions are inspected and shut down from Web Settings → Agent → Live Sessions over `/v1/daemon/agent-host/sessions`.
 - *Omitted:* no `nexus42 acp skills export|verify` commands — the runtime export surface is intentionally absent (DF-50 Cancelled, pre-1.0 removal); the static committed `embedded-skills/` model covers it (see §13.2).
 
 
@@ -1049,7 +1050,7 @@ Implementation authorities: `apps/nexus42/src/commands/ops.rs`,
 | --- | --- | --- |
 | Structured state sync | `nexus42 platform sync ...`（canonical — §6.5） | `sync.*` + bundle/delta contracts |
 | Runtime orchestration control | 无 CLI 组 | No CLI orchestration-control surface exists; session control lives in the TS service's orchestration schedules control plane (`current_session_id` + supervisor signal cascade). The retained scheduling surface is `creator works cron` declaration editing |
-| ACP capability negotiation | `nexus42 acp ...` | registry/probe/session capability negotiation |
+| ACP capability negotiation | `nexus42 acp ...` | registry/probe capability negotiation |
 | Context assembly snapshot | `nexus42 platform context assemble` (**Deferred platform cloud**); `nexus42 platform context assemble-moment` (local three-domain Moment — single SSOT) | shipped path is CLI in-process; `assemble-moment` calls local `assemble_moment` with persistent narrative / World KB stores. Frozen flags: `--max-tokens`, `--no-fragments`, `--hint`, `--kb-limit`, `--kb-search`, `--kb-type`. No User Knowledge slot (retired V1.231). No daemon context-assemble route (KCA-002 B2); no `assemble-local` command. |
 | Manuscript read/write | 无顶层独立命令组 | `manuscript.*` ACP capabilities + preset roots |
 | Research run artifacts | 无顶层独立命令组 | preset orchestration; run output stays under the workspace `.nexus42/references/<run-id>/` artifact dir. No `research.*` ACP capability (retired V1.231). |

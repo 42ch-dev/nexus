@@ -43,7 +43,42 @@
     "scanError": "The daemon did not respond to the agent scan request.",
     "emptyTitle": "No agents found on PATH.",
     "profileError": "Could not load the saved agent profile: {{reason}}",
-    "profileRetry": "Try again"
+    "profileRetry": "Try again",
+    "sessions": {
+      "title": "Live Sessions",
+      "helper": "Agent sessions currently running on this device. Shutting down a session stops its process and cancels any task running in it.",
+      "loading": "Loading sessions…",
+      "loadError": "Could not load live sessions. Check that the local service is running, then try again.",
+      "retry": "Try again",
+      "refresh": "Refresh",
+      "refreshAria": "Refresh live sessions",
+      "alreadyGone": "Session is no longer running. The list has been refreshed.",
+      "emptyTitle": "No live sessions",
+      "emptyHint": "Sessions started by your creative work will appear here.",
+      "agentColumn": "Agent",
+      "statusColumn": "Status",
+      "modelColumn": "Model",
+      "sessionColumn": "Session",
+      "defaultModel": "Default",
+      "shutdown": "Shut down",
+      "shutdownAria": "Shut down session for {{agent}}",
+      "confirmTitle": "Shut down session?",
+      "confirmBody": "This stops the session for {{agent}} ({{sessionId}}) and cancels any task running in it.",
+      "confirmAction": "Shut down",
+      "cancel": "Cancel",
+      "states": {
+        "created": "Created",
+        "starting": "Starting",
+        "ready": "Ready",
+        "busy": "Busy",
+        "cancelling": "Cancelling",
+        "stopping": "Stopping",
+        "stopped": "Stopped",
+        "error_recoverable": "Needs attention",
+        "error_terminal": "Failed",
+        "unknown": "Unknown"
+      }
+    }
   },
   "connection": {
     "sectionTitle": "Connection",

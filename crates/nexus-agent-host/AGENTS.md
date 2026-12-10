@@ -10,7 +10,7 @@ process adapters. It normalizes ACP providers and native CLI providers behind na
 
 ## Key Rules
 
-- **Reuse `nexus-acp-host`** for all ACP transport, registry, policy, and session primitives.
+- **Reuse `nexus-acp-host`** for all ACP transport and registry primitives.
   Never hand-roll ACP JSON-RPC.
 - **Use `nexus-home-layout`** for all filesystem paths. No hardcoded `~/.nexus42/`.
 - **Managed-only**: every session and provider process is host-owned, observable,
@@ -21,12 +21,18 @@ process adapters. It normalizes ACP providers and native CLI providers behind na
   with `mod` declarations only until concrete implementations are built.
 - **`HostOperation`** contains only execution-scoped variants: `Prompt`, `SetModel`, `SetMode`.
   Cancel and Health are control-plane actions on `HostFacade`, not operations (R-002).
-- **Permission delegation**: ACP provider permissions delegate to `nexus-acp-host::PermissionPolicy`.
-  Native CLI providers use host-level risk classification only (R-003).
+- **Permission decisions**: ACP `request_permission` is unconditionally denied by
+  the host callback; no host config or `PromptPermissionScope` enables ACP
+  approval (ACP ignores the scope), and no persistent permission store, agent
+  rule file, or session grant exists. No native CLI provider intersects an
+  explicit scope with Host configuration: `claude`/`codex` reject it with
+  `capability_unsupported`, `dsh` accepts only the all-false deny-all scope, and
+  `None` runs the provider default. Nexus host-tool `permissions.toml`
+  (Gate 4) is separate.
 
 ## Dependencies
 
-- `nexus-acp-host` — ACP client adapter (SDK, registry, transport, policy)
+- `nexus-acp-host` — ACP client adapter (SDK, registry, transport)
 - `nexus-contracts` — generated wire types
 - `nexus-home-layout` — path layout helpers
 
@@ -36,9 +42,9 @@ process adapters. It normalizes ACP providers and native CLI providers behind na
 - `ids` — `ProviderId`, `HostSessionId`, `HostOperationId`
 - `config` — `AgentHostConfig`, `ProviderConfig`, `TimeoutConfig`
 - `core` — `HostManager`, session/op registries, lifecycle
-- `capability` — `HostOperation`, `HostEvent`, capability negotiation, risk classification
+- `capability` — `HostOperation`, `HostEvent`, capability negotiation
 - `discovery` — config-based, PATH-scan, ACP-registry discovery
-- `policy` — admission and permission gates
+- `policy` — admission gates
 - `providers` — ACP and native CLI provider adapters
 - `telemetry` — structured host event helpers
 

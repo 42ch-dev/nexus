@@ -1,8 +1,7 @@
-//! Capability model, negotiation, and risk classification. See docs/specs/agents/agent-host.md.
+//! Capability model and negotiation. See docs/specs/agents/agent-host.md.
 
 pub mod model;
 pub mod negotiation;
-pub mod risk;
 
 pub use model::{
     CapabilityDescriptor, CreateSessionRequest, FinishReason, HostContentBlock, HostEvent,

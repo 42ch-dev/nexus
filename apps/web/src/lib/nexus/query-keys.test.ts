@@ -83,6 +83,19 @@ describe('queryKeys', () => {
     it('uses defaults when no request is provided', () => {
       expect(queryKeys.agentHost.scan()).toEqual(['agentHost', 'scan', 'all', false]);
     });
+
+    it('nests session list queries under the list prefix and details under sessions', () => {
+      const listPrefix = queryKeys.agentHost.sessionLists();
+      const listKey = queryKeys.agentHost.sessions({ limit: 50 });
+      expect(listKey).toEqual([...listPrefix, { limit: 50 }]);
+      expect(listKey).not.toEqual(queryKeys.agentHost.sessions({ limit: 20 }));
+      expect(queryKeys.agentHost.session('s-1')).toEqual([
+        'agentHost',
+        'sessions',
+        'detail',
+        's-1',
+      ]);
+    });
   });
 
   describe('strategies', () => {

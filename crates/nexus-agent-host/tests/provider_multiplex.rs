@@ -15,9 +15,7 @@ use nexus_agent_host::capability::model::{
 use nexus_agent_host::config::{AgentHostConfig, ProviderConfig, TimeoutConfig};
 use nexus_agent_host::providers::adapter_from_catalog_entry;
 use nexus_agent_host::providers::multiplex::compose_provider_port;
-use nexus_agent_host::{
-    HostFacade, HostManager, HostOperationId, HostPermissionResolver, ProviderCatalog,
-};
+use nexus_agent_host::{HostFacade, HostManager, HostOperationId, ProviderCatalog};
 use nexus_contracts::provider_call::ProviderCallMethod;
 use nexus_contracts::{CoreError, CoreErrorCode, ProviderCall, ProviderEventBatch, ProviderReply};
 use nexus_provider_ports::{ProviderPort, ProviderResult};
@@ -228,13 +226,9 @@ async fn host_with_acp_fixture(root: &Path, acp_fixture: &str) -> Arc<HostManage
     let catalog = ProviderCatalog::build_from_sources(&config, vec![], vec![]).expect("catalog");
     let host = Arc::new(HostManager::new());
     for entry in &catalog.entries {
-        let adapter = adapter_from_catalog_entry(
-            entry,
-            TimeoutConfig::default(),
-            HostPermissionResolver::new_native_only(&config.policy),
-            host.localset_bridge(),
-        )
-        .expect("factory");
+        let adapter =
+            adapter_from_catalog_entry(entry, TimeoutConfig::default(), host.localset_bridge())
+                .expect("factory");
         host.register_provider(adapter, entry.launch.clone()).await;
     }
     host.start(HostStartConfig {

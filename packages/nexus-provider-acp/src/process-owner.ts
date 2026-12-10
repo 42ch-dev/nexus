@@ -33,6 +33,15 @@ export const MAX_PROMPT_INPUT_BYTES = 1024 * 1024;
 
 export type SessionUpdateHandler = (params: { sessionId: string; update: unknown }) => void;
 
+function selectPermissionOutcome(
+  options: ReadonlyArray<{ optionId: string; kind: string }> | null | undefined,
+): { outcome: 'cancelled' } | { outcome: 'selected'; optionId: string } {
+  const match = options?.find((option) => option.kind === 'reject_once');
+  return match
+    ? { outcome: 'selected', optionId: match.optionId }
+    : { outcome: 'cancelled' };
+}
+
 export type OwnedConnection = {
   recipeGeneration: string;
   child: ChildProcessWithoutNullStreams;
@@ -260,9 +269,14 @@ export async function spawnOwnedConnection(
     .onNotification(CLIENT_METHODS.session_update, async ({ params }) => {
       onSessionUpdate({ sessionId: String(params.sessionId), update: params.update });
     })
-    .onRequest(CLIENT_METHODS.session_request_permission, async () => ({
-      outcome: { outcome: 'cancelled' },
-    }));
+    .onRequest(CLIENT_METHODS.session_request_permission, async ({ params }) => {
+      // ACP permission requests are always denied: no trusted grant surface
+      // exists, so the peer's session, tool title and kind are not
+      // authorization input.
+      return {
+        outcome: selectPermissionOutcome(params.options),
+      };
+    });
 
   const connection = app.connect(stream);
   ownedStub.connection = connection;

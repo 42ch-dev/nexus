@@ -43,7 +43,42 @@
     "scanError": "守护进程没有响应智能体扫描请求。",
     "emptyTitle": "在 PATH 中未找到智能体。",
     "profileError": "无法加载已保存的智能体配置：{{reason}}",
-    "profileRetry": "重试"
+    "profileRetry": "重试",
+    "sessions": {
+      "title": "活跃会话",
+      "helper": "当前在本机运行的智能体会话。关闭会话将停止其进程，并取消其中正在执行的任务。",
+      "loading": "正在加载会话…",
+      "loadError": "无法加载活跃会话。请确认本地服务正在运行，然后重试。",
+      "retry": "重试",
+      "refresh": "刷新",
+      "refreshAria": "刷新活跃会话",
+      "alreadyGone": "会话已结束，列表已刷新。",
+      "emptyTitle": "暂无活跃会话",
+      "emptyHint": "由创作任务启动的会话会显示在这里。",
+      "agentColumn": "智能体",
+      "statusColumn": "状态",
+      "modelColumn": "模型",
+      "sessionColumn": "会话",
+      "defaultModel": "默认",
+      "shutdown": "关闭",
+      "shutdownAria": "关闭 {{agent}} 的会话",
+      "confirmTitle": "关闭会话？",
+      "confirmBody": "将停止 {{agent}} 的会话（{{sessionId}}），并取消其中正在执行的任务。",
+      "confirmAction": "确认关闭",
+      "cancel": "取消",
+      "states": {
+        "created": "已创建",
+        "starting": "启动中",
+        "ready": "就绪",
+        "busy": "执行中",
+        "cancelling": "取消中",
+        "stopping": "停止中",
+        "stopped": "已停止",
+        "error_recoverable": "需要处理",
+        "error_terminal": "已失败",
+        "unknown": "未知"
+      }
+    }
   },
   "connection": {
     "sectionTitle": "连接",

@@ -21,6 +21,11 @@ more — a general Markdown linter belongs elsewhere:
   relative link in the index resolves to an existing Markdown page under
   `docs/specs/` — a link that leaves the corpus or names a non-page file is
   a violation.
+- **No retired modules in the architecture tree**: the fenced crate tree whose
+  first line is `crates/nexus-agent-host/` (with `Cargo.toml` and `└── src/`
+  children) must not name the removed `capability/risk.rs` or
+  `policy/permission.rs`; other code blocks and prose may record their
+  retirement.
 
 Not checked: the "disjoint layers" and "registry is the catalog" invariants —
 the first is judgement about content, the second is explicitly local-only.
@@ -63,6 +68,12 @@ PLAN_TEXT = [
 ]
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 BLOCK_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+
+# Retired modules must not reappear in the agent-host architecture tree. Only a
+# fenced tree rooted at this path (first line, with `Cargo.toml` and `└── src/`
+# children) is scanned; other code blocks and prose may mention retired paths.
+ARCHITECTURE_MAP_MARKER = "crates/nexus-agent-host/"
+RETIRED_MODULES = ("risk.rs", "permission.rs")
 
 # (line, expected to match) — one positive case per PLAN_TEXT rule proves
 # every rule fires, and the allowed vocabulary stays allowed.
@@ -235,6 +246,61 @@ def check_plan_text(path: Path) -> list[str]:
     return plan_text_violations(rel(path), lines)
 
 
+def retired_reference_violations(
+    label: str, lines: list[tuple[int, str]], needles: tuple[str, ...]
+) -> list[str]:
+    return [
+        f"{label}:{lineno}: retired module reference: {needle}"
+        for lineno, line in lines
+        for needle in needles
+        if needle in line
+    ]
+
+
+def fenced_blocks(text: str) -> list[list[tuple[int, str]]]:
+    """Lines inside each ``` fence, keeping 1-based file line numbers."""
+    blocks: list[list[tuple[int, str]]] = []
+    block: list[tuple[int, str]] = []
+    inside = False
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            if inside:
+                blocks.append(block)
+                block = []
+            inside = not inside
+            continue
+        if inside:
+            block.append((lineno, line))
+    if inside:
+        blocks.append(block)
+    return blocks
+
+
+def is_architecture_tree(block: list[tuple[int, str]]) -> bool:
+    """True only for the crate map: root line, `Cargo.toml` and a `src/` child."""
+    content = [line.strip() for _, line in block if line.strip()]
+    if not content or content[0] != ARCHITECTURE_MAP_MARKER:
+        return False
+    has_cargo = any(line.lstrip("├└│─ ").startswith("Cargo.toml") for line in content)
+    has_src = any(line.startswith(("├── src/", "└── src/")) for line in content)
+    return has_cargo and has_src
+
+
+def architecture_map_lines(text: str) -> list[tuple[int, str]]:
+    """Lines of every fenced block that is the `crates/nexus-agent-host/` tree."""
+    return [
+        line
+        for block in fenced_blocks(text)
+        if is_architecture_tree(block)
+        for line in block
+    ]
+
+
+def check_retired_modules(path: Path) -> list[str]:
+    lines = architecture_map_lines(path.read_text(encoding="utf-8"))
+    return retired_reference_violations(rel(path), lines, RETIRED_MODULES)
+
+
 def index_section(text: str) -> list[tuple[int, str]]:
     """The `## Index` section, 1-based line numbers, subsections included."""
     lines = text.splitlines()
@@ -342,6 +408,36 @@ def self_test() -> list[str]:
     for name, should_match in FILENAME_CASES:
         if bool(FILENAME_BAD.search(name)) != should_match:
             out.append(f"expected filename {'rejected' if should_match else 'accepted'}: {name}")
+    fenced = (
+        "```text\n"
+        "crates/nexus-agent-host/\n"
+        "├── Cargo.toml\n"
+        "└── src/\n"
+        "    ├── capability/\n"
+        "    │   └── risk.rs\n"
+        "```\n"
+        "The retired `capability/risk.rs` note stays outside the map.\n"
+    )
+    map_hits = retired_reference_violations(
+        "F", architecture_map_lines(fenced), RETIRED_MODULES
+    )
+    if map_hits != ["F:6: retired module reference: risk.rs"]:
+        out.append(f"fenced tree guard expected one in-tree hit, got: {map_hits}")
+    map_linenos = {lineno for lineno, _ in architecture_map_lines(fenced)}
+    if map_linenos != {2, 3, 4, 5, 6}:
+        out.append(
+            f"fenced tree guard must scan only the tree fence, got lines: {sorted(map_linenos)}"
+        )
+    code_block = (
+        "```bash\n"
+        "sed -n '1,20p' crates/nexus-agent-host/src/capability/risk.rs\n"
+        "```\n"
+    )
+    code_hits = retired_reference_violations(
+        "C", architecture_map_lines(code_block), RETIRED_MODULES
+    )
+    if code_hits:
+        out.append(f"an ordinary code block must not be scanned, got: {code_hits}")
     index_lines = index_section(SELF_TEST_README)
     first_row = next(lineno for lineno, line in index_lines if "`I-000064`" in line)
     second_row = next(lineno for lineno, line in index_lines if "`I-000065`" in line)
@@ -422,6 +518,7 @@ def main() -> int:
         violations += check_name(page)
         violations += check_sections(page)
         violations += check_plan_text(page)
+        violations += check_retired_modules(page)
         violations += check_index(page, targets)
     if violations:
         print("docs/specs corpus guard failed:", file=sys.stderr)

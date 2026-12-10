@@ -110,14 +110,6 @@ function parseOperation(payload: Record<string, unknown>, controlId: string) {
   }
   const prompt = object(payload.Prompt);
   const opId = string(prompt.op_id);
-  if (prompt.permission_scope != null) {
-    const scope = object(prompt.permission_scope);
-    for (const key of ['allow_read', 'allow_write', 'allow_destructive']) {
-      if (typeof scope[key] !== 'boolean') {
-        throw new OperationError('invalid_input', 'invalid_permission_scope');
-      }
-    }
-  }
   if (!Array.isArray(prompt.content) || prompt.content.length === 0) {
     throw new OperationError('invalid_input', 'empty_prompt');
   }
@@ -599,7 +591,9 @@ export class AcpProviderEngine {
       : this.runControl(session, active, operation);
     active.promptTask = task;
     const release = () => {
-      if (session.activeOperationId === opId) session.activeOperationId = null;
+      if (session.activeOperationId === opId) {
+        session.activeOperationId = null;
+      }
     };
     void task.then(release, release);
     if (operation.kind !== 'prompt') {
@@ -736,7 +730,9 @@ export class AcpProviderEngine {
         if (op.promptTask) await op.promptTask.catch(() => undefined);
       })(),
     );
-    if (session.activeOperationId === operationId) session.activeOperationId = null;
+    if (session.activeOperationId === operationId) {
+      session.activeOperationId = null;
+    }
     const ownerKey = `${session.recipeGeneration}:${session.sessionId}`;
     try {
       await this.requireConfirmedCleanup(
@@ -808,9 +804,14 @@ export class AcpProviderEngine {
     recipe: ValidatedProviderRecipe,
     sessionId: string,
   ): Promise<OwnedConnection> {
-    const owned = await spawnOwnedConnection(recipe, (params) => {
-      this.routeSessionUpdate(sessionId, String(params.sessionId), params.update);
-    });
+    // ACP keeps no scope or session grant here; `spawnOwnedConnection` denies
+    // every permission request.
+    const owned = await spawnOwnedConnection(
+      recipe,
+      (params) => {
+        this.routeSessionUpdate(sessionId, String(params.sessionId), params.update);
+      },
+    );
     this.recipeOwners.set(`${recipe.recipe_generation}:${sessionId}`, owned);
     return owned;
   }
@@ -826,7 +827,9 @@ export class AcpProviderEngine {
         message: 'generation_replaced',
       });
     }
-    if (session) session.activeOperationId = null;
+    if (session) {
+      session.activeOperationId = null;
+    }
   }
 
   seedTerminalTombstone(opId: string, sessionId = 'sess'): void {

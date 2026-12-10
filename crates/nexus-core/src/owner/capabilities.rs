@@ -1287,8 +1287,10 @@ async fn execute_write_file(
     }))
 }
 
-/// Mirrors `nexus-acp-host::PermissionPolicy::evaluate` without linking that crate
-/// (daemon-runtime linkage matrix forbids `nexus-acp-host`).
+/// Nexus host-tool admission decision over `permissions.toml`'s default,
+/// grant, and deny tables. This file governs host tools only; it is not ACP
+/// permission authority and deliberately does not link `nexus-acp-host`
+/// (daemon-runtime linkage matrix forbids it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PolicyDecision {
     Grant,

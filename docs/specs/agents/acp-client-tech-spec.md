@@ -11,7 +11,7 @@ The shipped Rust ACP client adapter: the `agent-client-protocol` pin, the Nexus-
 
 **Source Plan**: `2025-04-05-acp-client`
 **Date**: 2026-04-06
-**Last reconciled**: 2026-11-24 — re-verified against `agent-client-protocol` 5.3.0 and the current repo call sites.
+**Last reconciled**: 2026-12-10 — updated for the stateless permission boundary (retired `policy.rs` and the `acp policy|permission|session` CLI groups).
 
 The shipped boundary is:
 
@@ -127,10 +127,19 @@ wire.
 Agents do not receive raw local-service access merely by participating in ACP,
 and no ACP-specific local-service API endpoints exist. Agent → client requests
 (`request_permission`, `fs/*`, `terminal/*`) would need a registered handler;
-only `request_permission` is handled today, mediated by the permission policy in
-`crates/nexus-acp-host/src/policy.rs` (operators inspect and adjust it through
-`nexus42 acp permission`). No `fs/*` or `terminal/*` handler is registered, so
-those requests are refused by the protocol layer.
+only `request_permission` is handled today, and it is denied by design
+(`crates/nexus-agent-host/src/providers/acp.rs` for the Rust host;
+`packages/nexus-provider-acp/src/process-owner.ts` for the TS provider). No
+trusted, independent grant surface exists: admission and workspace bounds
+constrain ACP sessions, an explicit `PromptPermissionScope` is ignored by ACP
+and rejected by `claude`/`codex` native providers (`dsh` accepts only the
+all-false deny-all scope), and none of them authorizes an ACP request. The
+peer's tool description is not authorization input. Every request answers
+`Deny`: the Rust host selects `RejectOnce`, then `RejectAlways` when only that
+rejection is offered, otherwise cancels; the TS provider selects `reject_once`,
+otherwise cancels. Nothing is persisted. No `fs/*` or
+`terminal/*` handler is registered, so those requests are refused by the
+protocol layer.
 
 The frozen V1.0 capability IDs are defined in
 [`crates/nexus-acp-host/src/skills.rs`](../../../crates/nexus-acp-host/src/skills.rs):
@@ -156,7 +165,7 @@ For implementer reference, the ACP protocol lifecycle:
 5. **cancel**: Cancel in-progress prompt.
 
 **Agent → Client requests** (nexus42 must handle as client):
-- `request_permission`: Agent asks permission to use a tool. Adjudicated by the permission policy (`crates/nexus-acp-host/src/policy.rs`).
+- `request_permission`: Agent asks permission to use a tool. Denied by design: no trusted independent grant surface exists, so admission and workspace bounds constrain execution without authorizing the request. The handler answers `Deny` (`RejectOnce` → `RejectAlways` → cancel in Rust; `reject_once` → cancel in TS); nothing is persisted.
 - `fs/write_text_file`, `fs/read_text_file`: Agent reads/writes files. No handler is registered, so these requests are refused.
 - `terminal/create`, `terminal/output`, `terminal/release`, `terminal/wait_for_exit`, `terminal/kill`: Terminal management. No handler is registered, so these requests are refused. Capability status is described in §2.
 
@@ -180,7 +189,7 @@ The normative constraints for this surface are stated in §Current state; a chan
 - `crates/nexus-agent-host/src/providers/acp.rs`
 - `crates/nexus-acp-host/src/error.rs`
 - `crates/nexus-acp-host/src/transport.rs`
-- `crates/nexus-acp-host/src/policy.rs`
+- `packages/nexus-provider-acp/src/process-owner.ts`
 - `crates/nexus-acp-host/src/skills.rs`
 
 ## Change obligations

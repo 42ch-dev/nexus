@@ -16,9 +16,7 @@
 pub mod client;
 pub mod error;
 pub mod localset_bridge;
-pub mod policy;
 pub mod registry;
-pub mod session_manager;
 pub mod skills;
 pub mod transport;
 
@@ -26,9 +24,6 @@ pub mod transport;
 pub use client::{AcpPermissionOutcome, AcpSdkAdapter, AcpStreamUpdate, NexusAcpClient};
 #[allow(unused_imports)]
 pub use error::{AcpError, AcpResult};
-
-#[allow(unused_imports)]
-pub use policy::{AgentRules, DefaultPolicy, PermissionDecision, PermissionPolicy};
 
 #[allow(unused_imports)]
 pub use registry::{
@@ -44,6 +39,3 @@ pub use transport::{AcpSession, AgentSpawner, ManagedAcpProcess, Platform, Proce
 
 #[allow(unused_imports)]
 pub use localset_bridge::LocalSetBridge;
-
-#[allow(unused_imports)]
-pub use session_manager::{SessionEntry, SessionManager};

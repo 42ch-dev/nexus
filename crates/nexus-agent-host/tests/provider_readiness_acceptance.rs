@@ -35,9 +35,7 @@ use nexus_agent_host::core::manager::HostManager;
 use nexus_agent_host::providers::acp::AcpProvider;
 use nexus_agent_host::providers::native_cli::claude::ClaudeCliProvider;
 use nexus_agent_host::providers::native_cli::dsh::DshNativeProvider;
-use nexus_agent_host::{
-    HostFacade, HostOperationId, HostPermissionResolver, ProviderAdapter, ProviderId,
-};
+use nexus_agent_host::{HostFacade, HostOperationId, ProviderAdapter, ProviderId};
 use tokio::sync::Mutex;
 
 const MOCK_DSH: &str = concat!(
@@ -983,7 +981,6 @@ async fn acp_probe_runs_in_the_verified_owner_workspace() {
             enabled: true,
         },
         timeouts(),
-        HostPermissionResolver::new_native_only(&AgentHostConfig::default().policy),
         nexus_acp_host::LocalSetBridge::new(),
     )
     .expect("valid ACP recipe");
