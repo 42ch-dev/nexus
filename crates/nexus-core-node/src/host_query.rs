@@ -636,6 +636,24 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn get_session_absent_uuid_keeps_the_native_authority_path() {
+        let (_tmp, state) = env_with_query_scope().await;
+        let id = "00000000-0000-4000-8000-000000000001";
+
+        let error = dispatch_host_query(&state, get_session(id))
+            .await
+            .expect_err("an absent uuid must be not found");
+        assert_eq!(
+            wire(&error),
+            (
+                "not_found".to_string(),
+                "session not found".to_string(),
+                Some(404)
+            )
+        );
+    }
+
     /// BUG-01 at the product boundary: the same call for the id once its session
     /// closed reports the sanitized absence, and an id this environment never
     /// closed stays a caller error.
