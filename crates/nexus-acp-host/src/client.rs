@@ -556,6 +556,52 @@ pub enum AcpPermissionOutcome {
 /// Type alias for the boxed permission evaluation callback.
 type PermissionHandlerFn = Arc<dyn Fn(&str, &str) -> AcpPermissionOutcome + Send + Sync>;
 
+/// How a streaming prompt turn ended, as observed by the SDK producer.
+///
+/// Delivered independently of whether the consumer polls the stream: the
+/// producer sees completion, failure, or a dropped receiver on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptTermination {
+    /// The agent returned a terminal stop reason.
+    Completed,
+    /// The prompt source failed, including transport errors.
+    Failed,
+    /// The consumer dropped its receiver before the turn was drained.
+    ReceiverDropped,
+}
+
+/// Exactly-once lifecycle callback for a streaming prompt turn.
+pub type PromptTerminationHook = Arc<dyn Fn(PromptTermination) + Send + Sync>;
+
+/// Producer-observed turn lifecycle; the first observation wins.
+struct TerminationSignal {
+    hook: Option<PromptTerminationHook>,
+    fired: AtomicBool,
+}
+
+impl TerminationSignal {
+    fn new(hook: Option<PromptTerminationHook>) -> Self {
+        Self {
+            hook,
+            fired: AtomicBool::new(false),
+        }
+    }
+
+    #[cfg(test)]
+    fn none() -> Self {
+        Self::new(None)
+    }
+
+    fn fire(&self, reason: PromptTermination) {
+        if self.fired.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if let Some(hook) = &self.hook {
+            hook(reason);
+        }
+    }
+}
+
 /// The nexus42 ACP client abstraction.
 ///
 /// All ACP communication from the CLI goes through this trait. The methods
@@ -595,6 +641,7 @@ pub trait NexusAcpClient: Send + Sync {
     fn stream_prompt(
         &self,
         request: NexusPromptRequest,
+        on_termination: Option<PromptTerminationHook>,
     ) -> impl Future<Output = AcpResult<tokio::sync::mpsc::Receiver<AcpStreamUpdate>>> + Send;
 
     /// Cancel an in-progress prompt operation.
@@ -1252,6 +1299,7 @@ impl AcpSdkAdapter {
         prompt_text: String,
         tx: tokio::sync::mpsc::Sender<AcpStreamUpdate>,
         terminal_sent: Arc<AtomicBool>,
+        signal: Arc<TerminationSignal>,
     ) -> AcpResult<()> {
         let mut guard = connection.write().await;
         let Some(conn) = guard.as_mut() else {
@@ -1309,13 +1357,14 @@ impl AcpSdkAdapter {
             .map_err(|e| crate::AcpError::sdk(&e))?;
 
         let mut canceller = StreamTurnCanceller { control_connection };
-        let pump_result = Self::pump_stream(
+        let pump_result = Self::pump_stream_with_signal(
             active_session,
             &mut canceller,
             &session_id_str,
             &tx,
             &terminal_sent,
             STREAM_CANCEL_DRAIN_TIMEOUT,
+            &signal,
         )
         .await;
 
@@ -1355,6 +1404,7 @@ impl AcpSdkAdapter {
     /// turn was cancelled and drained. If cancellation or draining fails, the
     /// error surfaces as [`PumpError::ClosedReceiver`] so the caller can mark
     /// the session for a deferred retry.
+    #[cfg(test)]
     async fn pump_stream<S, C>(
         source: &mut S,
         canceller: &mut C,
@@ -1367,11 +1417,44 @@ impl AcpSdkAdapter {
         S: StreamEventSource,
         C: TurnCanceller,
     {
+        let signal = TerminationSignal::none();
+        Self::pump_stream_with_signal(
+            source,
+            canceller,
+            session_id_str,
+            tx,
+            terminal_sent,
+            drain_timeout,
+            &signal,
+        )
+        .await
+    }
+
+    async fn pump_stream_with_signal<S, C>(
+        source: &mut S,
+        canceller: &mut C,
+        session_id_str: &str,
+        tx: &tokio::sync::mpsc::Sender<AcpStreamUpdate>,
+        terminal_sent: &AtomicBool,
+        drain_timeout: Duration,
+        signal: &TerminationSignal,
+    ) -> Result<(), PumpError>
+    where
+        S: StreamEventSource,
+        C: TurnCanceller,
+    {
         loop {
             let event = tokio::select! {
                 biased;
-                event = source.next_event() => event.map_err(PumpError::Source)?,
+                event = source.next_event() => match event {
+                    Ok(event) => event,
+                    Err(error) => {
+                        signal.fire(PromptTermination::Failed);
+                        return Err(PumpError::Source(error));
+                    }
+                },
                 () = tx.closed() => {
+                    signal.fire(PromptTermination::ReceiverDropped);
                     return Self::stop_for_closed_receiver(
                         source,
                         canceller,
@@ -1388,6 +1471,7 @@ impl AcpSdkAdapter {
                     // so a closed receiver must be detected here or a
                     // never-idle source would spin forever.
                     if tx.is_closed() {
+                        signal.fire(PromptTermination::ReceiverDropped);
                         return Self::stop_for_closed_receiver(
                             source,
                             canceller,
@@ -1398,6 +1482,7 @@ impl AcpSdkAdapter {
                     }
                     for acp_update in updates {
                         if tx.send(acp_update).await.is_err() {
+                            signal.fire(PromptTermination::ReceiverDropped);
                             return Self::stop_for_closed_receiver(
                                 source,
                                 canceller,
@@ -1409,6 +1494,9 @@ impl AcpSdkAdapter {
                     }
                 }
                 StreamEvent::Terminal(stop_reason) => {
+                    // Fire before enqueueing `Stopped`: authority ends when the
+                    // producer observes completion, not when the consumer polls.
+                    signal.fire(PromptTermination::Completed);
                     tracing::info!(
                         session_id = %session_id_str,
                         stop_reason = ?stop_reason,
@@ -1431,6 +1519,7 @@ impl AcpSdkAdapter {
                 StreamEvent::TerminalError(error) => {
                     // Preserve the previous outward behavior: the wrapper
                     // turns this into exactly one `Failed` update.
+                    signal.fire(PromptTermination::Failed);
                     return Err(PumpError::Source(error));
                 }
             }
@@ -2011,6 +2100,7 @@ impl NexusAcpClient for AcpSdkAdapter {
     fn stream_prompt(
         &self,
         request: NexusPromptRequest,
+        on_termination: Option<PromptTerminationHook>,
     ) -> impl Future<Output = AcpResult<tokio::sync::mpsc::Receiver<AcpStreamUpdate>>> + Send {
         let connection = self.connection.clone();
         let control_connection = self.control_connection.clone();
@@ -2027,6 +2117,8 @@ impl NexusAcpClient for AcpSdkAdapter {
             let stream_session_id = session_id_str.clone();
             let terminal_sent = Arc::new(AtomicBool::new(false));
             let terminal_sent_for_task = Arc::clone(&terminal_sent);
+            let signal = Arc::new(TerminationSignal::new(on_termination));
+            let signal_for_task = Arc::clone(&signal);
             let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
 
             let permission_rx = permission_events_tx.subscribe();
@@ -2050,12 +2142,16 @@ impl NexusAcpClient for AcpSdkAdapter {
                             prompt_text,
                             tx,
                             terminal_sent_for_task,
+                            signal_for_task,
                         ))
                     })
                     .await
                     .and_then(|result| result);
 
                 if let Err(error) = result {
+                    // Any producer failure that did not already signal a
+                    // terminal observation ends the turn's authority now.
+                    signal.fire(PromptTermination::Failed);
                     Self::send_failed_unless_terminal(
                         &tx_for_error,
                         &terminal_sent,
@@ -3483,6 +3579,112 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn producer_signals_completion_without_consumer_polling() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        let mut source = ScriptedSource::new(vec![StreamEvent::Terminal(NexusStopReason::EndTurn)]);
+        let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_for_hook = Arc::clone(&seen);
+        let signal = TerminationSignal::new(Some(Arc::new(move |reason| {
+            seen_for_hook.lock().expect("signal log").push(reason);
+        })));
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            AcpSdkAdapter::pump_stream_with_signal(
+                &mut source,
+                &mut canceller,
+                "session-1",
+                &tx,
+                &terminal_sent,
+                STREAM_CANCEL_DRAIN_TIMEOUT,
+                &signal,
+            ),
+        )
+        .await
+        .expect("producer must return after the terminal even with an unpolled receiver");
+
+        assert!(result.is_ok());
+        assert_eq!(
+            *seen.lock().expect("signal log"),
+            vec![PromptTermination::Completed],
+            "completion must be signalled from the producer, not consumer polling"
+        );
+    }
+
+    #[tokio::test]
+    async fn dropped_receiver_signals_revocation_before_draining() {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        drop(rx);
+        let mut source = BlockOnceThen {
+            after: AfterBlock::Terminal(NexusStopReason::Cancelled),
+            reads: 0,
+            terminal_reads: 0,
+        };
+        let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_for_hook = Arc::clone(&seen);
+        let signal = TerminationSignal::new(Some(Arc::new(move |reason| {
+            seen_for_hook.lock().expect("signal log").push(reason);
+        })));
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            AcpSdkAdapter::pump_stream_with_signal(
+                &mut source,
+                &mut canceller,
+                "session-1",
+                &tx,
+                &terminal_sent,
+                STREAM_CANCEL_DRAIN_TIMEOUT,
+                &signal,
+            ),
+        )
+        .await
+        .expect("producer must notice the dropped receiver");
+
+        assert!(result.is_ok());
+        assert_eq!(
+            *seen.lock().expect("signal log"),
+            vec![PromptTermination::ReceiverDropped]
+        );
+    }
+
+    #[tokio::test]
+    async fn producer_signals_failure_on_terminal_error() {
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        let mut source = ScriptedSource::new(vec![StreamEvent::TerminalError(AcpError::protocol(
+            "prompt failed",
+        ))]);
+        let mut canceller = RecordingCanceller::default();
+        let terminal_sent = AtomicBool::new(false);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_for_hook = Arc::clone(&seen);
+        let signal = TerminationSignal::new(Some(Arc::new(move |reason| {
+            seen_for_hook.lock().expect("signal log").push(reason);
+        })));
+
+        let result = AcpSdkAdapter::pump_stream_with_signal(
+            &mut source,
+            &mut canceller,
+            "session-1",
+            &tx,
+            &terminal_sent,
+            STREAM_CANCEL_DRAIN_TIMEOUT,
+            &signal,
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert_eq!(
+            *seen.lock().expect("signal log"),
+            vec![PromptTermination::Failed]
+        );
+    }
+
+    #[tokio::test]
     async fn stream_producer_drains_after_update_send_fails() {
         let (tx, rx) = tokio::sync::mpsc::channel(8);
         drop(rx);
@@ -4045,10 +4247,10 @@ mod tests {
         );
 
         let mut rx = adapter
-            .stream_prompt(NexusPromptRequest::new(
-                NexusSessionId::new("nonexistent-session"),
-                vec![],
-            ))
+            .stream_prompt(
+                NexusPromptRequest::new(NexusSessionId::new("nonexistent-session"), vec![]),
+                None,
+            )
             .await
             .expect("stream_prompt returns its receiver before the producer runs");
 

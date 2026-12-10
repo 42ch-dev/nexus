@@ -21,7 +21,10 @@ pub mod skills;
 pub mod transport;
 
 #[allow(unused_imports)]
-pub use client::{AcpPermissionOutcome, AcpSdkAdapter, AcpStreamUpdate, NexusAcpClient};
+pub use client::{
+    AcpPermissionOutcome, AcpSdkAdapter, AcpStreamUpdate, NexusAcpClient, PromptTermination,
+    PromptTerminationHook,
+};
 #[allow(unused_imports)]
 pub use error::{AcpError, AcpResult};
 
