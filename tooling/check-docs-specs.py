@@ -21,6 +21,8 @@ more — a general Markdown linter belongs elsewhere:
   relative link in the index resolves to an existing Markdown page under
   `docs/specs/` — a link that leaves the corpus or names a non-page file is
   a violation.
+- **No retired modules in the architecture map**: the agent-host pages must not
+  name the removed `capability/risk.rs` / `policy/permission.rs` modules.
 
 Not checked: the "disjoint layers" and "registry is the catalog" invariants —
 the first is judgement about content, the second is explicitly local-only.
@@ -63,6 +65,15 @@ PLAN_TEXT = [
 ]
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 BLOCK_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+
+# Removed module paths must not reappear in a spec's architecture map.
+RETIRED_SPEC_REFERENCES = {
+    "docs/specs/agents/agent-host.md": ("risk.rs", "permission.rs"),
+    "docs/specs/agents/acp-client-tech-spec.md": (
+        "capability/risk.rs",
+        "policy/permission.rs",
+    ),
+}
 
 # (line, expected to match) — one positive case per PLAN_TEXT rule proves
 # every rule fires, and the allowed vocabulary stays allowed.
@@ -235,6 +246,25 @@ def check_plan_text(path: Path) -> list[str]:
     return plan_text_violations(rel(path), lines)
 
 
+def retired_reference_violations(
+    label: str, lines: list[tuple[int, str]], needles: tuple[str, ...]
+) -> list[str]:
+    return [
+        f"{label}:{lineno}: retired module reference: {needle}"
+        for lineno, line in lines
+        for needle in needles
+        if needle in line
+    ]
+
+
+def check_retired_modules(path: Path) -> list[str]:
+    needles = RETIRED_SPEC_REFERENCES.get(rel(path))
+    if not needles:
+        return []
+    lines = list(enumerate(path.read_text(encoding="utf-8").splitlines(), 1))
+    return retired_reference_violations(rel(path), lines, needles)
+
+
 def index_section(text: str) -> list[tuple[int, str]]:
     """The `## Index` section, 1-based line numbers, subsections included."""
     lines = text.splitlines()
@@ -342,6 +372,17 @@ def self_test() -> list[str]:
     for name, should_match in FILENAME_CASES:
         if bool(FILENAME_BAD.search(name)) != should_match:
             out.append(f"expected filename {'rejected' if should_match else 'accepted'}: {name}")
+    retired = retired_reference_violations(
+        "S",
+        [(1, "│   └── risk.rs"), (2, "└── admission.rs"), (3, "permission.rs")],
+        ("risk.rs", "permission.rs"),
+    )
+    expected_retired = [
+        "S:1: retired module reference: risk.rs",
+        "S:3: retired module reference: permission.rs",
+    ]
+    if retired != expected_retired:
+        out.append(f"retired module guard expected {expected_retired}, got: {retired}")
     index_lines = index_section(SELF_TEST_README)
     first_row = next(lineno for lineno, line in index_lines if "`I-000064`" in line)
     second_row = next(lineno for lineno, line in index_lines if "`I-000065`" in line)
@@ -422,6 +463,7 @@ def main() -> int:
         violations += check_name(page)
         violations += check_sections(page)
         violations += check_plan_text(page)
+        violations += check_retired_modules(page)
         violations += check_index(page, targets)
     if violations:
         print("docs/specs corpus guard failed:", file=sys.stderr)

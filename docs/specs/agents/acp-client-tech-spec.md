@@ -188,7 +188,6 @@ The normative constraints for this surface are stated in §Current state; a chan
 - `crates/nexus-agent-host/src/providers/acp.rs`
 - `crates/nexus-acp-host/src/error.rs`
 - `crates/nexus-acp-host/src/transport.rs`
-- `crates/nexus-agent-host/src/policy/permission.rs`
 - `packages/nexus-provider-acp/src/process-owner.ts`
 - `crates/nexus-acp-host/src/skills.rs`
 

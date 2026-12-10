@@ -590,12 +590,13 @@ impl PromptExecutor for HostPromptExecutor {
         //    un-serialized launch path: a cancellation observed before
         //    admission refuses the launch; one observed during the stream
         //    cancels the owned operation and bounds cleanup (step 8-9).
-        //    Scope enforcement is provider-specific. Native CLI providers
-        //    enforce the narrowing flags or refuse unsupported narrowing with
-        //    `not_supported`. The ACP provider denies every
-        //    `session/request_permission` and ignores the scope rather than
-        //    refusing the prompt, so a scoped ACP workflow runs with a
-        //    per-request veto only.
+        //    Scope enforcement is provider-specific and no native CLI provider
+        //    intersects the scope with Host configuration: `claude`/`codex`
+        //    reject every explicit scope with `capability_unsupported`, and
+        //    `dsh` accepts only the all-false deny-all scope. The ACP provider
+        //    denies every `session/request_permission` and ignores the scope
+        //    rather than refusing the prompt, so a scoped ACP workflow runs with
+        //    a per-request veto only.
         let permission_scope = if let Some(scope) = request.tool_policy.permission_scope() {
             Some(nexus_agent_host::capability::model::PromptPermissionScope {
                 allow_read: scope.allow_read,

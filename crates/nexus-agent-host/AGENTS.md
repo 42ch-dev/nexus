@@ -24,8 +24,10 @@ process adapters. It normalizes ACP providers and native CLI providers behind na
 - **Permission decisions**: ACP `request_permission` is unconditionally denied by
   the host callback; no host config or `PromptPermissionScope` enables ACP
   approval (ACP ignores the scope), and no persistent permission store, agent
-  rule file, or session grant exists. Native CLI providers apply
-  `PromptPermissionScope` to execution. Nexus host-tool `permissions.toml`
+  rule file, or session grant exists. No native CLI provider intersects an
+  explicit scope with Host configuration: `claude`/`codex` reject it with
+  `capability_unsupported`, `dsh` accepts only the all-false deny-all scope, and
+  `None` runs the provider default. Nexus host-tool `permissions.toml`
   (Gate 4) is separate.
 
 ## Dependencies

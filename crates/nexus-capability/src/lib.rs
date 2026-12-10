@@ -70,11 +70,13 @@ pub fn resolve_session_cancellation(
 /// Tool permission policy for a prompt operation (A1).
 ///
 /// Orchestration maps its existing policy to a narrowing [`PromptPermissionScope`]
-/// passed with the Host operation. Enforcement is provider-specific: native CLI
-/// providers intersect it with Host configuration, enforce it, or refuse an
-/// unsupported narrowing; the ACP provider denies every `request_permission`
-/// and ignores the scope rather than refusing the prompt. The scope can narrow
-/// but never elevate Host configuration.
+/// passed with the Host operation. Enforcement is provider-specific and no Host
+/// configuration intersection exists: `claude`/`codex` reject every explicit
+/// scope with `capability_unsupported`, `dsh` accepts only the all-false scope
+/// (mapped to its sealed deny-all recipe) and rejects partially permissive
+/// scopes, and ACP ignores the scope while denying every permission request.
+/// `AutoGrantAll` produces an explicit all-true scope, which native CLI
+/// providers reject today; only `None` runs their default behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolPolicy {
     /// All tools auto-granted (V1.0 behavior).
@@ -114,11 +116,11 @@ impl ToolPolicy {
 
     /// Map this orchestration policy to the narrowing Host permission scope (A1).
     ///
-    /// The scope can narrow but never elevate Host configuration. Enforcement is
-    /// provider-specific: native CLI providers enforce it or refuse an unsupported
-    /// narrowing with `not_supported`; the ACP provider denies every permission
-    /// request and ignores the scope rather than refusing the prompt. `None`
-    /// preserves the standalone Host/Character policy and never means unrestricted.
+    /// The scope can never elevate Host configuration, and no provider
+    /// intersects it with Host configuration. `claude`/`codex` reject every
+    /// explicit scope with `capability_unsupported`; `dsh` accepts only the
+    /// all-false deny-all scope; ACP ignores the scope. `None` preserves the
+    /// standalone Host/Character policy and never means unrestricted.
     #[must_use]
     pub const fn permission_scope(&self) -> Option<PromptPermissionScope> {
         match self {
@@ -144,11 +146,12 @@ impl ToolPolicy {
 
 /// Narrowing permission scope for a Host prompt operation (A1).
 ///
-/// Enforcement is provider-specific. Native CLI providers intersect it with Host
-/// configuration and enforce it, refusing an unsupported narrowing with
-/// `not_supported`. The ACP provider denies every `session/request_permission`
-/// and ignores this scope rather than refusing the prompt; it can never
-/// authorize an ACP request.
+/// Enforcement is provider-specific and is never an intersection with Host
+/// configuration. `claude`/`codex` reject every explicit scope with
+/// `capability_unsupported`; `dsh` accepts only the all-false scope (its sealed
+/// deny-all recipe) and rejects partially permissive scopes; ACP denies every
+/// `session/request_permission` and ignores the scope rather than refusing the
+/// prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PromptPermissionScope {
     /// Read-only tools allowed.
