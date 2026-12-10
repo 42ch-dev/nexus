@@ -212,9 +212,10 @@ pub struct JsProviderState {
     /// malformed caller value. An id enters only when its session closes, so
     /// later launch churn can never evict a still-active id.
     ///
-    /// Retention is bounded ([`JS_MAX_CLOSED_SESSIONS`]): once an id is evicted
-    /// it has no live record left either, so a later `get_session` reports it as
-    /// malformed (`invalid_input`) again, not as an absence.
+    /// Retention is bounded ([`JS_MAX_CLOSED_SESSIONS`]), so this is retained
+    /// closure history, not lifetime history: an evicted id returns
+    /// `invalid_input` when no live entry exists, and a re-launched id resolves
+    /// from its live entry rather than this record.
     closed: VecDeque<String>,
     /// Slots reserved by an in-flight launch, counted against the session cap so
     /// concurrent launches cannot race past the bound.
