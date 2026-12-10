@@ -17,6 +17,7 @@ import {
   type AgentPickerStatus,
   type AgentVerifyStatus,
 } from '@/components/setup/agent-picker';
+import { AgentSessionsPanel } from '@/components/settings/agent-sessions-panel';
 import { Button } from '@/components/ui/button';
 import {
   launchCommandMatches,
@@ -290,6 +291,7 @@ export function SettingsAgentSection() {
           />
         </div>
         )}
+      <AgentSessionsPanel />
     </div>
   );
 }

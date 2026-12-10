@@ -99,7 +99,10 @@ or deleting a session-map entry is not teardown. Unconfirmed cleanup remains
 visibly interrupted; direct-child exit does not establish a process-tree or
 restart no-leak guarantee. Host owns transport handles and process identity;
 the daemon must not implement a second SDK client.
-Existing non-interactive permission denial remains; no new Ask UI is implied.
+Existing permission requests are answered statelessly per request over the
+active `PromptPermissionScope` and host tool-risk policy: in-scope reads may
+approve (`AllowOnce` only), while writes/destructive tools deny because no
+interactive Ask surface exists.
 
 Nexus remains ACP Client and the host is not an ACP Server. CLI-only
 `nexus42 acp run` remains separate from workflow execution and recovery.
@@ -446,17 +449,15 @@ Handle partial line buffering for JSON-RPC newline-delimited messages. Each prom
 
 ##### 4.1.3 Permission handling (D-002)
 
-ACP providers can request permissions (`session/request_permission`) with allow/reject options. Host policy must choose deterministic outcomes in managed-only mode:
+ACP providers can request permissions (`session/request_permission`) with allow/reject options. Every request is decided statelessly over the structural boundaries (§7.1) — no policy file, per-agent rule, or session grant is consulted or written:
 
-1. The ACP provider's event stream monitors for permission request messages.
-2. On receipt, extract tool name, description, and risk classification.
-3. Call through to `nexus_acp_host::PermissionPolicy::evaluate_for_agent()` with tool context and session identity.
-4. If `AutoToolRiskClassifier` (§7.2) is available, use it to determine risk level; otherwise fall back to `StaticToolRiskClassifier`.
-5. Permission outcome preference order: `approve_for_session > allow_always > allow_once`; reject otherwise (borrowed from OpenDesign `choosePermissionOutcome()`).
-6. Send the permission response back through the ACP SDK.
-7. Emit a `ToolCallUpdate` host event so the caller knows a permission decision was made.
+1. Classify the requested tool's risk with `AutoToolRiskClassifier` (§7.2).
+2. Read the active prompt's `PromptPermissionScope`. A failed or contended lock read denies immediately; when a scope is present, the tool's risk class (`Read` / `Write` / `Destructive`) must be allowed by that scope — a scope can narrow host policy, never elevate it.
+3. Evaluate `HostPermissionResolver::resolve(risk)`: `Read → Allow`, `Write → Ask`, `Destructive → Deny`; unknown risk follows the configured `unknown_tool_risk`.
+4. Map the outcome to the protocol: `Allow` approves by selecting **`AllowOnce` only** (an `AllowAlways`-only offer cancels); `Ask` and `Deny` deny because managed mode has no interactive Ask surface, preferring `RejectOnce` (falling back to `RejectAlways` only when no once-rejection option is offered, otherwise cancelling).
+5. Emit a `ToolCallUpdate` host event so the caller knows a permission decision was made.
 
-**Integration note (R-003)**: `nexus-agent-host`'s permission handling for ACP providers **delegates** to `nexus-acp-host::PermissionPolicy`. The host-level `policy/admission.rs` adds provider/capability/session admission gates on top (e.g., "is this provider allowed at all?"), but once an ACP `session/request_permission` arrives, the outcome selection calls through to `PermissionPolicy::evaluate_for_agent()`. Native CLI providers use the host-level risk classification only (no ACP permission delegation).
+**Boundary note**: Nexus host-tool `permissions.toml` (`crates/nexus-core/src/owner/capabilities.rs`) is independent of ACP: it governs Nexus-owned host tools at Gate 4 admission and is never read for ACP `request_permission`. See [the stateless ACP permission boundary ADR](../../../.agents/adr/implemented/architecture/2026-12-10-acp-stateless-permission-boundary.md).
 
 ##### 4.1.4 SetModel/SetMode graceful fallback (D-003)
 
@@ -694,6 +695,8 @@ Host-level admission gates run before provider launch and before operation dispa
 - Workspace root check
 - Concurrency limits (max sessions, max ops per session)
 
+Admission is one of four structural execution boundaries: service/loopback/desktop **authentication** (product access), canonical **workspace bounds** (§7.3), host **admission** above, and per-prompt **`PromptPermissionScope`** (§4.1.3). Nexus host-tool `permissions.toml` admission (`crates/nexus-core/src/owner/capabilities.rs`) is separate from ACP provider permission handling. Live sessions are managed through `/v1/daemon/agent-host/sessions` via `NexusClient` (`createAgentHostSession`, `listAgentHostSessions`, `getAgentHostSession`, `shutdownAgentHostSession`), surfaced in Settings → Agent → Live Sessions with explicit shutdown confirmation; there is no CLI session cache or Web permission editor.
+
 #### 7.2 Tool risk classification (D-005)
 
 `AutoToolRiskClassifier` classifies unknown tools by name pattern (borrowed from OpenDesign `classifyConnectorToolSafety()`):
@@ -904,7 +907,7 @@ OpenDesign is a TypeScript daemon implementing multi-agent ACP communication wit
 - `buildAcpSessionNewParams()`: constructs `session/new` params with resolved `cwd` and normalized MCP server configs.
 - **Stage-level timeouts**: `DEFAULT_TIMEOUT_MS = 15_000` (initialization), `DEFAULT_STAGE_TIMEOUT_MS = 180_000` (prompt/execution). Each RPC stage gets its own timer.
 - **Model switching graceful fallback**: if `session/set_model` fails with -32603 or -32602, falls back to default model and proceeds with prompt. This is the pattern adopted for Nexus D-003.
-- **Permission auto-approval**: `choosePermissionOutcome()` tries `approve_for_session > allow_always > allow_once`. This is the preference order adopted for Nexus ACP permission handling (§4.1.3).
+- **Permission outcome selection**: OpenDesign's `choosePermissionOutcome()` (`approve_for_session > allow_always > allow_once`) was evaluated during design; Nexus deliberately does **not** adopt persistent session/always grants. Approval selects `AllowOnce` only (§4.1.3).
 
 #### 12.2 Multi-provider stream adapters
 
@@ -935,7 +938,7 @@ This is the pattern adopted for Nexus `AutoToolRiskClassifier` (§7.2).
 | Stage-level timeouts (15s init, 180s prompt) | `TimeoutConfig` defaults (§9.2) |
 | Graceful model fallback | D-003 SetModel/SetMode (§4.1.4) |
 | Auto tool-risk classification | `AutoToolRiskClassifier` (§7.2) |
-| Centralized permission policy | ACP permission delegation via `PermissionPolicy` (§4.1.3) |
+| Stateless per-request permission decision | `PromptPermissionScope` + `HostPermissionResolver` (§4.1.3) |
 | Per-provider stream normalization | Native CLI adapter pattern (§4.2.2) |
 | Tool execution via host mediation | core tool execution (`crates/nexus-core/src/owner/capabilities.rs`) |
 | One process per managed provider session | `ManagedSessionHandle` + session state machine |
@@ -990,9 +993,9 @@ and `LocalSetBridge`; `AcpProvider` maps that stream to `HostEvent`.
 
 Removed `HostOperation::Cancel` and `HostOperation::Health` from the enum. Cancel flows through `HostFacade::cancel()`. Health is `HostFacade::health()`.
 
-#### R-003: Permission delegation to existing policy [MEDIUM — RESOLVED]
+#### R-003: Permission delegation to existing policy [MEDIUM — SUPERSEDED 2026-12-10]
 
-ACP permissions delegate to `nexus-acp-host::PermissionPolicy`. Host-level admission adds provider/capability/session gates on top. See §4.1.3 and §7.1.
+The original `PermissionPolicy` delegation was never wired into production. ACP permission requests are now decided statelessly from `PromptPermissionScope` and `HostPermissionResolver`, and `nexus-acp-host::PermissionPolicy` plus the `acp policy|permission` CLI groups are deleted. See §4.1.3, §7.1, and the 2026-12-10 stateless ACP permission boundary ADR.
 
 #### R-004: Claude CLI command name ambiguity [LOW — RESOLVED]
 
@@ -1008,7 +1011,7 @@ Verified: `--print` is the correct non-interactive flag. `ClaudeCliProvider::def
 
 #### R-007: Session persistence reserved [LOW — RESOLVED]
 
-Wave 1 in-memory only. ACP sessions may use existing `SessionManager`. Native sessions have no persistence. `sessions.json` reserved for future use. See §9.3.
+Wave 1 in-memory only under `HostManager`. The retired `SessionManager` cache was deleted on 2026-12-10; live sessions are listed and shut down via `/v1/daemon/agent-host/sessions`. See §9.3.
 
 #### R-008: ACP-vs-native coexistence [LOW — RESOLVED]
 

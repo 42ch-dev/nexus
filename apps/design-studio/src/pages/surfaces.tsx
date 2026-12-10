@@ -18,6 +18,7 @@ import {
   SurfaceSourceLegend,
 } from '@/components/surface-source-badge';
 import { AgentPickerFixtures } from '@/fixtures/agent-picker-fixtures';
+import { AgentSessionsFixtures } from '@/fixtures/agent-sessions-fixtures';
 import { CanvasSurfacesFixtures } from '@/fixtures/canvas-surfaces-fixtures';
 import { CapabilitiesRailFixtures } from '@/fixtures/capabilities-rail-fixtures';
 import { SessionsRailFixtures } from '@/fixtures/sessions-rail-fixtures';
@@ -749,6 +750,39 @@ export function SurfacesShellPage() {
         </p>
         <FixtureBoundary>
           <SettingsHostFixtures />
+        </FixtureBoundary>
+      </section>
+
+      <section className="mt-10">
+        <SurfaceHeading id="surfaces-agent-sessions">
+          Settings — Live agent sessions
+        </SurfaceHeading>
+        <SurfaceSourceBadges
+          importPaths={['@web-settings/agent-sessions-chrome', '@42ch/nexus-ui']}
+        />
+        <p className="text-copy-14 text-gray-700 mb-6">
+          Presentational live-session table and shutdown confirmation rendered by
+          the Settings Agent section. Uses promoted{' '}
+          <code className="text-copy-13-mono bg-gray-alpha-100 px-1 rounded">
+            ListStateContainer
+          </code>
+          ,{' '}
+          <code className="text-copy-13-mono bg-gray-alpha-100 px-1 rounded">
+            Table
+          </code>
+          ,{' '}
+          <code className="text-copy-13-mono bg-gray-alpha-100 px-1 rounded">
+            Badge
+          </code>
+          , and{' '}
+          <code className="text-copy-13-mono bg-gray-alpha-100 px-1 rounded">
+            ConfirmDialog
+          </code>{' '}
+          primitives with caller-owned copy. Props-driven only; no daemon or
+          contracts.
+        </p>
+        <FixtureBoundary>
+          <AgentSessionsFixtures />
         </FixtureBoundary>
       </section>
 

@@ -12,6 +12,12 @@ import { setupServer } from 'msw/node';
 
 const baselineHandlers: RequestHandler[] = [
   http.get('/v1/daemon/agent-host/profile', () => HttpResponse.json({ profile: null })),
+  http.get('/v1/daemon/agent-host/sessions', () =>
+    HttpResponse.json({
+      items: [],
+      pagination: { limit: 50, has_more: false },
+    }),
+  ),
 ];
 
 export const server = setupServer(...baselineHandlers);

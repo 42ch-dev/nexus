@@ -61,6 +61,10 @@ export const queryKeys = {
     all: ['agentHost'] as const,
     scan: (request?: { filter?: string; registry_refresh?: boolean }) =>
       [...queryKeys.agentHost.all, 'scan', request?.filter ?? 'all', request?.registry_refresh ?? false] as const,
+    sessionLists: () => [...queryKeys.agentHost.all, 'sessions', 'list'] as const,
+    sessions: (query?: object) => [...queryKeys.agentHost.sessionLists(), query ?? {}] as const,
+    session: (sessionId: string) =>
+      [...queryKeys.agentHost.all, 'sessions', 'detail', sessionId] as const,
   },
   agentProfile: {
     all: ['agentProfile'] as const,

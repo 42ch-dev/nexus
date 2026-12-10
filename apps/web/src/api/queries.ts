@@ -18,6 +18,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 import type {
+  AgentHostListSessionsQuery,
   BatchUpdateFindingsRequest,
   NarrativeWorldsListResponse,
   ChapterContentQuery,
@@ -63,6 +64,7 @@ import type {
   ScanRequest,
   ScanResponse,
   AgentProfile,
+  SessionListResponse,
   SoulNarrativeResponse,
   TimelineOverviewResponse,
   TimelineEventInfo,
@@ -955,6 +957,28 @@ export function useScanAgents(request?: ScanRequest) {
   return useQuery({
     queryKey: queryKeys.agentHost.scan(request),
     queryFn: async (): Promise<ScanResponse> => client.scanAgents(request),
+  });
+}
+
+export function useAgentHostSessions(query?: AgentHostListSessionsQuery) {
+  const client = useNexusClient();
+  return useQuery({
+    queryKey: queryKeys.agentHost.sessions(query),
+    queryFn: async (): Promise<SessionListResponse> => client.listAgentHostSessions(query),
+  });
+}
+
+export function useShutdownAgentHostSession() {
+  const client = useNexusClient();
+  const qc = useQueryClient();
+  const errorToast = useErrorToast();
+  return useMutation({
+    mutationFn: (sessionId: string) => client.shutdownAgentHostSession(sessionId),
+    onSuccess: (_data, sessionId) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.agentHost.sessionLists() });
+      qc.removeQueries({ queryKey: queryKeys.agentHost.session(sessionId) });
+    },
+    onError: (error) => errorToast(error, 'error.couldNotShutdownSession'),
   });
 }
 
