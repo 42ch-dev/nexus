@@ -255,7 +255,7 @@ mod detection_only_tests {
         let err = adapter_from_catalog_entry(
             &entry,
             TimeoutConfig::default(),
-            HostPermissionResolver::new_native_only(&crate::config::PolicyConfig::default()),
+            HostPermissionResolver::new(&crate::config::PolicyConfig::default()),
             nexus_acp_host::LocalSetBridge::new(),
         )
         .err()

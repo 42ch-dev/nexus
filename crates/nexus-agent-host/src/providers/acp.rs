@@ -141,16 +141,16 @@ impl AcpProvider {
     /// Build the permission handler closure for a session's SDK adapter.
     ///
     /// The handler intersects the active operation's narrowing permission
-    /// scope (A1) with the Host permission resolver: a scope can narrow but
-    /// never elevate Host configuration. `None` scope preserves the
-    /// standalone Host/Character policy.
+    /// scope (A1) with host-level risk classification: a scope can narrow but
+    /// never elevate it. `None` scope preserves standalone host policy, and an
+    /// unreadable scope fails closed. Every request is decided statelessly;
+    /// nothing is persisted.
     fn build_permission_handler(
         &self,
         active_permission_scope: std::sync::Arc<
             tokio::sync::RwLock<Option<crate::capability::model::PromptPermissionScope>>,
         >,
     ) -> Arc<dyn Fn(&str) -> AcpPermissionOutcome + Send + Sync> {
-        let pid = self.provider_id.clone();
         let classifier = AutoToolRiskClassifier::new();
         let resolver = self.permission_resolver.clone();
         Arc::new(move |tool_name: &str| {
@@ -169,10 +169,9 @@ impl AcpProvider {
                     return AcpPermissionOutcome::Deny;
                 }
             }
-            let outcome = resolver.resolve(ProtocolKind::Acp, &pid.0, tool_name, Some(risk));
-            match outcome {
+            match resolver.resolve(Some(risk)) {
                 PermissionOutcome::Allow => AcpPermissionOutcome::Approve,
-                // Interactive prompting will be added in a future release.
+                // No interactive Ask surface exists; anything not allowed denies.
                 PermissionOutcome::Ask | PermissionOutcome::Deny => AcpPermissionOutcome::Deny,
             }
         })
@@ -1162,7 +1161,7 @@ mod tests {
         let provider = AcpProvider::from_config(
             acp_config("test-acp", Some("mock-acp"), true),
             TimeoutConfig::default(),
-            HostPermissionResolver::new_native_only(&PolicyConfig::default()),
+            HostPermissionResolver::new(&PolicyConfig::default()),
             LocalSetBridge::new(),
         )
         .expect("valid ACP provider config");
@@ -1471,12 +1470,10 @@ mod tests {
         use crate::capability::model::PromptPermissionScope;
         use crate::config::PolicyConfig;
 
-        let mut policy = nexus_acp_host::policy::PermissionPolicy::new();
-        policy.grant_agent("test-acp", "file_read");
         let provider = AcpProvider::from_config(
             acp_config("test-acp", Some("mock-acp"), true),
             TimeoutConfig::default(),
-            HostPermissionResolver::with_acp_policy(&PolicyConfig::default(), policy),
+            HostPermissionResolver::new(&PolicyConfig::default()),
             LocalSetBridge::new(),
         )
         .expect("valid recipe");
@@ -1512,7 +1509,7 @@ mod tests {
         let provider = AcpProvider::from_config(
             acp_config("test-acp", Some("mock-acp"), true),
             TimeoutConfig::default(),
-            HostPermissionResolver::new_native_only(&crate::config::PolicyConfig::default()),
+            HostPermissionResolver::new(&crate::config::PolicyConfig::default()),
             LocalSetBridge::new(),
         )
         .expect("valid recipe accepted");
@@ -1526,7 +1523,7 @@ mod tests {
         let err = AcpProvider::from_config(
             acp_config("test-acp", Some("mock-acp"), false),
             TimeoutConfig::default(),
-            HostPermissionResolver::new_native_only(&crate::config::PolicyConfig::default()),
+            HostPermissionResolver::new(&crate::config::PolicyConfig::default()),
             LocalSetBridge::new(),
         )
         .err()
@@ -1539,7 +1536,7 @@ mod tests {
         let err = AcpProvider::from_config(
             acp_config("test-acp", None, true),
             TimeoutConfig::default(),
-            HostPermissionResolver::new_native_only(&crate::config::PolicyConfig::default()),
+            HostPermissionResolver::new(&crate::config::PolicyConfig::default()),
             LocalSetBridge::new(),
         )
         .err()
@@ -1554,7 +1551,7 @@ mod tests {
         let err = AcpProvider::from_config(
             config,
             TimeoutConfig::default(),
-            HostPermissionResolver::new_native_only(&crate::config::PolicyConfig::default()),
+            HostPermissionResolver::new(&crate::config::PolicyConfig::default()),
             LocalSetBridge::new(),
         )
         .err()

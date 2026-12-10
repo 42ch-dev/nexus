@@ -231,7 +231,7 @@ async fn host_with_acp_fixture(root: &Path, acp_fixture: &str) -> Arc<HostManage
         let adapter = adapter_from_catalog_entry(
             entry,
             TimeoutConfig::default(),
-            HostPermissionResolver::new_native_only(&config.policy),
+            HostPermissionResolver::new(&config.policy),
             host.localset_bridge(),
         )
         .expect("factory");

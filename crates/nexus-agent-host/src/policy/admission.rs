@@ -1,8 +1,8 @@
 //! Admission policy — provider/capability/session gates before launch and exec. See docs/specs/agents/agent-host.md.
 //!
 //! Runs before provider launch and before operation dispatch.
-//! ACP provider permissions delegate to `nexus_acp_host::PermissionPolicy` (R-003).
-//! Native CLI providers use host-level risk classification only.
+//! Permission decisions are separate: they use host-level risk classification
+//! and the operation scope, never a persistent rule store.
 
 use std::collections::HashSet;
 

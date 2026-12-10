@@ -25,6 +25,12 @@ import { parseAdmittedRecipe } from './recipe.js';
 
 const MAX_LIVE_PAYLOAD_OPERATIONS = 64;
 
+type PermissionScope = {
+  allow_read: boolean;
+  allow_write: boolean;
+  allow_destructive: boolean;
+};
+
 type SessionState = {
   sessionId: string;
   providerId: string;
@@ -32,6 +38,8 @@ type SessionState = {
   cwd: string;
   owned: OwnedConnection;
   activeOperationId: string | null;
+  /** Narrowing scope of the active operation; null denies every request. */
+  permissionScope: PermissionScope | null;
   configOptions: SessionConfigOption[];
 };
 
@@ -110,13 +118,19 @@ function parseOperation(payload: Record<string, unknown>, controlId: string) {
   }
   const prompt = object(payload.Prompt);
   const opId = string(prompt.op_id);
+  let permissionScope: PermissionScope | null = null;
   if (prompt.permission_scope != null) {
     const scope = object(prompt.permission_scope);
-    for (const key of ['allow_read', 'allow_write', 'allow_destructive']) {
+    for (const key of ['allow_read', 'allow_write', 'allow_destructive'] as const) {
       if (typeof scope[key] !== 'boolean') {
         throw new OperationError('invalid_input', 'invalid_permission_scope');
       }
     }
+    permissionScope = {
+      allow_read: scope.allow_read as boolean,
+      allow_write: scope.allow_write as boolean,
+      allow_destructive: scope.allow_destructive as boolean,
+    };
   }
   if (!Array.isArray(prompt.content) || prompt.content.length === 0) {
     throw new OperationError('invalid_input', 'empty_prompt');
@@ -141,7 +155,26 @@ function parseOperation(payload: Record<string, unknown>, controlId: string) {
   if (new TextEncoder().encode(JSON.stringify(content)).length > MAX_PROMPT_INPUT_BYTES) {
     throw new OperationError('invalid_input', 'prompt_too_large');
   }
-  return { kind: 'prompt' as const, opId, content };
+  return { kind: 'prompt' as const, opId, content, permissionScope };
+}
+
+function scopeAllows(scope: PermissionScope | null, toolKind: string | null): boolean {
+  if (!scope) return false;
+  switch (toolKind) {
+    case 'read':
+    case 'search':
+    case 'think':
+    case 'fetch':
+      return scope.allow_read;
+    case 'edit':
+    case 'move':
+      return scope.allow_write;
+    case 'delete':
+    case 'execute':
+      return scope.allow_destructive;
+    default:
+      return false;
+  }
 }
 
 function mapSessionUpdate(
@@ -514,6 +547,7 @@ export class AcpProviderEngine {
         cwd: recipe.cwd,
         owned,
         activeOperationId: null,
+        permissionScope: null,
         configOptions: created.configOptions ?? [],
       };
       if (request.payload.model != null) await this.setModel(session, string(request.payload.model));
@@ -593,13 +627,18 @@ export class AcpProviderEngine {
     this.operations.set(opId, active);
     this.trackLivePayload(opId);
     session.activeOperationId = opId;
+    session.permissionScope =
+      operation.kind === 'prompt' ? operation.permissionScope : null;
     delivery.enqueue({ OpStarted: { session_id: sessionId, op_id: opId } });
     const task = operation.kind === 'prompt'
       ? this.runPrompt(session, active, operation.content)
       : this.runControl(session, active, operation);
     active.promptTask = task;
     const release = () => {
-      if (session.activeOperationId === opId) session.activeOperationId = null;
+      if (session.activeOperationId === opId) {
+        session.activeOperationId = null;
+        session.permissionScope = null;
+      }
     };
     void task.then(release, release);
     if (operation.kind !== 'prompt') {
@@ -808,9 +847,13 @@ export class AcpProviderEngine {
     recipe: ValidatedProviderRecipe,
     sessionId: string,
   ): Promise<OwnedConnection> {
-    const owned = await spawnOwnedConnection(recipe, (params) => {
-      this.routeSessionUpdate(sessionId, String(params.sessionId), params.update);
-    });
+    const owned = await spawnOwnedConnection(
+      recipe,
+      (params) => {
+        this.routeSessionUpdate(sessionId, String(params.sessionId), params.update);
+      },
+      (toolKind) => scopeAllows(this.sessions.get(sessionId)?.permissionScope ?? null, toolKind),
+    );
     this.recipeOwners.set(`${recipe.recipe_generation}:${sessionId}`, owned);
     return owned;
   }
@@ -870,6 +913,7 @@ export class AcpProviderEngine {
       cwd: '',
       owned,
       activeOperationId: null,
+      permissionScope: null,
       configOptions: [],
     });
     this.recipeOwners.set(`${generation}:${sessionId}`, owned);

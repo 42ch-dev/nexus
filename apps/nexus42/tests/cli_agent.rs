@@ -141,18 +141,16 @@ fn acp_command_group_shows_subcommands() {
         .stdout
         .clone();
     let help = String::from_utf8_lossy(&output);
-    for subcmd in [
-        "probe",
-        "registry",
-        "agent",
-        "session",
-        "policy",
-        "permission",
-        "run",
-    ] {
+    for subcmd in ["probe", "registry", "agent", "run"] {
         assert!(
             cli_help::advertises(&help, subcmd),
             "acp help must advertise '{subcmd}': {help}"
+        );
+    }
+    for removed in ["session", "policy", "permission"] {
+        assert!(
+            !cli_help::advertises(&help, removed),
+            "acp help must not advertise removed '{removed}': {help}"
         );
     }
 }
@@ -315,10 +313,10 @@ ctr_persist = "default"
 
 /// v1.193 P1-T4 (AC2/AC5): the daemon-health leaves `acp status` and
 /// `acp doctor` (loopback `DaemonClient` probes) are removed — unknown, not
-/// hidden — while the retained ACP parser groups keep their own options.
+/// hidden — as are the dead `session`/`policy`/`permission` control-plane groups.
 #[test]
 fn acp_daemon_health_leaves_are_unknown_and_retained_groups_parse() {
-    for leaf in ["status", "doctor"] {
+    for leaf in ["status", "doctor", "session", "policy", "permission"] {
         Command::cargo_bin("nexus42")
             .unwrap()
             .args(["acp", leaf])
@@ -327,7 +325,7 @@ fn acp_daemon_health_leaves_are_unknown_and_retained_groups_parse() {
             .stderr(predicate::str::contains("unrecognized subcommand"));
     }
 
-    for args in [["acp", "session", "--help"], ["acp", "policy", "--help"]] {
+    for args in [["acp", "registry", "--help"], ["acp", "agent", "--help"]] {
         Command::cargo_bin("nexus42")
             .unwrap()
             .args(args)

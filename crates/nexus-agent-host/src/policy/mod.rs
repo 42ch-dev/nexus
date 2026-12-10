@@ -1,7 +1,8 @@
 //! Policy and admission gates. See docs/specs/agents/agent-host.md.
 //!
-//! ACP provider permissions delegate to `nexus-acp-host::PermissionPolicy` (R-003).
-//! Native CLI providers use host-level risk classification only.
+//! ACP permission requests are answered statelessly per request from tool risk
+//! and the operation's `PromptPermissionScope`; no persistent rule store exists.
+//! Native CLI providers use the same host-level risk classification.
 
 pub mod admission;
 pub mod permission;

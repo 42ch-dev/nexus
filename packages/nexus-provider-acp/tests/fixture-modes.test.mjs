@@ -317,7 +317,20 @@ describe('HostOperation callback contract', () => {
         { type: 'text', text: 'two' },
       ]);
       assert.deepEqual(log.find((entry) => entry.id === 'permission-1' && !entry.method).result,
-        { outcome: { outcome: 'cancelled' } }, 'a narrowing scope must never grant a write');
+        { outcome: { outcome: 'selected', optionId: 'deny' } }, 'a narrowing scope must never grant a write');
+
+      const allowedOpId = randomUUID();
+      const allowed = await provider.call(request('execute', launch.session_id, {
+        Prompt: { op_id: allowedOpId, content,
+          permission_scope: { allow_read: true, allow_write: true, allow_destructive: false } },
+      }));
+      assert.equal(allowed.ok, true, JSON.stringify(allowed));
+      await finishedEvents(provider, allowedOpId);
+      const permissionReplies = readFileSync(recipe.env.PEER_LOG, 'utf8').trim().split('\n')
+        .map(JSON.parse).filter((entry) => entry.id === 'permission-1' && !entry.method);
+      assert.equal(permissionReplies.length, 2, 'each request is answered, nothing persisted');
+      assert.deepEqual(permissionReplies[1].result,
+        { outcome: { outcome: 'selected', optionId: 'allow' } }, 'an allowed write selects allow_once');
     } finally {
       assert.equal((await provider.call(request('shutdown', launch.session_id, {}))).ok, true);
     }

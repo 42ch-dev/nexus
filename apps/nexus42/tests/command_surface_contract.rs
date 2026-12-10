@@ -247,12 +247,13 @@ fn v2_target_system_subcommands() {
     }
 }
 
-/// V2 Target: `acp session --help` shows list, show, delete subcommands.
+/// Removed control-plane groups: `acp session`, `acp policy`, and
+/// `acp permission` are unknown leaves, not advertised in `acp --help`.
 #[test]
-fn v2_target_acp_session_subcommands() {
+fn v2_target_acp_persistent_permission_groups_are_removed() {
     let output = Command::cargo_bin("nexus42")
         .unwrap()
-        .args(["acp", "session", "--help"])
+        .args(["acp", "--help"])
         .assert()
         .success()
         .get_output()
@@ -260,53 +261,16 @@ fn v2_target_acp_session_subcommands() {
         .clone();
 
     let help_text = String::from_utf8(output).unwrap();
-    for subcmd in &["list", "show", "delete"] {
+    for removed in &["session", "policy", "permission"] {
         assert!(
-            cli_help::advertises(&help_text, subcmd),
-            "V2 acp session: expected subcommand '{subcmd}'"
+            !cli_help::advertises(&help_text, removed),
+            "removed acp group '{removed}' must not be advertised"
         );
-    }
-}
-
-/// V2 Target: `acp policy --help` shows grant, deny, list subcommands.
-#[test]
-fn v2_target_acp_policy_subcommands() {
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .args(["acp", "policy", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let help_text = String::from_utf8(output).unwrap();
-    for subcmd in &["grant", "deny", "list"] {
-        assert!(
-            cli_help::advertises(&help_text, subcmd),
-            "V2 acp policy: expected subcommand '{subcmd}'"
-        );
-    }
-}
-
-/// V2 Target: `acp permission --help` shows 6 subcommands.
-#[test]
-fn v2_target_acp_permission_subcommands() {
-    let output = Command::cargo_bin("nexus42")
-        .unwrap()
-        .args(["acp", "permission", "--help"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let help_text = String::from_utf8(output).unwrap();
-    for subcmd in &["list", "grant", "deny", "ask", "revoke", "reset"] {
-        assert!(
-            cli_help::advertises(&help_text, subcmd),
-            "V2 acp permission: expected subcommand '{subcmd}'"
-        );
+        Command::cargo_bin("nexus42")
+            .unwrap()
+            .args(["acp", removed])
+            .assert()
+            .code(2);
     }
 }
 

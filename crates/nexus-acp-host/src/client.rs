@@ -1056,8 +1056,8 @@ impl AcpSdkAdapter {
     ///
     /// Must be called before any prompt operations. The callback receives
     /// the tool name from the ACP `session/request_permission` request and
-    /// returns `Approve` or `Deny`. If never called, all permission requests
-    /// are cancelled (safe default).
+    /// returns `Approve` or `Deny` per request; nothing is persisted. If never
+    /// called, all permission requests are cancelled (safe default).
     pub async fn set_permission_handler(
         &self,
         handler: Arc<dyn Fn(&str) -> AcpPermissionOutcome + Send + Sync>,
@@ -1068,21 +1068,20 @@ impl AcpSdkAdapter {
 
     /// Build a permission response from the evaluation outcome and available options.
     ///
-    /// When approving, prefers `AllowAlways` over `AllowOnce`.
-    /// When denying, prefers `RejectAlways` over `RejectOnce`.
+    /// Approval selects `AllowOnce` only: no ACP permission is persisted, so an
+    /// always-grant is never preferred and approval cancels when it is the only
+    /// option offered. Denial prefers `RejectOnce`, falling back to
+    /// `RejectAlways`; it grants nothing either way.
     /// If no matching option is found, the response is `Cancelled`.
     fn build_permission_response(
         options: &[PermissionOption],
         outcome: AcpPermissionOutcome,
     ) -> RequestPermissionResponse {
         let target_kinds: &[PermissionOptionKind] = match outcome {
-            AcpPermissionOutcome::Approve => &[
-                PermissionOptionKind::AllowAlways,
-                PermissionOptionKind::AllowOnce,
-            ],
+            AcpPermissionOutcome::Approve => &[PermissionOptionKind::AllowOnce],
             AcpPermissionOutcome::Deny => &[
-                PermissionOptionKind::RejectAlways,
                 PermissionOptionKind::RejectOnce,
+                PermissionOptionKind::RejectAlways,
             ],
         };
 
@@ -2956,7 +2955,7 @@ mod tests {
     }
 
     #[test]
-    fn build_permission_response_approve_prefers_allow_always() {
+    fn build_permission_response_approve_prefers_allow_once() {
         let options = vec![
             PermissionOption::new(
                 agent_client_protocol::v1::schema::PermissionOptionId::new("opt-1"),
@@ -2975,25 +2974,6 @@ mod tests {
 
         match response.outcome {
             RequestPermissionOutcome::Selected(sel) => {
-                assert_eq!(sel.option_id.to_string(), "opt-2");
-            }
-            _ => panic!("Expected Selected outcome"),
-        }
-    }
-
-    #[test]
-    fn build_permission_response_approve_fallback_to_allow_once() {
-        let options = vec![PermissionOption::new(
-            agent_client_protocol::v1::schema::PermissionOptionId::new("opt-1"),
-            "Allow Once",
-            PermissionOptionKind::AllowOnce,
-        )];
-
-        let response =
-            AcpSdkAdapter::build_permission_response(&options, AcpPermissionOutcome::Approve);
-
-        match response.outcome {
-            RequestPermissionOutcome::Selected(sel) => {
                 assert_eq!(sel.option_id.to_string(), "opt-1");
             }
             _ => panic!("Expected Selected outcome"),
@@ -3001,7 +2981,24 @@ mod tests {
     }
 
     #[test]
-    fn build_permission_response_deny_prefers_reject_always() {
+    fn build_permission_response_approve_without_allow_once_cancels() {
+        let options = vec![PermissionOption::new(
+            agent_client_protocol::v1::schema::PermissionOptionId::new("opt-1"),
+            "Allow Always",
+            PermissionOptionKind::AllowAlways,
+        )];
+
+        let response =
+            AcpSdkAdapter::build_permission_response(&options, AcpPermissionOutcome::Approve);
+
+        assert!(
+            matches!(response.outcome, RequestPermissionOutcome::Cancelled),
+            "a persistent always-grant must never be selected for approval"
+        );
+    }
+
+    #[test]
+    fn build_permission_response_deny_prefers_reject_once() {
         let options = vec![
             PermissionOption::new(
                 agent_client_protocol::v1::schema::PermissionOptionId::new("opt-1"),
@@ -3020,7 +3017,7 @@ mod tests {
 
         match response.outcome {
             RequestPermissionOutcome::Selected(sel) => {
-                assert_eq!(sel.option_id.to_string(), "opt-2");
+                assert_eq!(sel.option_id.to_string(), "opt-1");
             }
             _ => panic!("Expected Selected outcome"),
         }

@@ -983,7 +983,7 @@ async fn acp_probe_runs_in_the_verified_owner_workspace() {
             enabled: true,
         },
         timeouts(),
-        HostPermissionResolver::new_native_only(&AgentHostConfig::default().policy),
+        HostPermissionResolver::new(&AgentHostConfig::default().policy),
         nexus_acp_host::LocalSetBridge::new(),
     )
     .expect("valid ACP recipe");

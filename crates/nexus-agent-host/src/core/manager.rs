@@ -469,7 +469,7 @@ impl crate::HostFacade for HostManager {
 
         *self.workspace_root.write().await = Some(canonical_workspace_root.clone());
 
-        let permission_resolver = HostPermissionResolver::new_native_only(&host_config.policy);
+        let permission_resolver = HostPermissionResolver::new(&host_config.policy);
 
         let pre_registered = !self.providers.read().await.is_empty();
         if !pre_registered {

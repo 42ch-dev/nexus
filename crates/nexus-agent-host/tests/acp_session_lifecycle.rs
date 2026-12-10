@@ -156,7 +156,7 @@ async fn build_host_with_owner(
             prompt_ms: 10_000,
             shutdown_ms: 2_000,
         },
-        nexus_agent_host::HostPermissionResolver::new_native_only(
+        nexus_agent_host::HostPermissionResolver::new(
             &AgentHostConfig::default().policy,
         ),
         nexus_acp_host::LocalSetBridge::new(),
@@ -616,7 +616,7 @@ async fn missing_and_disabled_providers_refuse() {
     let err = AcpProvider::from_config(
         disabled,
         TimeoutConfig::default(),
-        nexus_agent_host::HostPermissionResolver::new_native_only(
+        nexus_agent_host::HostPermissionResolver::new(
             &AgentHostConfig::default().policy,
         ),
         nexus_acp_host::LocalSetBridge::new(),

@@ -10,7 +10,7 @@ process adapters. It normalizes ACP providers and native CLI providers behind na
 
 ## Key Rules
 
-- **Reuse `nexus-acp-host`** for all ACP transport, registry, policy, and session primitives.
+- **Reuse `nexus-acp-host`** for all ACP transport and registry primitives.
   Never hand-roll ACP JSON-RPC.
 - **Use `nexus-home-layout`** for all filesystem paths. No hardcoded `~/.nexus42/`.
 - **Managed-only**: every session and provider process is host-owned, observable,
@@ -21,8 +21,10 @@ process adapters. It normalizes ACP providers and native CLI providers behind na
   with `mod` declarations only until concrete implementations are built.
 - **`HostOperation`** contains only execution-scoped variants: `Prompt`, `SetModel`, `SetMode`.
   Cancel and Health are control-plane actions on `HostFacade`, not operations (R-002).
-- **Permission delegation**: ACP provider permissions delegate to `nexus-acp-host::PermissionPolicy`.
-  Native CLI providers use host-level risk classification only (R-003).
+- **Permission decisions**: ACP `request_permission` is answered per request from
+  host-level risk classification and the operation's `PromptPermissionScope`; no
+  persistent permission store, agent rule file, or session grant exists. Approval
+  selects `AllowOnce`. Native CLI providers use the same risk classification.
 
 ## Dependencies
 

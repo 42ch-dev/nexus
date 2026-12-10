@@ -33,6 +33,20 @@ export const MAX_PROMPT_INPUT_BYTES = 1024 * 1024;
 
 export type SessionUpdateHandler = (params: { sessionId: string; update: unknown }) => void;
 
+/** Per-request answer for ACP `session/request_permission`; nothing is persisted. */
+export type PermissionResolver = (toolKind: string | null) => boolean;
+
+function selectPermissionOutcome(
+  options: ReadonlyArray<{ optionId: string; kind: string }> | null | undefined,
+  allowed: boolean,
+): { outcome: 'cancelled' } | { outcome: 'selected'; optionId: string } {
+  const wanted = allowed ? 'allow_once' : 'reject_once';
+  const match = options?.find((option) => option.kind === wanted);
+  return match
+    ? { outcome: 'selected', optionId: match.optionId }
+    : { outcome: 'cancelled' };
+}
+
 export type OwnedConnection = {
   recipeGeneration: string;
   child: ChildProcessWithoutNullStreams;
@@ -197,6 +211,7 @@ async function signalBoundProcessTree(
 export async function spawnOwnedConnection(
   recipe: ValidatedProviderRecipe,
   onSessionUpdate: SessionUpdateHandler,
+  resolvePermission: PermissionResolver = () => false,
 ): Promise<OwnedConnection> {
   const admittedIdentity = parseProcessIdentity(recipe.process_identity ?? null);
   const child = spawn(recipe.executable, recipe.args, {
@@ -260,9 +275,12 @@ export async function spawnOwnedConnection(
     .onNotification(CLIENT_METHODS.session_update, async ({ params }) => {
       onSessionUpdate({ sessionId: String(params.sessionId), update: params.update });
     })
-    .onRequest(CLIENT_METHODS.session_request_permission, async () => ({
-      outcome: { outcome: 'cancelled' },
-    }));
+    .onRequest(CLIENT_METHODS.session_request_permission, async ({ params }) => {
+      const kind = typeof params.toolCall?.kind === 'string' ? params.toolCall.kind : null;
+      return {
+        outcome: selectPermissionOutcome(params.options, resolvePermission(kind)),
+      };
+    });
 
   const connection = app.connect(stream);
   ownedStub.connection = connection;
