@@ -1,11 +1,11 @@
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+
+import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { parseAdmittedRecipe, parseProcessIdentity } from '../dist/index.js';
+import { cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
 function resolvePython() {
   const which = execFileSync('which', ['python3'], { encoding: 'utf8' }).trim();
@@ -13,8 +13,9 @@ function resolvePython() {
 }
 
 describe('parseAdmittedRecipe boundary', () => {
+  after(() => cleanupTempDirs(async () => {}));
   test('rejects relative cwd and non-absolute executable', () => {
-    const workspace = mkdtempSync(join(tmpdir(), 'nexus-recipe-'));
+    const workspace = tempDir('nexus-recipe-');
     const base = {
       provider_id: 'mock',
       recipe_generation: 'g1',
@@ -33,7 +34,7 @@ describe('parseAdmittedRecipe boundary', () => {
   });
 
   test('accepts canonical absolute cwd directory', () => {
-    const workspace = mkdtempSync(join(tmpdir(), 'nexus-recipe-'));
+    const workspace = tempDir('nexus-recipe-');
     const recipe = parseAdmittedRecipe({
       recipe: {
         provider_id: 'mock',

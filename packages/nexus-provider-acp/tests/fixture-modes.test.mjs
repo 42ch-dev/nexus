@@ -1,12 +1,14 @@
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAcpProvider, createTestEngine, parseAdmittedRecipe } from '../dist/index.js';
+import { cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
+
+after(() => cleanupTempDirs(async () => {}));
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
@@ -70,7 +72,7 @@ describe('fixture modes (real SDK)', () => {
 
   test('EOF_AFTER_INIT probe reports unavailable', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-eof-'));
+    const workspace = tempDir('acp-eof-');
     const log = join(workspace, 'fixture.log');
     const reply = await provider.call({
       request_id: 'probe-eof',
@@ -88,7 +90,7 @@ describe('fixture modes (real SDK)', () => {
 
   test('STALL_AFTER_INIT probe still succeeds and reaps', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-stall-'));
+    const workspace = tempDir('acp-stall-');
     const reply = await provider.call({
       request_id: 'probe-stall',
       method: 'probe',
@@ -104,7 +106,7 @@ describe('fixture modes (real SDK)', () => {
 
   test('OVERSIZED_UPDATE overflows delivery', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-big-'));
+    const workspace = tempDir('acp-big-');
     const recipe = admittedRecipe({ OVERSIZED_UPDATE: '1' }, workspace);
     const launch = await provider.call({
       request_id: 'launch',
@@ -140,7 +142,7 @@ describe('fixture modes (real SDK)', () => {
 
   test('DELAYED_CANCEL_ACK cooperative cancel', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-cancel-'));
+    const workspace = tempDir('acp-cancel-');
     const log = join(workspace, 'fixture.log');
     const recipe = admittedRecipe(
       { BLOCK_PROMPT: '1', DELAYED_CANCEL_ACK: '1', ACP_FIXTURE_LOG: log },
@@ -175,7 +177,7 @@ describe('fixture modes (real SDK)', () => {
 
   test('DESCENDANT process tree is reaped on shutdown', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-desc-'));
+    const workspace = tempDir('acp-desc-');
     const log = join(workspace, 'fixture.log');
     const recipe = admittedRecipe({ DESCENDANT: '1', ACP_FIXTURE_LOG: log }, workspace);
     const launch = await provider.call({
@@ -293,7 +295,7 @@ async function finishedEvents(provider, operationId) {
 describe('HostOperation callback contract', () => {
   test('controls, content and narrowing permissions stay on the selected session', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-controls-'));
+    const workspace = tempDir('acp-controls-');
     const recipe = controlRecipe(workspace);
     const launch = await provider.call(request('launch', undefined, { provider_id: recipe.provider_id, recipe }));
     assert.equal(launch.ok, true, JSON.stringify(launch));
@@ -351,7 +353,7 @@ describe('HostOperation callback contract', () => {
 
   test('permission is denied for a mismatched peer session while a prompt is active', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-session-bind-'));
+    const workspace = tempDir('acp-session-bind-');
     const recipe = controlRecipe(workspace, { PERMISSION_SESSION_ID: 'stale-peer-session' });
     const launch = await provider.call(
       request('launch', undefined, { provider_id: recipe.provider_id, recipe }),
@@ -391,7 +393,7 @@ describe('HostOperation callback contract', () => {
 
   test('cancellation revokes permission before a late peer request arrives', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-cancel-permission-'));
+    const workspace = tempDir('acp-cancel-permission-');
     const recipe = controlRecipe(workspace, { PERMISSION_DELAY_MS: '300' });
     const launch = await provider.call(
       request('launch', undefined, { provider_id: recipe.provider_id, recipe }),
@@ -427,7 +429,7 @@ describe('HostOperation callback contract', () => {
 
   test('permission is denied after delivery overflow while the peer stays connected', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-overflow-perm-'));
+    const workspace = tempDir('acp-overflow-perm-');
     const recipe = controlRecipe(workspace, { PERMISSION_AFTER_OVERFLOW: '1' });
     const launch = await provider.call(
       request('launch', undefined, { provider_id: recipe.provider_id, recipe }),
@@ -468,7 +470,7 @@ describe('HostOperation callback contract', () => {
 
   test('a late cancel for a completed operation does not disturb the active prompt', async () => {
     const engine = createTestEngine();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-late-cancel-'));
+    const workspace = tempDir('acp-late-cancel-');
     const recipe = controlRecipe(workspace, { PERMISSION_DELAY_MS: '400' });
     const launch = await engine.call(
       request('launch', undefined, { provider_id: recipe.provider_id, recipe }),
@@ -525,7 +527,7 @@ describe('HostOperation callback contract', () => {
 
   test('unsupported controls never acknowledge success or invoke another adapter', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-unsupported-'));
+    const workspace = tempDir('acp-unsupported-');
     const recipe = controlRecipe(workspace, { NO_MODEL: '1', REJECT_MODE: '1' });
     const launch = await provider.call(request('launch', undefined, { recipe }));
     assert.equal(launch.ok, true);
@@ -547,7 +549,7 @@ describe('HostOperation callback contract', () => {
 
   test('different admitted provider generations cannot evict each other', async () => {
     const provider = createAcpProvider();
-    const workspace = mkdtempSync(join(tmpdir(), 'acp-generations-'));
+    const workspace = tempDir('acp-generations-');
     const sessions = [];
     try {
       for (const [id, generation] of [['provider-a', 'generation-a'], ['provider-b', 'generation-b']]) {
