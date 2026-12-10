@@ -29,7 +29,7 @@ use super::env_state::{EnvState, JsSessionRecord};
 const NATIVE_ROW_PAGE: u64 = 250;
 
 /// Wire shape for a JS-provider session. JS adapter ids are arbitrary strings,
-/// so they are compared raw and never UUID-parsed.
+/// so the wire keeps them exactly as the adapter reported them.
 fn js_session_wire(record: &JsSessionRecord) -> NexusAgentHostSessionResponse {
     NexusAgentHostSessionResponse {
         session_id: record.session_id.clone(),
@@ -50,6 +50,49 @@ fn js_session_wire(record: &JsSessionRecord) -> NexusAgentHostSessionResponse {
 /// report after both branches miss. Every other error propagates.
 fn not_found(reason: &str) -> String {
     core_error::open_reason_not_found(reason)
+}
+
+/// Where a `get_session` id can live.
+#[derive(Debug)]
+enum SessionIdOwner<'a> {
+    /// A UUID: the authority owns UUID session ids, so its rows are drained.
+    Native(&'a str),
+    /// A live JS-provider id: adapter ids are arbitrary opaque strings.
+    Js(JsSessionRecord),
+}
+
+/// Resolve a `get_session` id before any native drain.
+///
+/// A parseable UUID takes the native authority path first: it drains the native
+/// authority, with the JS view as the fallback once the native rows miss, and an
+/// absent UUID is a missing session. A non-UUID id is provider-only: it is
+/// looked up in the live JS registry first, so a live opaque id stays queryable;
+/// an id whose session closed here and is still in the retained closed set is a
+/// real absence (`not_found`); and only an id this environment never closed — or
+/// closed before the retention bound evicted it — is malformed (`invalid_input`).
+///
+/// Both JS facts are read in one snapshot so a close landing between them cannot
+/// produce a mixed answer.
+fn session_id_owner<'a>(
+    state: &EnvState,
+    raw: Option<&'a str>,
+) -> Result<SessionIdOwner<'a>, String> {
+    let raw = raw
+        .ok_or_else(|| core_error::open_reason_invalid_input("get_session requires session_id"))?;
+    if Uuid::parse_str(raw).is_ok() {
+        return Ok(SessionIdOwner::Native(raw));
+    }
+    let Some((live, closed)) = state.with_js_state(|s| (s.session(raw).cloned(), s.is_closed(raw)))
+    else {
+        return Err(core_error::open_reason_invalid_input("invalid session_id"));
+    };
+    if let Some(record) = live {
+        return Ok(SessionIdOwner::Js(record));
+    }
+    if closed {
+        return Err(not_found("session not found"));
+    }
+    Err(core_error::open_reason_invalid_input("invalid session_id"))
 }
 
 /// Refuse a raw provider id that this authority owns as an Actor id.
@@ -130,13 +173,15 @@ fn js_sessions_snapshot(state: &EnvState) -> Vec<JsSessionRecord> {
         .unwrap_or_default()
 }
 
-/// The attached authority and the active principal every native query is scoped
-/// to.
+/// The attached authority and the active principal the native query paths are
+/// scoped to.
 ///
 /// `hostQuery` carries no principal handle (its signature is unchanged), and the
 /// native surface has exactly one open selection — so the principal is the one
-/// that open verified. The authority re-verifies it on every query, which is
-/// what keeps a cached TS value from bypassing the check.
+/// that open verified. Every path that calls the authority passes it, and the
+/// authority re-verifies it there, which is what keeps a cached TS value from
+/// bypassing the check; a request served entirely from the JS view (an opaque
+/// `get_session` id) never calls `HostHandle::query`.
 ///
 /// Both slots are released together by the open/close lifetime, so either one
 /// missing is the SAME classified absence (`host_not_started`), never an
@@ -310,9 +355,19 @@ pub async fn dispatch_host_query(
             })
         }
         CoreHostQueryQuery::GetSession => {
-            let raw = request.session_id.as_deref().ok_or_else(|| {
-                core_error::open_reason_invalid_input("get_session requires session_id")
-            })?;
+            let raw = match session_id_owner(state, request.session_id.as_deref())? {
+                SessionIdOwner::Js(record) => {
+                    return Ok(CoreHostQueryResponse {
+                        session: Some(js_session_wire(&record)),
+                        health: None,
+                        catalog: None,
+                        sessions: None,
+                        operation: None,
+                        scan: None,
+                    });
+                }
+                SessionIdOwner::Native(raw) => raw,
+            };
             let native = native_session_rows(&authority, &principal, None).await?;
             if let Some(row) = native.into_iter().find(|row| row.session_id == raw) {
                 return Ok(CoreHostQueryResponse {
@@ -409,5 +464,282 @@ pub async fn dispatch_host_query(
             }
             Err(not_found("operation not found"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env_state::JS_MAX_CLOSED_SESSIONS;
+    use nexus_contracts::{ProviderCall, ProviderEventBatch, ProviderReply};
+    use nexus_provider_ports::{ProviderPort, ProviderResult};
+    use serde_json::Value;
+
+    /// The consumer-visible rejection: code, message and HTTP status exactly as
+    /// `get_session` serializes them.
+    fn wire(reason: &str) -> (String, String, Option<i64>) {
+        let parsed: Value = serde_json::from_str(reason).expect("rejection is wire JSON");
+        (
+            parsed["code"].as_str().unwrap_or_default().to_string(),
+            parsed["message"].as_str().unwrap_or_default().to_string(),
+            parsed["http_status"].as_i64(),
+        )
+    }
+
+    #[test]
+    fn get_session_without_id_is_invalid_input() {
+        let state = EnvState::new();
+        let reason = session_id_owner(&state, None).unwrap_err();
+        assert_eq!(
+            wire(&reason),
+            (
+                "invalid_input".to_string(),
+                "get_session requires session_id".to_string(),
+                Some(400)
+            )
+        );
+    }
+
+    #[test]
+    fn malformed_unknown_session_id_is_invalid_input_not_not_found() {
+        let state = EnvState::new();
+        let reason = session_id_owner(&state, Some("not-a-uuid")).unwrap_err();
+        assert_eq!(
+            wire(&reason),
+            (
+                "invalid_input".to_string(),
+                "invalid session_id".to_string(),
+                Some(400)
+            ),
+            "a malformed id is a caller bug, never a 404"
+        );
+    }
+
+    /// BUG-01: an opaque provider id whose session closed here is a real
+    /// absence, not a malformed caller value.
+    #[test]
+    fn closed_opaque_session_id_is_not_found_not_invalid_input() {
+        let state = EnvState::new();
+        state.record_js_session("sess-closed".to_string(), "mock-acp".to_string());
+        state.forget_js_session("sess-closed");
+        let reason = session_id_owner(&state, Some("sess-closed")).unwrap_err();
+        assert_eq!(
+            wire(&reason),
+            (
+                "not_found".to_string(),
+                "session not found".to_string(),
+                Some(404)
+            ),
+            "a closed session id must read as absent, never as invalid input"
+        );
+    }
+
+    /// A provider port the query boundary never calls: `get_session` for a JS
+    /// id is answered from the structured state, so reaching this is a bug.
+    struct IdlePort;
+
+    #[async_trait::async_trait]
+    impl ProviderPort for IdlePort {
+        async fn call(&self, _request: ProviderCall) -> ProviderResult<ProviderReply> {
+            unreachable!("the query boundary never calls the provider port")
+        }
+
+        async fn next(
+            &self,
+            _operation_id: String,
+            _max_events: u32,
+            _max_bytes: u32,
+        ) -> ProviderResult<ProviderEventBatch> {
+            unreachable!("the query boundary never calls the provider port")
+        }
+    }
+
+    /// The minimum `dispatch_host_query` needs: an open core that yields the
+    /// active principal, and an attached Host authority. The manager is not
+    /// started and no provider work runs — the JS-view `get_session` path never
+    /// calls either one.
+    async fn env_with_query_scope() -> (tempfile::TempDir, std::sync::Arc<EnvState>) {
+        use nexus_core::{CoreAccess, CoreOpenOptions, CoreService};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let user_home = tmp.path().to_path_buf();
+        let nexus_home = nexus_home_layout::nexus_root_from_home(&user_home);
+        std::fs::create_dir_all(nexus_home_layout::operational_workspace_dir(
+            &user_home,
+            "creator-query",
+            "default",
+        ))
+        .expect("workspace dir");
+        std::fs::write(
+            nexus_home.join("config.toml"),
+            "active_creator_id = \"creator-query\"\n\
+             [active_workspace_slug_by_creator]\n\
+             \"creator-query\" = \"default\"",
+        )
+        .expect("config");
+        let core = std::sync::Arc::new(
+            CoreService::open(CoreOpenOptions {
+                user_home,
+                access: CoreAccess::EngineOwner,
+                memory: None,
+            })
+            .await
+            .expect("core open"),
+        );
+        let port: std::sync::Arc<dyn ProviderPort> = std::sync::Arc::new(IdlePort);
+        let authority = core
+            .attach_host(
+                std::sync::Arc::new(nexus_agent_host::HostManager::new()),
+                port,
+            )
+            .expect("attach host authority");
+        let state = std::sync::Arc::new(EnvState::new());
+        state.core.lock().expect("core mutex").replace(core);
+        state
+            .host
+            .lock()
+            .expect("host mutex")
+            .replace(std::sync::Arc::new(authority));
+        (tmp, state)
+    }
+
+    fn get_session(session_id: &str) -> CoreHostQuery {
+        CoreHostQuery {
+            cursor: None,
+            format: None,
+            limit: None,
+            operation_id: None,
+            query: CoreHostQueryQuery::GetSession,
+            session_id: Some(session_id.to_string()),
+        }
+    }
+
+    /// A live opaque id is served by the product query boundary with exactly the
+    /// fields the JS provider reported — not merely routed to the JS view.
+    #[tokio::test]
+    async fn get_session_serves_a_live_opaque_js_session() {
+        let (_tmp, state) = env_with_query_scope().await;
+        state.record_js_session("sess-opaque".to_string(), "mock-acp".to_string());
+        state.record_js_session_operation("sess-opaque", "op-1".to_string());
+
+        let response = dispatch_host_query(&state, get_session("sess-opaque"))
+            .await
+            .expect("a live opaque id must be served");
+        let session = response.session.expect("session payload");
+        assert_eq!(session.session_id, "sess-opaque");
+        assert_eq!(session.provider_id, "mock-acp");
+        assert_eq!(session.state, "Busy");
+        assert_eq!(session.active_op_id.as_deref(), Some("op-1"));
+        assert!(
+            session.actor_ref.is_none(),
+            "a JS row carries no Actor pair"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_session_absent_uuid_keeps_the_native_authority_path() {
+        let (_tmp, state) = env_with_query_scope().await;
+        let id = "00000000-0000-4000-8000-000000000001";
+
+        let error = dispatch_host_query(&state, get_session(id))
+            .await
+            .expect_err("an absent uuid must be not found");
+        assert_eq!(
+            wire(&error),
+            (
+                "not_found".to_string(),
+                "session not found".to_string(),
+                Some(404)
+            )
+        );
+    }
+
+    /// BUG-01 at the product boundary: the same call for the id once its session
+    /// closed reports the sanitized absence, and an id this environment never
+    /// closed stays a caller error.
+    #[tokio::test]
+    async fn get_session_reports_closed_and_never_closed_ids() {
+        let (_tmp, state) = env_with_query_scope().await;
+        state.record_js_session("sess-closed".to_string(), "mock-acp".to_string());
+        state.forget_js_session("sess-closed");
+
+        let closed = dispatch_host_query(&state, get_session("sess-closed"))
+            .await
+            .expect_err("a closed session is absent");
+        assert_eq!(
+            wire(&closed),
+            (
+                "not_found".to_string(),
+                "session not found".to_string(),
+                Some(404)
+            )
+        );
+
+        let unknown = dispatch_host_query(&state, get_session("not-a-uuid"))
+            .await
+            .expect_err("a never-closed id is malformed");
+        assert_eq!(
+            wire(&unknown),
+            (
+                "invalid_input".to_string(),
+                "invalid session_id".to_string(),
+                Some(400)
+            )
+        );
+    }
+
+    /// A session that stayed active through any amount of later launch and
+    /// close churn is still a known absence the moment it closes: a live id
+    /// never occupies a retention slot.
+    #[test]
+    fn just_closed_session_id_survives_launch_churn() {
+        let state = EnvState::new();
+        state.record_js_session("sess-late".to_string(), "mock-acp".to_string());
+        for i in 0..(JS_MAX_CLOSED_SESSIONS * 2) {
+            let id = format!("churn-{i}");
+            state.record_js_session(id.clone(), "mock-acp".to_string());
+            state.forget_js_session(&id);
+        }
+        state.forget_js_session("sess-late");
+        assert_eq!(
+            wire(&session_id_owner(&state, Some("sess-late")).unwrap_err()),
+            (
+                "not_found".to_string(),
+                "session not found".to_string(),
+                Some(404)
+            ),
+            "a just-closed id must not degrade to invalid input"
+        );
+    }
+
+    /// The retention bound is consumer-visible: an id evicted from the closed
+    /// FIFO is indistinguishable from one never closed here.
+    #[test]
+    fn closed_id_fifo_bound_is_observable_at_the_resolver() {
+        let state = EnvState::new();
+        for i in 0..=JS_MAX_CLOSED_SESSIONS {
+            let id = format!("sess-{i}");
+            state.record_js_session(id.clone(), "mock-acp".to_string());
+            state.forget_js_session(&id);
+        }
+        let newest = format!("sess-{JS_MAX_CLOSED_SESSIONS}");
+        assert_eq!(
+            wire(&session_id_owner(&state, Some(&newest)).unwrap_err()),
+            (
+                "not_found".to_string(),
+                "session not found".to_string(),
+                Some(404)
+            ),
+            "the newest closed id is still a known absence"
+        );
+        assert_eq!(
+            wire(&session_id_owner(&state, Some("sess-0")).unwrap_err()),
+            (
+                "invalid_input".to_string(),
+                "invalid session_id".to_string(),
+                Some(400)
+            ),
+            "the oldest id is evicted at the bound"
+        );
     }
 }
