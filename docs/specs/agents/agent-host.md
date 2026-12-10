@@ -703,7 +703,7 @@ Admission is one of four structural execution boundaries: service/loopback/deskt
 
 #### 7.2 Tool risk classification (D-005) — retired 2026-12-10
 
-The former `ToolRisk` / `AutoToolRiskClassifier` regex heuristic (borrowed from OpenDesign `classifyConnectorToolSafety()`) has no runtime consumer: ACP denies every permission request, and native CLI providers reject explicit permission scopes rather than classifying tool risk. The `capability` risk module, `HostPermissionResolver` and `PermissionOutcome` were removed. `policy.unknown_tool_risk` stays accepted for configuration compatibility but is not consulted.
+The former `ToolRisk` / `AutoToolRiskClassifier` regex heuristic (borrowed from OpenDesign `classifyConnectorToolSafety()`) has no runtime consumer: ACP denies every permission request, and native CLI providers reject explicit permission scopes (`dsh` excepts only the all-false deny-all scope) rather than classifying tool risk. `capability/risk.rs`, the `HostPermissionResolver`, and `PermissionOutcome` were removed. `policy.unknown_tool_risk` stays accepted for configuration compatibility but is not consulted.
 
 #### 7.3 Path traversal protection (D-011)
 

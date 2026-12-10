@@ -21,8 +21,9 @@ more — a general Markdown linter belongs elsewhere:
   relative link in the index resolves to an existing Markdown page under
   `docs/specs/` — a link that leaves the corpus or names a non-page file is
   a violation.
-- **No retired modules in the architecture map**: the agent-host pages must not
-  name the removed `capability/risk.rs` / `policy/permission.rs` modules.
+- **No retired modules in the architecture map**: a fenced module tree rooted at
+  `crates/nexus-agent-host/` must not name the removed `capability/risk.rs` or
+  `policy/permission.rs`; prose may record their retirement.
 
 Not checked: the "disjoint layers" and "registry is the catalog" invariants —
 the first is judgement about content, the second is explicitly local-only.
@@ -66,14 +67,11 @@ PLAN_TEXT = [
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 BLOCK_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
 
-# Removed module paths must not reappear in a spec's architecture map.
-RETIRED_SPEC_REFERENCES = {
-    "docs/specs/agents/agent-host.md": ("risk.rs", "permission.rs"),
-    "docs/specs/agents/acp-client-tech-spec.md": (
-        "capability/risk.rs",
-        "policy/permission.rs",
-    ),
-}
+# Retired modules must not reappear in the agent-host architecture map. Only
+# fenced trees rooted at this path are scanned, so prose can still record the
+# retirement.
+ARCHITECTURE_MAP_MARKER = "crates/nexus-agent-host/"
+RETIRED_MODULES = ("risk.rs", "permission.rs")
 
 # (line, expected to match) — one positive case per PLAN_TEXT rule proves
 # every rule fires, and the allowed vocabulary stays allowed.
@@ -257,12 +255,38 @@ def retired_reference_violations(
     ]
 
 
+def fenced_blocks(text: str) -> list[list[tuple[int, str]]]:
+    """Lines inside each ``` fence, keeping 1-based file line numbers."""
+    blocks: list[list[tuple[int, str]]] = []
+    block: list[tuple[int, str]] = []
+    inside = False
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            if inside:
+                blocks.append(block)
+                block = []
+            inside = not inside
+            continue
+        if inside:
+            block.append((lineno, line))
+    if inside:
+        blocks.append(block)
+    return blocks
+
+
+def architecture_map_lines(text: str) -> list[tuple[int, str]]:
+    """Lines of every fenced block that is a `crates/nexus-agent-host/` map."""
+    return [
+        line
+        for block in fenced_blocks(text)
+        if any(ARCHITECTURE_MAP_MARKER in block_line for _, block_line in block)
+        for line in block
+    ]
+
+
 def check_retired_modules(path: Path) -> list[str]:
-    needles = RETIRED_SPEC_REFERENCES.get(rel(path))
-    if not needles:
-        return []
-    lines = list(enumerate(path.read_text(encoding="utf-8").splitlines(), 1))
-    return retired_reference_violations(rel(path), lines, needles)
+    lines = architecture_map_lines(path.read_text(encoding="utf-8"))
+    return retired_reference_violations(rel(path), lines, RETIRED_MODULES)
 
 
 def index_section(text: str) -> list[tuple[int, str]]:
@@ -372,17 +396,24 @@ def self_test() -> list[str]:
     for name, should_match in FILENAME_CASES:
         if bool(FILENAME_BAD.search(name)) != should_match:
             out.append(f"expected filename {'rejected' if should_match else 'accepted'}: {name}")
-    retired = retired_reference_violations(
-        "S",
-        [(1, "│   └── risk.rs"), (2, "└── admission.rs"), (3, "permission.rs")],
-        ("risk.rs", "permission.rs"),
+    fenced = (
+        "```text\n"
+        "crates/nexus-agent-host/\n"
+        "    ├── capability/\n"
+        "    │   └── risk.rs\n"
+        "```\n"
+        "The retired `capability/risk.rs` note stays outside the map.\n"
     )
-    expected_retired = [
-        "S:1: retired module reference: risk.rs",
-        "S:3: retired module reference: permission.rs",
-    ]
-    if retired != expected_retired:
-        out.append(f"retired module guard expected {expected_retired}, got: {retired}")
+    map_hits = retired_reference_violations(
+        "F", architecture_map_lines(fenced), RETIRED_MODULES
+    )
+    if map_hits != ["F:4: retired module reference: risk.rs"]:
+        out.append(f"fenced map guard expected one in-fence hit, got: {map_hits}")
+    map_linenos = {lineno for lineno, _ in architecture_map_lines(fenced)}
+    if map_linenos != {2, 3, 4}:
+        out.append(
+            f"fenced map guard must scan only the fence, got lines: {sorted(map_linenos)}"
+        )
     index_lines = index_section(SELF_TEST_README)
     first_row = next(lineno for lineno, line in index_lines if "`I-000064`" in line)
     second_row = next(lineno for lineno, line in index_lines if "`I-000065`" in line)

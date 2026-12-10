@@ -131,12 +131,13 @@ only `request_permission` is handled today, and it is denied by design
 (`crates/nexus-agent-host/src/providers/acp.rs` for the Rust host;
 `packages/nexus-provider-acp/src/process-owner.ts` for the TS provider). No
 trusted, independent grant surface exists: admission and workspace bounds
-constrain ACP sessions, and `PromptPermissionScope` constrains native execution,
-but none authorizes an ACP request, and the peer's tool description is not
-authorization input. Every request answers `Deny`: the Rust host selects
-`RejectOnce`, then `RejectAlways` when only
-that rejection is offered, otherwise cancels; the TS provider selects
-`reject_once`, otherwise cancels. Nothing is persisted. No `fs/*` or
+constrain ACP sessions, an explicit `PromptPermissionScope` is ignored by ACP
+and rejected by `claude`/`codex` native providers (`dsh` accepts only the
+all-false deny-all scope), and none of them authorizes an ACP request. The
+peer's tool description is not authorization input. Every request answers
+`Deny`: the Rust host selects `RejectOnce`, then `RejectAlways` when only that
+rejection is offered, otherwise cancels; the TS provider selects `reject_once`,
+otherwise cancels. Nothing is persisted. No `fs/*` or
 `terminal/*` handler is registered, so those requests are refused by the
 protocol layer.
 
