@@ -216,6 +216,10 @@ pub struct JsProviderState {
     /// closure history, not lifetime history: an evicted id returns
     /// `invalid_input` when no live entry exists, and a re-launched id resolves
     /// from its live entry rather than this record.
+    ///
+    /// This set is consulted for non-UUID ids only. A UUID never looks at it: it
+    /// takes the native-first path unchanged, and an absent UUID stays
+    /// `not_found`.
     closed: VecDeque<String>,
     /// Slots reserved by an in-flight launch, counted against the session cap so
     /// concurrent launches cannot race past the bound.

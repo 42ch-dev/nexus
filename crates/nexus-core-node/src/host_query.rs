@@ -471,6 +471,8 @@ pub async fn dispatch_host_query(
 mod tests {
     use super::*;
     use crate::env_state::JS_MAX_CLOSED_SESSIONS;
+    use nexus_contracts::{ProviderCall, ProviderEventBatch, ProviderReply};
+    use nexus_provider_ports::{ProviderPort, ProviderResult};
     use serde_json::Value;
 
     /// The consumer-visible rejection: code, message and HTTP status exactly as
@@ -532,17 +534,140 @@ mod tests {
         );
     }
 
-    #[test]
-    fn opaque_js_provider_session_id_stays_queryable() {
-        let state = EnvState::new();
-        state.record_js_session("sess-opaque".to_string(), "mock-acp".to_string());
-        match session_id_owner(&state, Some("sess-opaque")) {
-            Ok(SessionIdOwner::Js(record)) => {
-                assert_eq!(record.session_id, "sess-opaque");
-                assert_eq!(record.provider_id, "mock-acp");
-            }
-            _ => panic!("a live JS-provider id must resolve to the JS view"),
+    /// A provider port the query boundary never calls: `get_session` for a JS
+    /// id is answered from the structured state, so reaching this is a bug.
+    struct IdlePort;
+
+    #[async_trait::async_trait]
+    impl ProviderPort for IdlePort {
+        async fn call(&self, _request: ProviderCall) -> ProviderResult<ProviderReply> {
+            unreachable!("the query boundary never calls the provider port")
         }
+
+        async fn next(
+            &self,
+            _operation_id: String,
+            _max_events: u32,
+            _max_bytes: u32,
+        ) -> ProviderResult<ProviderEventBatch> {
+            unreachable!("the query boundary never calls the provider port")
+        }
+    }
+
+    /// The minimum `dispatch_host_query` needs: an open core that yields the
+    /// active principal, and an attached Host authority. The manager is not
+    /// started and no provider work runs — the JS-view `get_session` path never
+    /// calls either one.
+    async fn env_with_query_scope() -> (tempfile::TempDir, std::sync::Arc<EnvState>) {
+        use nexus_core::{CoreAccess, CoreOpenOptions, CoreService};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let user_home = tmp.path().to_path_buf();
+        let nexus_home = nexus_home_layout::nexus_root_from_home(&user_home);
+        std::fs::create_dir_all(nexus_home_layout::operational_workspace_dir(
+            &user_home,
+            "creator-query",
+            "default",
+        ))
+        .expect("workspace dir");
+        std::fs::write(
+            nexus_home.join("config.toml"),
+            "active_creator_id = \"creator-query\"\n\
+             [active_workspace_slug_by_creator]\n\
+             \"creator-query\" = \"default\"",
+        )
+        .expect("config");
+        let core = std::sync::Arc::new(
+            CoreService::open(CoreOpenOptions {
+                user_home,
+                access: CoreAccess::EngineOwner,
+                memory: None,
+            })
+            .await
+            .expect("core open"),
+        );
+        let port: std::sync::Arc<dyn ProviderPort> = std::sync::Arc::new(IdlePort);
+        let authority = core
+            .attach_host(
+                std::sync::Arc::new(nexus_agent_host::HostManager::new()),
+                port,
+            )
+            .expect("attach host authority");
+        let state = std::sync::Arc::new(EnvState::new());
+        state.core.lock().expect("core mutex").replace(core);
+        state
+            .host
+            .lock()
+            .expect("host mutex")
+            .replace(std::sync::Arc::new(authority));
+        (tmp, state)
+    }
+
+    fn get_session(session_id: &str) -> CoreHostQuery {
+        CoreHostQuery {
+            cursor: None,
+            format: None,
+            limit: None,
+            operation_id: None,
+            query: CoreHostQueryQuery::GetSession,
+            session_id: Some(session_id.to_string()),
+        }
+    }
+
+    /// A live opaque id is served by the product query boundary with exactly the
+    /// fields the JS provider reported — not merely routed to the JS view.
+    #[tokio::test]
+    async fn get_session_serves_a_live_opaque_js_session() {
+        let (_tmp, state) = env_with_query_scope().await;
+        state.record_js_session("sess-opaque".to_string(), "mock-acp".to_string());
+        state.record_js_session_operation("sess-opaque", "op-1".to_string());
+
+        let response = dispatch_host_query(&state, get_session("sess-opaque"))
+            .await
+            .expect("a live opaque id must be served");
+        let session = response.session.expect("session payload");
+        assert_eq!(session.session_id, "sess-opaque");
+        assert_eq!(session.provider_id, "mock-acp");
+        assert_eq!(session.state, "Busy");
+        assert_eq!(session.active_op_id.as_deref(), Some("op-1"));
+        assert!(
+            session.actor_ref.is_none(),
+            "a JS row carries no Actor pair"
+        );
+    }
+
+    /// BUG-01 at the product boundary: the same call for the id once its session
+    /// closed reports the sanitized absence, and an id this environment never
+    /// closed stays a caller error.
+    #[tokio::test]
+    async fn get_session_reports_closed_and_never_closed_ids() {
+        let (_tmp, state) = env_with_query_scope().await;
+        state.record_js_session("sess-closed".to_string(), "mock-acp".to_string());
+        state.forget_js_session("sess-closed");
+
+        let closed = dispatch_host_query(&state, get_session("sess-closed"))
+            .await
+            .expect_err("a closed session is absent");
+        assert_eq!(
+            wire(&closed),
+            (
+                "not_found".to_string(),
+                "session not found".to_string(),
+                Some(404)
+            )
+        );
+
+        let unknown = dispatch_host_query(&state, get_session("not-a-uuid"))
+            .await
+            .expect_err("a never-closed id is malformed");
+        assert_eq!(
+            wire(&unknown),
+            (
+                "invalid_input".to_string(),
+                "invalid session_id".to_string(),
+                Some(400)
+            )
+        );
     }
 
     /// A session that stayed active through any amount of later launch and
