@@ -9,7 +9,7 @@ import { captureTeardown, cleanupTempDirs, removeTempDirs, tempDir } from './tem
 
 const HELPER_URL = new URL('./temp-dirs.mjs', import.meta.url).href;
 
-// os.tmpdir() consults TMP before TEMP on Windows and TMPDIR elsewhere, so the
+// os.tmpdir() consults TEMP before TMP on Windows and TMPDIR elsewhere, so the
 // fixture redirects and restores every key that can affect the temp root.
 const TMPDIR_ENVS = process.platform === 'win32' ? ['TMP', 'TEMP'] : ['TMPDIR'];
 
