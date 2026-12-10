@@ -127,15 +127,15 @@ wire.
 Agents do not receive raw local-service access merely by participating in ACP,
 and no ACP-specific local-service API endpoints exist. Agent → client requests
 (`request_permission`, `fs/*`, `terminal/*`) would need a registered handler;
-only `request_permission` is handled today, adjudicated statelessly per request
+only `request_permission` is handled today, and it is denied by design
 (`crates/nexus-agent-host/src/providers/acp.rs` for the Rust host;
-`packages/nexus-provider-acp/src/process-owner.ts` for the TS provider). The Rust
-host requires the live ACP session, an all-category active scope, and host config
-that allows unclassified operations; the peer's tool description is not
-authorization input. The TS provider has no independent host grant input and
-denies. Approval selects `AllowOnce` only (an `AllowAlways`-only offer cancels);
-denial prefers `RejectOnce`. No decision is persisted. No `fs/*` or `terminal/*`
-handler is registered, so those requests are refused by the protocol layer.
+`packages/nexus-provider-acp/src/process-owner.ts` for the TS provider). No
+trusted, independent grant surface exists: admission, workspace bounds, and
+`PromptPermissionScope` constrain execution but do not authorize an ACP request,
+and the peer's tool description is not authorization input. Every request
+answers `Deny` (`RejectOnce` on the wire); nothing is persisted. No `fs/*` or
+`terminal/*` handler is registered, so those requests are refused by the
+protocol layer.
 
 The frozen V1.0 capability IDs are defined in
 [`crates/nexus-acp-host/src/skills.rs`](../../../crates/nexus-acp-host/src/skills.rs):
@@ -161,7 +161,7 @@ For implementer reference, the ACP protocol lifecycle:
 5. **cancel**: Cancel in-progress prompt.
 
 **Agent → Client requests** (nexus42 must handle as client):
-- `request_permission`: Agent asks permission to use a tool. Adjudicated per request from the live ACP session, the active `PromptPermissionScope`, and host config; the peer's tool description is not authorization input. Approval selects `AllowOnce` only and nothing is persisted; the TS provider denies because it has no independent host grant input.
+- `request_permission`: Agent asks permission to use a tool. Denied by design: no trusted independent grant surface exists, so scope and admission constrain execution without authorizing the request. The handler answers `Deny` (`RejectOnce`); nothing is persisted.
 - `fs/write_text_file`, `fs/read_text_file`: Agent reads/writes files. No handler is registered, so these requests are refused.
 - `terminal/create`, `terminal/output`, `terminal/release`, `terminal/wait_for_exit`, `terminal/kill`: Terminal management. No handler is registered, so these requests are refused. Capability status is described in §2.
 

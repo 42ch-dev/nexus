@@ -26,7 +26,7 @@ use nexus_agent_host::capability::model::{
     CreateSessionRequest, FinishReason, HostContentBlock, HostEvent, HostOperation,
     HostStartConfig, SessionOwner,
 };
-use nexus_agent_host::config::{AgentHostConfig, ProviderConfig, TimeoutConfig};
+use nexus_agent_host::config::{ProviderConfig, TimeoutConfig};
 use nexus_agent_host::core::manager::HostManager;
 use nexus_agent_host::providers::acp::AcpProvider;
 use nexus_agent_host::{HostFacade, HostOperationId, LaunchStrategy, ProviderId};
@@ -156,7 +156,6 @@ async fn build_host_with_owner(
             prompt_ms: 10_000,
             shutdown_ms: 2_000,
         },
-        nexus_agent_host::HostPermissionResolver::new(&AgentHostConfig::default().policy),
         nexus_acp_host::LocalSetBridge::new(),
     )
     .expect("valid ACP recipe");
@@ -614,7 +613,6 @@ async fn missing_and_disabled_providers_refuse() {
     let err = AcpProvider::from_config(
         disabled,
         TimeoutConfig::default(),
-        nexus_agent_host::HostPermissionResolver::new(&AgentHostConfig::default().policy),
         nexus_acp_host::LocalSetBridge::new(),
     )
     .err()

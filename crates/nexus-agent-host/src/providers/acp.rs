@@ -20,7 +20,7 @@ use tokio::sync::{Mutex, RwLock};
 
 use nexus_acp_host::{
     AcpError, AcpPermissionOutcome, AcpSdkAdapter, AcpStreamUpdate, AgentSpawner, LocalSetBridge,
-    ManagedAcpProcess, NexusAcpClient, PromptTermination, PromptTerminationHook,
+    ManagedAcpProcess, NexusAcpClient,
 };
 use nexus_contracts::local::acp::{
     NexusConfigOption, NexusConfigOptionCategory, NexusContentBlock, NexusInitializeRequest,
@@ -37,30 +37,10 @@ use crate::capability::model::{
 use crate::config::{ProviderConfig, TimeoutConfig};
 use crate::error::{HostError, HostResult};
 use crate::ids::{HostOperationId, HostSessionId, ProviderId};
-use crate::policy::permission::{HostPermissionResolver, PermissionOutcome};
 use crate::ProviderAdapter;
 
 /// Synchronous ACP permission callback: `(request session id, tool description)`.
 type AcpPermissionHandler = Arc<dyn Fn(&str, &str) -> AcpPermissionOutcome + Send + Sync>;
-
-/// The operation that owns a session's permission authority and its scope.
-///
-/// Keeping the operation ID in the same lock as the scope makes revocation
-/// atomic: a late lifecycle signal from an earlier operation cannot clear a
-/// successor's authority.
-#[derive(Debug, Default)]
-struct PromptAuthority {
-    operation_id: Option<String>,
-    scope: Option<crate::capability::model::PromptPermissionScope>,
-}
-
-/// Shared per-session permission authority slot.
-type PermissionScopeSlot = std::sync::Arc<std::sync::Mutex<PromptAuthority>>;
-
-fn authority_lock(slot: &PermissionScopeSlot) -> std::sync::MutexGuard<'_, PromptAuthority> {
-    slot.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 /// Internal state tracked per active ACP session.
 struct ConnectedAcpSession {
@@ -73,10 +53,6 @@ struct ConnectedAcpSession {
     /// Configuration options exposed by the agent at session creation.
     /// Used for dynamic model switching via `set_config_option`.
     config_options: Option<Vec<NexusConfigOption>>,
-    /// Active operation identity and narrowing scope (A1).
-    /// The permission handler reads the scope per tool call; the SDK producer's
-    /// termination hook revokes only the owning operation.
-    active_permission_scope: PermissionScopeSlot,
     /// Map of active operation IDs to their cancel signal.
     /// Wave 1 enforces one op per session; this field supports future multi-op.
     #[allow(dead_code)]
@@ -103,8 +79,6 @@ pub struct AcpProvider {
     sessions: Arc<RwLock<HashMap<HostSessionId, ConnectedAcpSession>>>,
     /// Timeout configuration for stage-level enforcement.
     timeouts: TimeoutConfig,
-    /// Permission resolver used to evaluate ACP permission requests.
-    permission_resolver: HostPermissionResolver,
     /// Shared environment `LocalSet` bridge (one OS thread per native env).
     localset_bridge: LocalSetBridge,
 }
@@ -123,7 +97,6 @@ impl AcpProvider {
     pub fn from_config(
         config: ProviderConfig,
         timeouts: TimeoutConfig,
-        permission_resolver: HostPermissionResolver,
         localset_bridge: LocalSetBridge,
     ) -> HostResult<Self> {
         if config.protocol != "acp" {
@@ -152,81 +125,18 @@ impl AcpProvider {
             recipe: config,
             sessions: Arc::new(RwLock::new(HashMap::new())),
             timeouts,
-            permission_resolver,
             localset_bridge,
-        })
-    }
-
-    /// End the operation's permission authority before any peer I/O.
-    ///
-    /// Every path that terminates or fails the operation calls this first so a
-    /// still-connected peer cannot receive an approval during cancellation,
-    /// shutdown, setup failure, or a setup/streaming timeout.
-    fn end_permission_authority(scope: &PermissionScopeSlot) {
-        *authority_lock(scope) = PromptAuthority::default();
-    }
-
-    /// Revoke authority only when `operation_id` still owns it.
-    fn revoke_if_owned(scope: &PermissionScopeSlot, operation_id: &str) {
-        let mut guard = authority_lock(scope);
-        if guard.operation_id.as_deref() == Some(operation_id) {
-            *guard = PromptAuthority::default();
-        }
-    }
-
-    /// SDK producer lifecycle hook for one operation.
-    ///
-    /// The producer fires this on completion, failure, or a dropped receiver,
-    /// independently of consumer stream polling.
-    fn termination_hook(
-        scope: &PermissionScopeSlot,
-        operation_id: String,
-    ) -> PromptTerminationHook {
-        let scope = scope.clone();
-        Arc::new(move |_reason: PromptTermination| {
-            Self::revoke_if_owned(&scope, &operation_id);
         })
     }
 
     /// Build the permission handler closure for a session's SDK adapter.
     ///
-    /// A positive answer requires every host-trusted input to agree; the
-    /// peer's tool title/kind is never used as authorization:
-    /// - the request must name this session's live ACP session ID;
-    /// - an active operation scope must exist and authorize *every* risk
-    ///   category (with no host-trusted classification of the operation, a
-    ///   narrower scope cannot prove the category it allows);
-    /// - the host resolver must allow an unclassified operation
-    ///   (`unknown_tool_risk = "allow"`); the default config denies.
-    ///
-    /// An unreadable or absent scope and a scope lock already held both deny.
-    /// Every request is decided statelessly; nothing is persisted.
-    fn build_permission_handler(
-        &self,
-        active_permission_scope: PermissionScopeSlot,
-        acp_session_id: String,
-    ) -> AcpPermissionHandler {
-        let resolver = self.permission_resolver.clone();
-        Arc::new(move |request_session_id: &str, _tool_name: &str| {
-            if request_session_id != acp_session_id {
-                return AcpPermissionOutcome::Deny;
-            }
-            let Ok(authority) = active_permission_scope.try_lock() else {
-                return AcpPermissionOutcome::Deny;
-            };
-            let Some(scope) = authority.scope else {
-                return AcpPermissionOutcome::Deny;
-            };
-            drop(authority);
-            if !(scope.allow_read && scope.allow_write && scope.allow_destructive) {
-                return AcpPermissionOutcome::Deny;
-            }
-            match resolver.resolve(None) {
-                PermissionOutcome::Allow => AcpPermissionOutcome::Approve,
-                // No interactive Ask surface exists; anything not allowed denies.
-                PermissionOutcome::Ask | PermissionOutcome::Deny => AcpPermissionOutcome::Deny,
-            }
-        })
+    /// ACP permission requests are denied by design. Host admission, workspace
+    /// bounds, and the operation's `PromptPermissionScope` constrain execution
+    /// but provide no trusted, independent grant surface for an ACP request;
+    /// the peer's tool title/kind is never authorization input.
+    fn build_permission_handler() -> AcpPermissionHandler {
+        Arc::new(|_request_session_id: &str, _tool_name: &str| AcpPermissionOutcome::Deny)
     }
 
     /// Lazily spawn the owned ACP child for a session and connect the SDK.
@@ -276,8 +186,6 @@ impl AcpProvider {
             self.localset_bridge.clone(),
         );
 
-        let active_permission_scope: PermissionScopeSlot =
-            std::sync::Arc::new(std::sync::Mutex::new(PromptAuthority::default()));
         let client_arc = Arc::new(client);
 
         let session_result: HostResult<NexusSessionCreated> = async {
@@ -410,13 +318,8 @@ impl AcpProvider {
 
         let process = Arc::new(Mutex::new(owned_process));
 
-        // Registered only once the live ACP session ID is known: a permission
-        // request for any other session on this connection must not authorize.
         client_arc
-            .set_permission_handler(self.build_permission_handler(
-                active_permission_scope.clone(),
-                session_created.session_id.to_string(),
-            ))
+            .set_permission_handler(Self::build_permission_handler())
             .await;
 
         Ok(ConnectedAcpSession {
@@ -424,7 +327,6 @@ impl AcpProvider {
             process,
             acp_session_id: session_created.session_id,
             config_options: session_created.config_options,
-            active_permission_scope,
             active_ops: HashMap::new(),
         })
     }
@@ -843,13 +745,12 @@ impl ProviderAdapter for AcpProvider {
             }
         };
 
-        let (client, acp_session_id, active_permission_scope, process) = {
+        let (client, acp_session_id, process) = {
             let sessions = self.sessions.read().await;
             match sessions.get(&session.session_id) {
                 Some(s) => (
                     Arc::clone(&s.client),
                     s.acp_session_id.clone(),
-                    s.active_permission_scope.clone(),
                     Arc::clone(&s.process),
                 ),
                 None => {
@@ -863,13 +764,7 @@ impl ProviderAdapter for AcpProvider {
             }
         };
 
-        let operation_id = op_id.to_string();
-        *authority_lock(&active_permission_scope) = PromptAuthority {
-            operation_id: Some(operation_id.clone()),
-            scope: permission_scope,
-        };
-        let termination_hook =
-            Self::termination_hook(&active_permission_scope, operation_id.clone());
+        let _ = permission_scope;
 
         let acp_sid_for_cancel = acp_session_id.clone();
         let prompt_request = NexusPromptRequest {
@@ -879,11 +774,7 @@ impl ProviderAdapter for AcpProvider {
 
         let prompt_dur = self.timeouts.prompt_duration();
 
-        let rx = match tokio::time::timeout(
-            prompt_dur,
-            client.stream_prompt(prompt_request, Some(termination_hook)),
-        )
-        .await
+        let rx = match tokio::time::timeout(prompt_dur, client.stream_prompt(prompt_request)).await
         {
             Ok(Ok(receiver)) => receiver,
             Ok(Err(e)) => {
@@ -893,7 +784,6 @@ impl ProviderAdapter for AcpProvider {
                     error = %e,
                     "ACP stream_prompt failed"
                 );
-                Self::revoke_if_owned(&active_permission_scope, &operation_id);
                 return Ok(Self::make_error_stream(
                     session.session_id.clone(),
                     op_id,
@@ -913,7 +803,6 @@ impl ProviderAdapter for AcpProvider {
                     timeout_ms = self.timeouts.prompt_ms,
                     "stream_prompt setup timed out, sending best-effort cancel"
                 );
-                Self::revoke_if_owned(&active_permission_scope, &operation_id);
                 match tokio::time::timeout(
                     self.timeouts.shutdown_duration(),
                     client.cancel(acp_sid_for_cancel),
@@ -966,7 +855,6 @@ impl ProviderAdapter for AcpProvider {
                 self.provider_id.clone(),
                 prompt_dur,
                 shutdown_dur,
-                active_permission_scope,
                 process,
             )),
             |state| async move {
@@ -979,10 +867,8 @@ impl ProviderAdapter for AcpProvider {
                     provider_id,
                     dur,
                     cancel_dur,
-                    scope,
                     process,
                 ) = state?;
-                let op_key = op_id.to_string();
 
                 let recv_result = 'recv: {
                     let recv_started = Instant::now();
@@ -991,7 +877,6 @@ impl ProviderAdapter for AcpProvider {
                         {
                             let mut owned = process.lock().await;
                             if owned.poll_exit().is_some() {
-                                Self::revoke_if_owned(&scope, &op_key);
                                 return Some((
                                     Ok(HostEvent::OpFailed(OperationFailedEvent {
                                         session_id,
@@ -1020,9 +905,6 @@ impl ProviderAdapter for AcpProvider {
                         let event = Self::stream_update_to_event(update, &session_id, &op_id);
                         let terminal =
                             matches!(event, HostEvent::OpFinished(_) | HostEvent::OpFailed(_));
-                        if terminal {
-                            Self::revoke_if_owned(&scope, &op_key);
-                        }
                         let next = if terminal {
                             None
                         } else {
@@ -1035,32 +917,27 @@ impl ProviderAdapter for AcpProvider {
                                 provider_id,
                                 dur,
                                 cancel_dur,
-                                scope,
                                 process,
                             ))
                         };
                         Some((Ok(event), next))
                     }
-                    Ok(None) => {
-                        Self::revoke_if_owned(&scope, &op_key);
-                        Some((
-                            Ok(HostEvent::OpFailed(OperationFailedEvent {
-                                session_id,
-                                op_id,
-                                error_category: "protocol_eof".to_string(),
-                                error_message: "ACP prompt stream closed without a stop reason"
-                                    .to_string(),
-                            })),
-                            None,
-                        ))
-                    }
+                    Ok(None) => Some((
+                        Ok(HostEvent::OpFailed(OperationFailedEvent {
+                            session_id,
+                            op_id,
+                            error_category: "protocol_eof".to_string(),
+                            error_message: "ACP prompt stream closed without a stop reason"
+                                .to_string(),
+                        })),
+                        None,
+                    )),
                     Err(()) => {
                         tracing::warn!(
                             provider_id = %provider_id,
                             session_id = %session_id,
                             "ACP prompt stream timed out; sending best-effort cancel"
                         );
-                        Self::revoke_if_owned(&scope, &op_key);
                         match tokio::time::timeout(cancel_dur, client.cancel(acp_sid)).await {
                             Ok(Ok(_)) => {}
                             Ok(Err(cancel_err)) => {
@@ -1100,7 +977,7 @@ impl ProviderAdapter for AcpProvider {
         session: &ManagedSessionHandle,
         _op_id: HostOperationId,
     ) -> HostResult<()> {
-        let (client, acp_session_id, scope) = {
+        let (client, acp_session_id) = {
             let sessions = self.sessions.read().await;
             let state = sessions.get(&session.session_id).ok_or_else(|| {
                 HostError::internal(format!(
@@ -1108,17 +985,11 @@ impl ProviderAdapter for AcpProvider {
                     session.session_id
                 ))
             })?;
-            let out = (
-                Arc::clone(&state.client),
-                state.acp_session_id.clone(),
-                state.active_permission_scope.clone(),
-            );
+            let out = (Arc::clone(&state.client), state.acp_session_id.clone());
             drop(sessions); // release read guard before awaiting client RPC
             out
         };
 
-        // Authority ends before the peer can answer the cancel notification.
-        Self::end_permission_authority(&scope);
         client
             .cancel(acp_session_id)
             .await
@@ -1135,18 +1006,12 @@ impl ProviderAdapter for AcpProvider {
             let connected = {
                 let sessions = self.sessions.read().await;
                 match sessions.get(&session.session_id) {
-                    Some(s) => (
-                        Arc::clone(&s.client),
-                        s.acp_session_id.clone(),
-                        s.active_permission_scope.clone(),
-                    ),
+                    Some(s) => (Arc::clone(&s.client), s.acp_session_id.clone()),
                     None => {
                         return Ok(());
                     }
                 }
             };
-            // Authority ends before the peer can answer the cancel notification.
-            Self::end_permission_authority(&connected.2);
             let cancel_result =
                 tokio::time::timeout(cancel_budget, connected.0.cancel(connected.1)).await;
             match cancel_result {
@@ -1238,12 +1103,9 @@ mod tests {
 
     #[test]
     fn descriptor_returns_acp_full() {
-        use crate::config::PolicyConfig;
-
         let provider = AcpProvider::from_config(
             acp_config("test-acp", Some("mock-acp"), true),
             TimeoutConfig::default(),
-            HostPermissionResolver::new(&PolicyConfig::default()),
             LocalSetBridge::new(),
         )
         .expect("valid ACP provider config");
@@ -1531,228 +1393,57 @@ mod tests {
     }
 
     //
-    // The permission handler is installed once the live ACP session ID exists
-    // and answers each request statelessly. It is synchronous
-    // (`Fn(&str, &str) -> AcpPermissionOutcome`) so it CANNOT hang or timeout.
-    // A positive answer needs the request session to match the live session,
-    // an active all-category scope, and host config that allows unclassified
-    // operations. The peer's tool title/kind is never an authorization input.
-    //
-    // The SDK's `on_receive_request` handler calls this closure on the
-    // LocalSet bridge thread and sends the response back to the agent.
-    // No infinite wait is possible because:
-    // 1. The handler callback is synchronous
-    // 2. If no handler is registered, the SDK denies by default
-    // 3. The `stream_prompt` streaming path uses cumulative timeouts (D-004)
+    // The permission handler is installed on the SDK adapter and always
+    // answers `Deny`: ACP permission requests have no trusted, independent
+    // grant surface. Admission, workspace bounds, and `PromptPermissionScope`
+    // constrain execution but do not authorize a protocol request, and the
+    // peer's tool title/kind is never authorization input. The handler is
+    // synchronous, so it cannot hang or timeout; if no handler is registered,
+    // the SDK also denies. `build_permission_response` still constructs
+    // `AllowOnce` for callers that hold a real decision.
     //
     // Timeout/cancel path: If the agent does not process the permission
     // response in time, the streaming timeout (prompt_ms) fires and emits
     // OpFailed. The host then sends a best-effort cancel (QC3 F-002).
 
-    const SESSION: &str = "acp-session-1";
+    #[test]
+    fn permission_denies_with_permissive_host_config() {
+        // A host config that would allow an unclassified native operation does
+        // not reach the ACP runtime handler, which grants nothing.
+        let permissive =
+            crate::policy::permission::HostPermissionResolver::new(&crate::config::PolicyConfig {
+                unknown_tool_risk: "allow".to_string(),
+                ..crate::config::PolicyConfig::default()
+            });
+        assert_eq!(
+            permissive.resolve(None),
+            crate::policy::permission::PermissionOutcome::Allow
+        );
 
-    fn provider_with_policy(unknown_tool_risk: &str) -> AcpProvider {
-        use crate::config::PolicyConfig;
+        let handler = AcpProvider::build_permission_handler();
 
-        AcpProvider::from_config(
-            acp_config("test-acp", Some("mock-acp"), true),
-            TimeoutConfig::default(),
-            HostPermissionResolver::new(&PolicyConfig {
-                unknown_tool_risk: unknown_tool_risk.to_string(),
-                ..PolicyConfig::default()
-            }),
-            LocalSetBridge::new(),
-        )
-        .expect("valid recipe")
+        assert_eq!(
+            handler("acp-session-1", "read_file"),
+            AcpPermissionOutcome::Deny,
+            "a permissive unknown-tool config must not authorize an ACP request"
+        );
+        assert_eq!(
+            handler("acp-session-1", "write_file"),
+            AcpPermissionOutcome::Deny
+        );
     }
 
-    fn all_scope() -> crate::capability::model::PromptPermissionScope {
-        crate::capability::model::PromptPermissionScope {
-            allow_read: true,
-            allow_write: true,
-            allow_destructive: true,
+    #[test]
+    fn permission_denies_for_any_peer_tool_description() {
+        let handler = AcpProvider::build_permission_handler();
+
+        for tool in ["get_status", "read_file", "apply_patch", "drop_table"] {
+            assert_eq!(
+                handler("acp-session-1", tool),
+                AcpPermissionOutcome::Deny,
+                "peer description '{tool}' must never authorize an ACP request"
+            );
         }
-    }
-
-    fn authority(
-        operation_id: Option<&str>,
-        scope: Option<crate::capability::model::PromptPermissionScope>,
-    ) -> PermissionScopeSlot {
-        Arc::new(std::sync::Mutex::new(PromptAuthority {
-            operation_id: operation_id.map(str::to_string),
-            scope,
-        }))
-    }
-
-    #[test]
-    fn permission_denies_without_an_active_scope() {
-        let provider = provider_with_policy("allow");
-        let active_scope = authority(Some("op-1"), None);
-        let handler = provider.build_permission_handler(active_scope, SESSION.to_string());
-
-        assert_eq!(
-            handler(SESSION, "file_read"),
-            AcpPermissionOutcome::Deny,
-            "no active prompt scope must never authorize, even when host config allows"
-        );
-    }
-
-    #[test]
-    fn permission_denies_when_scope_narrows_any_category() {
-        let provider = provider_with_policy("allow");
-        let active_scope = authority(
-            Some("op-1"),
-            Some(crate::capability::model::PromptPermissionScope {
-                allow_read: true,
-                allow_write: false,
-                allow_destructive: false,
-            }),
-        );
-        let handler = provider.build_permission_handler(active_scope, SESSION.to_string());
-
-        assert_eq!(
-            handler(SESSION, "file_read"),
-            AcpPermissionOutcome::Deny,
-            "an unclassified operation cannot prove it fits a narrower scope"
-        );
-    }
-
-    #[test]
-    fn permission_denies_when_peer_description_would_claim_read() {
-        let provider = provider_with_policy("allow");
-        let active_scope = authority(Some("op-1"), Some(all_scope()));
-        let handler = provider.build_permission_handler(active_scope, SESSION.to_string());
-
-        // The peer's title/kind are advisory observability only; host config is
-        // the default-deny decision here.
-        assert_eq!(
-            provider_with_policy("deny").build_permission_handler(
-                authority(Some("op-1"), Some(all_scope())),
-                SESSION.to_string(),
-            )(SESSION, "read_file"),
-            AcpPermissionOutcome::Deny,
-            "a read-looking peer title must not override host policy"
-        );
-        assert_eq!(
-            handler(SESSION, "write_file"),
-            AcpPermissionOutcome::Approve
-        );
-    }
-
-    #[test]
-    fn permission_denies_for_a_mismatched_acp_session() {
-        let provider = provider_with_policy("allow");
-        let active_scope = authority(Some("op-1"), Some(all_scope()));
-        let handler = provider.build_permission_handler(active_scope, SESSION.to_string());
-
-        assert_eq!(
-            handler("stale-acp-session", "write_file"),
-            AcpPermissionOutcome::Deny,
-            "a request for another session must not authorize"
-        );
-        assert_eq!(
-            handler(SESSION, "write_file"),
-            AcpPermissionOutcome::Approve
-        );
-    }
-
-    #[test]
-    fn ending_authority_denies_the_live_session() {
-        let provider = provider_with_policy("allow");
-        let active_scope = authority(Some("op-a"), Some(all_scope()));
-        let handler = provider.build_permission_handler(active_scope.clone(), SESSION.to_string());
-
-        assert_eq!(
-            handler(SESSION, "write_file"),
-            AcpPermissionOutcome::Approve
-        );
-
-        // Every terminal/failure path calls this helper before peer I/O.
-        AcpProvider::end_permission_authority(&active_scope);
-
-        assert_eq!(
-            handler(SESSION, "write_file"),
-            AcpPermissionOutcome::Deny,
-            "authority ends with the operation even for the matching live session"
-        );
-    }
-
-    #[test]
-    fn producer_completion_denies_the_same_session_grant() {
-        let provider = provider_with_policy("allow");
-        let active_scope = authority(Some("op-a"), Some(all_scope()));
-        let handler = provider.build_permission_handler(active_scope.clone(), SESSION.to_string());
-        assert_eq!(
-            handler(SESSION, "write_file"),
-            AcpPermissionOutcome::Approve
-        );
-
-        // The SDK producer fires this when it observes the terminal response,
-        // with no consumer poll in between.
-        let hook = AcpProvider::termination_hook(&active_scope, "op-a".to_string());
-        hook(PromptTermination::Completed);
-
-        assert_eq!(
-            handler(SESSION, "write_file"),
-            AcpPermissionOutcome::Deny,
-            "a completed turn must not keep its grant on the live session"
-        );
-    }
-
-    #[test]
-    fn dropped_receiver_denies_the_same_session_grant() {
-        let provider = provider_with_policy("allow");
-        let active_scope = authority(Some("op-a"), Some(all_scope()));
-        let handler = provider.build_permission_handler(active_scope.clone(), SESSION.to_string());
-        assert_eq!(
-            handler(SESSION, "write_file"),
-            AcpPermissionOutcome::Approve
-        );
-
-        let hook = AcpProvider::termination_hook(&active_scope, "op-a".to_string());
-        hook(PromptTermination::ReceiverDropped);
-
-        assert_eq!(
-            handler(SESSION, "write_file"),
-            AcpPermissionOutcome::Deny,
-            "a dropped receiver ends the operation's authority"
-        );
-    }
-
-    #[test]
-    fn late_termination_signal_does_not_revoke_the_next_operation() {
-        let provider = provider_with_policy("allow");
-        let active_scope = authority(Some("op-a"), Some(all_scope()));
-        let hook_a = AcpProvider::termination_hook(&active_scope, "op-a".to_string());
-
-        // The successor operation starts before A's late lifecycle signal.
-        *authority_lock(&active_scope) = PromptAuthority {
-            operation_id: Some("op-b".to_string()),
-            scope: Some(all_scope()),
-        };
-        hook_a(PromptTermination::Completed);
-
-        let handler = provider.build_permission_handler(active_scope, SESSION.to_string());
-        assert_eq!(
-            handler(SESSION, "write_file"),
-            AcpPermissionOutcome::Approve,
-            "a late signal from operation A must not revoke operation B"
-        );
-    }
-
-    #[test]
-    fn permission_scope_lock_contention_denies() {
-        let provider = provider_with_policy("allow");
-        let active_scope = authority(Some("op-1"), Some(all_scope()));
-        let handler = provider.build_permission_handler(active_scope.clone(), SESSION.to_string());
-
-        assert_eq!(handler(SESSION, "file_read"), AcpPermissionOutcome::Approve);
-        let _guard = authority_lock(&active_scope);
-        assert_eq!(
-            handler(SESSION, "file_read"),
-            AcpPermissionOutcome::Deny,
-            "an unreadable active scope must fail closed"
-        );
     }
 
     fn acp_config(id: &str, command: Option<&str>, enabled: bool) -> ProviderConfig {
@@ -1771,7 +1462,6 @@ mod tests {
         let provider = AcpProvider::from_config(
             acp_config("test-acp", Some("mock-acp"), true),
             TimeoutConfig::default(),
-            HostPermissionResolver::new(&crate::config::PolicyConfig::default()),
             LocalSetBridge::new(),
         )
         .expect("valid recipe accepted");
@@ -1785,7 +1475,6 @@ mod tests {
         let err = AcpProvider::from_config(
             acp_config("test-acp", Some("mock-acp"), false),
             TimeoutConfig::default(),
-            HostPermissionResolver::new(&crate::config::PolicyConfig::default()),
             LocalSetBridge::new(),
         )
         .err()
@@ -1798,7 +1487,6 @@ mod tests {
         let err = AcpProvider::from_config(
             acp_config("test-acp", None, true),
             TimeoutConfig::default(),
-            HostPermissionResolver::new(&crate::config::PolicyConfig::default()),
             LocalSetBridge::new(),
         )
         .err()
@@ -1810,14 +1498,9 @@ mod tests {
     fn from_config_rejects_non_acp_protocol() {
         let mut config = acp_config("test-acp", Some("mock-acp"), true);
         config.protocol = "native_cli".to_string();
-        let err = AcpProvider::from_config(
-            config,
-            TimeoutConfig::default(),
-            HostPermissionResolver::new(&crate::config::PolicyConfig::default()),
-            LocalSetBridge::new(),
-        )
-        .err()
-        .expect("non-acp protocol refused");
+        let err = AcpProvider::from_config(config, TimeoutConfig::default(), LocalSetBridge::new())
+            .err()
+            .expect("non-acp protocol refused");
         assert_eq!(err.category(), "internal_host_error");
     }
 }

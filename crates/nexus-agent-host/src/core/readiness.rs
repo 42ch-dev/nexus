@@ -8,7 +8,6 @@ use crate::capability::model::{ProbeRequest, ProviderHealth, SessionOwner};
 use crate::config::TimeoutConfig;
 use crate::error::{HostError, HostResult};
 use crate::ids::ProviderId;
-use crate::policy::permission::HostPermissionResolver;
 use crate::providers::{adapter_from_catalog_entry, candidate_unavailable_health};
 use crate::{DiscoverySource, LaunchStrategy, ProviderAdapter, ProviderCatalogEntry};
 
@@ -171,27 +170,22 @@ pub fn discover_provider_catalog(
 pub fn build_provider_entries_from_catalog(
     catalog: &[ProviderCatalogEntry],
     timeouts: &TimeoutConfig,
-    permission_resolver: &HostPermissionResolver,
     localset_bridge: &nexus_acp_host::LocalSetBridge,
 ) -> HostResult<std::collections::HashMap<ProviderId, ProviderEntry>> {
     let mut providers = std::collections::HashMap::new();
     for metadata in catalog {
-        let adapter = match adapter_from_catalog_entry(
-            metadata,
-            timeouts.clone(),
-            permission_resolver.clone(),
-            localset_bridge.clone(),
-        ) {
-            Ok(adapter) => Some(adapter),
-            Err(error) => {
-                tracing::warn!(
-                    provider = %metadata.provider_id,
-                    error = %error,
-                    "skipping provider adapter construction"
-                );
-                None
-            }
-        };
+        let adapter =
+            match adapter_from_catalog_entry(metadata, timeouts.clone(), localset_bridge.clone()) {
+                Ok(adapter) => Some(adapter),
+                Err(error) => {
+                    tracing::warn!(
+                        provider = %metadata.provider_id,
+                        error = %error,
+                        "skipping provider adapter construction"
+                    );
+                    None
+                }
+            };
         let message = if adapter.is_some() {
             "candidate configured; bounded probe required"
         } else {
@@ -215,11 +209,10 @@ pub fn build_provider_entries_from_catalog(
 pub fn discover_provider_entries(
     host_config: &crate::config::AgentHostConfig,
     timeouts: &TimeoutConfig,
-    permission_resolver: &HostPermissionResolver,
     localset_bridge: &nexus_acp_host::LocalSetBridge,
 ) -> HostResult<std::collections::HashMap<ProviderId, ProviderEntry>> {
     let catalog = discover_provider_catalog(host_config)?;
-    build_provider_entries_from_catalog(&catalog, timeouts, permission_resolver, localset_bridge)
+    build_provider_entries_from_catalog(&catalog, timeouts, localset_bridge)
 }
 
 /// Build a probe request from verified owner context and timeout budget.

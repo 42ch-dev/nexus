@@ -99,13 +99,12 @@ or deleting a session-map entry is not teardown. Unconfirmed cleanup remains
 visibly interrupted; direct-child exit does not establish a process-tree or
 restart no-leak guarantee. Host owns transport handles and process identity;
 the daemon must not implement a second SDK client.
-Existing permission requests are answered statelessly per request. The peer's
-tool description is never authorization input: the Rust host approves only when
-the request names its live ACP session, the active prompt scope authorizes every
-risk category, and host config permits unclassified operations (default: deny);
-the TS provider has no independent host grant input and denies (`RejectOnce`, or
-cancel when the offer lacks it). Approval selects `AllowOnce` only; nothing is
-persisted.
+Existing permission requests are denied by design: the ACP client has no trusted,
+independent grant surface. `PromptPermissionScope`, admission, and workspace
+bounds constrain execution but never authorize a protocol request, and the peer's
+tool description is not authorization input. Every request answers `Deny`
+(rejecting with `RejectOnce` on the wire); nothing is persisted. The TS provider
+follows the same policy.
 
 Nexus remains ACP Client and the host is not an ACP Server. CLI-only
 `nexus42 acp run` remains separate from workflow execution and recovery.
@@ -452,15 +451,14 @@ Handle partial line buffering for JSON-RPC newline-delimited messages. Each prom
 
 ##### 4.1.3 Permission handling (D-002)
 
-ACP providers can request permissions (`session/request_permission`) with allow/reject options. Every request is decided statelessly over the structural boundaries (§7.1) — no policy file, per-agent rule, or session grant is consulted or written:
+ACP providers can request permissions (`session/request_permission`) with allow/reject options. Every request is denied by design: no trusted, independent grant surface exists for an ACP request.
 
-1. Match the request's session ID to this connection's live ACP session ID; a mismatch denies. The handler is registered only after `session/new`, so setup-time requests have no handler and deny.
-2. Require the active prompt's `PromptPermissionScope`; an absent, failed, or contended lock read denies.
-3. Require the host decision to permit the operation: the scope must authorize every risk category (no host-trusted classification of the peer's tool exists, so a narrower scope cannot prove its category) and `HostPermissionResolver::resolve(None)` must be `Allow` — the default `unknown_tool_risk` denies. The peer's tool title/kind is observability only.
-4. Map the outcome to the protocol: `Allow` approves by selecting **`AllowOnce` only** (an `AllowAlways`-only offer cancels); `Ask` and `Deny` deny because managed mode has no interactive Ask surface, preferring `RejectOnce` (falling back to `RejectAlways` only when no once-rejection option is offered, otherwise cancelling). The reported approval is derived from the selected wire option, not the tentative decision.
-5. Emit a `ToolCallUpdate` host event so the caller knows a permission decision was made.
+1. The handler answers `Deny` for every request and never returns `Approve`; admission, workspace bounds, and `PromptPermissionScope` constrain execution but do not grant a protocol request.
+2. The peer's tool title/kind is never authorization input.
+3. Denial maps to the protocol as `RejectOnce` (falling back to `RejectAlways` only when no once-rejection option is offered, otherwise cancelling). `build_permission_response` still constructs `AllowOnce` for a caller that holds a real decision, but the runtime handler has none.
+4. Emit a `ToolCallUpdate` host event so the caller knows a permission decision was made.
 
-The TS provider (`packages/nexus-provider-acp`) has no independent host grant input: its prompt scope only narrows host policy, so it denies (`RejectOnce`, or cancel when absent) and grants nothing. Every authority-ending path (setup failure/timeout, streaming timeout, cancel, shutdown) clears the operation's scope before peer I/O, and a grant requires the request to name the live peer session with a non-terminal active operation.
+The TS provider (`packages/nexus-provider-acp`) follows the same policy: it denies (`RejectOnce`, or cancel when absent) and grants nothing.
 
 **Boundary note**: Nexus host-tool `permissions.toml` (`crates/nexus-core/src/owner/capabilities.rs`) is independent of ACP: it governs Nexus-owned host tools at Gate 4 admission and is never read for ACP `request_permission`. See [the stateless ACP permission boundary ADR](../../../.agents/adr/implemented/architecture/2026-12-10-acp-stateless-permission-boundary.md).
 
@@ -912,7 +910,7 @@ OpenDesign is a TypeScript daemon implementing multi-agent ACP communication wit
 - `buildAcpSessionNewParams()`: constructs `session/new` params with resolved `cwd` and normalized MCP server configs.
 - **Stage-level timeouts**: `DEFAULT_TIMEOUT_MS = 15_000` (initialization), `DEFAULT_STAGE_TIMEOUT_MS = 180_000` (prompt/execution). Each RPC stage gets its own timer.
 - **Model switching graceful fallback**: if `session/set_model` fails with -32603 or -32602, falls back to default model and proceeds with prompt. This is the pattern adopted for Nexus D-003.
-- **Permission outcome selection**: OpenDesign's `choosePermissionOutcome()` (`approve_for_session > allow_always > allow_once`) was evaluated during design; Nexus deliberately does **not** adopt persistent session/always grants. Approval selects `AllowOnce` only (§4.1.3).
+- **Permission outcome selection**: OpenDesign's `choosePermissionOutcome()` (`approve_for_session > allow_always > allow_once`) was evaluated during design; Nexus deliberately does **not** adopt persistent session/always grants. No runtime ACP path approves; `build_permission_response` still constructs `AllowOnce` when a real decision exists (§4.1.3).
 
 #### 12.2 Multi-provider stream adapters
 
@@ -943,7 +941,7 @@ This is the pattern adopted for Nexus `AutoToolRiskClassifier` (§7.2).
 | Stage-level timeouts (15s init, 180s prompt) | `TimeoutConfig` defaults (§9.2) |
 | Graceful model fallback | D-003 SetModel/SetMode (§4.1.4) |
 | Auto tool-risk classification | `AutoToolRiskClassifier` (§7.2) |
-| Stateless per-request permission decision | `PromptPermissionScope` + `HostPermissionResolver` (§4.1.3) |
+| Deny-by-design ACP permission responses | No trusted grant surface; scope/admission constrain execution (§4.1.3) |
 | Per-provider stream normalization | Native CLI adapter pattern (§4.2.2) |
 | Tool execution via host mediation | core tool execution (`crates/nexus-core/src/owner/capabilities.rs`) |
 | One process per managed provider session | `ManagedSessionHandle` + session state machine |
@@ -1000,7 +998,7 @@ Removed `HostOperation::Cancel` and `HostOperation::Health` from the enum. Cance
 
 #### R-003: Permission delegation to existing policy [MEDIUM — SUPERSEDED 2026-12-10]
 
-The original `PermissionPolicy` delegation was never wired into production. ACP permission requests are now decided statelessly from `PromptPermissionScope` and `HostPermissionResolver`, and `nexus-acp-host::PermissionPolicy` plus the `acp policy|permission` CLI groups are deleted. See §4.1.3, §7.1, and the 2026-12-10 stateless ACP permission boundary ADR.
+The original `PermissionPolicy` delegation was never wired into production. ACP permission requests are now denied by design: scope and admission constrain execution without granting them. `nexus-acp-host::PermissionPolicy` plus the `acp policy|permission` CLI groups are deleted. See §4.1.3, §7.1, and the 2026-12-10 stateless ACP permission boundary ADR.
 
 #### R-004: Claude CLI command name ambiguity [LOW — RESOLVED]
 

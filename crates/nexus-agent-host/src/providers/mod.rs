@@ -19,7 +19,6 @@ use crate::capability::model::{ProtocolKind, ProviderHealth};
 use crate::config::{ProviderConfig, TimeoutConfig};
 use crate::error::{HostError, HostResult};
 use crate::ids::ProviderId;
-use crate::policy::permission::HostPermissionResolver;
 use crate::providers::native_cli::{
     claude::ClaudeCliProvider, codex::CodexNativeProvider, dsh::DshNativeProvider,
 };
@@ -149,7 +148,6 @@ fn provider_config_from_entry(entry: &ProviderCatalogEntry) -> HostResult<Provid
 pub fn adapter_from_catalog_entry(
     entry: &ProviderCatalogEntry,
     timeouts: TimeoutConfig,
-    permission_resolver: HostPermissionResolver,
     localset_bridge: nexus_acp_host::LocalSetBridge,
 ) -> HostResult<Arc<dyn ProviderAdapter>> {
     let provider_config = provider_config_from_entry(entry)?;
@@ -169,12 +167,8 @@ pub fn adapter_from_catalog_entry(
 
     match entry.protocol_kind {
         ProtocolKind::Acp => {
-            let provider = acp::AcpProvider::from_config(
-                provider_config,
-                timeouts,
-                permission_resolver,
-                localset_bridge,
-            )?;
+            let provider =
+                acp::AcpProvider::from_config(provider_config, timeouts, localset_bridge)?;
             Ok(Arc::new(provider))
         }
         ProtocolKind::NativeCli => match entry.provider_id.0.as_str() {
@@ -255,7 +249,6 @@ mod detection_only_tests {
         let err = adapter_from_catalog_entry(
             &entry,
             TimeoutConfig::default(),
-            HostPermissionResolver::new(&crate::config::PolicyConfig::default()),
             nexus_acp_host::LocalSetBridge::new(),
         )
         .err()
