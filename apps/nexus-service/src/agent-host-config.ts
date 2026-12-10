@@ -36,7 +36,6 @@ export const TIMEOUT_KEYS = [
 ] as const satisfies readonly (keyof NonNullable<AgentHostConfig['timeouts']>)[];
 export const POLICY_KEYS = [
   'unknown_provider',
-  'unknown_tool_risk',
   'allow_model_fallback',
 ] as const satisfies readonly (keyof NonNullable<AgentHostConfig['policy']>)[];
 export const PROVIDER_KEYS = [
@@ -104,14 +103,6 @@ function parseAgentHostConfig(body: unknown): AgentHostConfig {
       policy.unknown_provider !== 'allow'
     ) {
       throw invalidInput('policy.unknown_provider must be "deny" or "allow"');
-    }
-    if (
-      policy.unknown_tool_risk !== undefined &&
-      policy.unknown_tool_risk !== 'deny' &&
-      policy.unknown_tool_risk !== 'ask' &&
-      policy.unknown_tool_risk !== 'allow'
-    ) {
-      throw invalidInput('policy.unknown_tool_risk must be "deny", "ask" or "allow"');
     }
     if (policy.allow_model_fallback !== undefined && typeof policy.allow_model_fallback !== 'boolean') {
       throw invalidInput('policy.allow_model_fallback must be a boolean');

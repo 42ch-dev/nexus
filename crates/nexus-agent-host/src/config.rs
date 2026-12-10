@@ -67,14 +67,6 @@ pub struct PolicyConfig {
     #[serde(default = "default_unknown_provider")]
     pub unknown_provider: String,
 
-    /// How to handle tools with unknown risk classification.
-    /// "deny", "ask", or "allow" (default: "deny").
-    /// Retained for configuration compatibility; no runtime path consults it,
-    /// because ACP denies every permission request and native providers apply
-    /// `PromptPermissionScope` instead of risk classification.
-    #[serde(default = "default_unknown_tool_risk")]
-    pub unknown_tool_risk: String,
-
     /// Whether to allow model fallback when `set_model` fails (default: true).
     #[serde(default = "default_allow_model_fallback")]
     pub allow_model_fallback: bool,
@@ -137,10 +129,6 @@ fn default_unknown_provider() -> String {
     "deny".to_string()
 }
 
-fn default_unknown_tool_risk() -> String {
-    "deny".to_string()
-}
-
 const fn default_allow_model_fallback() -> bool {
     true
 }
@@ -177,7 +165,6 @@ impl Default for PolicyConfig {
     fn default() -> Self {
         Self {
             unknown_provider: default_unknown_provider(),
-            unknown_tool_risk: default_unknown_tool_risk(),
             allow_model_fallback: default_allow_model_fallback(),
         }
     }
@@ -561,7 +548,6 @@ mod tests {
         assert_eq!(config.timeouts.prompt_ms, 180_000);
         assert_eq!(config.timeouts.shutdown_ms, 5_000);
         assert_eq!(config.policy.unknown_provider, "deny");
-        assert_eq!(config.policy.unknown_tool_risk, "deny");
         assert!(config.policy.allow_model_fallback);
         assert!(config.providers.is_empty());
     }
@@ -631,7 +617,6 @@ shutdown_ms = 10000
 
 [policy]
 unknown_provider = "allow"
-unknown_tool_risk = "ask"
 allow_model_fallback = false
 
 [[providers]]
@@ -692,6 +677,26 @@ enabled = true
         assert_eq!(config.max_ops_per_session, 1);
         assert_eq!(config.timeouts.launch_ms, 15_000);
         assert_eq!(config.policy.unknown_provider, "deny");
+    }
+
+    #[test]
+    fn save_config_drops_retired_tool_risk_policy() {
+        let temp_dir = tempfile::tempdir().expect("Failed to create temp dir");
+        let config_path = agent_host_config_path(temp_dir.path());
+        if let Some(parent) = config_path.parent() {
+            std::fs::create_dir_all(parent).expect("Failed to create config dir");
+        }
+        std::fs::write(
+            &config_path,
+            "[policy]\nunknown_provider = \"deny\"\nunknown_tool_risk = \"deny\"\n",
+        )
+        .expect("Failed to write config");
+
+        let config = load_config(temp_dir.path()).expect("legacy document remains readable");
+        save_config(temp_dir.path(), &config).expect("save normalized config");
+        let saved = std::fs::read_to_string(&config_path).expect("read saved config");
+        assert!(!saved.contains("unknown_tool_risk"));
+        assert!(saved.contains("unknown_provider = \"deny\""));
     }
 
     #[test]
