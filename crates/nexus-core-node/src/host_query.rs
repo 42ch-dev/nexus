@@ -63,11 +63,12 @@ enum SessionIdOwner<'a> {
 
 /// Resolve a `get_session` id before any native drain.
 ///
-/// A UUID is an Actor id: it goes through the native authority drain, with the
-/// JS view as the fallback once the native rows miss, and an absent UUID is a
-/// missing session. A non-UUID id is provider-only: it is looked up in the live
-/// JS registry first, so a live opaque id stays queryable, and only an id that
-/// registry does not own is malformed (`invalid_input`, never `not_found`).
+/// A parseable UUID takes the native authority path first: it drains the native
+/// authority, with the JS view as the fallback once the native rows miss, and an
+/// absent UUID is a missing session. A non-UUID id is provider-only: it is
+/// looked up in the live JS registry first, so a live opaque id stays queryable,
+/// and only an id that registry does not own is malformed (`invalid_input`,
+/// never `not_found`).
 fn session_id_owner<'a>(
     state: &EnvState,
     raw: Option<&'a str>,
@@ -161,13 +162,15 @@ fn js_sessions_snapshot(state: &EnvState) -> Vec<JsSessionRecord> {
         .unwrap_or_default()
 }
 
-/// The attached authority and the active principal every native query is scoped
-/// to.
+/// The attached authority and the active principal the native query paths are
+/// scoped to.
 ///
 /// `hostQuery` carries no principal handle (its signature is unchanged), and the
 /// native surface has exactly one open selection — so the principal is the one
-/// that open verified. The authority re-verifies it on every query, which is
-/// what keeps a cached TS value from bypassing the check.
+/// that open verified. Every path that calls the authority passes it, and the
+/// authority re-verifies it there, which is what keeps a cached TS value from
+/// bypassing the check; a request served entirely from the JS view (an opaque
+/// `get_session` id) never calls `HostHandle::query`.
 ///
 /// Both slots are released together by the open/close lifetime, so either one
 /// missing is the SAME classified absence (`host_not_started`), never an
