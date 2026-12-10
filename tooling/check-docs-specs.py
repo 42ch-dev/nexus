@@ -21,9 +21,11 @@ more — a general Markdown linter belongs elsewhere:
   relative link in the index resolves to an existing Markdown page under
   `docs/specs/` — a link that leaves the corpus or names a non-page file is
   a violation.
-- **No retired modules in the architecture map**: a fenced module tree rooted at
-  `crates/nexus-agent-host/` must not name the removed `capability/risk.rs` or
-  `policy/permission.rs`; prose may record their retirement.
+- **No retired modules in the architecture tree**: the fenced crate tree whose
+  first line is `crates/nexus-agent-host/` (with `Cargo.toml` and `└── src/`
+  children) must not name the removed `capability/risk.rs` or
+  `policy/permission.rs`; other code blocks and prose may record their
+  retirement.
 
 Not checked: the "disjoint layers" and "registry is the catalog" invariants —
 the first is judgement about content, the second is explicitly local-only.
@@ -67,9 +69,9 @@ PLAN_TEXT = [
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 BLOCK_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
 
-# Retired modules must not reappear in the agent-host architecture map. Only
-# fenced trees rooted at this path are scanned, so prose can still record the
-# retirement.
+# Retired modules must not reappear in the agent-host architecture tree. Only a
+# fenced tree rooted at this path (first line, with `Cargo.toml` and `└── src/`
+# children) is scanned; other code blocks and prose may mention retired paths.
 ARCHITECTURE_MAP_MARKER = "crates/nexus-agent-host/"
 RETIRED_MODULES = ("risk.rs", "permission.rs")
 
@@ -274,12 +276,22 @@ def fenced_blocks(text: str) -> list[list[tuple[int, str]]]:
     return blocks
 
 
+def is_architecture_tree(block: list[tuple[int, str]]) -> bool:
+    """True only for the crate map: root line, `Cargo.toml` and a `src/` child."""
+    content = [line.strip() for _, line in block if line.strip()]
+    if not content or content[0] != ARCHITECTURE_MAP_MARKER:
+        return False
+    has_cargo = any(line.lstrip("├└│─ ").startswith("Cargo.toml") for line in content)
+    has_src = any(line.startswith(("├── src/", "└── src/")) for line in content)
+    return has_cargo and has_src
+
+
 def architecture_map_lines(text: str) -> list[tuple[int, str]]:
-    """Lines of every fenced block that is a `crates/nexus-agent-host/` map."""
+    """Lines of every fenced block that is the `crates/nexus-agent-host/` tree."""
     return [
         line
         for block in fenced_blocks(text)
-        if any(ARCHITECTURE_MAP_MARKER in block_line for _, block_line in block)
+        if is_architecture_tree(block)
         for line in block
     ]
 
@@ -399,6 +411,8 @@ def self_test() -> list[str]:
     fenced = (
         "```text\n"
         "crates/nexus-agent-host/\n"
+        "├── Cargo.toml\n"
+        "└── src/\n"
         "    ├── capability/\n"
         "    │   └── risk.rs\n"
         "```\n"
@@ -407,13 +421,23 @@ def self_test() -> list[str]:
     map_hits = retired_reference_violations(
         "F", architecture_map_lines(fenced), RETIRED_MODULES
     )
-    if map_hits != ["F:4: retired module reference: risk.rs"]:
-        out.append(f"fenced map guard expected one in-fence hit, got: {map_hits}")
+    if map_hits != ["F:6: retired module reference: risk.rs"]:
+        out.append(f"fenced tree guard expected one in-tree hit, got: {map_hits}")
     map_linenos = {lineno for lineno, _ in architecture_map_lines(fenced)}
-    if map_linenos != {2, 3, 4}:
+    if map_linenos != {2, 3, 4, 5, 6}:
         out.append(
-            f"fenced map guard must scan only the fence, got lines: {sorted(map_linenos)}"
+            f"fenced tree guard must scan only the tree fence, got lines: {sorted(map_linenos)}"
         )
+    code_block = (
+        "```bash\n"
+        "sed -n '1,20p' crates/nexus-agent-host/src/capability/risk.rs\n"
+        "```\n"
+    )
+    code_hits = retired_reference_violations(
+        "C", architecture_map_lines(code_block), RETIRED_MODULES
+    )
+    if code_hits:
+        out.append(f"an ordinary code block must not be scanned, got: {code_hits}")
     index_lines = index_section(SELF_TEST_README)
     first_row = next(lineno for lineno, line in index_lines if "`I-000064`" in line)
     second_row = next(lineno for lineno, line in index_lines if "`I-000065`" in line)
