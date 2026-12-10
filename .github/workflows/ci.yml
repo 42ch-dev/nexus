@@ -603,7 +603,8 @@ jobs:
         # rust-tests job.
         run: |
           node --test packages/nexus-native/tests/config-publication.test.mjs \
-            packages/nexus-native/tests/readonly-config.test.mjs
+            packages/nexus-native/tests/readonly-config.test.mjs \
+            packages/nexus-native/tests/helpers/temp-dirs.test.mjs
 
   web-build:
     name: Web app build & typecheck

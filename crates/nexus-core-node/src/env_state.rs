@@ -201,15 +201,33 @@ pub struct JsSessionRecord {
 ///
 /// Session/active-op state is bounded by the transport reservation
 /// ([`JS_PROVIDER_MAX_ACTIVE_SESSIONS`]); retained terminal operations by
-/// [`JS_MAX_TERMINAL_OPERATIONS`]. No collection grows unbounded.
+/// [`JS_MAX_TERMINAL_OPERATIONS`] and closed session ids by
+/// [`JS_MAX_CLOSED_SESSIONS`]. No collection grows unbounded.
 #[derive(Debug)]
 pub struct JsProviderState {
     sessions: BTreeMap<String, JsSessionRecord>,
     terminal: VecDeque<JsOperationRecord>,
+    /// Every session id removed from the active set, newest last. A
+    /// `get_session` for one of these is an absence (`not_found`), not a
+    /// malformed caller value. An id enters only when its session closes, so
+    /// later launch churn can never evict a still-active id.
+    ///
+    /// Retention is bounded ([`JS_MAX_CLOSED_SESSIONS`]), so this is retained
+    /// closure history, not lifetime history: an evicted id returns
+    /// `invalid_input` when no live entry exists, and a re-launched id resolves
+    /// from its live entry rather than this record.
+    ///
+    /// This set is consulted for non-UUID ids only. A UUID never looks at it: it
+    /// takes the native-first path unchanged, and an absent UUID stays
+    /// `not_found`.
+    closed: VecDeque<String>,
     /// Slots reserved by an in-flight launch, counted against the session cap so
     /// concurrent launches cannot race past the bound.
     reserved: usize,
 }
+
+/// Hard cap on retained closed JS-provider session ids.
+pub const JS_MAX_CLOSED_SESSIONS: usize = 64;
 
 /// Hard cap on retained terminal JS operations across all JS sessions.
 pub const JS_MAX_TERMINAL_OPERATIONS: usize = 64;
@@ -225,8 +243,28 @@ impl JsProviderState {
         Self {
             sessions: BTreeMap::new(),
             terminal: VecDeque::new(),
+            closed: VecDeque::new(),
             reserved: 0,
         }
+    }
+
+    /// Retain a session id at the moment its session leaves the active set,
+    /// newest last: a re-closed id moves to the newest slot instead of consuming
+    /// a second one, and the oldest entry is evicted at the bound.
+    fn record_closed(&mut self, session_id: &str) {
+        if let Some(position) = self.closed.iter().position(|id| id == session_id) {
+            self.closed.remove(position);
+        }
+        self.closed.push_back(session_id.to_string());
+        while self.closed.len() > JS_MAX_CLOSED_SESSIONS {
+            self.closed.pop_front();
+        }
+    }
+
+    /// Whether an id was issued here and its session has since closed.
+    #[must_use]
+    pub fn is_closed(&self, session_id: &str) -> bool {
+        self.closed.iter().any(|id| id == session_id)
     }
 
     /// Upsert a terminal record by operation_id, so a duplicate terminal event
@@ -403,14 +441,18 @@ impl EnvState {
                     status: JsOperationStatus::Interrupted,
                 });
             }
-            state.sessions.remove(session_id);
+            if state.sessions.remove(session_id).is_some() {
+                state.record_closed(session_id);
+            }
         }
     }
 
     /// Forget a JS-provider session whose owned cleanup was confirmed.
     pub fn forget_js_session(&self, session_id: &str) {
         if let Ok(mut state) = self.js_state.lock() {
-            state.sessions.remove(session_id);
+            if state.sessions.remove(session_id).is_some() {
+                state.record_closed(session_id);
+            }
         }
     }
 
@@ -1271,6 +1313,96 @@ mod tests {
         assert_eq!(reserved, JS_PROVIDER_MAX_ACTIVE_SESSIONS);
         state.release_js_session_reservation();
         assert!(state.try_reserve_js_session());
+    }
+
+    fn is_closed(state: &EnvState, id: &str) -> bool {
+        state.with_js_state(|s| s.is_closed(id)).unwrap_or(false)
+    }
+
+    /// A closed session stays known, bounded and deduplicated: a re-closed id
+    /// takes the newest slot instead of a second one, and the oldest entry is
+    /// evicted at the bound.
+    #[test]
+    fn closed_js_session_ids_are_bounded_and_deduplicated() {
+        let state = EnvState::new();
+        for i in 0..JS_MAX_CLOSED_SESSIONS {
+            let id = format!("sess-{i}");
+            state.record_js_session(id.clone(), "mock-acp".to_string());
+            state.forget_js_session(&id);
+        }
+        state.record_js_session("sess-0".to_string(), "mock-acp".to_string());
+        state.forget_js_session("sess-0");
+        assert!(is_closed(&state, "sess-0"));
+        assert!(
+            is_closed(&state, "sess-1"),
+            "a duplicate close must not evict another id"
+        );
+
+        state.record_js_session("sess-new".to_string(), "mock-acp".to_string());
+        state.forget_js_session("sess-new");
+        assert!(is_closed(&state, "sess-new"));
+        assert!(
+            !is_closed(&state, "sess-1"),
+            "the oldest closed id is evicted at the bound"
+        );
+        assert!(
+            is_closed(&state, "sess-0"),
+            "a re-closed id takes the newest FIFO slot"
+        );
+    }
+
+    /// An active session owns no retention slot: launching and closing other
+    /// sessions cannot evict it, so its own close is always still remembered.
+    #[test]
+    fn active_session_is_not_evicted_by_launch_churn() {
+        let state = EnvState::new();
+        state.record_js_session("sess-late".to_string(), "mock-acp".to_string());
+        for i in 0..(JS_MAX_CLOSED_SESSIONS * 2) {
+            let id = format!("churn-{i}");
+            state.record_js_session(id.clone(), "mock-acp".to_string());
+            state.forget_js_session(&id);
+        }
+        assert!(
+            !is_closed(&state, "sess-late"),
+            "a live session is not a closed id"
+        );
+        state.forget_js_session("sess-late");
+        assert!(
+            is_closed(&state, "sess-late"),
+            "its own close is recorded after any amount of launch churn"
+        );
+    }
+
+    /// A launch that was never admitted is not retained as closed either.
+    #[test]
+    fn rejected_launch_does_not_close_into_retention() {
+        let state = EnvState::new();
+        for i in 0..JS_PROVIDER_MAX_ACTIVE_SESSIONS {
+            state.record_js_session(format!("live-{i}"), "mock-acp".to_string());
+        }
+        state.record_js_session("rejected".to_string(), "mock-acp".to_string());
+        assert!(
+            state
+                .with_js_state(|s| s.session("rejected").is_none())
+                .unwrap_or(false),
+            "the launch over the session cap is not admitted"
+        );
+        state.forget_js_session("rejected");
+        assert!(!is_closed(&state, "rejected"));
+    }
+
+    /// Both close paths retain the id: the session-stopped event and the
+    /// confirmed-forget release.
+    #[test]
+    fn stopped_and_forgotten_sessions_are_both_retained() {
+        let state = EnvState::new();
+        state.record_js_session("sess-stopped".to_string(), "mock-acp".to_string());
+        state.record_js_session_stopped("sess-stopped");
+        assert!(is_closed(&state, "sess-stopped"));
+
+        state.record_js_session("sess-forgotten".to_string(), "mock-acp".to_string());
+        state.forget_js_session("sess-forgotten");
+        assert!(is_closed(&state, "sess-forgotten"));
     }
 
     /// Seed a minimal nexus home + workspace DB and open a real
