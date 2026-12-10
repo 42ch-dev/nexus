@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+
+after(() => cleanupTempDirs(async () => {}));
 
 /**
  * The curated discriminator rides `error.details.field`: the wire vocabulary
@@ -24,7 +25,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const serviceRoot = join(__dirname, '..');
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-service-world-id-'));
+  const home = tempDir('nexus-service-world-id-');
   spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -72,9 +73,9 @@ describe('create-work world_id curated refusal (v1.215 P1 T2)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('an absent world_id key lands on the curated world_id_required 400', async () => {
     const { world_id: _omitted, ...withoutWorld } = WORK_BODY;

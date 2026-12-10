@@ -2,18 +2,19 @@ import assert from 'node:assert/strict';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
+import { tempDir, removeTempDirs } from './helpers/temp-dirs.mjs';
+
+after(removeTempDirs);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
@@ -98,7 +99,7 @@ ${envTable}`;
  * the document must name an absolute path inside it (a fixture request log).
  */
 function seededHome(providerConfig) {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-t5-'));
+  const home = tempDir('nexus-t5-');
   spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -120,7 +121,7 @@ function seededHome(providerConfig) {
 }
 
 function blankHome() {
-  return mkdtempSync(join(tmpdir(), 'nexus-t5-blank-'));
+  return tempDir('nexus-t5-blank-');
 }
 
 async function jsonFetch(url, { method = 'GET', body } = {}) {

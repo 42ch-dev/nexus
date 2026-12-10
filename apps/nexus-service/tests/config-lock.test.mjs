@@ -7,7 +7,6 @@ import {
   openSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -15,12 +14,15 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pathToFileURL } from 'node:url';
-import { before, describe, test } from 'node:test';
+import { after, before, describe, test } from 'node:test';
 import { parse, stringify } from 'smol-toml';
+
+import { tempDir, removeTempDirs } from './helpers/temp-dirs.mjs';
+
+after(removeTempDirs);
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -40,7 +42,7 @@ function foreignGroup() {
 
 /** A daemon home seeded with the core-owned keys the profile write must keep. */
 function seededHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-config-lock-'));
+  const home = tempDir('nexus-config-lock-');
   mkdirSync(join(home, NEXUS_DIR), { recursive: true });
   writeFileSync(
     configPathFor(home),

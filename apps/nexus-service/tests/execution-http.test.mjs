@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -8,6 +7,9 @@ import { randomUUID } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+
+after(() => cleanupTempDirs(async () => {}));
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
@@ -27,7 +29,7 @@ function realpathSync(p) {
 const PROVIDER_IDS = ['mock-acp-1', 'mock-acp-2', 'mock-acp-3', 'mock-acp-4'];
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-service-execution-'));
+  const home = tempDir('nexus-service-execution-');
   spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -71,9 +73,9 @@ describe('execution-http (P5-T3)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('provider selection and interrupted execution', async () => {
     const catalog = await jsonFetch(`${baseUrl}/v1/daemon/agent-host/providers`);

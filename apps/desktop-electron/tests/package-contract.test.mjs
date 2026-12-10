@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import {
   PACKAGE_CONTRACT,
   PackageContractError,
@@ -16,6 +16,33 @@ import {
   parsePackageArgs,
   resolveOutputRoot,
 } from '../scripts/package-contract.mjs';
+
+const tempDirs = new Set();
+function track(dir) {
+  tempDirs.add(dir);
+  return dir;
+}
+function removeTempDirs() {
+  const failures = [];
+  for (const dir of [...tempDirs]) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      tempDirs.delete(dir);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'temp-dir cleanup failed');
+}
+after(removeTempDirs);
+process.once('exit', () => {
+  try {
+    removeTempDirs();
+  } catch (error) {
+    console.error('temp-dir cleanup failed on exit', error);
+  }
+});
 
 const PRODUCT_VERSION = (() => {
   const manifest = JSON.parse(
@@ -64,7 +91,7 @@ test('explicit relative output resolves from caller cwd while default stays repo
 });
 
 test('missing web dist is rejected before staging with no partial output', () => {
-  const root = mkdtempSync(join(tmpdir(), 'nexus-package-preflight-'));
+  const root = track(mkdtempSync(join(tmpdir(), 'nexus-package-preflight-')));
   const output = join(root, 'artifacts');
   let error;
   try {
@@ -83,7 +110,7 @@ test('missing web dist is rejected before staging with no partial output', () =>
 });
 
 test('missing dependency closure is rejected with frozen-install guidance and no partial output', () => {
-  const root = mkdtempSync(join(tmpdir(), 'nexus-package-dependencies-'));
+  const root = track(mkdtempSync(join(tmpdir(), 'nexus-package-dependencies-')));
   const output = join(root, 'artifacts');
   const lockfile = join(root, 'pnpm-lock.yaml');
   const virtualStore = join(root, 'node_modules', '.pnpm');
@@ -118,7 +145,7 @@ test('native contract requires compatibility metadata and reset binding', () => 
 });
 
 test('staged inputs reject symlink escape but allow links inside staging root', () => {
-  const root = mkdtempSync(join(tmpdir(), 'nexus-package-contract-'));
+  const root = track(mkdtempSync(join(tmpdir(), 'nexus-package-contract-')));
   mkdirSync(join(root, 'inside'));
   writeFileSync(join(root, 'inside', 'input.txt'), 'ok');
   symlinkSync(join(root, 'inside', 'input.txt'), join(root, 'inside-link'));
@@ -127,7 +154,7 @@ test('staged inputs reject symlink escape but allow links inside staging root', 
   throwsCode(() => assertNoSymlinkEscape(root), 'package.staging.symlink');
 });
 test('packed app symlinks are materialized and closure scan rejects escapes', () => {
-  const root = mkdtempSync(join(tmpdir(), 'nexus-packed-app-'));
+  const root = track(mkdtempSync(join(tmpdir(), 'nexus-packed-app-')));
   const app = join(root, 'Nexus.app');
   const external = join(root, 'packager', 'Electron Framework');
   const framework = join(app, 'Contents', 'Frameworks', 'Electron Framework.framework');

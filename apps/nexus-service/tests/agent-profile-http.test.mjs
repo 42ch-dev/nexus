@@ -3,25 +3,26 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { parse, stringify } from 'smol-toml';
 
 import { spawnChecked } from './helpers/spawn.mjs';
+import { tempDir, captureTeardown, cleanupTempDirs } from './helpers/temp-dirs.mjs';
+
+after(() => cleanupTempDirs(async () => {}));
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const serviceRoot = join(__dirname, '..');
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-service-agent-profile-'));
+  const home = tempDir('nexus-service-agent-profile-');
   spawnChecked(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -60,9 +61,9 @@ describe('agent-profile (I-000064)', () => {
     baseUrl = service.url;
   });
 
-  after(async () => {
+  after(() => captureTeardown(async () => {
     if (service) await service.close();
-  });
+  }));
 
   test('GET answers null before any profile is saved', async () => {
     const res = await jsonFetch(`${baseUrl}${PROFILE_URL_PATH}`);
@@ -276,7 +277,7 @@ describe('agent-profile (I-000064)', () => {
 
   test('a failed write leaves no temp file and no partial config', async () => {
     const { writeAgentProfile } = await import(join(serviceRoot, 'dist/agent-profile.js'));
-    const brokenHome = mkdtempSync(join(tmpdir(), 'nexus-agent-profile-broken-'));
+    const brokenHome = tempDir('nexus-agent-profile-broken-');
     const configDir = join(brokenHome, '.nexus42');
     mkdirSync(configDir, { recursive: true });
     const configPath = join(configDir, 'config.toml');
