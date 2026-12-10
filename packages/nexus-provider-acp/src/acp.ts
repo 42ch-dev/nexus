@@ -804,8 +804,8 @@ export class AcpProviderEngine {
     recipe: ValidatedProviderRecipe,
     sessionId: string,
   ): Promise<OwnedConnection> {
-    // `spawnOwnedConnection`'s default resolver denies every request; ACP keeps
-    // no scope or session grant here.
+    // ACP keeps no scope or session grant here; `spawnOwnedConnection` denies
+    // every permission request.
     const owned = await spawnOwnedConnection(
       recipe,
       (params) => {

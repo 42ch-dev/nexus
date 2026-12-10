@@ -33,9 +33,6 @@ export const MAX_PROMPT_INPUT_BYTES = 1024 * 1024;
 
 export type SessionUpdateHandler = (params: { sessionId: string; update: unknown }) => void;
 
-/** Per-request answer for ACP `session/request_permission`; nothing is persisted. */
-export type PermissionResolver = (peerSessionId: string) => boolean;
-
 function selectPermissionOutcome(
   options: ReadonlyArray<{ optionId: string; kind: string }> | null | undefined,
   allowed: boolean,
@@ -211,7 +208,6 @@ async function signalBoundProcessTree(
 export async function spawnOwnedConnection(
   recipe: ValidatedProviderRecipe,
   onSessionUpdate: SessionUpdateHandler,
-  resolvePermission: PermissionResolver = () => false,
 ): Promise<OwnedConnection> {
   const admittedIdentity = parseProcessIdentity(recipe.process_identity ?? null);
   const child = spawn(recipe.executable, recipe.args, {
@@ -276,13 +272,11 @@ export async function spawnOwnedConnection(
       onSessionUpdate({ sessionId: String(params.sessionId), update: params.update });
     })
     .onRequest(CLIENT_METHODS.session_request_permission, async ({ params }) => {
-      // The peer's tool title/kind is advisory only; authorization uses the
-      // request's session identity plus host-provided operation state.
+      // ACP permission requests are always denied: no trusted grant surface
+      // exists, so the peer's session, tool title and kind are not
+      // authorization input.
       return {
-        outcome: selectPermissionOutcome(
-          params.options,
-          resolvePermission(String(params.sessionId)),
-        ),
+        outcome: selectPermissionOutcome(params.options, false),
       };
     });
 
