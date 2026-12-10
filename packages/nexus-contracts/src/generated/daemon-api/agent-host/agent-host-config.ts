@@ -27,11 +27,10 @@ export interface AgentHostConfig {
     shutdown_ms?: number;
   };
   /**
-   * Admission policy for providers, tools and model fallback.
+   * Admission policy for providers and model fallback.
    */
   policy?: {
     unknown_provider?: "deny" | "allow";
-    unknown_tool_risk?: "deny" | "ask" | "allow";
     allow_model_fallback?: boolean;
   };
   /**

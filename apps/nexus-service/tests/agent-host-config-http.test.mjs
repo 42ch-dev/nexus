@@ -40,7 +40,7 @@ const DEFAULT_CONFIG = {
   max_sessions: 4,
   max_ops_per_session: 1,
   timeouts: { launch_ms: 15000, initialize_ms: 15000, session_ms: 30000, prompt_ms: 180000, shutdown_ms: 5000 },
-  policy: { unknown_provider: 'deny', unknown_tool_risk: 'deny', allow_model_fallback: true },
+  policy: { unknown_provider: 'deny', allow_model_fallback: true },
   providers: [],
 };
 
@@ -470,7 +470,7 @@ describe('agent-host config routes (I-000124 follow-up)', () => {
       ],
       [
         { ...DEFAULT_CONFIG, policy: { ...DEFAULT_CONFIG.policy, unknown_tool_risk: 'maybe' } },
-        /policy\.unknown_tool_risk/,
+        /unknown field 'unknown_tool_risk' at policy/,
       ],
       [
         { ...DEFAULT_CONFIG, policy: { ...DEFAULT_CONFIG.policy, allow_model_fallback: 'yes' } },

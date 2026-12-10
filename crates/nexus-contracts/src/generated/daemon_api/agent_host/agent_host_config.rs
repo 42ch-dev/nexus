@@ -24,7 +24,7 @@ impl AgentHostConfig {
         Default::default()
     }
 }
-///Admission policy for providers, tools and model fallback.
+///Admission policy for providers and model fallback.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct AgentHostConfigPolicy {
@@ -32,15 +32,12 @@ pub struct AgentHostConfigPolicy {
     pub allow_model_fallback: bool,
     #[serde(default = "defaults::agent_host_config_policy_unknown_provider")]
     pub unknown_provider: AgentHostConfigPolicyUnknownProvider,
-    #[serde(default = "defaults::agent_host_config_policy_unknown_tool_risk")]
-    pub unknown_tool_risk: AgentHostConfigPolicyUnknownToolRisk,
 }
 impl ::std::default::Default for AgentHostConfigPolicy {
     fn default() -> Self {
         Self {
             allow_model_fallback: defaults::default_bool::<true>(),
             unknown_provider: defaults::agent_host_config_policy_unknown_provider(),
-            unknown_tool_risk: defaults::agent_host_config_policy_unknown_tool_risk(),
         }
     }
 }
@@ -108,71 +105,6 @@ for AgentHostConfigPolicyUnknownProvider {
 impl ::std::default::Default for AgentHostConfigPolicyUnknownProvider {
     fn default() -> Self {
         AgentHostConfigPolicyUnknownProvider::Deny
-    }
-}
-///`AgentHostConfigPolicyUnknownToolRisk`
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
-pub enum AgentHostConfigPolicyUnknownToolRisk {
-    #[serde(rename = "deny")]
-    Deny,
-    #[serde(rename = "ask")]
-    Ask,
-    #[serde(rename = "allow")]
-    Allow,
-}
-impl ::std::fmt::Display for AgentHostConfigPolicyUnknownToolRisk {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::Deny => f.write_str("deny"),
-            Self::Ask => f.write_str("ask"),
-            Self::Allow => f.write_str("allow"),
-        }
-    }
-}
-impl ::std::str::FromStr for AgentHostConfigPolicyUnknownToolRisk {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "deny" => Ok(Self::Deny),
-            "ask" => Ok(Self::Ask),
-            "allow" => Ok(Self::Allow),
-            _ => Err("invalid value".into()),
-        }
-    }
-}
-impl ::std::convert::TryFrom<&str> for AgentHostConfigPolicyUnknownToolRisk {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for AgentHostConfigPolicyUnknownToolRisk {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::default::Default for AgentHostConfigPolicyUnknownToolRisk {
-    fn default() -> Self {
-        AgentHostConfigPolicyUnknownToolRisk::Deny
     }
 }
 ///`AgentHostConfigProvidersItem`
@@ -480,10 +412,6 @@ pub mod builder {
             super::AgentHostConfigPolicyUnknownProvider,
             ::std::string::String,
         >,
-        unknown_tool_risk: ::std::result::Result<
-            super::AgentHostConfigPolicyUnknownToolRisk,
-            ::std::string::String,
-        >,
     }
     impl ::std::default::Default for AgentHostConfigPolicy {
         fn default() -> Self {
@@ -491,9 +419,6 @@ pub mod builder {
                 allow_model_fallback: Ok(super::defaults::default_bool::<true>()),
                 unknown_provider: Ok(
                     super::defaults::agent_host_config_policy_unknown_provider(),
-                ),
-                unknown_tool_risk: Ok(
-                    super::defaults::agent_host_config_policy_unknown_tool_risk(),
                 ),
             }
         }
@@ -525,18 +450,6 @@ pub mod builder {
                 });
             self
         }
-        pub fn unknown_tool_risk<T>(mut self, value: T) -> Self
-        where
-            T: ::std::convert::TryInto<super::AgentHostConfigPolicyUnknownToolRisk>,
-            T::Error: ::std::fmt::Display,
-        {
-            self.unknown_tool_risk = value
-                .try_into()
-                .map_err(|e| {
-                    format!("error converting supplied value for unknown_tool_risk: {e}")
-                });
-            self
-        }
     }
     impl ::std::convert::TryFrom<AgentHostConfigPolicy>
     for super::AgentHostConfigPolicy {
@@ -547,7 +460,6 @@ pub mod builder {
             Ok(Self {
                 allow_model_fallback: value.allow_model_fallback?,
                 unknown_provider: value.unknown_provider?,
-                unknown_tool_risk: value.unknown_tool_risk?,
             })
         }
     }
@@ -556,7 +468,6 @@ pub mod builder {
             Self {
                 allow_model_fallback: Ok(value.allow_model_fallback),
                 unknown_provider: Ok(value.unknown_provider),
-                unknown_tool_risk: Ok(value.unknown_tool_risk),
             }
         }
     }
@@ -834,9 +745,6 @@ pub mod defaults {
     }
     pub(super) fn agent_host_config_policy_unknown_provider() -> super::AgentHostConfigPolicyUnknownProvider {
         super::AgentHostConfigPolicyUnknownProvider::Deny
-    }
-    pub(super) fn agent_host_config_policy_unknown_tool_risk() -> super::AgentHostConfigPolicyUnknownToolRisk {
-        super::AgentHostConfigPolicyUnknownToolRisk::Deny
     }
 }
 /// Error types.

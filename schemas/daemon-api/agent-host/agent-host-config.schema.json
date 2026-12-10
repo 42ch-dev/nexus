@@ -33,16 +33,11 @@
     },
     "policy": {
       "type": "object",
-      "description": "Admission policy for providers, tools and model fallback.",
+      "description": "Admission policy for providers and model fallback.",
       "properties": {
         "unknown_provider": {
           "type": "string",
           "enum": ["deny", "allow"],
-          "default": "deny"
-        },
-        "unknown_tool_risk": {
-          "type": "string",
-          "enum": ["deny", "ask", "allow"],
           "default": "deny"
         },
         "allow_model_fallback": { "type": "boolean", "default": true }
