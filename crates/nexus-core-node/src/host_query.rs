@@ -67,8 +67,8 @@ enum SessionIdOwner<'a> {
 /// authority, with the JS view as the fallback once the native rows miss, and an
 /// absent UUID is a missing session. A non-UUID id is provider-only: it is
 /// looked up in the live JS registry first, so a live opaque id stays queryable;
-/// an id this environment issued and already closed is a real absence
-/// (`not_found`); and only an id it never issued is malformed (`invalid_input`).
+/// an id whose session closed here is a real absence (`not_found`); and only an
+/// id this environment never closed is malformed (`invalid_input`).
 fn session_id_owner<'a>(
     state: &EnvState,
     raw: Option<&'a str>,
@@ -81,7 +81,7 @@ fn session_id_owner<'a>(
     if let Some(record) = state.with_js_state(|s| s.session(raw).cloned()).flatten() {
         return Ok(SessionIdOwner::Js(record));
     }
-    if state.with_js_state(|s| s.is_issued(raw)).unwrap_or(false) {
+    if state.with_js_state(|s| s.is_closed(raw)).unwrap_or(false) {
         return Err(not_found("session not found"));
     }
     Err(core_error::open_reason_invalid_input("invalid session_id"))
@@ -462,7 +462,7 @@ pub async fn dispatch_host_query(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env_state::JS_MAX_ISSUED_SESSIONS;
+    use crate::env_state::JS_MAX_CLOSED_SESSIONS;
     use serde_json::Value;
 
     /// The consumer-visible rejection: code, message and HTTP status exactly as
@@ -505,8 +505,8 @@ mod tests {
         );
     }
 
-    /// BUG-01: an opaque provider id this environment issued and already closed
-    /// is a real absence, not a malformed caller value.
+    /// BUG-01: an opaque provider id whose session closed here is a real
+    /// absence, not a malformed caller value.
     #[test]
     fn closed_opaque_session_id_is_not_found_not_invalid_input() {
         let state = EnvState::new();
@@ -520,7 +520,7 @@ mod tests {
                 "session not found".to_string(),
                 Some(404)
             ),
-            "a closed issued id must read as absent, never as invalid input"
+            "a closed session id must read as absent, never as invalid input"
         );
     }
 
@@ -537,29 +537,41 @@ mod tests {
         }
     }
 
-    /// A UUID keeps the native authority path, so it is never a caller error:
-    /// presence is decided by the native drain, and the absent-UUID 404 is the
-    /// P2 `host query missing session` case.
+    /// A session that stayed active through any amount of later launch and
+    /// close churn is still a known absence the moment it closes: a live id
+    /// never occupies a retention slot.
     #[test]
-    fn absent_uuid_is_not_an_input_error() {
+    fn just_closed_session_id_survives_launch_churn() {
         let state = EnvState::new();
-        assert!(
-            session_id_owner(&state, Some("00000000-0000-0000-0000-000000000099")).is_ok(),
-            "a UUID must take the native path, not the malformed-id rejection"
+        state.record_js_session("sess-late".to_string(), "mock-acp".to_string());
+        for i in 0..(JS_MAX_CLOSED_SESSIONS * 2) {
+            let id = format!("churn-{i}");
+            state.record_js_session(id.clone(), "mock-acp".to_string());
+            state.forget_js_session(&id);
+        }
+        state.forget_js_session("sess-late");
+        assert_eq!(
+            wire(&session_id_owner(&state, Some("sess-late")).unwrap_err()),
+            (
+                "not_found".to_string(),
+                "session not found".to_string(),
+                Some(404)
+            ),
+            "a just-closed id must not degrade to invalid input"
         );
     }
 
-    /// The retention bound is consumer-visible: an id evicted from the issued
-    /// FIFO is indistinguishable from one never issued.
+    /// The retention bound is consumer-visible: an id evicted from the closed
+    /// FIFO is indistinguishable from one never closed here.
     #[test]
-    fn issued_id_fifo_bound_is_observable_at_the_resolver() {
+    fn closed_id_fifo_bound_is_observable_at_the_resolver() {
         let state = EnvState::new();
-        for i in 0..=JS_MAX_ISSUED_SESSIONS {
+        for i in 0..=JS_MAX_CLOSED_SESSIONS {
             let id = format!("sess-{i}");
             state.record_js_session(id.clone(), "mock-acp".to_string());
             state.forget_js_session(&id);
         }
-        let newest = format!("sess-{JS_MAX_ISSUED_SESSIONS}");
+        let newest = format!("sess-{JS_MAX_CLOSED_SESSIONS}");
         assert_eq!(
             wire(&session_id_owner(&state, Some(&newest)).unwrap_err()),
             (
