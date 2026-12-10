@@ -69,6 +69,9 @@ pub struct PolicyConfig {
 
     /// How to handle tools with unknown risk classification.
     /// "deny", "ask", or "allow" (default: "deny").
+    /// Retained for configuration compatibility; no runtime path consults it,
+    /// because ACP denies every permission request and native providers apply
+    /// `PromptPermissionScope` instead of risk classification.
     #[serde(default = "default_unknown_tool_risk")]
     pub unknown_tool_risk: String,
 

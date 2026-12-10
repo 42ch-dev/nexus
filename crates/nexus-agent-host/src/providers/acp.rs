@@ -131,10 +131,11 @@ impl AcpProvider {
 
     /// Build the permission handler closure for a session's SDK adapter.
     ///
-    /// ACP permission requests are denied by design. Host admission, workspace
-    /// bounds, and the operation's `PromptPermissionScope` constrain execution
-    /// but provide no trusted, independent grant surface for an ACP request;
-    /// the peer's tool title/kind is never authorization input.
+    /// ACP permission requests are denied by design. Admission and workspace
+    /// bounds constrain execution, and the prompt's `PromptPermissionScope` is
+    /// ignored: every `request_permission` is denied, so no scope or host config
+    /// can authorize one, and the peer's tool title/kind is never authorization
+    /// input.
     fn build_permission_handler() -> AcpPermissionHandler {
         Arc::new(|_request_session_id: &str, _tool_name: &str| AcpPermissionOutcome::Deny)
     }
@@ -731,12 +732,13 @@ impl ProviderAdapter for AcpProvider {
         session: &ManagedSessionHandle,
         op: crate::capability::model::HostOperation,
     ) -> HostResult<HostEventStream> {
-        let (op_id, content_blocks, permission_scope) = match op {
+        // ACP denies every `session/request_permission`, so the prompt's
+        // `PromptPermissionScope` is deliberately ignored rather than refused:
+        // it can never authorize an ACP request.
+        let (op_id, content) = match op {
             crate::capability::model::HostOperation::Prompt {
-                op_id,
-                content,
-                permission_scope,
-            } => (op_id, content, permission_scope),
+                op_id, content, ..
+            } => (op_id, content),
             crate::capability::model::HostOperation::SetMode { mode } => {
                 return self.handle_set_mode(session, mode).await;
             }
@@ -764,12 +766,10 @@ impl ProviderAdapter for AcpProvider {
             }
         };
 
-        let _ = permission_scope;
-
         let acp_sid_for_cancel = acp_session_id.clone();
         let prompt_request = NexusPromptRequest {
             session_id: acp_session_id,
-            prompt: Self::to_acp_content(&content_blocks),
+            prompt: Self::to_acp_content(&content),
         };
 
         let prompt_dur = self.timeouts.prompt_duration();
@@ -1395,37 +1395,26 @@ mod tests {
     //
     // The permission handler is installed on the SDK adapter and always
     // answers `Deny`: ACP permission requests have no trusted, independent
-    // grant surface. Admission, workspace bounds, and `PromptPermissionScope`
-    // constrain execution but do not authorize a protocol request, and the
-    // peer's tool title/kind is never authorization input. The handler is
-    // synchronous, so it cannot hang or timeout; if no handler is registered,
-    // the SDK also denies. `build_permission_response` still constructs
-    // `AllowOnce` for callers that hold a real decision.
+    // grant surface. Admission and workspace bounds constrain execution, and
+    // `PromptPermissionScope` is ignored, so none authorizes a protocol
+    // request; the peer's tool title/kind is never authorization input. The
+    // handler is synchronous, so it cannot hang or timeout; if no handler is
+    // registered, the SDK also denies. `build_permission_response` still
+    // constructs `AllowOnce` for callers that hold a real decision.
     //
     // Timeout/cancel path: If the agent does not process the permission
     // response in time, the streaming timeout (prompt_ms) fires and emits
     // OpFailed. The host then sends a best-effort cancel (QC3 F-002).
 
     #[test]
-    fn permission_denies_with_permissive_host_config() {
-        // A host config that would allow an unclassified native operation does
-        // not reach the ACP runtime handler, which grants nothing.
-        let permissive =
-            crate::policy::permission::HostPermissionResolver::new(&crate::config::PolicyConfig {
-                unknown_tool_risk: "allow".to_string(),
-                ..crate::config::PolicyConfig::default()
-            });
-        assert_eq!(
-            permissive.resolve(None),
-            crate::policy::permission::PermissionOutcome::Allow
-        );
-
+    fn permission_denies_read_and_write_tools() {
+        // No host config reaches the ACP runtime handler, which grants nothing.
         let handler = AcpProvider::build_permission_handler();
 
         assert_eq!(
             handler("acp-session-1", "read_file"),
             AcpPermissionOutcome::Deny,
-            "a permissive unknown-tool config must not authorize an ACP request"
+            "a read tool must not authorize an ACP request"
         );
         assert_eq!(
             handler("acp-session-1", "write_file"),

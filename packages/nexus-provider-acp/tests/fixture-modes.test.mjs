@@ -316,10 +316,6 @@ describe('HostOperation callback contract', () => {
       assert.deepEqual(events.filter((event) => event.MessageDelta).map((event) => event.MessageDelta.text), ['complete-message']);
       const duplicate = await provider.call(request('execute', launch.session_id, payload));
       assert.equal(duplicate.error?.code, 'invalid_input');
-      const invalidScope = await provider.call(request('execute', launch.session_id, {
-        Prompt: { op_id: randomUUID(), content, permission_scope: { allow_read: 'yes' } },
-      }));
-      assert.equal(invalidScope.error?.code, 'invalid_input');
       const log = readFileSync(recipe.env.PEER_LOG, 'utf8').trim().split('\n').map(JSON.parse);
       const model = log.find((entry) => entry.method === 'session/set_config_option');
       assert.deepEqual(model.params, { sessionId: 'peer-session', configId: 'provider-model-selector', value: 'beta' });
@@ -470,7 +466,7 @@ describe('HostOperation callback contract', () => {
     assert.equal((await provider.call(request('shutdown', launch.session_id, {}))).ok, true);
   });
 
-  test('a late cancel for a completed operation keeps the next prompt scope', async () => {
+  test('a late cancel for a completed operation does not disturb the active prompt', async () => {
     const engine = createTestEngine();
     const workspace = mkdtempSync(join(tmpdir(), 'acp-late-cancel-'));
     const recipe = controlRecipe(workspace, { PERMISSION_DELAY_MS: '400' });
@@ -509,13 +505,21 @@ describe('HostOperation callback contract', () => {
     });
     assert.equal(lateCancel.ok, true, JSON.stringify(lateCancel));
 
+    const events = await finishedEvents(engine, secondOp);
     assert.deepEqual(
-      engine.permissionScopeFor(launch.session_id),
-      { allow_read: true, allow_write: true, allow_destructive: true },
-      'a late cancel for a completed operation must not clear the active scope',
+      events.filter((event) => event.MessageDelta).map((event) => event.MessageDelta.text),
+      ['complete-message'],
+      'a late cancel for a completed operation must not terminate the active prompt',
+    );
+    const replies = readFileSync(recipe.env.PEER_LOG, 'utf8').trim().split('\n')
+      .map(JSON.parse).filter((entry) => entry.id === 'permission-1' && !entry.method);
+    assert.equal(replies.length, 2, 'the active prompt still answers its peer request');
+    assert.deepEqual(
+      replies[1].result,
+      { outcome: { outcome: 'selected', optionId: 'deny' } },
+      'a late cancel grants nothing to the active prompt',
     );
 
-    await finishedEvents(engine, secondOp);
     assert.equal((await engine.call(request('shutdown', launch.session_id, {}))).ok, true);
   });
 

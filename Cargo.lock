@@ -3624,7 +3624,6 @@ dependencies = [
  "nexus-contracts",
  "nexus-home-layout",
  "nexus-provider-ports",
- "regex",
  "rustix",
  "serde",
  "serde_json",

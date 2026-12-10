@@ -25,12 +25,6 @@ import { parseAdmittedRecipe } from './recipe.js';
 
 const MAX_LIVE_PAYLOAD_OPERATIONS = 64;
 
-type PermissionScope = {
-  allow_read: boolean;
-  allow_write: boolean;
-  allow_destructive: boolean;
-};
-
 type SessionState = {
   sessionId: string;
   providerId: string;
@@ -38,8 +32,6 @@ type SessionState = {
   cwd: string;
   owned: OwnedConnection;
   activeOperationId: string | null;
-  /** Narrowing scope of the active operation; null denies every request. */
-  permissionScope: PermissionScope | null;
   configOptions: SessionConfigOption[];
 };
 
@@ -118,20 +110,6 @@ function parseOperation(payload: Record<string, unknown>, controlId: string) {
   }
   const prompt = object(payload.Prompt);
   const opId = string(prompt.op_id);
-  let permissionScope: PermissionScope | null = null;
-  if (prompt.permission_scope != null) {
-    const scope = object(prompt.permission_scope);
-    for (const key of ['allow_read', 'allow_write', 'allow_destructive'] as const) {
-      if (typeof scope[key] !== 'boolean') {
-        throw new OperationError('invalid_input', 'invalid_permission_scope');
-      }
-    }
-    permissionScope = {
-      allow_read: scope.allow_read as boolean,
-      allow_write: scope.allow_write as boolean,
-      allow_destructive: scope.allow_destructive as boolean,
-    };
-  }
   if (!Array.isArray(prompt.content) || prompt.content.length === 0) {
     throw new OperationError('invalid_input', 'empty_prompt');
   }
@@ -155,7 +133,7 @@ function parseOperation(payload: Record<string, unknown>, controlId: string) {
   if (new TextEncoder().encode(JSON.stringify(content)).length > MAX_PROMPT_INPUT_BYTES) {
     throw new OperationError('invalid_input', 'prompt_too_large');
   }
-  return { kind: 'prompt' as const, opId, content, permissionScope };
+  return { kind: 'prompt' as const, opId, content };
 }
 
 function mapSessionUpdate(
@@ -528,7 +506,6 @@ export class AcpProviderEngine {
         cwd: recipe.cwd,
         owned,
         activeOperationId: null,
-        permissionScope: null,
         configOptions: created.configOptions ?? [],
       };
       if (request.payload.model != null) await this.setModel(session, string(request.payload.model));
@@ -608,8 +585,6 @@ export class AcpProviderEngine {
     this.operations.set(opId, active);
     this.trackLivePayload(opId);
     session.activeOperationId = opId;
-    session.permissionScope =
-      operation.kind === 'prompt' ? operation.permissionScope : null;
     delivery.enqueue({ OpStarted: { session_id: sessionId, op_id: opId } });
     const task = operation.kind === 'prompt'
       ? this.runPrompt(session, active, operation.content)
@@ -618,7 +593,6 @@ export class AcpProviderEngine {
     const release = () => {
       if (session.activeOperationId === opId) {
         session.activeOperationId = null;
-        session.permissionScope = null;
       }
     };
     void task.then(release, release);
@@ -739,10 +713,6 @@ export class AcpProviderEngine {
     if (!session?.owned.acpSessionId) throw new Error('session_not_found');
     const deadline = handlerDeadlineMs(request.deadline_ms);
     op.cancelled = true;
-    // Revoke before any await, but only when this operation still owns the
-    // session: a late cancel for a completed operation must not clear the
-    // successor prompt's scope.
-    if (session.activeOperationId === operationId) session.permissionScope = null;
     if (!op.delivery?.trySetTerminal({ kind: 'finished', reason: 'cancelled' }) &&
         !this.hasCleanupFenceForOwner(session.owned)) {
       return okReply(request.request_id, { operation_id: operationId, session_id: op.sessionId });
@@ -762,7 +732,6 @@ export class AcpProviderEngine {
     );
     if (session.activeOperationId === operationId) {
       session.activeOperationId = null;
-      session.permissionScope = null;
     }
     const ownerKey = `${session.recipeGeneration}:${session.sessionId}`;
     try {
@@ -789,7 +758,6 @@ export class AcpProviderEngine {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error('session_not_found');
     const deadline = handlerDeadlineMs(request.deadline_ms);
-    session.permissionScope = null;
     if (session.activeOperationId) {
       const active = this.operations.get(session.activeOperationId);
       if (active) {
@@ -832,35 +800,17 @@ export class AcpProviderEngine {
     return okReply(request.request_id, { session_id: sessionId });
   }
 
-  /**
-   * Single authorization point for ACP permission requests.
-   *
-   * The request must name the live peer session and the operation must be the
-   * current, non-cancelled, non-terminal one. There is no independent host
-   * grant input in this process: the prompt permission scope only narrows host
-   * policy, so it never authorizes on its own and the decision is deny.
-   */
-  private permissionAuthorized(sessionId: string, peerSessionId: string): boolean {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.owned.acpSessionId !== peerSessionId) return false;
-    const opId = session.activeOperationId;
-    if (!opId) return false;
-    const op = this.operations.get(opId);
-    if (!op || op.cancelled || op.terminalDelivered) return false;
-    if (!op.delivery || op.delivery.isTerminal) return false;
-    return false;
-  }
-
   private async connectForRecipe(
     recipe: ValidatedProviderRecipe,
     sessionId: string,
   ): Promise<OwnedConnection> {
+    // `spawnOwnedConnection`'s default resolver denies every request; ACP keeps
+    // no scope or session grant here.
     const owned = await spawnOwnedConnection(
       recipe,
       (params) => {
         this.routeSessionUpdate(sessionId, String(params.sessionId), params.update);
       },
-      (peerSessionId) => this.permissionAuthorized(sessionId, peerSessionId),
     );
     this.recipeOwners.set(`${recipe.recipe_generation}:${sessionId}`, owned);
     return owned;
@@ -879,7 +829,6 @@ export class AcpProviderEngine {
     }
     if (session) {
       session.activeOperationId = null;
-      session.permissionScope = null;
     }
   }
 
@@ -911,11 +860,6 @@ export class AcpProviderEngine {
     return interruptedReply(requestId, error.message);
   }
 
-  /** @internal tests: the stored operation scope for a session. */
-  permissionScopeFor(sessionId: string): PermissionScope | null {
-    return this.sessions.get(sessionId)?.permissionScope ?? null;
-  }
-
   /** @internal tests: adopt a session with an owned connection. */
   adoptSession(
     sessionId: string,
@@ -929,7 +873,6 @@ export class AcpProviderEngine {
       cwd: '',
       owned,
       activeOperationId: null,
-      permissionScope: null,
       configOptions: [],
     });
     this.recipeOwners.set(`${generation}:${sessionId}`, owned);

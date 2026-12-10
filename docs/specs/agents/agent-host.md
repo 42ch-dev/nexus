@@ -101,8 +101,8 @@ restart no-leak guarantee. Host owns transport handles and process identity;
 the daemon must not implement a second SDK client.
 Existing permission requests are denied by design: the ACP client has no trusted,
 independent grant surface. Admission and workspace bounds constrain ACP sessions,
-while `PromptPermissionScope` constrains native CLI execution; none of them
-authorizes a protocol request, and the peer's tool description is not
+`PromptPermissionScope` narrows native CLI execution and is ignored by ACP, and
+none of them authorizes a protocol request; the peer's tool description is not
 authorization input. Every request answers `Deny`: the Rust host selects
 `RejectOnce`, then `RejectAlways` when only that rejection is offered, otherwise
 cancels; the TS provider selects `reject_once`, otherwise cancels. Nothing is
@@ -419,8 +419,8 @@ not implement a second JSON-RPC stack.
 
 1. A caller resolves and spawns the provider process and constructs
    `nexus_acp_host::AcpSdkAdapter::with_connection(...)` from its stdio.
-2. `AcpProvider::new(...)` installs the unconditional ACP deny callback (not
-   `HostPermissionResolver`) and owns the connected adapter plus its session map.
+2. `AcpProvider::new(...)` installs the unconditional ACP deny callback and owns
+   the connected adapter plus its session map.
 3. `probe()` performs a bounded `initialize` handshake.
 4. `launch()` creates an ACP session and stores the ACP session id and returned
    configuration options.
@@ -455,7 +455,7 @@ Handle partial line buffering for JSON-RPC newline-delimited messages. Each prom
 
 ACP providers can request permissions (`session/request_permission`) with allow/reject options. Every request is denied by design: no trusted, independent grant surface exists for an ACP request.
 
-1. The handler answers `Deny` for every request and never returns `Approve`; admission, workspace bounds, and `PromptPermissionScope` constrain execution but do not grant a protocol request.
+1. The handler answers `Deny` for every request and never returns `Approve`; admission and workspace bounds constrain execution. A prompt's `PromptPermissionScope` is ignored by the ACP provider (it can never grant a protocol request); native CLI providers are its only consumers.
 2. The peer's tool title/kind is never authorization input.
 3. Denial maps to the protocol as `RejectOnce` (falling back to `RejectAlways` only when no once-rejection option is offered, otherwise cancelling). `build_permission_response` still constructs `AllowOnce` for a caller that holds a real decision, but the runtime handler has none.
 4. Emit a `ToolCallUpdate` host event so the caller knows a permission decision was made.
@@ -700,22 +700,11 @@ Host-level admission gates run before provider launch and before operation dispa
 - Workspace root check
 - Concurrency limits (max sessions, max ops per session)
 
-Admission is one of four structural execution boundaries: service/loopback/desktop **authentication** (product access), canonical **workspace bounds** (§7.3), host **admission** above, and per-prompt **`PromptPermissionScope`** (§4.1.3). The first three bound ACP sessions; `PromptPermissionScope` narrows native CLI execution only and is never read by the ACP permission callback. Nexus host-tool `permissions.toml` admission (`crates/nexus-core/src/owner/capabilities.rs`) is separate from ACP provider permission handling. Live sessions are managed through `/v1/daemon/agent-host/sessions` via `NexusClient` (`createAgentHostSession`, `listAgentHostSessions`, `getAgentHostSession`, `shutdownAgentHostSession`), surfaced in Settings → Agent → Live Sessions with an explicit refresh control and shutdown confirmation; there is no CLI session cache or Web permission editor.
+Admission is one of four structural execution boundaries: service/loopback/desktop **authentication** (product access), canonical **workspace bounds** (§7.3), host **admission** above, and per-prompt **`PromptPermissionScope`** (§4.1.3). The first three bound ACP sessions; `PromptPermissionScope` narrows native CLI execution only and is ignored by the ACP provider, whose permission callback denies everything. Nexus host-tool `permissions.toml` admission (`crates/nexus-core/src/owner/capabilities.rs`) is separate from ACP provider permission handling. Live sessions are managed through `/v1/daemon/agent-host/sessions` via `NexusClient` (`createAgentHostSession`, `listAgentHostSessions`, `getAgentHostSession`, `shutdownAgentHostSession`), surfaced in Settings → Agent → Live Sessions with an explicit refresh control and shutdown confirmation; there is no CLI session cache or Web permission editor.
 
-#### 7.2 Tool risk classification (D-005)
+#### 7.2 Tool risk classification (D-005) — retired 2026-12-10
 
-`AutoToolRiskClassifier` classifies unknown tools by name pattern (borrowed from OpenDesign `classifyConnectorToolSafety()`):
-
-| Pattern | Risk class |
-|---|---|
-| `drop\|truncate\|purge\|erase\|wipe\|rm \|force\|kill\|destroy` | `Destructive` |
-| `create\|update\|delete\|send\|manage\|write\|insert\|modify\|edit\|remove` | `Write` |
-| `get\|list\|search\|fetch\|view\|read\|show\|find\|query\|check\|describe` | `Read` |
-| Default (unknown tools) | `Write` |
-
-Compiled regex patterns (not runtime-compiled per call). `HostManager` uses `AutoToolRiskClassifier` as default; `StaticToolRiskClassifier` overrides for specific tools when configured.
-
-**Extension point**: `ToolRiskClassifier` trait supports static declaration (manual registration) and auto-classification (regex heuristic). See `capability/risk.rs`.
+The former `ToolRisk` / `AutoToolRiskClassifier` regex heuristic (borrowed from OpenDesign `classifyConnectorToolSafety()`) has no runtime consumer: ACP denies every permission request, and native CLI providers act on `PromptPermissionScope`, not tool risk. `capability/risk.rs`, `HostPermissionResolver` and `PermissionOutcome` were removed. `policy.unknown_tool_risk` stays accepted for configuration compatibility but is not consulted.
 
 #### 7.3 Path traversal protection (D-011)
 
@@ -929,7 +918,7 @@ OpenDesign is a TypeScript daemon implementing multi-agent ACP communication wit
 - `service.ts`: connector service managing lifecycle and state.
 - `routes.ts`: API routes for connector CRUD.
 
-This is the pattern adopted for Nexus `AutoToolRiskClassifier` (§7.2).
+This classification was evaluated for Nexus tool risk (D-005) but retired: no runtime consumer remained (§7.2).
 
 #### 12.4 Provider-agent architecture (`agents.ts`)
 
@@ -942,8 +931,8 @@ This is the pattern adopted for Nexus `AutoToolRiskClassifier` (§7.2).
 |---|---|
 | Stage-level timeouts (15s init, 180s prompt) | `TimeoutConfig` defaults (§9.2) |
 | Graceful model fallback | D-003 SetModel/SetMode (§4.1.4) |
-| Auto tool-risk classification | `AutoToolRiskClassifier` (§7.2) |
-| Deny-by-design ACP permission responses | No trusted grant surface; scope/admission constrain execution (§4.1.3) |
+| Auto tool-risk classification | Not adopted; retired, no runtime consumer (§7.2) |
+| Deny-by-design ACP permission responses | No trusted grant surface; admission constrains execution and ACP ignores scope (§4.1.3) |
 | Per-provider stream normalization | Native CLI adapter pattern (§4.2.2) |
 | Tool execution via host mediation | core tool execution (`crates/nexus-core/src/owner/capabilities.rs`) |
 | One process per managed provider session | `ManagedSessionHandle` + session state machine |
@@ -1000,7 +989,7 @@ Removed `HostOperation::Cancel` and `HostOperation::Health` from the enum. Cance
 
 #### R-003: Permission delegation to existing policy [MEDIUM — SUPERSEDED 2026-12-10]
 
-The original `PermissionPolicy` delegation was never wired into production. ACP permission requests are now denied by design: scope and admission constrain execution without granting them. `nexus-acp-host::PermissionPolicy` plus the `acp policy|permission` CLI groups are deleted. See §4.1.3, §7.1, and the 2026-12-10 stateless ACP permission boundary ADR.
+The original `PermissionPolicy` delegation was never wired into production. ACP permission requests are now denied by design: admission and workspace bounds constrain execution without granting them, and ACP ignores `PromptPermissionScope`. `nexus-acp-host::PermissionPolicy` plus the `acp policy|permission` CLI groups are deleted. See §4.1.3, §7.1, and the 2026-12-10 stateless ACP permission boundary ADR.
 
 #### R-004: Claude CLI command name ambiguity [LOW — RESOLVED]
 
@@ -1010,9 +999,9 @@ ACP registry lists "Claude Agent" (ACP wrapper), native CLI is "Claude Code" (`c
 
 Verified: `--print` is the correct non-interactive flag. `ClaudeCliProvider::default_config()` uses `vec!["--print".to_string()]`.
 
-#### R-006: Tool risk auto-classification extension [LOW — RESOLVED]
+#### R-006: Tool risk auto-classification extension [LOW — RETIRED 2026-12-10]
 
-`ToolRiskClassifier` ships with `StaticToolRiskClassifier`; `AutoToolRiskClassifier` (D-005) borrows the OpenDesign regex approach. See §7.2.
+No runtime path consumed `ToolRisk` / `AutoToolRiskClassifier` after ACP became deny-only, so the classifier was removed. See §7.2.
 
 #### R-007: Session persistence reserved [LOW — RESOLVED]
 

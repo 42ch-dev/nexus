@@ -2,8 +2,7 @@
 //!
 //! Runs before provider launch and before operation dispatch.
 //! ACP permission requests are separate and unconditionally denied; native CLI
-//! execution uses host-level risk classification and operation scope without a
-//! persistent rule store.
+//! execution applies `PromptPermissionScope` without a persistent rule store.
 
 use std::collections::HashSet;
 
