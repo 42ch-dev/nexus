@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { isNativeCoreErrorCode, openCore, parseNativeCoreError } from '../dist/index.js';
+import { captureTeardown, cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
 /**
  * Fixtures are local and deterministic: one ephemeral home seeded by the
@@ -45,7 +45,7 @@ function realpathOf(path) {
 }
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-native-actor-host-'));
+  const home = tempDir('nexus-native-actor-host-');
   const seed = spawnSync(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -165,9 +165,11 @@ describe('native Actor Host surface (P0-T5)', { concurrency: 1 }, () => {
     principal = await core.activePrincipal();
   });
 
-  after(async () => {
-    if (core) await core.close();
-  });
+  after(() =>
+    captureTeardown(async () => {
+      if (core) await core.close();
+    }),
+  );
 
   test('the six contract methods are exported and an Actor session runs to its real terminal', async () => {
     for (const name of [
@@ -475,3 +477,5 @@ describe('native Actor Host surface (P0-T5)', { concurrency: 1 }, () => {
     core = await openCore({ ...OPEN_OPTIONS, user_home: home }, providers.callbacks);
   });
 });
+
+after(() => cleanupTempDirs(async () => {}));

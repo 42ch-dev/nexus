@@ -4,19 +4,19 @@
 // proves the built `.node` payload loads and that the JS contract deletes
 // exactly the product's state files and surfaces a structured refusal.
 
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, lstatSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { nativeCompatibility, resetLocalState } from '../dist/index.js';
 import { parseNativeCoreError } from '../dist/errors.js';
+import { cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
 const STATE_FILES = ['state.db', 'state.db-wal', 'state.db-shm'];
 
 function makeHome() {
-  return mkdtempSync(join(tmpdir(), 'nexus-desktop-reset-'));
+  return tempDir('nexus-desktop-reset-');
 }
 
 function seedStore(home, creatorId, slug, names = STATE_FILES) {
@@ -105,3 +105,5 @@ describe('desktop local-state reset (real native binding)', () => {
     assert.equal(await resetLocalState(makeHome()), 0);
   });
 });
+
+after(() => cleanupTempDirs(async () => {}));
