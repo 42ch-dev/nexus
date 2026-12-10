@@ -67,8 +67,12 @@ enum SessionIdOwner<'a> {
 /// authority, with the JS view as the fallback once the native rows miss, and an
 /// absent UUID is a missing session. A non-UUID id is provider-only: it is
 /// looked up in the live JS registry first, so a live opaque id stays queryable;
-/// an id whose session closed here is a real absence (`not_found`); and only an
-/// id this environment never closed is malformed (`invalid_input`).
+/// an id whose session closed here and is still in the retained closed set is a
+/// real absence (`not_found`); and only an id this environment never closed — or
+/// closed before the retention bound evicted it — is malformed (`invalid_input`).
+///
+/// Both JS facts are read in one snapshot so a close landing between them cannot
+/// produce a mixed answer.
 fn session_id_owner<'a>(
     state: &EnvState,
     raw: Option<&'a str>,
@@ -78,10 +82,14 @@ fn session_id_owner<'a>(
     if Uuid::parse_str(raw).is_ok() {
         return Ok(SessionIdOwner::Native(raw));
     }
-    if let Some(record) = state.with_js_state(|s| s.session(raw).cloned()).flatten() {
+    let Some((live, closed)) = state.with_js_state(|s| (s.session(raw).cloned(), s.is_closed(raw)))
+    else {
+        return Err(core_error::open_reason_invalid_input("invalid session_id"));
+    };
+    if let Some(record) = live {
         return Ok(SessionIdOwner::Js(record));
     }
-    if state.with_js_state(|s| s.is_closed(raw)).unwrap_or(false) {
+    if closed {
         return Err(not_found("session not found"));
     }
     Err(core_error::open_reason_invalid_input("invalid session_id"))
