@@ -736,9 +736,9 @@ impl ProviderAdapter for AcpProvider {
         // `PromptPermissionScope` is deliberately ignored rather than refused:
         // it can never authorize an ACP request.
         let (op_id, content) = match op {
-            crate::capability::model::HostOperation::Prompt {
-                op_id, content, ..
-            } => (op_id, content),
+            crate::capability::model::HostOperation::Prompt { op_id, content, .. } => {
+                (op_id, content)
+            }
             crate::capability::model::HostOperation::SetMode { mode } => {
                 return self.handle_set_mode(session, mode).await;
             }
