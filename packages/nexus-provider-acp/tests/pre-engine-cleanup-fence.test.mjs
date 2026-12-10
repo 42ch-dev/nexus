@@ -49,8 +49,7 @@ describe('pre-engine cleanup fence', () => {
     const reap = await reapChild(child, boundIdentity, 50);
     assert.equal(reap.confirmed, false);
 
-    const engine = createTestEngine();
-    engine.adoptCleanupOwner('pre-init', {
+    const owner = {
       recipeGeneration: 'pre-engine',
       child,
       connection: null,
@@ -58,8 +57,30 @@ describe('pre-engine cleanup fence', () => {
       stdinWritable: child.stdin ?? new PassThrough(),
       admittedIdentity: null,
       boundIdentity,
-    });
+    };
+    const engine = createTestEngine();
+    engine.adoptSession('pre-init', owner);
+    engine.adoptCleanupOwner('pre-init', owner);
     assert.equal(engine.cleanupFenceCount(), 1);
+
+    const blocked = await engine.call({
+      request_id: 'blocked',
+      method: 'probe',
+      deadline_ms: 5000,
+      payload: {
+        provider_id: 'mock-acp',
+        recipe: {
+          provider_id: 'mock-acp',
+          recipe_generation: 'x',
+          executable: resolveNode(),
+          args: [],
+          env: {},
+          cwd: workspace,
+        },
+      },
+    });
+    assert.equal(blocked.ok, false, JSON.stringify(blocked));
+    assert.match(blocked.error?.message ?? '', /cleanup_fence_active/);
 
     child.kill('SIGKILL');
     await once(child, 'exit');

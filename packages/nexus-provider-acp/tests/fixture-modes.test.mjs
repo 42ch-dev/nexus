@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { createAcpProvider, createTestEngine, parseAdmittedRecipe } from '../dist/index.js';
 import { cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
+after(() => cleanupTempDirs(async () => {}));
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const fixture = resolve(root, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
@@ -51,7 +53,6 @@ async function drainTerminal(provider, opId, _sessionId) {
 }
 
 describe('fixture modes (real SDK)', () => {
-  after(() => cleanupTempDirs(async () => {}));
   test('rejects non-absolute executable recipe', () => {
     assert.throws(
       () =>
