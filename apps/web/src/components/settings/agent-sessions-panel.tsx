@@ -1,6 +1,8 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SessionListResponse } from '@42ch/nexus-contracts';
+import { RefreshCw } from 'lucide-react';
+import { Button, useToast } from '@42ch/nexus-ui';
 
 import {
   useAgentHostSessions,
@@ -11,6 +13,7 @@ import {
   type AgentSessionView,
 } from '@/components/settings/presentational/agent-sessions-chrome';
 import { shortId } from '@/lib/format';
+import { NexusClientError } from '@/lib/nexus';
 
 type AgentHostSessionSummary = SessionListResponse['items'][number];
 
@@ -82,6 +85,8 @@ export function toAgentSessionView(
 export function AgentSessionsPanel() {
   const { t } = useTranslation('settings');
   const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const { toast } = useToast();
   const sessionsQuery = useAgentHostSessions({ limit: 50 });
   const shutdown = useShutdownAgentHostSession();
   const [confirmingSession, setConfirmingSession] = useState<AgentSessionView | null>(null);
@@ -107,8 +112,15 @@ export function AgentSessionsPanel() {
     try {
       await shutdown.mutateAsync(confirmingSession.id);
       setConfirmingSession(null);
-    } catch {
-      // The mutation's onError toast reports the failure; keep the dialog open to retry or cancel.
+    } catch (error) {
+      if (
+        error instanceof NexusClientError &&
+        (error.status === 404 || error.code === 'not_found')
+      ) {
+        setConfirmingSession(null);
+        toast({ variant: 'info', title: t('agent.sessions.alreadyGone') });
+      }
+      // Other failures surface via the mutation's onError toast; keep the dialog open to retry or cancel.
     }
   }
 
@@ -118,15 +130,37 @@ export function AgentSessionsPanel() {
       className="flex flex-col gap-3 border-t border-gray-alpha-200 pt-4"
       data-testid="settings-agent-sessions"
     >
-      <div className="flex flex-col gap-1">
-        <h4 id={headingId} className="text-heading-16 font-heading text-gray-1000">
-          {t('agent.sessions.title')}
-        </h4>
-        <p className="text-copy-14 text-gray-900">{t('agent.sessions.helper')}</p>
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h4
+            id={headingId}
+            ref={headingRef}
+            tabIndex={-1}
+            className="text-heading-16 font-heading text-gray-1000"
+          >
+            {t('agent.sessions.title')}
+          </h4>
+          <p className="text-copy-14 text-gray-900">{t('agent.sessions.helper')}</p>
+        </div>
+        <Button
+          type="button"
+          variant="tertiary"
+          size="small"
+          onClick={() => void sessionsQuery.refetch()}
+          disabled={sessionsQuery.isFetching}
+          aria-label={t('agent.sessions.refreshAria')}
+        >
+          <RefreshCw
+            className={`h-4 w-4 ${sessionsQuery.isFetching ? 'animate-spin' : ''}`}
+            aria-hidden
+          />
+          {t('agent.sessions.refresh')}
+        </Button>
       </div>
       <AgentSessionsChrome
         status={status}
         sessions={sessions}
+        fallbackFocusRef={headingRef}
         pendingSessionId={shutdown.isPending ? (shutdown.variables ?? null) : null}
         confirmingSession={confirmingSession}
         onRetry={() => void sessionsQuery.refetch()}

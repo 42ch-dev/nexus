@@ -1,3 +1,4 @@
+import { useEffect, useRef, type RefObject } from 'react';
 import {
   Badge,
   Button,
@@ -46,6 +47,8 @@ export interface AgentSessionsChromeProps {
   copy: AgentSessionsCopy;
   confirmingSession?: AgentSessionView | null;
   pendingSessionId?: string | null;
+  /** Focus target after a confirmed shutdown removes the initiating row. */
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   onRetry: () => void;
   onRequestShutdown: (session: AgentSessionView) => void;
   onConfirmOpenChange: (open: boolean) => void;
@@ -64,12 +67,37 @@ export function AgentSessionsChrome({
   copy,
   confirmingSession = null,
   pendingSessionId = null,
+  fallbackFocusRef,
   onRetry,
   onRequestShutdown,
   onConfirmOpenChange,
   onConfirmShutdown,
   testIdPrefix = 'agent-sessions',
 }: AgentSessionsChromeProps) {
+  const rowActionRefs = useRef(new Map<string, HTMLButtonElement>());
+  const cancelFocusIdRef = useRef<string | null>(null);
+  const wasConfirmingRef = useRef(false);
+
+  useEffect(() => {
+    if (confirmingSession) {
+      wasConfirmingRef.current = true;
+      return;
+    }
+    if (!wasConfirmingRef.current) return;
+    wasConfirmingRef.current = false;
+    const cancelId = cancelFocusIdRef.current;
+    cancelFocusIdRef.current = null;
+    const target =
+      (cancelId ? rowActionRefs.current.get(cancelId) : undefined) ??
+      fallbackFocusRef?.current;
+    target?.focus();
+  }, [confirmingSession, fallbackFocusRef]);
+
+  function handleOpenChange(open: boolean) {
+    if (!open) cancelFocusIdRef.current = confirmingSession?.id ?? null;
+    onConfirmOpenChange(open);
+  }
+
   return (
     <div data-testid={`${testIdPrefix}-chrome`}>
       <ListStateContainer
@@ -116,6 +144,10 @@ export function AgentSessionsChrome({
                 </TableCell>
                 <TableCell className="text-right">
                   <Button
+                    ref={(el) => {
+                      if (el) rowActionRefs.current.set(session.id, el);
+                      else rowActionRefs.current.delete(session.id);
+                    }}
                     type="button"
                     variant="tertiary"
                     size="small"
@@ -134,7 +166,7 @@ export function AgentSessionsChrome({
       </ListStateContainer>
       <ConfirmDialog
         open={confirmingSession !== null}
-        onOpenChange={onConfirmOpenChange}
+        onOpenChange={handleOpenChange}
         title={copy.confirmTitle}
         description={
           confirmingSession ? copy.confirmDescription(confirmingSession) : undefined

@@ -972,13 +972,21 @@ export function useShutdownAgentHostSession() {
   const client = useNexusClient();
   const qc = useQueryClient();
   const errorToast = useErrorToast();
+  const removeSession = (sessionId: string) => {
+    void qc.invalidateQueries({ queryKey: queryKeys.agentHost.sessionLists() });
+    qc.removeQueries({ queryKey: queryKeys.agentHost.session(sessionId) });
+  };
   return useMutation({
     mutationFn: (sessionId: string) => client.shutdownAgentHostSession(sessionId),
-    onSuccess: (_data, sessionId) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.agentHost.sessionLists() });
-      qc.removeQueries({ queryKey: queryKeys.agentHost.session(sessionId) });
+    onSuccess: (_data, sessionId) => removeSession(sessionId),
+    onError: (error, sessionId) => {
+      // An externally stopped session is already gone; refresh the list instead of toasting a failure.
+      if (error instanceof NexusClientError && (error.status === 404 || error.code === 'not_found')) {
+        removeSession(sessionId);
+        return;
+      }
+      errorToast(error, 'error.couldNotShutdownSession');
     },
-    onError: (error) => errorToast(error, 'error.couldNotShutdownSession'),
   });
 }
 

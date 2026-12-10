@@ -89,12 +89,37 @@ describe('AgentSessionsPanel', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/Could not load live sessions/i);
+    expect(
+      screen.getByRole('button', { name: 'Refresh live sessions' }),
+    ).toBeEnabled();
 
     shouldFail = false;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
 
     expect(await screen.findByTestId('agent-sessions-table')).toBeInTheDocument();
     expect(screen.getByText('codex')).toBeInTheDocument();
+  });
+
+  it('refreshes externally started sessions from the empty state', async () => {
+    const user = userEvent.setup();
+    let items: Array<Record<string, unknown>> = [];
+    useHandlers(
+      http.get(SESSIONS_URL, () => HttpResponse.json(listResponse(items))),
+    );
+
+    renderInApp(<AgentSessionsPanel />, { client: new BrowserClient() });
+
+    expect(
+      await screen.findByText('No live sessions'),
+    ).toBeInTheDocument();
+
+    items = [session()];
+    await user.click(
+      screen.getByRole('button', { name: 'Refresh live sessions' }),
+    );
+
+    expect(await screen.findByText('codex')).toBeInTheDocument();
+    expect(screen.queryByText('No live sessions')).not.toBeInTheDocument();
   });
 
   it('requires confirmation before shutting down a session and refreshes the list', async () => {
@@ -114,9 +139,10 @@ describe('AgentSessionsPanel', () => {
 
     renderInApp(<AgentSessionsPanel />, { client: new BrowserClient() });
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Shut down session for codex' }),
-    );
+    const shutdownButton = await screen.findByRole('button', {
+      name: 'Shut down session for codex',
+    });
+    await user.click(shutdownButton);
     const dialog = screen.getByRole('dialog', { name: 'Shut down session?' });
     expect(dialog).toHaveTextContent('codex');
     expect(dialog).toHaveTextContent('3f6c2a90…2e3f');
@@ -124,10 +150,9 @@ describe('AgentSessionsPanel', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(deleteSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(shutdownButton).toHaveFocus());
 
-    await user.click(
-      screen.getByRole('button', { name: 'Shut down session for codex' }),
-    );
+    await user.click(shutdownButton);
     const confirmDialog = screen.getByRole('dialog', { name: 'Shut down session?' });
     await user.click(
       within(confirmDialog).getByRole('button', { name: 'Shut down' }),
@@ -142,6 +167,59 @@ describe('AgentSessionsPanel', () => {
       await screen.findByText('No live sessions'),
     ).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: 'Live Sessions' }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it('reconciles a shutdown for a session that is already gone', async () => {
+    const user = userEvent.setup();
+    let ended = false;
+    useHandlers(
+      http.get(SESSIONS_URL, () =>
+        HttpResponse.json(listResponse(ended ? [] : [session()])),
+      ),
+      http.delete(`${SESSIONS_URL}/:sessionId`, () => {
+        ended = true;
+        return HttpResponse.json(
+          {
+            success: false,
+            error: { code: 'not_found', message: 'session not found' },
+          },
+          { status: 404 },
+        );
+      }),
+    );
+
+    renderInApp(<AgentSessionsPanel />, { client: new BrowserClient() });
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Shut down session for codex' }),
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Shut down session?' });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Shut down' }),
+    );
+
+    expect(
+      await screen.findByText(
+        'Session is no longer running. The list has been refreshed.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText('No live sessions'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Could not shut down session'),
+    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: 'Live Sessions' }),
+      ).toHaveFocus(),
+    );
   });
 
   it('keeps the confirmation open and surfaces an error toast when shutdown fails', async () => {
