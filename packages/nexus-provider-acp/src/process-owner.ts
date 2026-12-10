@@ -35,10 +35,8 @@ export type SessionUpdateHandler = (params: { sessionId: string; update: unknown
 
 function selectPermissionOutcome(
   options: ReadonlyArray<{ optionId: string; kind: string }> | null | undefined,
-  allowed: boolean,
 ): { outcome: 'cancelled' } | { outcome: 'selected'; optionId: string } {
-  const wanted = allowed ? 'allow_once' : 'reject_once';
-  const match = options?.find((option) => option.kind === wanted);
+  const match = options?.find((option) => option.kind === 'reject_once');
   return match
     ? { outcome: 'selected', optionId: match.optionId }
     : { outcome: 'cancelled' };
@@ -276,7 +274,7 @@ export async function spawnOwnedConnection(
       // exists, so the peer's session, tool title and kind are not
       // authorization input.
       return {
-        outcome: selectPermissionOutcome(params.options, false),
+        outcome: selectPermissionOutcome(params.options),
       };
     });
 
