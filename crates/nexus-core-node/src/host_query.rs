@@ -66,9 +66,9 @@ enum SessionIdOwner<'a> {
 /// A parseable UUID takes the native authority path first: it drains the native
 /// authority, with the JS view as the fallback once the native rows miss, and an
 /// absent UUID is a missing session. A non-UUID id is provider-only: it is
-/// looked up in the live JS registry first, so a live opaque id stays queryable,
-/// and only an id that registry does not own is malformed (`invalid_input`,
-/// never `not_found`).
+/// looked up in the live JS registry first, so a live opaque id stays queryable;
+/// an id this environment issued and already closed is a real absence
+/// (`not_found`); and only an id it never issued is malformed (`invalid_input`).
 fn session_id_owner<'a>(
     state: &EnvState,
     raw: Option<&'a str>,
@@ -78,10 +78,13 @@ fn session_id_owner<'a>(
     if Uuid::parse_str(raw).is_ok() {
         return Ok(SessionIdOwner::Native(raw));
     }
-    match state.with_js_state(|s| s.session(raw).cloned()).flatten() {
-        Some(record) => Ok(SessionIdOwner::Js(record)),
-        None => Err(core_error::open_reason_invalid_input("invalid session_id")),
+    if let Some(record) = state.with_js_state(|s| s.session(raw).cloned()).flatten() {
+        return Ok(SessionIdOwner::Js(record));
     }
+    if state.with_js_state(|s| s.is_issued(raw)).unwrap_or(false) {
+        return Err(not_found("session not found"));
+    }
+    Err(core_error::open_reason_invalid_input("invalid session_id"))
 }
 
 /// Refuse a raw provider id that this authority owns as an Actor id.
@@ -459,13 +462,17 @@ pub async fn dispatch_host_query(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::env_state::JS_MAX_ISSUED_SESSIONS;
     use serde_json::Value;
 
-    fn wire(reason: &str) -> (String, String) {
+    /// The consumer-visible rejection: code, message and HTTP status exactly as
+    /// `get_session` serializes them.
+    fn wire(reason: &str) -> (String, String, Option<i64>) {
         let parsed: Value = serde_json::from_str(reason).expect("rejection is wire JSON");
         (
             parsed["code"].as_str().unwrap_or_default().to_string(),
             parsed["message"].as_str().unwrap_or_default().to_string(),
+            parsed["http_status"].as_i64(),
         )
     }
 
@@ -477,7 +484,8 @@ mod tests {
             wire(&reason),
             (
                 "invalid_input".to_string(),
-                "get_session requires session_id".to_string()
+                "get_session requires session_id".to_string(),
+                Some(400)
             )
         );
     }
@@ -490,9 +498,29 @@ mod tests {
             wire(&reason),
             (
                 "invalid_input".to_string(),
-                "invalid session_id".to_string()
+                "invalid session_id".to_string(),
+                Some(400)
             ),
             "a malformed id is a caller bug, never a 404"
+        );
+    }
+
+    /// BUG-01: an opaque provider id this environment issued and already closed
+    /// is a real absence, not a malformed caller value.
+    #[test]
+    fn closed_opaque_session_id_is_not_found_not_invalid_input() {
+        let state = EnvState::new();
+        state.record_js_session("sess-closed".to_string(), "mock-acp".to_string());
+        state.forget_js_session("sess-closed");
+        let reason = session_id_owner(&state, Some("sess-closed")).unwrap_err();
+        assert_eq!(
+            wire(&reason),
+            (
+                "not_found".to_string(),
+                "session not found".to_string(),
+                Some(404)
+            ),
+            "a closed issued id must read as absent, never as invalid input"
         );
     }
 
@@ -509,13 +537,46 @@ mod tests {
         }
     }
 
+    /// A UUID keeps the native authority path, so it is never a caller error:
+    /// presence is decided by the native drain, and the absent-UUID 404 is the
+    /// P2 `host query missing session` case.
     #[test]
-    fn valid_absent_uuid_keeps_the_native_authority_path() {
+    fn absent_uuid_is_not_an_input_error() {
         let state = EnvState::new();
-        let raw = "00000000-0000-0000-0000-000000000099";
-        match session_id_owner(&state, Some(raw)) {
-            Ok(SessionIdOwner::Native(id)) => assert_eq!(id, raw),
-            _ => panic!("a UUID must go through the native drain"),
+        assert!(
+            session_id_owner(&state, Some("00000000-0000-0000-0000-000000000099")).is_ok(),
+            "a UUID must take the native path, not the malformed-id rejection"
+        );
+    }
+
+    /// The retention bound is consumer-visible: an id evicted from the issued
+    /// FIFO is indistinguishable from one never issued.
+    #[test]
+    fn issued_id_fifo_bound_is_observable_at_the_resolver() {
+        let state = EnvState::new();
+        for i in 0..=JS_MAX_ISSUED_SESSIONS {
+            let id = format!("sess-{i}");
+            state.record_js_session(id.clone(), "mock-acp".to_string());
+            state.forget_js_session(&id);
         }
+        let newest = format!("sess-{JS_MAX_ISSUED_SESSIONS}");
+        assert_eq!(
+            wire(&session_id_owner(&state, Some(&newest)).unwrap_err()),
+            (
+                "not_found".to_string(),
+                "session not found".to_string(),
+                Some(404)
+            ),
+            "the newest closed id is still a known absence"
+        );
+        assert_eq!(
+            wire(&session_id_owner(&state, Some("sess-0")).unwrap_err()),
+            (
+                "invalid_input".to_string(),
+                "invalid session_id".to_string(),
+                Some(400)
+            ),
+            "the oldest id is evicted at the bound"
+        );
     }
 }

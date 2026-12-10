@@ -201,15 +201,23 @@ pub struct JsSessionRecord {
 ///
 /// Session/active-op state is bounded by the transport reservation
 /// ([`JS_PROVIDER_MAX_ACTIVE_SESSIONS`]); retained terminal operations by
-/// [`JS_MAX_TERMINAL_OPERATIONS`]. No collection grows unbounded.
+/// [`JS_MAX_TERMINAL_OPERATIONS`] and issued session ids by
+/// [`JS_MAX_ISSUED_SESSIONS`]. No collection grows unbounded.
 #[derive(Debug)]
 pub struct JsProviderState {
     sessions: BTreeMap<String, JsSessionRecord>,
     terminal: VecDeque<JsOperationRecord>,
+    /// Every id a successful launch issued, including ones closed since. A
+    /// `get_session` for one of these is an absence (`not_found`), not a
+    /// malformed caller value.
+    issued: VecDeque<String>,
     /// Slots reserved by an in-flight launch, counted against the session cap so
     /// concurrent launches cannot race past the bound.
     reserved: usize,
 }
+
+/// Hard cap on retained issued JS-provider session ids.
+pub const JS_MAX_ISSUED_SESSIONS: usize = 64;
 
 /// Hard cap on retained terminal JS operations across all JS sessions.
 pub const JS_MAX_TERMINAL_OPERATIONS: usize = 64;
@@ -225,8 +233,28 @@ impl JsProviderState {
         Self {
             sessions: BTreeMap::new(),
             terminal: VecDeque::new(),
+            issued: VecDeque::new(),
             reserved: 0,
         }
+    }
+
+    /// Retain an issued session id, newest last: a re-issued id moves to the
+    /// newest slot instead of consuming a second one, and the oldest entry is
+    /// evicted at the bound.
+    fn record_issued(&mut self, session_id: &str) {
+        if let Some(position) = self.issued.iter().position(|id| id == session_id) {
+            self.issued.remove(position);
+        }
+        self.issued.push_back(session_id.to_string());
+        while self.issued.len() > JS_MAX_ISSUED_SESSIONS {
+            self.issued.pop_front();
+        }
+    }
+
+    /// Whether a session id was ever issued by a successful launch here.
+    #[must_use]
+    pub fn is_issued(&self, session_id: &str) -> bool {
+        self.issued.iter().any(|id| id == session_id)
     }
 
     /// Upsert a terminal record by operation_id, so a duplicate terminal event
@@ -342,6 +370,7 @@ impl EnvState {
             } else if state.sessions.len() >= JS_PROVIDER_MAX_ACTIVE_SESSIONS {
                 return;
             }
+            state.record_issued(&session_id);
             state.sessions.insert(
                 session_id.clone(),
                 JsSessionRecord {
@@ -1271,6 +1300,59 @@ mod tests {
         assert_eq!(reserved, JS_PROVIDER_MAX_ACTIVE_SESSIONS);
         state.release_js_session_reservation();
         assert!(state.try_reserve_js_session());
+    }
+
+    fn is_issued(state: &EnvState, id: &str) -> bool {
+        state.with_js_state(|s| s.is_issued(id)).unwrap_or(false)
+    }
+
+    /// A successfully launched session stays known after it closes, bounded and
+    /// deduplicated: a re-issued id takes the newest slot instead of a second
+    /// one, and the oldest entry is evicted at the bound.
+    #[test]
+    fn issued_js_session_ids_are_bounded_and_deduplicated() {
+        let state = EnvState::new();
+        for i in 0..JS_MAX_ISSUED_SESSIONS {
+            let id = format!("sess-{i}");
+            state.record_js_session(id.clone(), "mock-acp".to_string());
+            state.forget_js_session(&id);
+        }
+        state.record_js_session("sess-0".to_string(), "mock-acp".to_string());
+        state.forget_js_session("sess-0");
+        assert!(is_issued(&state, "sess-0"));
+        assert!(
+            is_issued(&state, "sess-1"),
+            "a duplicate issue must not evict another id"
+        );
+
+        state.record_js_session("sess-new".to_string(), "mock-acp".to_string());
+        state.forget_js_session("sess-new");
+        assert!(is_issued(&state, "sess-new"));
+        assert!(
+            !is_issued(&state, "sess-1"),
+            "the oldest issued id is evicted at the bound"
+        );
+        assert!(
+            is_issued(&state, "sess-0"),
+            "a re-issued id takes the newest FIFO slot"
+        );
+    }
+
+    /// Only a launch that was actually recorded counts as issued.
+    #[test]
+    fn rejected_launch_is_not_recorded_as_issued() {
+        let state = EnvState::new();
+        for i in 0..JS_PROVIDER_MAX_ACTIVE_SESSIONS {
+            state.record_js_session(format!("live-{i}"), "mock-acp".to_string());
+        }
+        state.record_js_session("rejected".to_string(), "mock-acp".to_string());
+        assert!(
+            state
+                .with_js_state(|s| s.session("rejected").is_none())
+                .unwrap_or(false),
+            "the launch over the session cap is not admitted"
+        );
+        assert!(!is_issued(&state, "rejected"));
     }
 
     /// Seed a minimal nexus home + workspace DB and open a real
