@@ -100,11 +100,13 @@ visibly interrupted; direct-child exit does not establish a process-tree or
 restart no-leak guarantee. Host owns transport handles and process identity;
 the daemon must not implement a second SDK client.
 Existing permission requests are denied by design: the ACP client has no trusted,
-independent grant surface. `PromptPermissionScope`, admission, and workspace
-bounds constrain execution but never authorize a protocol request, and the peer's
-tool description is not authorization input. Every request answers `Deny`
-(rejecting with `RejectOnce` on the wire); nothing is persisted. The TS provider
-follows the same policy.
+independent grant surface. Admission and workspace bounds constrain ACP sessions,
+while `PromptPermissionScope` constrains native CLI execution; none of them
+authorizes a protocol request, and the peer's tool description is not
+authorization input. Every request answers `Deny`: the Rust host selects
+`RejectOnce`, then `RejectAlways` when only that rejection is offered, otherwise
+cancels; the TS provider selects `reject_once`, otherwise cancels. Nothing is
+persisted.
 
 Nexus remains ACP Client and the host is not an ACP Server. CLI-only
 `nexus42 acp run` remains separate from workflow execution and recovery.
@@ -417,15 +419,15 @@ not implement a second JSON-RPC stack.
 
 1. A caller resolves and spawns the provider process and constructs
    `nexus_acp_host::AcpSdkAdapter::with_connection(...)` from its stdio.
-2. `AcpProvider::new(...)` installs the host permission resolver and owns the
-   connected adapter plus its session map.
+2. `AcpProvider::new(...)` installs the unconditional ACP deny callback (not
+   `HostPermissionResolver`) and owns the connected adapter plus its session map.
 3. `probe()` performs a bounded `initialize` handshake.
 4. `launch()` creates an ACP session and stores the ACP session id and returned
    configuration options.
 5. `execute()` maps normalized prompt/model/mode operations to ACP. Prompt
    execution calls `NexusAcpClient::stream_prompt()` and yields a
    `HostEventStream` with exactly one terminal event.
-6. Permission requests are evaluated by the installed host callback and
+6. Permission requests are denied by the installed stateless callback and
    surfaced as permission-result stream updates.
 7. `cancel()` calls `NexusAcpClient::cancel()` for the session; `shutdown()`
    removes that session from provider tracking.
@@ -698,7 +700,7 @@ Host-level admission gates run before provider launch and before operation dispa
 - Workspace root check
 - Concurrency limits (max sessions, max ops per session)
 
-Admission is one of four structural execution boundaries: service/loopback/desktop **authentication** (product access), canonical **workspace bounds** (§7.3), host **admission** above, and per-prompt **`PromptPermissionScope`** (§4.1.3). Nexus host-tool `permissions.toml` admission (`crates/nexus-core/src/owner/capabilities.rs`) is separate from ACP provider permission handling. Live sessions are managed through `/v1/daemon/agent-host/sessions` via `NexusClient` (`createAgentHostSession`, `listAgentHostSessions`, `getAgentHostSession`, `shutdownAgentHostSession`), surfaced in Settings → Agent → Live Sessions with explicit shutdown confirmation; there is no CLI session cache or Web permission editor.
+Admission is one of four structural execution boundaries: service/loopback/desktop **authentication** (product access), canonical **workspace bounds** (§7.3), host **admission** above, and per-prompt **`PromptPermissionScope`** (§4.1.3). The first three bound ACP sessions; `PromptPermissionScope` narrows native CLI execution only and is never read by the ACP permission callback. Nexus host-tool `permissions.toml` admission (`crates/nexus-core/src/owner/capabilities.rs`) is separate from ACP provider permission handling. Live sessions are managed through `/v1/daemon/agent-host/sessions` via `NexusClient` (`createAgentHostSession`, `listAgentHostSessions`, `getAgentHostSession`, `shutdownAgentHostSession`), surfaced in Settings → Agent → Live Sessions with an explicit refresh control and shutdown confirmation; there is no CLI session cache or Web permission editor.
 
 #### 7.2 Tool risk classification (D-005)
 

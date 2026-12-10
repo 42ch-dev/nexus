@@ -1,9 +1,9 @@
-//! Permission resolution for ACP and native providers. See docs/specs/agents/agent-host.md.
+//! Host-level tool-risk permission resolution. See docs/specs/agents/agent-host.md.
 //!
-//! Both protocol kinds use host-level risk classification. The ACP protocol
-//! request is answered per request and grants nothing persistently; the
-//! execution boundaries are authentication, workspace bounds, admission, and
-//! the ACP provider's `PromptPermissionScope` intersection.
+//! The ACP provider does not consult this resolver or `unknown_tool_risk`: it
+//! unconditionally denies `session/request_permission`. Native CLI execution
+//! uses host-level risk classification and `PromptPermissionScope`; the shared
+//! execution boundaries are authentication, workspace bounds, and admission.
 
 use crate::capability::risk::ToolRisk;
 use crate::config::PolicyConfig;
@@ -19,10 +19,11 @@ pub enum PermissionOutcome {
     Ask,
 }
 
-/// Host-level permission resolver.
+/// Host-level permission resolver for native tool execution.
 ///
-/// Maps tool risk to a per-request decision. No policy file, agent rule, or
-/// session grant is consulted.
+/// Maps tool risk to a per-request decision for native providers; the ACP
+/// permission callback never reads it. No policy file, agent rule, or session
+/// grant is consulted.
 #[derive(Debug, Clone)]
 pub struct HostPermissionResolver {
     /// Unknown tool risk policy from config.

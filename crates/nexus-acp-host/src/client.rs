@@ -696,7 +696,8 @@ pub struct AcpSdkAdapter {
     /// SDK's `on_receive_request` handler calls this callback with the tool
     /// name. The callback returns `Approve` or `Deny`, and the handler
     /// selects the matching `PermissionOption` from the request.
-    /// If `None`, all permission requests are cancelled (safe default).
+    /// If `None`, requests are denied: `RejectOnce`, else `RejectAlways`,
+    /// else `Cancelled` (safe default).
     permission_handler: Arc<RwLock<Option<PermissionHandlerFn>>>,
     /// Broadcast of permission result events produced by the SDK's
     /// `on_receive_request` handler.
@@ -1058,8 +1059,8 @@ impl AcpSdkAdapter {
     ///
     /// Must be called before any prompt operations. The callback receives the
     /// ACP request's session ID and tool description and returns `Approve` or
-    /// `Deny` per request; nothing is persisted. If never called, all
-    /// permission requests are cancelled (safe default).
+    /// `Deny` per request; nothing is persisted. If never called, requests are
+    /// denied: `RejectOnce`, else `RejectAlways`, else `Cancelled` (safe default).
     pub async fn set_permission_handler(&self, handler: PermissionHandlerFn) {
         let mut guard = self.permission_handler.write().await;
         *guard = Some(handler);

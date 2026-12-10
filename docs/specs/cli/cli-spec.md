@@ -1004,7 +1004,7 @@ Implementation authorities: `apps/nexus42/src/commands/ops.rs`,
 - `nexus42 acp status|doctor|probe`
 - `nexus42 acp registry list|inspect`
 - `nexus42 acp agent use|list`
-- *Removed:* no `nexus42 acp session|policy|permission` commands — ACP `request_permission` is adjudicated statelessly from `PromptPermissionScope` and tool risk (`AllowOnce` approval only), and live sessions are inspected and shut down from Web Settings → Agent → Live Sessions over `/v1/daemon/agent-host/sessions`.
+- *Removed:* no `nexus42 acp session|policy|permission` commands — ACP `request_permission` is unconditionally denied (`RejectOnce` → `RejectAlways` → cancel in the Rust host; `reject_once` → cancel in the TS provider), no host config or `PromptPermissionScope` enables ACP approval, and live sessions are inspected and shut down from Web Settings → Agent → Live Sessions over `/v1/daemon/agent-host/sessions`.
 - *Omitted:* no `nexus42 acp skills export|verify` commands — the runtime export surface is intentionally absent (DF-50 Cancelled, pre-1.0 removal); the static committed `embedded-skills/` model covers it (see §13.2).
 
 

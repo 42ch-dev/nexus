@@ -1,8 +1,9 @@
 //! Admission policy — provider/capability/session gates before launch and exec. See docs/specs/agents/agent-host.md.
 //!
 //! Runs before provider launch and before operation dispatch.
-//! Permission decisions are separate: they use host-level risk classification
-//! and the operation scope, never a persistent rule store.
+//! ACP permission requests are separate and unconditionally denied; native CLI
+//! execution uses host-level risk classification and operation scope without a
+//! persistent rule store.
 
 use std::collections::HashSet;
 
