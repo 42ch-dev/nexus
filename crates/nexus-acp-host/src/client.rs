@@ -554,7 +554,7 @@ pub enum AcpPermissionOutcome {
 }
 
 /// Type alias for the boxed permission evaluation callback.
-type PermissionHandlerFn = Arc<dyn Fn(&str) -> AcpPermissionOutcome + Send + Sync>;
+type PermissionHandlerFn = Arc<dyn Fn(&str, &str) -> AcpPermissionOutcome + Send + Sync>;
 
 /// The nexus42 ACP client abstraction.
 ///
@@ -918,10 +918,11 @@ impl AcpSdkAdapter {
                 // the host-level permission callback and responds.
                 let builder = builder.on_receive_request(
                     async move |request: RequestPermissionRequest, responder, _connection| {
+                        let request_session_id = request.session_id.to_string();
                         let tool_name = request.tool_call.fields.title.clone().unwrap_or_default();
 
                         tracing::info!(
-                                    session_id = %request.session_id,
+                                    session_id = %request_session_id,
                                     tool_name = %tool_name,
                                     option_count = request.options.len(),
                                     "ACP permission request received"
@@ -937,23 +938,24 @@ impl AcpSdkAdapter {
                                     );
                                     AcpPermissionOutcome::Deny
                                 },
-                                |handler| handler(&tool_name),
+                                |handler| handler(&request_session_id, &tool_name),
                             )
                         };
 
-                        let response = Self::build_permission_response(&request.options, outcome);
+                        let (response, approved) =
+                            Self::build_permission_response(&request.options, outcome);
 
                         tracing::info!(
-                        session_id = %request.session_id,
+                        session_id = %request_session_id,
                         tool_name = %tool_name,
-                        approved = matches!(outcome, AcpPermissionOutcome::Approve),
+                        approved = approved,
                         "Permission response sent"
                         );
 
                         let _ = perm_events.send(AcpStreamUpdate::PermissionResult {
-                            session_id: request.session_id.to_string(),
+                            session_id: request_session_id.clone(),
                             tool_name: tool_name.clone(),
-                            approved: matches!(outcome, AcpPermissionOutcome::Approve),
+                            approved,
                         });
 
                         let _ = responder.respond(response);
@@ -1054,29 +1056,28 @@ impl AcpSdkAdapter {
 
     /// Set the permission evaluation callback.
     ///
-    /// Must be called before any prompt operations. The callback receives
-    /// the tool name from the ACP `session/request_permission` request and
-    /// returns `Approve` or `Deny` per request; nothing is persisted. If never
-    /// called, all permission requests are cancelled (safe default).
-    pub async fn set_permission_handler(
-        &self,
-        handler: Arc<dyn Fn(&str) -> AcpPermissionOutcome + Send + Sync>,
-    ) {
+    /// Must be called before any prompt operations. The callback receives the
+    /// ACP request's session ID and tool description and returns `Approve` or
+    /// `Deny` per request; nothing is persisted. If never called, all
+    /// permission requests are cancelled (safe default).
+    pub async fn set_permission_handler(&self, handler: PermissionHandlerFn) {
         let mut guard = self.permission_handler.write().await;
         *guard = Some(handler);
     }
 
     /// Build a permission response from the evaluation outcome and available options.
     ///
-    /// Approval selects `AllowOnce` only: no ACP permission is persisted, so an
-    /// always-grant is never preferred and approval cancels when it is the only
-    /// option offered. Denial prefers `RejectOnce`, falling back to
-    /// `RejectAlways`; it grants nothing either way.
+    /// Returns the wire response and whether that effective response is an
+    /// approval: the second value is `true` only when an `AllowOnce` option was
+    /// actually selected. Approval never selects `AllowAlways`: no ACP
+    /// permission is persisted, so approval cancels when `AllowOnce` is not
+    /// offered. Denial prefers `RejectOnce`, falling back to `RejectAlways`;
+    /// it grants nothing either way.
     /// If no matching option is found, the response is `Cancelled`.
     fn build_permission_response(
         options: &[PermissionOption],
         outcome: AcpPermissionOutcome,
-    ) -> RequestPermissionResponse {
+    ) -> (RequestPermissionResponse, bool) {
         let target_kinds: &[PermissionOptionKind] = match outcome {
             AcpPermissionOutcome::Approve => &[PermissionOptionKind::AllowOnce],
             AcpPermissionOutcome::Deny => &[
@@ -1087,9 +1088,14 @@ impl AcpSdkAdapter {
 
         for target_kind in target_kinds {
             if let Some(option) = options.iter().find(|opt| opt.kind == *target_kind) {
-                return RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
-                    SelectedPermissionOutcome::new(option.option_id.clone()),
-                ));
+                let approved = matches!(outcome, AcpPermissionOutcome::Approve)
+                    && *target_kind == PermissionOptionKind::AllowOnce;
+                return (
+                    RequestPermissionResponse::new(RequestPermissionOutcome::Selected(
+                        SelectedPermissionOutcome::new(option.option_id.clone()),
+                    )),
+                    approved,
+                );
             }
         }
 
@@ -1098,7 +1104,10 @@ impl AcpSdkAdapter {
             ?outcome,
             "No matching permission option, cancelling"
         );
-        RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
+        (
+            RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled),
+            false,
+        )
     }
 
     /// Send a prompt to an existing session and stream until completion.
@@ -2969,7 +2978,7 @@ mod tests {
             ),
         ];
 
-        let response =
+        let (response, approved) =
             AcpSdkAdapter::build_permission_response(&options, AcpPermissionOutcome::Approve);
 
         match response.outcome {
@@ -2978,6 +2987,7 @@ mod tests {
             }
             _ => panic!("Expected Selected outcome"),
         }
+        assert!(approved, "an AllowOnce selection is an effective approval");
     }
 
     #[test]
@@ -2988,12 +2998,16 @@ mod tests {
             PermissionOptionKind::AllowAlways,
         )];
 
-        let response =
+        let (response, approved) =
             AcpSdkAdapter::build_permission_response(&options, AcpPermissionOutcome::Approve);
 
         assert!(
             matches!(response.outcome, RequestPermissionOutcome::Cancelled),
             "a persistent always-grant must never be selected for approval"
+        );
+        assert!(
+            !approved,
+            "a cancelled wire response is not an approval, even for an Approve decision"
         );
     }
 
@@ -3012,7 +3026,7 @@ mod tests {
             ),
         ];
 
-        let response =
+        let (response, approved) =
             AcpSdkAdapter::build_permission_response(&options, AcpPermissionOutcome::Deny);
 
         match response.outcome {
@@ -3021,6 +3035,7 @@ mod tests {
             }
             _ => panic!("Expected Selected outcome"),
         }
+        assert!(!approved, "a rejection selection is never an approval");
     }
 
     #[test]
@@ -3031,13 +3046,14 @@ mod tests {
             PermissionOptionKind::AllowOnce,
         )];
 
-        let response =
+        let (response, approved) =
             AcpSdkAdapter::build_permission_response(&options, AcpPermissionOutcome::Deny);
 
         assert!(matches!(
             response.outcome,
             RequestPermissionOutcome::Cancelled
         ));
+        assert!(!approved);
     }
 
     #[test]

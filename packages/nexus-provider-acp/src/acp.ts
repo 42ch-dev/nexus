@@ -158,23 +158,16 @@ function parseOperation(payload: Record<string, unknown>, controlId: string) {
   return { kind: 'prompt' as const, opId, content, permissionScope };
 }
 
-function scopeAllows(scope: PermissionScope | null, toolKind: string | null): boolean {
-  if (!scope) return false;
-  switch (toolKind) {
-    case 'read':
-    case 'search':
-    case 'think':
-    case 'fetch':
-      return scope.allow_read;
-    case 'edit':
-    case 'move':
-      return scope.allow_write;
-    case 'delete':
-    case 'execute':
-      return scope.allow_destructive;
-    default:
-      return false;
-  }
+// A permission grant requires the host's operation scope to authorize every
+// risk category: the provider has no host-side classification of the peer's
+// tool request, and the peer's title/kind is not authorization input.
+function scopeAuthorizesAnyOperation(scope: PermissionScope | null): boolean {
+  return (
+    scope != null &&
+    scope.allow_read &&
+    scope.allow_write &&
+    scope.allow_destructive
+  );
 }
 
 function mapSessionUpdate(
@@ -758,6 +751,9 @@ export class AcpProviderEngine {
     if (!session?.owned.acpSessionId) throw new Error('session_not_found');
     const deadline = handlerDeadlineMs(request.deadline_ms);
     op.cancelled = true;
+    // Revoke before any await: a peer may still issue permission requests
+    // during the bounded cancellation window.
+    session.permissionScope = null;
     if (!op.delivery?.trySetTerminal({ kind: 'finished', reason: 'cancelled' }) &&
         !this.hasCleanupFenceForOwner(session.owned)) {
       return okReply(request.request_id, { operation_id: operationId, session_id: op.sessionId });
@@ -775,7 +771,10 @@ export class AcpProviderEngine {
         if (op.promptTask) await op.promptTask.catch(() => undefined);
       })(),
     );
-    if (session.activeOperationId === operationId) session.activeOperationId = null;
+    if (session.activeOperationId === operationId) {
+      session.activeOperationId = null;
+      session.permissionScope = null;
+    }
     const ownerKey = `${session.recipeGeneration}:${session.sessionId}`;
     try {
       await this.requireConfirmedCleanup(
@@ -801,6 +800,7 @@ export class AcpProviderEngine {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error('session_not_found');
     const deadline = handlerDeadlineMs(request.deadline_ms);
+    session.permissionScope = null;
     if (session.activeOperationId) {
       const active = this.operations.get(session.activeOperationId);
       if (active) {
@@ -852,7 +852,11 @@ export class AcpProviderEngine {
       (params) => {
         this.routeSessionUpdate(sessionId, String(params.sessionId), params.update);
       },
-      (toolKind) => scopeAllows(this.sessions.get(sessionId)?.permissionScope ?? null, toolKind),
+      (peerSessionId) => {
+        const session = this.sessions.get(sessionId);
+        if (!session || session.owned.acpSessionId !== peerSessionId) return false;
+        return scopeAuthorizesAnyOperation(session.permissionScope);
+      },
     );
     this.recipeOwners.set(`${recipe.recipe_generation}:${sessionId}`, owned);
     return owned;
@@ -869,7 +873,10 @@ export class AcpProviderEngine {
         message: 'generation_replaced',
       });
     }
-    if (session) session.activeOperationId = null;
+    if (session) {
+      session.activeOperationId = null;
+      session.permissionScope = null;
+    }
   }
 
   seedTerminalTombstone(opId: string, sessionId = 'sess'): void {

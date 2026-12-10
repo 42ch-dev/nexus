@@ -212,6 +212,7 @@ const config = { id: 'provider-model-selector', name: 'Model', category: 'model'
   type: 'select', currentValue: 'alpha',
   options: [{ value: 'alpha', name: 'Alpha' }, { value: 'beta', name: 'Beta' }] };
 let prompt;
+let permissionRequestCount = 0;
 forAwait();
 async function forAwait() {
   for await (const line of createInterface({ input: process.stdin })) {
@@ -237,11 +238,19 @@ async function forAwait() {
       reply({ configOptions: [config] });
     } else if (req.method === 'session/prompt') {
       prompt = req;
-      send({ jsonrpc: '2.0', id: 'permission-1', method: 'session/request_permission',
-        params: { sessionId: req.params.sessionId, toolCall: {
+      const override = process.env.PERMISSION_SESSION_ID;
+      const sessionId = permissionRequestCount === 0 && override
+        ? override : req.params.sessionId;
+      permissionRequestCount += 1;
+      const announce = () => send({ jsonrpc: '2.0', id: 'permission-1',
+        method: 'session/request_permission',
+        params: { sessionId, toolCall: {
           toolCallId: 'write-1', title: 'Write file', kind: 'edit', status: 'pending' },
           options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' },
             { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } });
+      const delay = Number(process.env.PERMISSION_DELAY_MS ?? 0);
+      if (delay > 0) setTimeout(announce, delay);
+      else announce();
     }
   }
 }
@@ -322,7 +331,7 @@ describe('HostOperation callback contract', () => {
       const allowedOpId = randomUUID();
       const allowed = await provider.call(request('execute', launch.session_id, {
         Prompt: { op_id: allowedOpId, content,
-          permission_scope: { allow_read: true, allow_write: true, allow_destructive: false } },
+          permission_scope: { allow_read: true, allow_write: true, allow_destructive: true } },
       }));
       assert.equal(allowed.ok, true, JSON.stringify(allowed));
       await finishedEvents(provider, allowedOpId);
@@ -330,10 +339,87 @@ describe('HostOperation callback contract', () => {
         .map(JSON.parse).filter((entry) => entry.id === 'permission-1' && !entry.method);
       assert.equal(permissionReplies.length, 2, 'each request is answered, nothing persisted');
       assert.deepEqual(permissionReplies[1].result,
-        { outcome: { outcome: 'selected', optionId: 'allow' } }, 'an allowed write selects allow_once');
+        { outcome: { outcome: 'selected', optionId: 'allow' } },
+        'a host-authorized all-category operation selects allow_once');
     } finally {
       assert.equal((await provider.call(request('shutdown', launch.session_id, {}))).ok, true);
     }
+  });
+
+  test('permission is denied for a mismatched peer session while a prompt is active', async () => {
+    const provider = createAcpProvider();
+    const workspace = mkdtempSync(join(tmpdir(), 'acp-session-bind-'));
+    const recipe = controlRecipe(workspace, { PERMISSION_SESSION_ID: 'stale-peer-session' });
+    const launch = await provider.call(
+      request('launch', undefined, { provider_id: recipe.provider_id, recipe }),
+    );
+    assert.equal(launch.ok, true, JSON.stringify(launch));
+    try {
+      const content = [{ Text: { text: 'hello' } }];
+      const scope = { allow_read: true, allow_write: true, allow_destructive: true };
+
+      const deniedOp = randomUUID();
+      const denied = await provider.call(request('execute', launch.session_id, {
+        Prompt: { op_id: deniedOp, content, permission_scope: scope },
+      }));
+      assert.equal(denied.ok, true, JSON.stringify(denied));
+      await finishedEvents(provider, deniedOp);
+
+      const allowedOp = randomUUID();
+      const allowed = await provider.call(request('execute', launch.session_id, {
+        Prompt: { op_id: allowedOp, content, permission_scope: scope },
+      }));
+      assert.equal(allowed.ok, true, JSON.stringify(allowed));
+      await finishedEvents(provider, allowedOp);
+
+      const replies = readFileSync(recipe.env.PEER_LOG, 'utf8').trim().split('\n')
+        .map(JSON.parse).filter((entry) => entry.id === 'permission-1' && !entry.method);
+      assert.equal(replies.length, 2);
+      assert.deepEqual(replies[0].result,
+        { outcome: { outcome: 'selected', optionId: 'deny' } },
+        'a request naming another peer session must not be authorized');
+      assert.deepEqual(replies[1].result,
+        { outcome: { outcome: 'selected', optionId: 'allow' } },
+        'the live peer session with host authorization selects allow_once');
+    } finally {
+      assert.equal((await provider.call(request('shutdown', launch.session_id, {}))).ok, true);
+    }
+  });
+
+  test('cancellation revokes permission before a late peer request arrives', async () => {
+    const provider = createAcpProvider();
+    const workspace = mkdtempSync(join(tmpdir(), 'acp-cancel-permission-'));
+    const recipe = controlRecipe(workspace, { PERMISSION_DELAY_MS: '300' });
+    const launch = await provider.call(
+      request('launch', undefined, { provider_id: recipe.provider_id, recipe }),
+    );
+    assert.equal(launch.ok, true, JSON.stringify(launch));
+
+    const opId = randomUUID();
+    const exec = await provider.call(request('execute', launch.session_id, {
+      Prompt: {
+        op_id: opId,
+        content: [{ Text: { text: 'hello' } }],
+        permission_scope: { allow_read: true, allow_write: true, allow_destructive: true },
+      },
+    }));
+    assert.equal(exec.ok, true, JSON.stringify(exec));
+
+    const cancel = await provider.call({
+      request_id: 'cancel',
+      method: 'cancel',
+      operation_id: opId,
+      deadline_ms: 30_000,
+      payload: {},
+    });
+    assert.equal(cancel.ok, true, JSON.stringify(cancel));
+
+    const replies = readFileSync(recipe.env.PEER_LOG, 'utf8').trim().split('\n')
+      .map(JSON.parse).filter((entry) => entry.id === 'permission-1' && !entry.method);
+    assert.equal(replies.length, 1, 'the late request was still answered');
+    assert.deepEqual(replies[0].result,
+      { outcome: { outcome: 'selected', optionId: 'deny' } },
+      'cancellation must revoke permission before the peer request arrives');
   });
 
   test('unsupported controls never acknowledge success or invoke another adapter', async () => {

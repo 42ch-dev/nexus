@@ -28,7 +28,7 @@ process adapters. It normalizes ACP providers and native CLI providers behind na
 
 ## Dependencies
 
-- `nexus-acp-host` — ACP client adapter (SDK, registry, transport, policy)
+- `nexus-acp-host` — ACP client adapter (SDK, registry, transport)
 - `nexus-contracts` — generated wire types
 - `nexus-home-layout` — path layout helpers
 

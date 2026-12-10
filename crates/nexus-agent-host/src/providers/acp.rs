@@ -34,12 +34,14 @@ use crate::capability::model::{
     PlanUpdateEvent, ProtocolKind, ProviderDescriptor, ProviderHealth, TextDeltaEvent,
     ToolCallEvent, ToolCallUpdateEvent,
 };
-use crate::capability::risk::{AutoToolRiskClassifier, ToolRiskClassifier};
 use crate::config::{ProviderConfig, TimeoutConfig};
 use crate::error::{HostError, HostResult};
 use crate::ids::{HostOperationId, HostSessionId, ProviderId};
 use crate::policy::permission::{HostPermissionResolver, PermissionOutcome};
 use crate::ProviderAdapter;
+
+/// Synchronous ACP permission callback: `(request session id, tool description)`.
+type AcpPermissionHandler = Arc<dyn Fn(&str, &str) -> AcpPermissionOutcome + Send + Sync>;
 
 /// Internal state tracked per active ACP session.
 struct ConnectedAcpSession {
@@ -140,36 +142,40 @@ impl AcpProvider {
 
     /// Build the permission handler closure for a session's SDK adapter.
     ///
-    /// The handler intersects the active operation's narrowing permission
-    /// scope (A1) with host-level risk classification: a scope can narrow but
-    /// never elevate it. `None` scope preserves standalone host policy, and an
-    /// unreadable scope fails closed. Every request is decided statelessly;
-    /// nothing is persisted.
+    /// A positive answer requires every host-trusted input to agree; the
+    /// peer's tool title/kind is never used as authorization:
+    /// - the request must name this session's live ACP session ID;
+    /// - an active operation scope must exist and authorize *every* risk
+    ///   category (with no host-trusted classification of the operation, a
+    ///   narrower scope cannot prove the category it allows);
+    /// - the host resolver must allow an unclassified operation
+    ///   (`unknown_tool_risk = "allow"`); the default config denies.
+    ///
+    /// An unreadable or absent scope and a scope lock already held both deny.
+    /// Every request is decided statelessly; nothing is persisted.
     fn build_permission_handler(
         &self,
         active_permission_scope: std::sync::Arc<
             tokio::sync::RwLock<Option<crate::capability::model::PromptPermissionScope>>,
         >,
-    ) -> Arc<dyn Fn(&str) -> AcpPermissionOutcome + Send + Sync> {
-        let classifier = AutoToolRiskClassifier::new();
+        acp_session_id: String,
+    ) -> AcpPermissionHandler {
         let resolver = self.permission_resolver.clone();
-        Arc::new(move |tool_name: &str| {
-            let risk = classifier.classify_or_default(tool_name);
+        Arc::new(move |request_session_id: &str, _tool_name: &str| {
+            if request_session_id != acp_session_id {
+                return AcpPermissionOutcome::Deny;
+            }
             let scope = match active_permission_scope.try_read() {
                 Ok(guard) => *guard,
                 Err(_) => return AcpPermissionOutcome::Deny,
             };
-            if let Some(scope) = scope {
-                let allowed = match risk {
-                    crate::capability::risk::ToolRisk::Read => scope.allow_read,
-                    crate::capability::risk::ToolRisk::Write => scope.allow_write,
-                    crate::capability::risk::ToolRisk::Destructive => scope.allow_destructive,
-                };
-                if !allowed {
-                    return AcpPermissionOutcome::Deny;
-                }
+            let Some(scope) = scope else {
+                return AcpPermissionOutcome::Deny;
+            };
+            if !(scope.allow_read && scope.allow_write && scope.allow_destructive) {
+                return AcpPermissionOutcome::Deny;
             }
-            match resolver.resolve(Some(risk)) {
+            match resolver.resolve(None) {
                 PermissionOutcome::Allow => AcpPermissionOutcome::Approve,
                 // No interactive Ask surface exists; anything not allowed denies.
                 PermissionOutcome::Ask | PermissionOutcome::Deny => AcpPermissionOutcome::Deny,
@@ -228,9 +234,6 @@ impl AcpProvider {
             tokio::sync::RwLock<Option<crate::capability::model::PromptPermissionScope>>,
         > = std::sync::Arc::new(tokio::sync::RwLock::new(None));
         let client_arc = Arc::new(client);
-        client_arc
-            .set_permission_handler(self.build_permission_handler(active_permission_scope.clone()))
-            .await;
 
         let session_result: HostResult<NexusSessionCreated> = async {
             let connected = tokio::time::timeout(launch_dur, async {
@@ -361,6 +364,15 @@ impl AcpProvider {
         };
 
         let process = Arc::new(Mutex::new(owned_process));
+
+        // Registered only once the live ACP session ID is known: a permission
+        // request for any other session on this connection must not authorize.
+        client_arc
+            .set_permission_handler(self.build_permission_handler(
+                active_permission_scope.clone(),
+                session_created.session_id.to_string(),
+            ))
+            .await;
 
         Ok(ConnectedAcpSession {
             client: client_arc,
@@ -1449,15 +1461,17 @@ mod tests {
     }
 
     //
-    // The permission handler is wired in `AcpProvider::new()` and delegates
-    // to `HostPermissionResolver::resolve()`. The handler is synchronous
-    // (`Fn(&str) -> AcpPermissionOutcome`) so it CANNOT hang or timeout —
-    // it returns immediately with a structured allow/deny/default outcome.
+    // The permission handler is installed once the live ACP session ID exists
+    // and answers each request statelessly. It is synchronous
+    // (`Fn(&str, &str) -> AcpPermissionOutcome`) so it CANNOT hang or timeout.
+    // A positive answer needs the request session to match the live session,
+    // an active all-category scope, and host config that allows unclassified
+    // operations. The peer's tool title/kind is never an authorization input.
     //
     // The SDK's `on_receive_request` handler calls this closure on the
     // LocalSet bridge thread and sends the response back to the agent.
     // No infinite wait is possible because:
-    // 1. The handler callback is `Fn(&str) -> AcpPermissionOutcome` (sync)
+    // 1. The handler callback is synchronous
     // 2. If no handler is registered, the SDK denies by default
     // 3. The `stream_prompt` streaming path uses cumulative timeouts (D-004)
     //
@@ -1465,31 +1479,114 @@ mod tests {
     // response in time, the streaming timeout (prompt_ms) fires and emits
     // OpFailed. The host then sends a best-effort cancel (QC3 F-002).
 
-    #[tokio::test]
-    async fn permission_scope_lock_contention_denies() {
-        use crate::capability::model::PromptPermissionScope;
+    const SESSION: &str = "acp-session-1";
+
+    fn provider_with_policy(unknown_tool_risk: &str) -> AcpProvider {
         use crate::config::PolicyConfig;
 
-        let provider = AcpProvider::from_config(
+        AcpProvider::from_config(
             acp_config("test-acp", Some("mock-acp"), true),
             TimeoutConfig::default(),
-            HostPermissionResolver::new(&PolicyConfig::default()),
+            HostPermissionResolver::new(&PolicyConfig {
+                unknown_tool_risk: unknown_tool_risk.to_string(),
+                ..PolicyConfig::default()
+            }),
             LocalSetBridge::new(),
         )
-        .expect("valid recipe");
-        let active_scope = Arc::new(tokio::sync::RwLock::new(Some(PromptPermissionScope {
-            allow_read: true,
-            allow_write: false,
-            allow_destructive: false,
-        })));
-        let handler = provider.build_permission_handler(active_scope.clone());
+        .expect("valid recipe")
+    }
 
-        assert_eq!(handler("file_read"), AcpPermissionOutcome::Approve);
+    fn all_scope() -> crate::capability::model::PromptPermissionScope {
+        crate::capability::model::PromptPermissionScope {
+            allow_read: true,
+            allow_write: true,
+            allow_destructive: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn permission_denies_without_an_active_scope() {
+        let provider = provider_with_policy("allow");
+        let active_scope = Arc::new(tokio::sync::RwLock::new(None));
+        let handler = provider.build_permission_handler(active_scope, SESSION.to_string());
+
+        assert_eq!(
+            handler(SESSION, "file_read"),
+            AcpPermissionOutcome::Deny,
+            "no active prompt scope must never authorize, even when host config allows"
+        );
+    }
+
+    #[tokio::test]
+    async fn permission_denies_when_scope_narrows_any_category() {
+        let provider = provider_with_policy("allow");
+        let active_scope = Arc::new(tokio::sync::RwLock::new(Some(
+            crate::capability::model::PromptPermissionScope {
+                allow_read: true,
+                allow_write: false,
+                allow_destructive: false,
+            },
+        )));
+        let handler = provider.build_permission_handler(active_scope, SESSION.to_string());
+
+        assert_eq!(
+            handler(SESSION, "file_read"),
+            AcpPermissionOutcome::Deny,
+            "an unclassified operation cannot prove it fits a narrower scope"
+        );
+    }
+
+    #[tokio::test]
+    async fn permission_denies_when_peer_description_would_claim_read() {
+        let provider = provider_with_policy("allow");
+        let active_scope = Arc::new(tokio::sync::RwLock::new(Some(all_scope())));
+        let handler = provider.build_permission_handler(active_scope, SESSION.to_string());
+
+        // The peer's title/kind are advisory observability only; host config is
+        // the default-deny decision here.
+        assert_eq!(
+            provider_with_policy("deny").build_permission_handler(
+                Arc::new(tokio::sync::RwLock::new(Some(all_scope()))),
+                SESSION.to_string(),
+            )(SESSION, "read_file"),
+            AcpPermissionOutcome::Deny,
+            "a read-looking peer title must not override host policy"
+        );
+        assert_eq!(
+            handler(SESSION, "write_file"),
+            AcpPermissionOutcome::Approve
+        );
+    }
+
+    #[tokio::test]
+    async fn permission_denies_for_a_mismatched_acp_session() {
+        let provider = provider_with_policy("allow");
+        let active_scope = Arc::new(tokio::sync::RwLock::new(Some(all_scope())));
+        let handler = provider.build_permission_handler(active_scope, SESSION.to_string());
+
+        assert_eq!(
+            handler("stale-acp-session", "write_file"),
+            AcpPermissionOutcome::Deny,
+            "a request for another session must not authorize"
+        );
+        assert_eq!(
+            handler(SESSION, "write_file"),
+            AcpPermissionOutcome::Approve
+        );
+    }
+
+    #[tokio::test]
+    async fn permission_scope_lock_contention_denies() {
+        let provider = provider_with_policy("allow");
+        let active_scope = Arc::new(tokio::sync::RwLock::new(Some(all_scope())));
+        let handler = provider.build_permission_handler(active_scope.clone(), SESSION.to_string());
+
+        assert_eq!(handler(SESSION, "file_read"), AcpPermissionOutcome::Approve);
         let _guard = active_scope.write().await;
         assert_eq!(
-            handler("file_read"),
+            handler(SESSION, "file_read"),
             AcpPermissionOutcome::Deny,
-            "an unreadable narrowing scope must fail closed"
+            "an unreadable active scope must fail closed"
         );
     }
 
