@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://nexus42.invalid/schemas/daemon-api/agent-host/agent-host-config.schema.json",
-  "schema_version": 1,
+  "schema_version": 2,
   "title": "Nexus AgentHostConfig",
   "description": "The agent-host provider document at `<home>/.nexus42/agent-host/config.toml`. GET /v1/daemon/agent-host/config returns it (native defaults when the file is absent); PUT replaces it with the same document. Provider entries are kept when disabled so a known-good provider can be re-enabled. At most one provider entry may be enabled; a PUT carrying more than one enabled entry is rejected with `invalid_input`.",
   "type": "object",
