@@ -9,12 +9,16 @@ import { captureTeardown, cleanupTempDirs, removeTempDirs, tempDir } from './tem
 
 const HELPER_URL = new URL('./temp-dirs.mjs', import.meta.url).href;
 
-// Every test owns private TMPDIR roots and deletes them with rmSync directly, so
+// `os.tmpdir()` reads TEMP on Windows and TMPDIR elsewhere, so the fixture
+// redirects the one key the platform actually consults.
+const TMPDIR_ENV = process.platform === 'win32' ? 'TEMP' : 'TMPDIR';
+
+// Every test owns private temp roots and deletes them with rmSync directly, so
 // the suite's own cleanup never depends on the helper under test. Root names
 // avoid the nexus- prefix so a leftover is never mistaken for a helper leak.
 function privateTmp(t, label) {
   const base = tmpdir();
-  const prior = process.env.TMPDIR;
+  const prior = process.env[TMPDIR_ENV];
   const roots = [];
   const own = {
     make(suffix = label) {
@@ -23,12 +27,12 @@ function privateTmp(t, label) {
       return root;
     },
     enter(root) {
-      process.env.TMPDIR = root;
+      process.env[TMPDIR_ENV] = root;
       return root;
     },
     async restore() {
-      if (prior === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = prior;
+      if (prior === undefined) delete process.env[TMPDIR_ENV];
+      else process.env[TMPDIR_ENV] = prior;
 
       // The helper's module state outlives one test, so a failure before a test's
       // own drain would leak tracked dirs or recorded teardown errors into the
@@ -57,7 +61,7 @@ function privateTmp(t, label) {
 function child(t, source) {
   const tmp = privateTmp(t, 'child');
   const root = tmp.enter(tmp.make());
-  const env = { ...process.env, TMPDIR: root, PROBE_DIR: root };
+  const env = { ...process.env, [TMPDIR_ENV]: root, PROBE_DIR: root };
   // Inherited test-worker context would make node:test expect a parent IPC channel.
   delete env.NODE_TEST_CONTEXT;
   // A hung child would otherwise surface as a killed signal and could be mistaken
@@ -101,7 +105,10 @@ test('tempDir creates a directory that removeTempDirs deletes', (t) => {
 
   const dir = tempDir('nexus-tempdirs-native-normal-');
   assert.equal(existsSync(dir), true);
-  assert.ok(dir.startsWith(process.env.TMPDIR), `expected ${dir} under ${process.env.TMPDIR}`);
+  assert.ok(
+    dir.startsWith(process.env[TMPDIR_ENV]),
+    `expected ${dir} under ${process.env[TMPDIR_ENV]}`,
+  );
 
   removeTempDirs();
   assert.equal(existsSync(dir), false);
