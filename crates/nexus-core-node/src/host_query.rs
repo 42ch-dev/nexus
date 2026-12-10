@@ -29,7 +29,7 @@ use super::env_state::{EnvState, JsSessionRecord};
 const NATIVE_ROW_PAGE: u64 = 250;
 
 /// Wire shape for a JS-provider session. JS adapter ids are arbitrary strings,
-/// so they are compared raw and never UUID-parsed.
+/// so the wire keeps them exactly as the adapter reported them.
 fn js_session_wire(record: &JsSessionRecord) -> NexusAgentHostSessionResponse {
     NexusAgentHostSessionResponse {
         session_id: record.session_id.clone(),
@@ -63,10 +63,11 @@ enum SessionIdOwner<'a> {
 
 /// Resolve a `get_session` id before any native drain.
 ///
-/// A malformed id the JS view does not own is an `invalid_input`, NOT a missing
-/// session: reporting `not_found` for garbage hides a caller bug behind a 404.
-/// Opaque ids stay provider-only, so they are checked against the JS view first
-/// and are never UUID-rejected.
+/// A UUID is an Actor id: it goes through the native authority drain, with the
+/// JS view as the fallback once the native rows miss, and an absent UUID is a
+/// missing session. A non-UUID id is provider-only: it is looked up in the live
+/// JS registry first, so a live opaque id stays queryable, and only an id that
+/// registry does not own is malformed (`invalid_input`, never `not_found`).
 fn session_id_owner<'a>(
     state: &EnvState,
     raw: Option<&'a str>,
