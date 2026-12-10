@@ -1,17 +1,16 @@
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { openCore } from '../dist/index.js';
+import { cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-tsfn-callback-'));
+  const home = tempDir('nexus-tsfn-callback-');
   const seed = spawnSync(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -90,3 +89,5 @@ describe('openCore provider TSFN callback unpack', { concurrency: 1 }, () => {
     await core.close();
   });
 });
+
+after(() => cleanupTempDirs(async () => {}));

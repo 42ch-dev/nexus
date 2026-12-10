@@ -1,18 +1,18 @@
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { parseNativeCoreError } from '../dist/errors.js';
 import { openCore } from '../dist/index.js';
+import { cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-p2-amend-'));
+  const home = tempDir('nexus-p2-amend-');
   spawnSync(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -33,7 +33,7 @@ function expectUninitialized(reject) {
 
 describe('P2 interface amendment', { concurrency: 1 }, () => {
   test('allow_uninitialized opens status-only shell and denies operations', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'nexus-p2-uninit-'));
+    const home = tempDir('nexus-p2-uninit-');
     const core = await openCore({
       user_home: home,
       access: 'direct_writer',
@@ -229,3 +229,5 @@ describe('P2 interface amendment', { concurrency: 1 }, () => {
     await core.close();
   });
 });
+
+after(() => cleanupTempDirs(async () => {}));

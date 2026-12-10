@@ -29,7 +29,7 @@ use super::env_state::{EnvState, JsSessionRecord};
 const NATIVE_ROW_PAGE: u64 = 250;
 
 /// Wire shape for a JS-provider session. JS adapter ids are arbitrary strings,
-/// so they are compared raw and never UUID-parsed.
+/// so the wire keeps them exactly as the adapter reported them.
 fn js_session_wire(record: &JsSessionRecord) -> NexusAgentHostSessionResponse {
     NexusAgentHostSessionResponse {
         session_id: record.session_id.clone(),
@@ -50,6 +50,38 @@ fn js_session_wire(record: &JsSessionRecord) -> NexusAgentHostSessionResponse {
 /// report after both branches miss. Every other error propagates.
 fn not_found(reason: &str) -> String {
     core_error::open_reason_not_found(reason)
+}
+
+/// Where a `get_session` id can live.
+#[derive(Debug)]
+enum SessionIdOwner<'a> {
+    /// A UUID: the authority owns UUID session ids, so its rows are drained.
+    Native(&'a str),
+    /// A live JS-provider id: adapter ids are arbitrary opaque strings.
+    Js(JsSessionRecord),
+}
+
+/// Resolve a `get_session` id before any native drain.
+///
+/// A parseable UUID takes the native authority path first: it drains the native
+/// authority, with the JS view as the fallback once the native rows miss, and an
+/// absent UUID is a missing session. A non-UUID id is provider-only: it is
+/// looked up in the live JS registry first, so a live opaque id stays queryable,
+/// and only an id that registry does not own is malformed (`invalid_input`,
+/// never `not_found`).
+fn session_id_owner<'a>(
+    state: &EnvState,
+    raw: Option<&'a str>,
+) -> Result<SessionIdOwner<'a>, String> {
+    let raw = raw
+        .ok_or_else(|| core_error::open_reason_invalid_input("get_session requires session_id"))?;
+    if Uuid::parse_str(raw).is_ok() {
+        return Ok(SessionIdOwner::Native(raw));
+    }
+    match state.with_js_state(|s| s.session(raw).cloned()).flatten() {
+        Some(record) => Ok(SessionIdOwner::Js(record)),
+        None => Err(core_error::open_reason_invalid_input("invalid session_id")),
+    }
 }
 
 /// Refuse a raw provider id that this authority owns as an Actor id.
@@ -130,13 +162,15 @@ fn js_sessions_snapshot(state: &EnvState) -> Vec<JsSessionRecord> {
         .unwrap_or_default()
 }
 
-/// The attached authority and the active principal every native query is scoped
-/// to.
+/// The attached authority and the active principal the native query paths are
+/// scoped to.
 ///
 /// `hostQuery` carries no principal handle (its signature is unchanged), and the
 /// native surface has exactly one open selection — so the principal is the one
-/// that open verified. The authority re-verifies it on every query, which is
-/// what keeps a cached TS value from bypassing the check.
+/// that open verified. Every path that calls the authority passes it, and the
+/// authority re-verifies it there, which is what keeps a cached TS value from
+/// bypassing the check; a request served entirely from the JS view (an opaque
+/// `get_session` id) never calls `HostHandle::query`.
 ///
 /// Both slots are released together by the open/close lifetime, so either one
 /// missing is the SAME classified absence (`host_not_started`), never an
@@ -310,9 +344,19 @@ pub async fn dispatch_host_query(
             })
         }
         CoreHostQueryQuery::GetSession => {
-            let raw = request.session_id.as_deref().ok_or_else(|| {
-                core_error::open_reason_invalid_input("get_session requires session_id")
-            })?;
+            let raw = match session_id_owner(state, request.session_id.as_deref())? {
+                SessionIdOwner::Js(record) => {
+                    return Ok(CoreHostQueryResponse {
+                        session: Some(js_session_wire(&record)),
+                        health: None,
+                        catalog: None,
+                        sessions: None,
+                        operation: None,
+                        scan: None,
+                    });
+                }
+                SessionIdOwner::Native(raw) => raw,
+            };
             let native = native_session_rows(&authority, &principal, None).await?;
             if let Some(row) = native.into_iter().find(|row| row.session_id == raw) {
                 return Ok(CoreHostQueryResponse {
@@ -408,6 +452,70 @@ pub async fn dispatch_host_query(
                 }
             }
             Err(not_found("operation not found"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn wire(reason: &str) -> (String, String) {
+        let parsed: Value = serde_json::from_str(reason).expect("rejection is wire JSON");
+        (
+            parsed["code"].as_str().unwrap_or_default().to_string(),
+            parsed["message"].as_str().unwrap_or_default().to_string(),
+        )
+    }
+
+    #[test]
+    fn get_session_without_id_is_invalid_input() {
+        let state = EnvState::new();
+        let reason = session_id_owner(&state, None).unwrap_err();
+        assert_eq!(
+            wire(&reason),
+            (
+                "invalid_input".to_string(),
+                "get_session requires session_id".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn malformed_unknown_session_id_is_invalid_input_not_not_found() {
+        let state = EnvState::new();
+        let reason = session_id_owner(&state, Some("not-a-uuid")).unwrap_err();
+        assert_eq!(
+            wire(&reason),
+            (
+                "invalid_input".to_string(),
+                "invalid session_id".to_string()
+            ),
+            "a malformed id is a caller bug, never a 404"
+        );
+    }
+
+    #[test]
+    fn opaque_js_provider_session_id_stays_queryable() {
+        let state = EnvState::new();
+        state.record_js_session("sess-opaque".to_string(), "mock-acp".to_string());
+        match session_id_owner(&state, Some("sess-opaque")) {
+            Ok(SessionIdOwner::Js(record)) => {
+                assert_eq!(record.session_id, "sess-opaque");
+                assert_eq!(record.provider_id, "mock-acp");
+            }
+            _ => panic!("a live JS-provider id must resolve to the JS view"),
+        }
+    }
+
+    #[test]
+    fn valid_absent_uuid_keeps_the_native_authority_path() {
+        let state = EnvState::new();
+        let raw = "00000000-0000-0000-0000-000000000099";
+        match session_id_owner(&state, Some(raw)) {
+            Ok(SessionIdOwner::Native(id)) => assert_eq!(id, raw),
+            _ => panic!("a UUID must go through the native drain"),
         }
     }
 }

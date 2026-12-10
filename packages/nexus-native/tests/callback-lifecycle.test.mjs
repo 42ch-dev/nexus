@@ -1,12 +1,12 @@
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
+import { cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
@@ -15,7 +15,7 @@ const { loadNodePath } = await import('../dist/loader.js');
 const nodePath = loadNodePath();
 
 function seedHome() {
-  const home = mkdtempSync(join(tmpdir(), 'nexus-callback-'));
+  const home = tempDir('nexus-callback-');
   const seed = spawnSync(
     'cargo',
     ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
@@ -394,3 +394,5 @@ describe('callback lifecycle', { concurrency: 1 }, () => {
     await worker.terminate();
   });
 });
+
+after(() => cleanupTempDirs(async () => {}));
