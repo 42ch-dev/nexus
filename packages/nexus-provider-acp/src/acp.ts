@@ -158,18 +158,6 @@ function parseOperation(payload: Record<string, unknown>, controlId: string) {
   return { kind: 'prompt' as const, opId, content, permissionScope };
 }
 
-// A permission grant requires the host's operation scope to authorize every
-// risk category: the provider has no host-side classification of the peer's
-// tool request, and the peer's title/kind is not authorization input.
-function scopeAuthorizesAnyOperation(scope: PermissionScope | null): boolean {
-  return (
-    scope != null &&
-    scope.allow_read &&
-    scope.allow_write &&
-    scope.allow_destructive
-  );
-}
-
 function mapSessionUpdate(
   sessionId: string,
   opId: string,
@@ -751,9 +739,10 @@ export class AcpProviderEngine {
     if (!session?.owned.acpSessionId) throw new Error('session_not_found');
     const deadline = handlerDeadlineMs(request.deadline_ms);
     op.cancelled = true;
-    // Revoke before any await: a peer may still issue permission requests
-    // during the bounded cancellation window.
-    session.permissionScope = null;
+    // Revoke before any await, but only when this operation still owns the
+    // session: a late cancel for a completed operation must not clear the
+    // successor prompt's scope.
+    if (session.activeOperationId === operationId) session.permissionScope = null;
     if (!op.delivery?.trySetTerminal({ kind: 'finished', reason: 'cancelled' }) &&
         !this.hasCleanupFenceForOwner(session.owned)) {
       return okReply(request.request_id, { operation_id: operationId, session_id: op.sessionId });
@@ -843,6 +832,25 @@ export class AcpProviderEngine {
     return okReply(request.request_id, { session_id: sessionId });
   }
 
+  /**
+   * Single authorization point for ACP permission requests.
+   *
+   * The request must name the live peer session and the operation must be the
+   * current, non-cancelled, non-terminal one. There is no independent host
+   * grant input in this process: the prompt permission scope only narrows host
+   * policy, so it never authorizes on its own and the decision is deny.
+   */
+  private permissionAuthorized(sessionId: string, peerSessionId: string): boolean {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.owned.acpSessionId !== peerSessionId) return false;
+    const opId = session.activeOperationId;
+    if (!opId) return false;
+    const op = this.operations.get(opId);
+    if (!op || op.cancelled || op.terminalDelivered) return false;
+    if (!op.delivery || op.delivery.isTerminal) return false;
+    return false;
+  }
+
   private async connectForRecipe(
     recipe: ValidatedProviderRecipe,
     sessionId: string,
@@ -852,11 +860,7 @@ export class AcpProviderEngine {
       (params) => {
         this.routeSessionUpdate(sessionId, String(params.sessionId), params.update);
       },
-      (peerSessionId) => {
-        const session = this.sessions.get(sessionId);
-        if (!session || session.owned.acpSessionId !== peerSessionId) return false;
-        return scopeAuthorizesAnyOperation(session.permissionScope);
-      },
+      (peerSessionId) => this.permissionAuthorized(sessionId, peerSessionId),
     );
     this.recipeOwners.set(`${recipe.recipe_generation}:${sessionId}`, owned);
     return owned;
@@ -905,6 +909,11 @@ export class AcpProviderEngine {
       this.retainCleanupFence(fenceKey, error.owner);
     }
     return interruptedReply(requestId, error.message);
+  }
+
+  /** @internal tests: the stored operation scope for a session. */
+  permissionScopeFor(sessionId: string): PermissionScope | null {
+    return this.sessions.get(sessionId)?.permissionScope ?? null;
   }
 
   /** @internal tests: adopt a session with an owned connection. */

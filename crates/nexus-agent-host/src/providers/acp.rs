@@ -43,6 +43,10 @@ use crate::ProviderAdapter;
 /// Synchronous ACP permission callback: `(request session id, tool description)`.
 type AcpPermissionHandler = Arc<dyn Fn(&str, &str) -> AcpPermissionOutcome + Send + Sync>;
 
+/// Shared slot for the active operation's narrowing permission scope.
+type PermissionScopeSlot =
+    std::sync::Arc<tokio::sync::RwLock<Option<crate::capability::model::PromptPermissionScope>>>;
+
 /// Internal state tracked per active ACP session.
 struct ConnectedAcpSession {
     /// The SDK client bound to this session's owned subprocess.
@@ -138,6 +142,15 @@ impl AcpProvider {
             permission_resolver,
             localset_bridge,
         })
+    }
+
+    /// End the operation's permission authority before any peer I/O.
+    ///
+    /// Every path that terminates or fails the operation calls this first so a
+    /// still-connected peer cannot receive an approval during cancellation,
+    /// shutdown, setup failure, or a setup/streaming timeout.
+    async fn end_permission_authority(scope: &PermissionScopeSlot) {
+        *scope.write().await = None;
     }
 
     /// Build the permission handler closure for a session's SDK adapter.
@@ -838,6 +851,7 @@ impl ProviderAdapter for AcpProvider {
                     error = %e,
                     "ACP stream_prompt failed"
                 );
+                Self::end_permission_authority(&active_permission_scope).await;
                 return Ok(Self::make_error_stream(
                     session.session_id.clone(),
                     op_id,
@@ -857,6 +871,7 @@ impl ProviderAdapter for AcpProvider {
                     timeout_ms = self.timeouts.prompt_ms,
                     "stream_prompt setup timed out, sending best-effort cancel"
                 );
+                Self::end_permission_authority(&active_permission_scope).await;
                 match tokio::time::timeout(
                     self.timeouts.shutdown_duration(),
                     client.cancel(acp_sid_for_cancel),
@@ -933,7 +948,7 @@ impl ProviderAdapter for AcpProvider {
                         {
                             let mut owned = process.lock().await;
                             if owned.poll_exit().is_some() {
-                                *scope.write().await = None;
+                                Self::end_permission_authority(&scope).await;
                                 return Some((
                                     Ok(HostEvent::OpFailed(OperationFailedEvent {
                                         session_id,
@@ -963,7 +978,7 @@ impl ProviderAdapter for AcpProvider {
                         let terminal =
                             matches!(event, HostEvent::OpFinished(_) | HostEvent::OpFailed(_));
                         if terminal {
-                            *scope.write().await = None;
+                            Self::end_permission_authority(&scope).await;
                         }
                         let next = if terminal {
                             None
@@ -984,7 +999,7 @@ impl ProviderAdapter for AcpProvider {
                         Some((Ok(event), next))
                     }
                     Ok(None) => {
-                        *scope.write().await = None;
+                        Self::end_permission_authority(&scope).await;
                         Some((
                             Ok(HostEvent::OpFailed(OperationFailedEvent {
                                 session_id,
@@ -1002,6 +1017,7 @@ impl ProviderAdapter for AcpProvider {
                             session_id = %session_id,
                             "ACP prompt stream timed out; sending best-effort cancel"
                         );
+                        Self::end_permission_authority(&scope).await;
                         match tokio::time::timeout(cancel_dur, client.cancel(acp_sid)).await {
                             Ok(Ok(_)) => {}
                             Ok(Err(cancel_err)) => {
@@ -1014,7 +1030,6 @@ impl ProviderAdapter for AcpProvider {
                                 tracing::warn!("Best-effort cancel timed out on streaming timeout");
                             }
                         }
-                        *scope.write().await = None;
                         Some((
                             Ok(HostEvent::OpFailed(OperationFailedEvent {
                                 session_id,
@@ -1042,7 +1057,7 @@ impl ProviderAdapter for AcpProvider {
         session: &ManagedSessionHandle,
         _op_id: HostOperationId,
     ) -> HostResult<()> {
-        let (client, acp_session_id) = {
+        let (client, acp_session_id, scope) = {
             let sessions = self.sessions.read().await;
             let state = sessions.get(&session.session_id).ok_or_else(|| {
                 HostError::internal(format!(
@@ -1050,11 +1065,17 @@ impl ProviderAdapter for AcpProvider {
                     session.session_id
                 ))
             })?;
-            let out = (Arc::clone(&state.client), state.acp_session_id.clone());
+            let out = (
+                Arc::clone(&state.client),
+                state.acp_session_id.clone(),
+                state.active_permission_scope.clone(),
+            );
             drop(sessions); // release read guard before awaiting client RPC
             out
         };
 
+        // Authority ends before the peer can answer the cancel notification.
+        Self::end_permission_authority(&scope).await;
         client
             .cancel(acp_session_id)
             .await
@@ -1071,12 +1092,18 @@ impl ProviderAdapter for AcpProvider {
             let connected = {
                 let sessions = self.sessions.read().await;
                 match sessions.get(&session.session_id) {
-                    Some(s) => (Arc::clone(&s.client), s.acp_session_id.clone()),
+                    Some(s) => (
+                        Arc::clone(&s.client),
+                        s.acp_session_id.clone(),
+                        s.active_permission_scope.clone(),
+                    ),
                     None => {
                         return Ok(());
                     }
                 }
             };
+            // Authority ends before the peer can answer the cancel notification.
+            Self::end_permission_authority(&connected.2).await;
             let cancel_result =
                 tokio::time::timeout(cancel_budget, connected.0.cancel(connected.1)).await;
             match cancel_result {
@@ -1572,6 +1599,27 @@ mod tests {
         assert_eq!(
             handler(SESSION, "write_file"),
             AcpPermissionOutcome::Approve
+        );
+    }
+
+    #[tokio::test]
+    async fn ending_authority_denies_the_live_session() {
+        let provider = provider_with_policy("allow");
+        let active_scope = Arc::new(tokio::sync::RwLock::new(Some(all_scope())));
+        let handler = provider.build_permission_handler(active_scope.clone(), SESSION.to_string());
+
+        assert_eq!(
+            handler(SESSION, "write_file"),
+            AcpPermissionOutcome::Approve
+        );
+
+        // Every terminal/failure path calls this helper before peer I/O.
+        AcpProvider::end_permission_authority(&active_scope).await;
+
+        assert_eq!(
+            handler(SESSION, "write_file"),
+            AcpPermissionOutcome::Deny,
+            "authority ends with the operation even for the matching live session"
         );
     }
 

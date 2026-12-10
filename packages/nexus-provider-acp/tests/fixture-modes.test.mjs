@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAcpProvider, parseAdmittedRecipe } from '../dist/index.js';
+import { createAcpProvider, createTestEngine, parseAdmittedRecipe } from '../dist/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
@@ -248,6 +248,13 @@ async function forAwait() {
           toolCallId: 'write-1', title: 'Write file', kind: 'edit', status: 'pending' },
           options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' },
             { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } });
+      if (process.env.PERMISSION_AFTER_OVERFLOW) {
+        send({ jsonrpc: '2.0', method: 'session/update', params: {
+          sessionId: req.params.sessionId, update: { sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'x'.repeat(300 * 1024) } } } });
+        setTimeout(announce, 50);
+        continue;
+      }
       const delay = Number(process.env.PERMISSION_DELAY_MS ?? 0);
       if (delay > 0) setTimeout(announce, delay);
       else announce();
@@ -328,19 +335,19 @@ describe('HostOperation callback contract', () => {
       assert.deepEqual(log.find((entry) => entry.id === 'permission-1' && !entry.method).result,
         { outcome: { outcome: 'selected', optionId: 'deny' } }, 'a narrowing scope must never grant a write');
 
-      const allowedOpId = randomUUID();
-      const allowed = await provider.call(request('execute', launch.session_id, {
-        Prompt: { op_id: allowedOpId, content,
+      const secondOpId = randomUUID();
+      const second = await provider.call(request('execute', launch.session_id, {
+        Prompt: { op_id: secondOpId, content,
           permission_scope: { allow_read: true, allow_write: true, allow_destructive: true } },
       }));
-      assert.equal(allowed.ok, true, JSON.stringify(allowed));
-      await finishedEvents(provider, allowedOpId);
+      assert.equal(second.ok, true, JSON.stringify(second));
+      await finishedEvents(provider, secondOpId);
       const permissionReplies = readFileSync(recipe.env.PEER_LOG, 'utf8').trim().split('\n')
         .map(JSON.parse).filter((entry) => entry.id === 'permission-1' && !entry.method);
       assert.equal(permissionReplies.length, 2, 'each request is answered, nothing persisted');
       assert.deepEqual(permissionReplies[1].result,
-        { outcome: { outcome: 'selected', optionId: 'allow' } },
-        'a host-authorized all-category operation selects allow_once');
+        { outcome: { outcome: 'selected', optionId: 'deny' } },
+        'a narrowing scope is never an authorization source, even when all flags are set');
     } finally {
       assert.equal((await provider.call(request('shutdown', launch.session_id, {}))).ok, true);
     }
@@ -379,8 +386,8 @@ describe('HostOperation callback contract', () => {
         { outcome: { outcome: 'selected', optionId: 'deny' } },
         'a request naming another peer session must not be authorized');
       assert.deepEqual(replies[1].result,
-        { outcome: { outcome: 'selected', optionId: 'allow' } },
-        'the live peer session with host authorization selects allow_once');
+        { outcome: { outcome: 'selected', optionId: 'deny' } },
+        'a matching live session still grants nothing without an independent host decision');
     } finally {
       assert.equal((await provider.call(request('shutdown', launch.session_id, {}))).ok, true);
     }
@@ -420,6 +427,96 @@ describe('HostOperation callback contract', () => {
     assert.deepEqual(replies[0].result,
       { outcome: { outcome: 'selected', optionId: 'deny' } },
       'cancellation must revoke permission before the peer request arrives');
+  });
+
+  test('permission is denied after delivery overflow while the peer stays connected', async () => {
+    const provider = createAcpProvider();
+    const workspace = mkdtempSync(join(tmpdir(), 'acp-overflow-perm-'));
+    const recipe = controlRecipe(workspace, { PERMISSION_AFTER_OVERFLOW: '1' });
+    const launch = await provider.call(
+      request('launch', undefined, { provider_id: recipe.provider_id, recipe }),
+    );
+    assert.equal(launch.ok, true, JSON.stringify(launch));
+
+    const opId = randomUUID();
+    const exec = await provider.call(request('execute', launch.session_id, {
+      Prompt: {
+        op_id: opId,
+        content: [{ Text: { text: 'hello' } }],
+        permission_scope: { allow_read: true, allow_write: true, allow_destructive: true },
+      },
+    }));
+    assert.equal(exec.ok, true, JSON.stringify(exec));
+
+    let overflowed = false;
+    for (let i = 0; i < 20; i += 1) {
+      const batch = await provider.next(opId, 16, 256 * 1024);
+      for (const event of batch.events ?? []) {
+        if (event.OpFailed?.error_message === 'delivery_overflow') overflowed = true;
+      }
+      if (!batch.has_more && overflowed) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.equal(overflowed, true, 'caller observes the terminal delivery_overflow');
+
+    await new Promise((r) => setTimeout(r, 200));
+    const replies = readFileSync(recipe.env.PEER_LOG, 'utf8').trim().split('\n')
+      .map(JSON.parse).filter((entry) => entry.id === 'permission-1' && !entry.method);
+    assert.equal(replies.length, 1, 'the late request was still answered');
+    assert.deepEqual(replies[0].result,
+      { outcome: { outcome: 'selected', optionId: 'deny' } },
+      'a terminal operation must not authorize while the peer stays connected');
+
+    assert.equal((await provider.call(request('shutdown', launch.session_id, {}))).ok, true);
+  });
+
+  test('a late cancel for a completed operation keeps the next prompt scope', async () => {
+    const engine = createTestEngine();
+    const workspace = mkdtempSync(join(tmpdir(), 'acp-late-cancel-'));
+    const recipe = controlRecipe(workspace, { PERMISSION_DELAY_MS: '400' });
+    const launch = await engine.call(
+      request('launch', undefined, { provider_id: recipe.provider_id, recipe }),
+    );
+    assert.equal(launch.ok, true, JSON.stringify(launch));
+
+    const firstOp = randomUUID();
+    const first = await engine.call(request('execute', launch.session_id, {
+      Prompt: {
+        op_id: firstOp,
+        content: [{ Text: { text: 'one' } }],
+        permission_scope: { allow_read: true, allow_write: true, allow_destructive: true },
+      },
+    }));
+    assert.equal(first.ok, true, JSON.stringify(first));
+    await finishedEvents(engine, firstOp);
+
+    const secondOp = randomUUID();
+    const second = await engine.call(request('execute', launch.session_id, {
+      Prompt: {
+        op_id: secondOp,
+        content: [{ Text: { text: 'two' } }],
+        permission_scope: { allow_read: true, allow_write: true, allow_destructive: true },
+      },
+    }));
+    assert.equal(second.ok, true, JSON.stringify(second));
+
+    const lateCancel = await engine.call({
+      request_id: 'late-cancel',
+      method: 'cancel',
+      operation_id: firstOp,
+      deadline_ms: 30_000,
+      payload: {},
+    });
+    assert.equal(lateCancel.ok, true, JSON.stringify(lateCancel));
+
+    assert.deepEqual(
+      engine.permissionScopeFor(launch.session_id),
+      { allow_read: true, allow_write: true, allow_destructive: true },
+      'a late cancel for a completed operation must not clear the active scope',
+    );
+
+    await finishedEvents(engine, secondOp);
+    assert.equal((await engine.call(request('shutdown', launch.session_id, {}))).ok, true);
   });
 
   test('unsupported controls never acknowledge success or invoke another adapter', async () => {

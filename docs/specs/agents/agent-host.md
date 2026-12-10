@@ -99,10 +99,13 @@ or deleting a session-map entry is not teardown. Unconfirmed cleanup remains
 visibly interrupted; direct-child exit does not establish a process-tree or
 restart no-leak guarantee. Host owns transport handles and process identity;
 the daemon must not implement a second SDK client.
-Existing permission requests are answered statelessly per request over the
-active `PromptPermissionScope` and host tool-risk policy: in-scope reads may
-approve (`AllowOnce` only), while writes/destructive tools deny because no
-interactive Ask surface exists.
+Existing permission requests are answered statelessly per request. The peer's
+tool description is never authorization input: the Rust host approves only when
+the request names its live ACP session, the active prompt scope authorizes every
+risk category, and host config permits unclassified operations (default: deny);
+the TS provider has no independent host grant input and denies (`RejectOnce`, or
+cancel when the offer lacks it). Approval selects `AllowOnce` only; nothing is
+persisted.
 
 Nexus remains ACP Client and the host is not an ACP Server. CLI-only
 `nexus42 acp run` remains separate from workflow execution and recovery.
@@ -451,11 +454,13 @@ Handle partial line buffering for JSON-RPC newline-delimited messages. Each prom
 
 ACP providers can request permissions (`session/request_permission`) with allow/reject options. Every request is decided statelessly over the structural boundaries (§7.1) — no policy file, per-agent rule, or session grant is consulted or written:
 
-1. Classify the requested tool's risk with `AutoToolRiskClassifier` (§7.2).
-2. Read the active prompt's `PromptPermissionScope`. A failed or contended lock read denies immediately; when a scope is present, the tool's risk class (`Read` / `Write` / `Destructive`) must be allowed by that scope — a scope can narrow host policy, never elevate it.
-3. Evaluate `HostPermissionResolver::resolve(risk)`: `Read → Allow`, `Write → Ask`, `Destructive → Deny`; unknown risk follows the configured `unknown_tool_risk`.
-4. Map the outcome to the protocol: `Allow` approves by selecting **`AllowOnce` only** (an `AllowAlways`-only offer cancels); `Ask` and `Deny` deny because managed mode has no interactive Ask surface, preferring `RejectOnce` (falling back to `RejectAlways` only when no once-rejection option is offered, otherwise cancelling).
+1. Match the request's session ID to this connection's live ACP session ID; a mismatch denies. The handler is registered only after `session/new`, so setup-time requests have no handler and deny.
+2. Require the active prompt's `PromptPermissionScope`; an absent, failed, or contended lock read denies.
+3. Require the host decision to permit the operation: the scope must authorize every risk category (no host-trusted classification of the peer's tool exists, so a narrower scope cannot prove its category) and `HostPermissionResolver::resolve(None)` must be `Allow` — the default `unknown_tool_risk` denies. The peer's tool title/kind is observability only.
+4. Map the outcome to the protocol: `Allow` approves by selecting **`AllowOnce` only** (an `AllowAlways`-only offer cancels); `Ask` and `Deny` deny because managed mode has no interactive Ask surface, preferring `RejectOnce` (falling back to `RejectAlways` only when no once-rejection option is offered, otherwise cancelling). The reported approval is derived from the selected wire option, not the tentative decision.
 5. Emit a `ToolCallUpdate` host event so the caller knows a permission decision was made.
+
+The TS provider (`packages/nexus-provider-acp`) has no independent host grant input: its prompt scope only narrows host policy, so it denies (`RejectOnce`, or cancel when absent) and grants nothing. Every authority-ending path (setup failure/timeout, streaming timeout, cancel, shutdown) clears the operation's scope before peer I/O, and a grant requires the request to name the live peer session with a non-terminal active operation.
 
 **Boundary note**: Nexus host-tool `permissions.toml` (`crates/nexus-core/src/owner/capabilities.rs`) is independent of ACP: it governs Nexus-owned host tools at Gate 4 admission and is never read for ACP `request_permission`. See [the stateless ACP permission boundary ADR](../../../.agents/adr/implemented/architecture/2026-12-10-acp-stateless-permission-boundary.md).
 
