@@ -57,13 +57,9 @@ pub enum SyncCommand {
         /// Creator ID submitting the bundle
         #[arg(long)]
         creator_id: Option<String>,
-
-        /// Force push even if precheck would fail
-        #[arg(long)]
-        force: bool,
     },
 
-    /// Pull platform bundles into the local outbox (requires platform URL/token on daemon)
+    /// Pull platform bundles into the local outbox (requires platform authentication)
     Pull {
         /// World ID to pull (must match workspace sync binding when configured)
         #[arg(long)]
@@ -146,7 +142,6 @@ pub async fn run(cmd: SyncCommand, config: &CliConfig) -> Result<()> {
             workspace_id,
             world_id,
             creator_id,
-            force: _,
         } => {
             runtime_guard::require_platform(&config.runtime_mode(), "sync push")?;
 
@@ -234,45 +229,43 @@ pub async fn run(cmd: SyncCommand, config: &CliConfig) -> Result<()> {
                 }
             }
         }
-        SyncCommand::Status => {
-            match get_local_outbox_status(config).await {
-                Ok(status) => {
-                    println!("Sync Status (local outbox):");
-                    println!("  Staged:    {}", status.staged_count);
-                    println!("  Ready:     {}", status.ready_count);
-                    println!("  Sent:      {}", status.sent_count);
-                    println!("  Acked:     {}", status.acked_count);
-                    println!("  Conflicts: {}", status.conflicted_count);
-                    println!("  Failed:    {}", status.failed_count);
+        SyncCommand::Status => match get_local_outbox_status(config).await {
+            Ok(status) => {
+                println!("Sync Status (local outbox):");
+                println!("  Staged:    {}", status.staged_count);
+                println!("  Ready:     {}", status.ready_count);
+                println!("  Sent:      {}", status.sent_count);
+                println!("  Acked:     {}", status.acked_count);
+                println!("  Conflicts: {}", status.conflicted_count);
+                println!("  Failed:    {}", status.failed_count);
 
-                    let total_pending = status.staged_count + status.ready_count;
-                    if total_pending > 0 {
-                        println!();
-                        println!("  Sync pending changes with: nexus42 sync push");
-                    }
-                    if status.conflicted_count > 0 {
-                        println!();
-                        println!(
-                            "  ⚠ {} conflicted bundle(s) need attention.",
-                            status.conflicted_count
-                        );
-                        println!("  Resolve with: nexus42 sync resolve <entry_id> --resolution <strategy>");
-                    }
-                    if status.failed_count > 0 {
-                        println!();
-                        println!(
-                            "  ⚠ {} failed bundle(s) will be retried automatically.",
-                            status.failed_count
-                        );
-                    }
+                let total_pending = status.staged_count + status.ready_count;
+                if total_pending > 0 {
+                    println!();
+                    println!("  Sync pending changes with: nexus42 platform sync push");
                 }
-                Err(e) => {
-                    println!("Sync Status:");
-                    println!("  Error: {e}");
-                    println!("  Hint: Ensure the CLI state database is initialized.");
+                if status.conflicted_count > 0 {
+                    println!();
+                    println!(
+                        "  ⚠ {} conflicted bundle(s) need attention.",
+                        status.conflicted_count
+                    );
+                    println!("  Resolve with: nexus42 platform sync resolve <entry_id> --resolution <strategy>");
+                }
+                if status.failed_count > 0 {
+                    println!();
+                    println!(
+                        "  ⚠ {} failed bundle(s) will be retried automatically.",
+                        status.failed_count
+                    );
                 }
             }
-        }
+            Err(e) => {
+                println!("Sync Status:");
+                println!("  Error: {e}");
+                println!("  Hint: Ensure the CLI state database is initialized.");
+            }
+        },
         SyncCommand::Resolve {
             outbox_entry_id,
             resolution,
