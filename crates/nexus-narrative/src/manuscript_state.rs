@@ -19,18 +19,6 @@ const fn phase_to_str(phase: &ManuscriptPhase) -> &str {
     }
 }
 
-/// Helper to convert string to `ManuscriptPhase`.
-#[allow(dead_code)]
-fn str_to_phase(s: &str) -> ManuscriptPhase {
-    match s {
-        "draft" => ManuscriptPhase::Draft,
-        "review" => ManuscriptPhase::Review,
-        "finalize" => ManuscriptPhase::Finalize,
-        "published" => ManuscriptPhase::Published,
-        _ => ManuscriptPhase::Brainstorm,
-    }
-}
-
 /// `ManuscriptState` aggregate — local manuscript phase machine.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ManuscriptState {
