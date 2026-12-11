@@ -27,10 +27,10 @@ more — a general Markdown linter belongs elsewhere:
   `policy/permission.rs`; other code blocks and prose may record their
   retirement.
 - **No retired host session persistence in any corpus page** (invariant
-  "Retired host session persistence is not current state"): `sessions.json`
-  and `nexus-acp-host::SessionManager` are refused in every line, including
-  code fences. The index README is excluded because it declares the rule;
-  retirement history belongs in `.agents/adr/`.
+  "Retired host session persistence is not current state"): the retired
+  `agent-host/sessions.json` path and `nexus-acp-host::SessionManager` are
+  refused in every line, including code fences. The index README is excluded
+  because it declares the rule; retirement history belongs in `.agents/adr/`.
 
 Not checked: the "disjoint layers" and "registry is the catalog" invariants —
 the first is judgement about content, the second is explicitly local-only.
@@ -79,7 +79,7 @@ BLOCK_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
 # children) is scanned; other code blocks and prose may mention retired paths.
 ARCHITECTURE_MAP_MARKER = "crates/nexus-agent-host/"
 RETIRED_MODULES = ("risk.rs", "permission.rs")
-RETIRED_SESSION_NAMES = ("sessions.json", "nexus-acp-host::SessionManager")
+RETIRED_SESSION_NAMES = ("agent-host/sessions.json", "nexus-acp-host::SessionManager")
 
 # (line, expected to match) — one positive case per PLAN_TEXT rule proves
 # every rule fires, and the allowed vocabulary stays allowed.
@@ -478,6 +478,10 @@ def self_test() -> list[str]:
         out.append(f"retired session contract guard missed a revival: {session_hits}")
     if retired_session_contract_violations("S", "`HostManager` owns live sessions.\n"):
         out.append("retired session contract guard rejected current HostManager ownership")
+    if retired_session_contract_violations(
+        "S", "`apps/web/src/locales/en/sessions.json` and `apps/web/src/locales/zh-CN/sessions.json`\n"
+    ):
+        out.append("retired session contract guard rejected the live web locale path")
     index_lines = index_section(SELF_TEST_README)
     first_row = next(lineno for lineno, line in index_lines if "`I-000064`" in line)
     second_row = next(lineno for lineno, line in index_lines if "`I-000065`" in line)
