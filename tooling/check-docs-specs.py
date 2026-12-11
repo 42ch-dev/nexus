@@ -26,6 +26,13 @@ more — a general Markdown linter belongs elsewhere:
   children) must not name the removed `capability/risk.rs` or
   `policy/permission.rs`; other code blocks and prose may record their
   retirement.
+- **No retired host session persistence in any corpus page** (invariant
+  "Retired host session persistence is not current state"): `sessions.json`
+  and `nexus-acp-host::SessionManager` are refused in every line, including
+  code fences. Only the live `apps/web/src/locales/en/sessions.json` and
+  `apps/web/src/locales/zh-CN/sessions.json` paths are exempt. The index
+  README is excluded because it declares the rule; retirement history belongs
+  in `.agents/adr/`.
 
 Not checked: the "disjoint layers" and "registry is the catalog" invariants —
 the first is judgement about content, the second is explicitly local-only.
@@ -74,6 +81,11 @@ BLOCK_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
 # children) is scanned; other code blocks and prose may mention retired paths.
 ARCHITECTURE_MAP_MARKER = "crates/nexus-agent-host/"
 RETIRED_MODULES = ("risk.rs", "permission.rs")
+RETIRED_SESSION_NAMES = ("sessions.json", "nexus-acp-host::SessionManager")
+LIVE_LOCALE_SESSION_PATHS = (
+    "apps/web/src/locales/en/sessions.json",
+    "apps/web/src/locales/zh-CN/sessions.json",
+)
 
 # (line, expected to match) — one positive case per PLAN_TEXT rule proves
 # every rule fires, and the allowed vocabulary stays allowed.
@@ -301,6 +313,30 @@ def check_retired_modules(path: Path) -> list[str]:
     return retired_reference_violations(rel(path), lines, RETIRED_MODULES)
 
 
+def retired_session_contract_violations(label: str, text: str) -> list[str]:
+    """Current-state prose must not revive the deleted ACP session cache."""
+    violations = []
+    for line_number, line in enumerate(text.splitlines(), 1):
+        candidate = line
+        for live_path in LIVE_LOCALE_SESSION_PATHS:
+            candidate = candidate.replace(live_path, "")
+        if any(name in candidate for name in RETIRED_SESSION_NAMES):
+            violations.append(
+                f"{label}:{line_number}: retired ACP session persistence contract"
+            )
+    return violations
+
+
+def check_retired_session_contract(path: Path) -> list[str]:
+    try:
+        label = path.relative_to(ROOT).as_posix()
+    except ValueError:
+        label = path.as_posix()
+    return retired_session_contract_violations(
+        label, path.read_text(encoding="utf-8")
+    )
+
+
 def index_section(text: str) -> list[tuple[int, str]]:
     """The `## Index` section, 1-based line numbers, subsections included."""
     lines = text.splitlines()
@@ -438,6 +474,32 @@ def self_test() -> list[str]:
     )
     if code_hits:
         out.append(f"an ordinary code block must not be scanned, got: {code_hits}")
+    session_hits = retired_session_contract_violations(
+        "S",
+        "Live sessions are in memory.\n"
+        "{NEXUS_HOME}/agent-host/sessions.json\n"
+        "`nexus-acp-host::SessionManager`\n",
+    )
+    if session_hits != [
+        "S:2: retired ACP session persistence contract",
+        "S:3: retired ACP session persistence contract",
+    ]:
+        out.append(f"retired session contract guard missed a revival: {session_hits}")
+    if retired_session_contract_violations("S", "`HostManager` owns live sessions.\n"):
+        out.append("retired session contract guard rejected current HostManager ownership")
+    if retired_session_contract_violations(
+        "S", "`apps/web/src/locales/en/sessions.json` and `apps/web/src/locales/zh-CN/sessions.json`\n"
+    ):
+        out.append("retired session contract guard rejected the live web locale path")
+    bare_hits = retired_session_contract_violations(
+        "S",
+        "{NEXUS_HOME}/sessions.json\n"
+        "crates/nexus-acp-host/sessions.json\n"
+        "The host persists its session cache in `sessions.json`.\n"
+        "`apps/web/src/locales/en/sessions.json` and `{NEXUS_HOME}/sessions.json`\n",
+    )
+    if [hit.split(":", 2)[1] for hit in bare_hits] != ["1", "2", "3", "4"]:
+        out.append(f"retired session contract guard missed a bare or mixed revival: {bare_hits}")
     index_lines = index_section(SELF_TEST_README)
     first_row = next(lineno for lineno, line in index_lines if "`I-000064`" in line)
     second_row = next(lineno for lineno, line in index_lines if "`I-000065`" in line)
@@ -457,6 +519,21 @@ def self_test() -> list[str]:
     if blank_bound:
         out.append(f"a blank line must separate paragraphs, got: {blank_bound}")
     with tempfile.TemporaryDirectory() as tmp:
+        session_root = Path(tmp) / "docs" / "specs" / "agents"
+        session_root.mkdir(parents=True)
+        session_page = session_root / "acp-client-tech-spec.md"
+        session_page.write_text(
+            "# ACP\n\n## Scope\n\n"
+            "{NEXUS_HOME}/agent-host/sessions.json\n",
+            encoding="utf-8",
+        )
+        if check_retired_session_contract(session_page) != [
+            f"{session_page.as_posix()}:5: retired ACP session persistence contract"
+        ]:
+            out.append("retired session guard must run on a differently named corpus page")
+        session_page.write_text("# ACP\n\n`HostManager` owns live sessions.\n", encoding="utf-8")
+        if check_retired_session_contract(session_page):
+            out.append("retired session guard rejected current HostManager ownership")
         root = Path(tmp)
         (root / "page.md").write_text("# Page\n", encoding="utf-8")
         (root / "angle.md").write_text("# Angle\n", encoding="utf-8")
@@ -519,6 +596,7 @@ def main() -> int:
         violations += check_sections(page)
         violations += check_plan_text(page)
         violations += check_retired_modules(page)
+        violations += check_retired_session_contract(page)
         violations += check_index(page, targets)
     if violations:
         print("docs/specs corpus guard failed:", file=sys.stderr)
