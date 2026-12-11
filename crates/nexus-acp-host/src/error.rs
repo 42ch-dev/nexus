@@ -66,13 +66,6 @@ pub enum AcpError {
         reason: String,
     },
 
-    /// The requested agent is not installed and cannot be resolved.
-    #[error("agent not installed: {agent_id}. Run `nexus42 agent run {agent_id}` to start, or install it first.")]
-    NotInstalled {
-        /// Agent identifier that was not found.
-        agent_id: String,
-    },
-
     /// The agent executable (e.g. `npx`, `node`) was not found on PATH.
     #[error("required executable not found on PATH: {executable}")]
     ExecutableNotFound {
@@ -178,13 +171,6 @@ impl AcpError {
         }
     }
 
-    /// Create a not-installed error for the given agent ID.
-    pub fn not_installed(agent_id: impl Into<String>) -> Self {
-        Self::NotInstalled {
-            agent_id: agent_id.into(),
-        }
-    }
-
     /// Create an executable-not-found error.
     pub fn executable_not_found(executable: impl Into<String>) -> Self {
         Self::ExecutableNotFound {
@@ -249,14 +235,6 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("agent crashed"));
         assert!(!msg.contains("stderr"));
-    }
-
-    #[test]
-    fn not_installed_display() {
-        let err = AcpError::not_installed("claude-acp");
-        let msg = err.to_string();
-        assert!(msg.contains("not installed"));
-        assert!(msg.contains("claude-acp"));
     }
 
     #[test]
