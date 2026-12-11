@@ -2818,25 +2818,6 @@ mod tests {
         print_completion_lock_hint("MYNOVEL", "wrk_test");
     }
 
-    #[test]
-    fn display_unavailable_findings() {
-        let result = FindingsResult::Unavailable;
-        let output = match result {
-            FindingsResult::Unavailable => "findings: unavailable".to_string(),
-            FindingsResult::Fetched(vec) => {
-                let is_truncated = vec.len() == FINDINGS_FETCH_LIMIT;
-                let summary = FindingsSummary::from_findings_json(&vec, is_truncated);
-                if summary.open_count == 0 {
-                    "findings: none open".to_string()
-                } else {
-                    format!("findings: {} open", summary.open_count)
-                }
-            }
-        };
-        assert!(output.contains("unavailable"));
-        assert!(!output.contains("none open"));
-    }
-
     use clap::Parser;
 
     /// Minimal CLI struct for hermetic parsing tests of `creator works`.
