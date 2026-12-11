@@ -313,6 +313,28 @@ fn v141_pool_inspiration_help_disambiguates_from_work_log() {
     );
 }
 
+/// `platform sync push --force` was parsed but ignored: the handler bound the
+/// flag as `_` and never consulted precheck, so the option promised a bypass
+/// that did not exist. It must be an unknown argument.
+#[test]
+fn v193_sync_push_force_is_removed() {
+    let home = tempfile::tempdir().expect("temp home");
+    let output = Command::cargo_bin("nexus42")
+        .unwrap()
+        .env("HOME", home.path())
+        .env_remove("NEXUS_API_KEY")
+        .args(["platform", "sync", "push", "--force"])
+        .assert()
+        .code(2)
+        .get_output()
+        .clone();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("unexpected argument '--force'"),
+        "sync push --force must be an unexpected argument: {stderr}"
+    );
+}
+
 /// V1.35 P2: `platform sync --help` shows the four real sync leaves.
 #[test]
 fn v135_platform_sync_subcommands() {
