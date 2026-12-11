@@ -24,7 +24,7 @@ workspace = true
 # carries prompt errors on the session stream (`SessionMessage::
 # PromptResponse`). Stable protocol v1 only; `default = []` unchanged;
 # no `unstable_*` feature is enabled.
-agent-client-protocol = "~5.6.1"
+agent-client-protocol = "~5.7.0"
 tokio = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
