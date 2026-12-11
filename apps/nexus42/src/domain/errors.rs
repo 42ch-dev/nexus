@@ -5,8 +5,8 @@
 
 use thiserror::Error;
 
-/// Domain error type covering the aggregate validation and state-transition
-/// errors the CLI actually constructs.
+/// Domain error type covering the validation and runtime-guard errors the CLI
+/// actually constructs.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum DomainError {
     #[error("validation error: {0}")]
