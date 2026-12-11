@@ -9,7 +9,7 @@
 //! ```text
 //! AgentSpawner ──► resolve agent-ref ──► Command
 //!                                           │
-//! AcpSession ──► spawn subprocess ──► Child process
+//! ManagedAcpProcess ──► owned subprocess ──► Child process
 //!      │                                    │
 //!      └─► stdin/stdout pipes ──► ClientSideConnection (SDK)
 //!      │                                    │
@@ -33,8 +33,6 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use tokio::process::Command;
-use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::error::{AcpError, AcpResult};
@@ -379,10 +377,10 @@ impl ProcessBirthToken {
 
 /// Owned ACP agent subprocess bound to exactly one Host session.
 ///
-/// Unlike [`AcpSession`] (a CLI-owned one-shot), this struct is the
-/// session-scoped process handle used by the Host's `AcpProvider`: it owns
-/// the exact `tokio::process::Child` spawned for one Host session and
-/// provides bounded cooperative-cancel → SIGTERM → SIGKILL → reap shutdown.
+/// This struct is the session-scoped process handle used by the Host's
+/// `AcpProvider`: it owns the exact `tokio::process::Child` spawned for one
+/// Host session and provides bounded cooperative-cancel → SIGTERM → SIGKILL →
+/// reap shutdown.
 /// Only the exact owned child is ever signalled — a reused/unowned PID is
 /// never touched.
 pub struct ManagedAcpProcess {
@@ -1167,256 +1165,6 @@ impl Drop for ManagedAcpProcess {
                 }
             }
         }
-    }
-}
-
-/// Manages the lifecycle of an ACP agent session.
-///
-/// This struct owns the subprocess, the I/O future handle, and provides
-/// methods for graceful shutdown. It is designed to be used with the
-/// `AcpSdkAdapter` which wraps the actual ACP SDK connection.
-///
-/// # Lifecycle
-///
-/// 1. **Create**: Spawn process → establish SDK connection
-/// 2. **Use**: Initialize → session → prompt loop
-/// 3. **Destroy**: Cancel notification → wait 5s → SIGTERM → SIGKILL
-///
-/// # Shutdown Protocol
-///
-/// Per tech spec §2.3, graceful shutdown follows this sequence:
-/// 1. Send `cancel` notification to the agent
-/// 2. Wait up to 5 seconds for the agent to finish
-/// 3. If still running, send SIGTERM
-/// 4. If still running after SIGTERM, send SIGKILL
-#[allow(dead_code)]
-pub struct AcpSession {
-    /// Agent identifier (for logging and error messages).
-    agent_id: String,
-    /// The subprocess handle.
-    child: tokio::process::Child,
-    /// Path to the agent binary or command (for error reporting).
-    agent_path: PathBuf,
-    /// Handle to the background I/O task (if spawned separately).
-    _io_task: Option<JoinHandle<()>>,
-    /// Cancellation signal sender (for graceful shutdown).
-    cancel_tx: Option<oneshot::Sender<()>>,
-}
-
-#[allow(dead_code)]
-impl AcpSession {
-    /// Create a new session from a spawned subprocess.
-    ///
-    /// This is called after `AgentSpawner::spawn()` and before establishing
-    /// the ACP SDK connection. The actual SDK wiring happens in `client.rs`.
-    ///
-    /// # Arguments
-    ///
-    /// * `agent_id` — The agent's identifier (e.g., "claude-acp")
-    /// * `child` — The spawned subprocess
-    /// * `agent_path` — The binary path or command string (for error messages)
-    /// * `io_task` — Optional handle to the background I/O task (if spawned)
-    /// * `cancel_tx` — Optional cancellation signal sender
-    #[must_use]
-    pub const fn new(
-        agent_id: String,
-        child: tokio::process::Child,
-        agent_path: PathBuf,
-        io_task: Option<JoinHandle<()>>,
-        cancel_tx: Option<oneshot::Sender<()>>,
-    ) -> Self {
-        Self {
-            agent_id,
-            child,
-            agent_path,
-            _io_task: io_task,
-            cancel_tx,
-        }
-    }
-
-    /// Perform graceful shutdown of the agent subprocess.
-    ///
-    /// This implements the shutdown protocol from tech spec §2.3:
-    /// 1. Send cancel notification (if `cancel_tx` is present)
-    /// 2. Wait up to 5 seconds for graceful exit
-    /// 3. Send SIGTERM if still running
-    /// 4. Send SIGKILL if still running after SIGTERM
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the subprocess fails to terminate after SIGKILL,
-    /// or if there's an I/O error during the shutdown sequence.
-    #[allow(clippy::too_many_lines)]
-    pub async fn shutdown(mut self) -> AcpResult<()> {
-        tracing::info!(
-            agent_id = %self.agent_id,
-            "Initiating graceful shutdown for agent session"
-        );
-
-        if let Some(cancel_tx) = self.cancel_tx.take() {
-            let _ = cancel_tx.send(());
-            tracing::debug!(agent_id = %self.agent_id, "Cancel notification sent");
-        }
-
-        let graceful_timeout = Duration::from_secs(5);
-        let wait_result = timeout(graceful_timeout, self.child.wait()).await;
-
-        match wait_result {
-            Ok(Ok(status)) => {
-                tracing::info!(
-                    agent_id = %self.agent_id,
-                    exit_code = ?status.code(),
-                    "Agent exited gracefully"
-                );
-                return Ok(());
-            }
-            Ok(Err(e)) => {
-                tracing::error!(
-                    agent_id = %self.agent_id,
-                    error = %e,
-                    "Failed to wait for agent exit"
-                );
-                return Err(AcpError::agent_crashed(
-                    None,
-                    self.agent_path,
-                    Some(e.to_string()),
-                ));
-            }
-            Err(_) => {
-                tracing::warn!(
-                    agent_id = %self.agent_id,
-                    timeout = ?graceful_timeout,
-                    "Agent did not exit within timeout, proceeding to SIGTERM"
-                );
-            }
-        }
-
-        #[cfg(unix)]
-        {
-            use nix::sys::signal::{kill, Signal};
-            use nix::unistd::Pid;
-
-            let pid = self.child.id().ok_or_else(|| {
-                AcpError::agent_crashed(
-                    None,
-                    self.agent_path.clone(),
-                    Some("Cannot get PID: process has already exited".into()),
-                )
-            })?;
-            let pid = Pid::from_raw(pid.cast_signed());
-            if let Err(e) = kill(pid, Signal::SIGTERM) {
-                tracing::warn!(
-                    agent_id = %self.agent_id,
-                    error = %e,
-                    "Failed to send SIGTERM to agent"
-                );
-            } else {
-                tracing::debug!(agent_id = %self.agent_id, "SIGTERM sent to agent");
-            }
-
-            let sigterm_timeout = Duration::from_secs(2);
-            let wait_result = timeout(sigterm_timeout, self.child.wait()).await;
-
-            match wait_result {
-                Ok(Ok(status)) => {
-                    tracing::info!(
-                        agent_id = %self.agent_id,
-                        exit_code = ?status.code(),
-                        "Agent exited after SIGTERM"
-                    );
-                    return Ok(());
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        agent_id = %self.agent_id,
-                        "Agent did not exit after SIGTERM, proceeding to SIGKILL"
-                    );
-
-                    let pid = self.child.id().ok_or_else(|| {
-                        AcpError::agent_crashed(
-                            None,
-                            self.agent_path.clone(),
-                            Some("Cannot get PID: process has already exited".into()),
-                        )
-                    })?;
-                    let pid = Pid::from_raw(pid.cast_signed());
-                    if let Err(e) = kill(pid, Signal::SIGKILL) {
-                        tracing::error!(
-                            agent_id = %self.agent_id,
-                            error = %e,
-                            "Failed to send SIGKILL to agent"
-                        );
-                        return Err(AcpError::agent_crashed(
-                            None,
-                            self.agent_path,
-                            Some(format!("Failed to kill agent: {e}")),
-                        ));
-                    }
-
-                    let status = self.child.wait().await.map_err(|e| {
-                        AcpError::agent_crashed(None, self.agent_path, Some(e.to_string()))
-                    })?;
-
-                    tracing::info!(
-                        agent_id = %self.agent_id,
-                        exit_code = ?status.code(),
-                        "Agent killed forcefully (SIGKILL)"
-                    );
-                }
-                Ok(Err(e)) => {
-                    tracing::error!(
-                        agent_id = %self.agent_id,
-                        error = %e,
-                        "Failed to wait after SIGTERM"
-                    );
-                    return Err(AcpError::agent_crashed(
-                        None,
-                        self.agent_path.clone(),
-                        Some(e.to_string()),
-                    ));
-                }
-            }
-        }
-
-        #[cfg(windows)]
-        {
-            // V1.153 P2 T2: `agent_path` is non-Copy and both error closures
-            // need it (the unix branch avoids this because its first use is
-            // on a `return` path); clone once per closure — error path only.
-            let agent_path = self.agent_path.clone();
-            self.child.kill().await.map_err(|e| {
-                AcpError::agent_crashed(None, agent_path.clone(), Some(e.to_string()))
-            })?;
-
-            let status = self.child.wait().await.map_err(|e| {
-                AcpError::agent_crashed(None, agent_path.clone(), Some(e.to_string()))
-            })?;
-
-            tracing::info!(
-                agent_id = %self.agent_id,
-                exit_code = ?status.code(),
-                "Agent killed forcefully (Windows kill())"
-            );
-        }
-
-        Ok(())
-    }
-
-    /// Check if the subprocess is still running.
-    pub fn is_running(&mut self) -> bool {
-        self.child.id().is_some()
-    }
-
-    /// Get the agent identifier.
-    #[must_use]
-    pub fn agent_id(&self) -> &str {
-        &self.agent_id
-    }
-
-    /// Get the agent path (for error reporting).
-    #[must_use]
-    pub const fn agent_path(&self) -> &PathBuf {
-        &self.agent_path
     }
 }
 

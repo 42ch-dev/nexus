@@ -35,7 +35,7 @@ pub use registry::{
 pub use skills::capabilities;
 
 #[allow(unused_imports)]
-pub use transport::{AcpSession, AgentSpawner, ManagedAcpProcess, Platform, ProcessBirthToken};
+pub use transport::{AgentSpawner, ManagedAcpProcess, Platform, ProcessBirthToken};
 
 #[allow(unused_imports)]
 pub use localset_bridge::LocalSetBridge;
