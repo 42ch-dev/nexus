@@ -53,10 +53,6 @@ struct ConnectedAcpSession {
     /// Configuration options exposed by the agent at session creation.
     /// Used for dynamic model switching via `set_config_option`.
     config_options: Option<Vec<NexusConfigOption>>,
-    /// Map of active operation IDs to their cancel signal.
-    /// Wave 1 enforces one op per session; this field supports future multi-op.
-    #[allow(dead_code)]
-    active_ops: HashMap<HostOperationId, tokio::sync::watch::Sender<bool>>,
 }
 
 /// ACP provider adapter.
@@ -328,7 +324,6 @@ impl AcpProvider {
             process,
             acp_session_id: session_created.session_id,
             config_options: session_created.config_options,
-            active_ops: HashMap::new(),
         })
     }
 
