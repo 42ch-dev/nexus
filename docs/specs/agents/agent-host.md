@@ -759,7 +759,6 @@ On timeout: cancel the operation and emit `OpFailed` with `error_category = "tim
 
 ```text
 {NEXUS_HOME}/agent-host/config.toml
-{NEXUS_HOME}/agent-host/sessions.json       # reserved for future host-level session persistence (DR-15)
 {NEXUS_HOME}/agent-host/events/             # optional JSONL event traces by run/session
 ```
 
@@ -794,7 +793,7 @@ Stage-level timeout defaults (15s init, 180s prompt) are validated production de
 
 #### 9.3 Session persistence
 
-Wave 1 uses in-memory session tracking only. ACP sessions may optionally use `nexus-acp-host::SessionManager` for ACP-level session restore. Native sessions have no persistence in Wave 1. The `sessions.json` path is reserved for future use. **Durable roadmap:** DR-15.
+`HostManager` owns live sessions in memory. ACP and native sessions have no host-level persistence; shutting down the host releases them. Users inspect and shut down live sessions through `/v1/daemon/agent-host/sessions`.
 
 ---
 
@@ -1003,7 +1002,7 @@ No runtime path consumed `ToolRisk` / `AutoToolRiskClassifier` after ACP became 
 
 #### R-007: Session persistence reserved [LOW — RESOLVED]
 
-Wave 1 in-memory only under `HostManager`. The retired `SessionManager` cache was deleted on 2026-12-10; live sessions are listed and shut down via `/v1/daemon/agent-host/sessions`. See §9.3.
+Wave 1 in-memory only under `HostManager`. The retired ACP session cache was deleted on 2026-12-10; live sessions are listed and shut down via `/v1/daemon/agent-host/sessions`. See §9.3.
 
 #### R-008: ACP-vs-native coexistence [LOW — RESOLVED]
 

@@ -301,6 +301,17 @@ def check_retired_modules(path: Path) -> list[str]:
     return retired_reference_violations(rel(path), lines, RETIRED_MODULES)
 
 
+def retired_session_contract_violations(label: str, text: str) -> list[str]:
+    """Current-state prose must not revive the deleted ACP session cache."""
+    violations = []
+    for line_number, line in enumerate(text.splitlines(), 1):
+        if "sessions.json" in line or "nexus-acp-host::SessionManager" in line:
+            violations.append(
+                f"{label}:{line_number}: retired ACP session persistence contract"
+            )
+    return violations
+
+
 def index_section(text: str) -> list[tuple[int, str]]:
     """The `## Index` section, 1-based line numbers, subsections included."""
     lines = text.splitlines()
@@ -438,6 +449,19 @@ def self_test() -> list[str]:
     )
     if code_hits:
         out.append(f"an ordinary code block must not be scanned, got: {code_hits}")
+    session_hits = retired_session_contract_violations(
+        "S",
+        "Live sessions are in memory.\n"
+        "{NEXUS_HOME}/agent-host/sessions.json\n"
+        "`nexus-acp-host::SessionManager`\n",
+    )
+    if session_hits != [
+        "S:2: retired ACP session persistence contract",
+        "S:3: retired ACP session persistence contract",
+    ]:
+        out.append(f"retired session contract guard missed a revival: {session_hits}")
+    if retired_session_contract_violations("S", "`HostManager` owns live sessions.\n"):
+        out.append("retired session contract guard rejected current HostManager ownership")
     index_lines = index_section(SELF_TEST_README)
     first_row = next(lineno for lineno, line in index_lines if "`I-000064`" in line)
     second_row = next(lineno for lineno, line in index_lines if "`I-000065`" in line)
@@ -519,6 +543,10 @@ def main() -> int:
         violations += check_sections(page)
         violations += check_plan_text(page)
         violations += check_retired_modules(page)
+        if page.name == "agent-host.md":
+            violations += retired_session_contract_violations(
+                rel(page), page.read_text(encoding="utf-8")
+            )
         violations += check_index(page, targets)
     if violations:
         print("docs/specs corpus guard failed:", file=sys.stderr)
