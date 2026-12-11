@@ -7,7 +7,6 @@
 use std::collections::HashMap;
 
 use crate::capability::model::{CapabilityDescriptor, ProtocolKind};
-use crate::config::AgentHostConfig;
 use crate::error::HostResult;
 use crate::ids::ProviderId;
 use crate::providers::candidate_unavailable_health;
@@ -21,7 +20,6 @@ use crate::{DiscoverySource, LaunchStrategy, ProviderCatalogEntry, TrustLevel};
 ///
 /// # Arguments
 ///
-/// * `_config` - Agent host configuration (reserved for future filtering).
 /// * `registry_agents` - Raw agent entries from the registry.
 ///
 /// # Errors
@@ -29,7 +27,6 @@ use crate::{DiscoverySource, LaunchStrategy, ProviderCatalogEntry, TrustLevel};
 /// This function does not return errors; it silently skips agents that cannot
 /// be mapped. Returns an empty vec if no agents match.
 pub fn entries_from_registry(
-    _config: &AgentHostConfig,
     registry_agents: &[nexus_acp_host::registry::AgentEntry],
 ) -> HostResult<Vec<ProviderCatalogEntry>> {
     let mut entries = Vec::new();
@@ -224,9 +221,8 @@ mod tests {
 
     #[test]
     fn maps_npx_agent_to_catalog_entry() {
-        let config = AgentHostConfig::default();
         let agents = sample_agents();
-        let entries = entries_from_registry(&config, &agents).expect("should succeed");
+        let entries = entries_from_registry(&agents).expect("should succeed");
 
         let claude = entries
             .iter()
@@ -240,9 +236,8 @@ mod tests {
 
     #[test]
     fn maps_binary_agent_to_catalog_entry() {
-        let config = AgentHostConfig::default();
         let agents = sample_agents();
-        let entries = entries_from_registry(&config, &agents).expect("should succeed");
+        let entries = entries_from_registry(&agents).expect("should succeed");
 
         let codex = entries
             .iter()
@@ -253,8 +248,7 @@ mod tests {
 
     #[test]
     fn empty_registry_produces_empty_entries() {
-        let config = AgentHostConfig::default();
-        let entries = entries_from_registry(&config, &[]).expect("should succeed");
+        let entries = entries_from_registry(&[]).expect("should succeed");
         assert!(entries.is_empty());
     }
 
