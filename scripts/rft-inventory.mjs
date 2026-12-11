@@ -584,7 +584,7 @@ export async function collectInventory({ baseline, inventoriesDir }) {
     for (const missing of cohort.missing) note(`clap-missing:${cohort.features}:${missing}`, 'Executable clap registration lacks source annotation', 'STOP');
     for (const extra of cohort.extra) note(`clap-extra:${cohort.features}:${extra}`, 'Source declaration absent from executable clap cohort', 'STOP');
   }
-  const deferred = /nexus42 (?:creator workspace (?:clone|link|unlink|status)|creator works (?:start|create)|platform (?:explore (?:browse|search)|context assemble|publish)|(?:platform )?sync retry)$/;
+  const deferred = /nexus42 (?:creator workspace (?:clone|link|unlink|status)|creator works (?:start|create)|platform (?:explore (?:browse|search)|context assemble|publish))$/;
   for (const item of declarations) {
     const symbol = item.path.join(' ');
     const compatibility = callableAlias(symbol, item.alias_of);

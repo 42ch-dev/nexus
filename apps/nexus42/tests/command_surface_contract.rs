@@ -183,7 +183,7 @@ fn v2_target_creator_subcommands() {
 /// V2 Target: `platform` top-level command group exists.
 ///
 /// Expected subcommands: auth (login/logout/status), context (assemble-moment),
-///   sync (push/pull/status/resolve/world/retry).
+///   sync (push/pull/status/resolve).
 ///
 /// Active since Plan 3 created the `platform` group. v1.193 P1-T5 removed the
 /// deferred `explore` and `publish` leaves along with the `context assemble`
@@ -313,7 +313,7 @@ fn v141_pool_inspiration_help_disambiguates_from_work_log() {
     );
 }
 
-/// V1.35 P2: `platform sync --help` shows pull, push, status subcommands.
+/// V1.35 P2: `platform sync --help` shows the four real sync leaves.
 #[test]
 fn v135_platform_sync_subcommands() {
     let output = Command::cargo_bin("nexus42")
@@ -327,10 +327,16 @@ fn v135_platform_sync_subcommands() {
 
     let help_text = String::from_utf8(output).unwrap();
 
-    for subcmd in &["pull", "push", "status", "resolve", "retry", "world"] {
+    for subcmd in &["pull", "push", "status", "resolve"] {
         assert!(
             cli_help::advertises(&help_text, subcmd),
             "V1.35 platform sync: expected subcommand '{subcmd}'"
+        );
+    }
+    for retired in ["world", "retry"] {
+        assert!(
+            !cli_help::advertises(&help_text, retired),
+            "platform sync must not advertise the retired '{retired}' leaf: {help_text}"
         );
     }
 }
@@ -668,10 +674,11 @@ fn system_debug_replay_delta_is_removed() {
 
 /// v1.193 P1-T5 (AC2/AC3/AC5): the `platform` group keeps only its real leaves —
 /// the cloud transport (`auth` login/logout/status + hidden token, `sync`
-/// push/pull/status/resolve/world/retry) and the local `context assemble-moment`
-/// SSOT. The deferred `explore` and `publish` leaves and the exit-2
-/// `context assemble` guidance leaf are gone, and no local launcher or
-/// replacement service group took their place.
+/// push/pull/status/resolve) and the local `context assemble-moment`
+/// SSOT. The deferred `explore` and `publish` leaves, the exit-2
+/// `context assemble` guidance leaf, and the non-functional `sync world` /
+/// `sync retry` leaves are gone, and no local launcher or replacement service
+/// group took their place.
 ///
 /// Discriminating regression: before this change `platform explore …`,
 /// `platform publish` and `platform context assemble --world-id …` all parsed;
@@ -717,10 +724,16 @@ fn platform_retains_cloud_groups_without_local_launcher() {
         .get_output()
         .clone();
     let sync_help = String::from_utf8_lossy(&sync.stdout).into_owned();
-    for leaf in ["push", "pull", "status", "resolve", "world", "retry"] {
+    for leaf in ["push", "pull", "status", "resolve"] {
         assert!(
             cli_help::advertises(&sync_help, leaf),
             "v1.193 P1-T5: `platform sync` must retain the '{leaf}' leaf: {sync_help}"
+        );
+    }
+    for leaf in ["world", "retry"] {
+        assert!(
+            !cli_help::advertises(&sync_help, leaf),
+            "platform sync must not advertise the retired '{leaf}' leaf: {sync_help}"
         );
     }
 
@@ -739,7 +752,7 @@ fn platform_retains_cloud_groups_without_local_launcher() {
         "v1.193 P1-T5: `platform context` must retain the local assemble-moment SSOT: {context_help}"
     );
 
-    let removed: [&[&str]; 7] = [
+    let removed: [&[&str]; 9] = [
         &["platform", "explore", "browse"],
         &["platform", "explore", "search"],
         &["platform", "explore", "--help"],
@@ -747,6 +760,8 @@ fn platform_retains_cloud_groups_without_local_launcher() {
         &["platform", "publish", "--help"],
         &["platform", "context", "assemble", "--world-id", "wld_test"],
         &["platform", "context", "assemble", "--help"],
+        &["platform", "sync", "world", "fork"],
+        &["platform", "sync", "retry"],
     ];
     for args in removed {
         let output = Command::cargo_bin("nexus42")
