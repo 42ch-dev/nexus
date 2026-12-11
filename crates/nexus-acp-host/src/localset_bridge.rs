@@ -355,6 +355,9 @@ impl AdmissionCounters {
     }
 }
 
+#[cfg(test)]
+type ShutdownAckHook = Box<dyn FnOnce(oneshot::Sender<ShutdownEvidence>) + Send>;
+
 /// Bounded, bridge-owned control relay.
 ///
 /// Callers push here — including `Drop` paths that cannot await — and the
@@ -374,6 +377,8 @@ struct ControlRelay {
     /// never decrease, so tests and diagnostics can observe them race-free.
     accepted: AtomicU64,
     cancels_accepted: AtomicU64,
+    #[cfg(test)]
+    on_push: Mutex<Option<ShutdownAckHook>>,
 }
 
 /// Hard cap on messages held in the relay queue. Cancels coalesce per task, so
@@ -407,7 +412,7 @@ impl std::fmt::Debug for ControlRelay {
                 &self.cancels_accepted.load(Ordering::Acquire),
             )
             .field("notify", &self.notify)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -426,6 +431,8 @@ impl ControlRelay {
             closed: AtomicBool::new(false),
             accepted: AtomicU64::new(0),
             cancels_accepted: AtomicU64::new(0),
+            #[cfg(test)]
+            on_push: Mutex::new(None),
         }
     }
 
@@ -435,6 +442,8 @@ impl ControlRelay {
     /// out its deadline.
     #[must_use]
     fn push(&self, msg: ControlMessage) -> bool {
+        #[cfg(test)]
+        let is_shutdown = matches!(msg, ControlMessage::Shutdown { .. });
         {
             let Ok(mut state) = self.inner.lock() else {
                 return false;
@@ -463,6 +472,22 @@ impl ControlRelay {
             self.accepted.fetch_add(1, Ordering::AcqRel);
         }
         self.notify.notify_one();
+        #[cfg(test)]
+        if self.on_push.lock().unwrap().is_some() {
+            let queued = {
+                let mut state = self.inner.lock().unwrap();
+                let index = state.queue.iter().position(|queued| {
+                    is_shutdown && matches!(queued, ControlMessage::Shutdown { .. })
+                });
+                let queued = index.map(|index| state.queue.remove(index).unwrap());
+                drop(state);
+                queued
+            };
+            let hook = self.on_push.lock().unwrap().take();
+            if let (Some(ControlMessage::Shutdown { ack }), Some(hook)) = (queued, hook) {
+                hook(ack);
+            }
+        }
         true
     }
 
@@ -1024,8 +1049,7 @@ impl LocalSetBridge {
 
         let mut evidence = if let Some(control) = control {
             let (ack_tx, ack_rx) = oneshot::channel();
-            let sent = control.push(ControlMessage::Shutdown { ack: ack_tx })
-                && self.runtime_thread_alive();
+            let sent = control.push(ControlMessage::Shutdown { ack: ack_tx });
             if sent {
                 let acked = self.receive_shutdown_ack(ack_rx, deadline).await;
                 acked.unwrap_or_else(|| self.evidence_from_state())
@@ -1050,18 +1074,18 @@ impl LocalSetBridge {
     ) -> Option<ShutdownEvidence> {
         let ack_deadline = Instant::now() + deadline.saturating_duration_since(Instant::now());
         while Instant::now() < ack_deadline {
-            match ack_rx.try_recv() {
-                Ok(evidence) => return Some(evidence),
-                Err(oneshot::error::TryRecvError::Empty) => {}
-                Err(oneshot::error::TryRecvError::Closed) => {
+            match tokio::time::timeout(Duration::from_millis(10), &mut ack_rx).await {
+                Ok(Ok(evidence)) => return Some(evidence),
+                Ok(Err(_)) => {
                     warn!("LocalSet shutdown ack channel closed before evidence");
                     return None;
                 }
+                Err(_) => {
+                    if !self.runtime_thread_alive() {
+                        return ack_rx.try_recv().ok();
+                    }
+                }
             }
-            if !self.runtime_thread_alive() {
-                return None;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         None
     }
@@ -1179,18 +1203,15 @@ impl LocalSetBridge {
             guard.and_then(|g| g.as_ref().map(|rt| rt.control.clone()))
         };
 
-        let mut evidence = if let Some(control) = control {
-            let (ack_tx, ack_rx) = oneshot::channel();
-            let queued = control.push(ControlMessage::Shutdown { ack: ack_tx })
-                && self.runtime_thread_alive();
-            if !queued {
-                return self.evidence_from_state();
-            }
-            let acked = self.receive_shutdown_ack_sync(ack_rx, deadline);
-            acked.unwrap_or_else(|| self.evidence_from_state())
-        } else {
-            self.evidence_from_state()
-        };
+        let mut evidence = control.map_or_else(
+            || self.evidence_from_state(),
+            |control| {
+                let (ack_tx, ack_rx) = oneshot::channel();
+                let _ = control.push(ControlMessage::Shutdown { ack: ack_tx });
+                self.receive_shutdown_ack_sync(ack_rx, deadline)
+                    .unwrap_or_else(|| self.evidence_from_state())
+            },
+        );
 
         evidence = self.join_runtime_thread_sync(evidence, deadline);
         let stats = self.counters.stats();
@@ -1208,8 +1229,7 @@ impl LocalSetBridge {
         mut ack_rx: oneshot::Receiver<ShutdownEvidence>,
         deadline: Instant,
     ) -> Option<ShutdownEvidence> {
-        let ack_deadline = Instant::now() + deadline.saturating_duration_since(Instant::now());
-        while Instant::now() < ack_deadline {
+        while Instant::now() < deadline {
             match ack_rx.try_recv() {
                 Ok(evidence) => return Some(evidence),
                 Err(oneshot::error::TryRecvError::Empty) => {}
@@ -1743,59 +1763,87 @@ impl Drop for LocalSetBridge {
 mod tests {
     use super::*;
 
-    fn install_exited_thread(bridge: &LocalSetBridge) {
+    fn install_exited_thread(bridge: &LocalSetBridge, evidence: Option<ShutdownEvidence>) {
         let (work_tx, _work_rx) = mpsc::channel(MAX_PENDING_REQUESTS);
+        let control = Arc::new(ControlRelay::new());
         let handle = thread::spawn(|| {});
         while !handle.is_finished() {
             thread::yield_now();
         }
         bridge.counters.mark_thread_started();
+        if let Some(evidence) = evidence {
+            *control.on_push.lock().unwrap() = Some(Box::new(move |ack| {
+                ack.send(evidence).expect("deliver shutdown evidence");
+            }));
+        }
         *bridge.runtime.lock().unwrap() = Some(BridgeRuntime {
             work_tx,
-            control: Arc::new(ControlRelay::new()),
+            control,
             thread_handle: handle,
         });
+    }
+
+    fn queued_evidence() -> ShutdownEvidence {
+        ShutdownEvidence {
+            queued_at_shutdown: MAX_PENDING_REQUESTS,
+            queued_bytes_at_shutdown: MAX_PENDING_BYTES,
+            active_at_shutdown: MAX_ACTIVE_TASKS,
+            owned_at_shutdown: 2,
+            control_at_shutdown: 1,
+            ..ShutdownEvidence::default()
+        }
+    }
+
+    fn assert_shutdown_snapshot(evidence: &ShutdownEvidence) {
+        assert_eq!(evidence.queued_at_shutdown, MAX_PENDING_REQUESTS);
+        assert_eq!(evidence.queued_bytes_at_shutdown, MAX_PENDING_BYTES);
+        assert_eq!(evidence.active_at_shutdown, MAX_ACTIVE_TASKS);
+        assert_eq!(evidence.owned_at_shutdown, 2);
+        assert_eq!(evidence.control_at_shutdown, 1);
+        assert!(evidence.is_settled(), "{evidence:?}");
+        assert!(evidence.unsettled_pending().is_empty(), "{evidence:?}");
     }
 
     #[tokio::test]
     async fn async_shutdown_reads_ack_after_owning_thread_exits() {
         let bridge = LocalSetBridge::new();
-        install_exited_thread(&bridge);
-        let (ack, ack_rx) = oneshot::channel();
-        let evidence = bridge.receive_shutdown_ack(ack_rx, Instant::now() + SHUTDOWN_JOIN_BUDGET);
-        ack.send(ShutdownEvidence {
-            queued_at_shutdown: MAX_PENDING_REQUESTS,
-            queued_bytes_at_shutdown: MAX_PENDING_BYTES,
-            active_at_shutdown: MAX_ACTIVE_TASKS,
-            ..ShutdownEvidence::default()
-        })
-        .expect("deliver shutdown evidence");
-        let evidence = evidence.await.expect("ack must survive thread exit");
+        install_exited_thread(&bridge, Some(queued_evidence()));
 
-        assert_eq!(evidence.queued_at_shutdown, MAX_PENDING_REQUESTS);
-        assert_eq!(evidence.queued_bytes_at_shutdown, MAX_PENDING_BYTES);
-        assert_eq!(evidence.active_at_shutdown, MAX_ACTIVE_TASKS);
+        let evidence = bridge.shutdown().await;
+        assert_shutdown_snapshot(&evidence);
+        assert_eq!(bridge.settled_evidence(), Some(evidence));
     }
 
     #[test]
     fn sync_shutdown_reads_ack_after_owning_thread_exits() {
         let bridge = LocalSetBridge::new();
-        install_exited_thread(&bridge);
-        let (ack, ack_rx) = oneshot::channel();
-        ack.send(ShutdownEvidence {
-            queued_at_shutdown: MAX_PENDING_REQUESTS,
-            queued_bytes_at_shutdown: MAX_PENDING_BYTES,
-            active_at_shutdown: MAX_ACTIVE_TASKS,
-            ..ShutdownEvidence::default()
-        })
-        .expect("deliver shutdown evidence");
+        install_exited_thread(&bridge, Some(queued_evidence()));
 
-        let evidence = bridge
-            .receive_shutdown_ack_sync(ack_rx, Instant::now() + SHUTDOWN_JOIN_BUDGET)
-            .expect("ack must survive thread exit");
-        assert_eq!(evidence.queued_at_shutdown, MAX_PENDING_REQUESTS);
-        assert_eq!(evidence.queued_bytes_at_shutdown, MAX_PENDING_BYTES);
-        assert_eq!(evidence.active_at_shutdown, MAX_ACTIVE_TASKS);
+        let evidence = bridge.shutdown_sync();
+        assert_shutdown_snapshot(&evidence);
+        assert_eq!(bridge.settled_evidence(), Some(evidence));
+    }
+
+    #[tokio::test]
+    async fn async_shutdown_without_ack_after_thread_exit_settles_cleanly() {
+        let bridge = LocalSetBridge::new();
+        install_exited_thread(&bridge, None);
+
+        let evidence = bridge.shutdown().await;
+        assert_eq!(evidence.queued_at_shutdown, 0, "{evidence:?}");
+        assert!(evidence.is_settled(), "{evidence:?}");
+        assert!(evidence.unsettled_pending().is_empty(), "{evidence:?}");
+    }
+
+    #[test]
+    fn sync_shutdown_without_ack_after_thread_exit_settles_cleanly() {
+        let bridge = LocalSetBridge::new();
+        install_exited_thread(&bridge, None);
+
+        let evidence = bridge.shutdown_sync();
+        assert_eq!(evidence.queued_at_shutdown, 0, "{evidence:?}");
+        assert!(evidence.is_settled(), "{evidence:?}");
+        assert!(evidence.unsettled_pending().is_empty(), "{evidence:?}");
     }
 
     /// Install a runtime whose owning thread panics, so `JoinHandle::join()`
