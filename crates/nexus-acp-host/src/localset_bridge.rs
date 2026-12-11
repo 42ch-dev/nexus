@@ -355,6 +355,12 @@ impl AdmissionCounters {
     }
 }
 
+fn take_delivered_ack(
+    ack_rx: &mut oneshot::Receiver<ShutdownEvidence>,
+) -> Option<ShutdownEvidence> {
+    ack_rx.try_recv().ok()
+}
+
 #[cfg(test)]
 type ShutdownAckHook = Box<dyn FnOnce(oneshot::Sender<ShutdownEvidence>) + Send>;
 
@@ -473,15 +479,10 @@ impl ControlRelay {
         }
         self.notify.notify_one();
         #[cfg(test)]
-        if self.on_push.lock().unwrap().is_some() {
+        if is_shutdown && self.on_push.lock().unwrap().is_some() {
             let queued = {
                 let mut state = self.inner.lock().unwrap();
-                let index = state.queue.iter().position(|queued| {
-                    is_shutdown && matches!(queued, ControlMessage::Shutdown { .. })
-                });
-                let queued = index.map(|index| state.queue.remove(index).unwrap());
-                drop(state);
-                queued
+                state.queue.pop_back()
             };
             let hook = self.on_push.lock().unwrap().take();
             if let (Some(ControlMessage::Shutdown { ack }), Some(hook)) = (queued, hook) {
@@ -1082,7 +1083,7 @@ impl LocalSetBridge {
                 }
                 Err(_) => {
                     if !self.runtime_thread_alive() {
-                        return ack_rx.try_recv().ok();
+                        return take_delivered_ack(&mut ack_rx);
                     }
                 }
             }
@@ -1236,7 +1237,7 @@ impl LocalSetBridge {
                 Err(oneshot::error::TryRecvError::Closed) => return None,
             }
             if !self.runtime_thread_alive() {
-                return None;
+                return take_delivered_ack(&mut ack_rx);
             }
             thread::sleep(Duration::from_millis(5));
         }
@@ -1844,6 +1845,18 @@ mod tests {
         assert_eq!(evidence.queued_at_shutdown, 0, "{evidence:?}");
         assert!(evidence.is_settled(), "{evidence:?}");
         assert!(evidence.unsettled_pending().is_empty(), "{evidence:?}");
+    }
+
+    #[test]
+    fn delivered_ack_is_read_after_dead_thread_detection() {
+        let bridge = LocalSetBridge::new();
+        install_exited_thread(&bridge, None);
+        let (ack, mut ack_rx) = oneshot::channel();
+        ack.send(queued_evidence())
+            .expect("deliver shutdown evidence");
+
+        let evidence = take_delivered_ack(&mut ack_rx).expect("delivered ack must survive");
+        assert_eq!(evidence.queued_at_shutdown, MAX_PENDING_REQUESTS);
     }
 
     /// Install a runtime whose owning thread panics, so `JoinHandle::join()`
