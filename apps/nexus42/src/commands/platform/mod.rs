@@ -33,7 +33,7 @@ pub enum PlatformCommand {
         command: Box<context::ContextCommand>,
     },
 
-    /// Synchronize workspace with platform (pull, push, status, resolve, world, retry)
+    /// Synchronize workspace with platform (pull, push, status, resolve)
     Sync {
         #[command(subcommand)]
         command: SyncCommand,

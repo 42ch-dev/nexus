@@ -11,8 +11,6 @@
 //! - **Pull**: fetches bundles via `SyncClient::pull_bundles`
 //! - **Status/Resolve**: reads/writes the local outbox (`Outbox` backed by `state.db`)
 
-pub mod world;
-
 use crate::config::CliConfig;
 use crate::domain::runtime_guard;
 use crate::errors::Result;
@@ -91,18 +89,6 @@ pub enum SyncCommand {
         /// Skip confirmation prompt (for automation/scripts)
         #[arg(long)]
         force: bool,
-    },
-
-    /// World fork and snapshot (migrated from `nexus42 world`)
-    World {
-        #[command(subcommand)]
-        command: world::WorldCommand,
-    },
-
-    /// Retry a failed sync operation (coming soon)
-    Retry {
-        /// Bundle ID to retry
-        bundle_id: Option<String>,
     },
 }
 
@@ -309,17 +295,6 @@ pub async fn run(cmd: SyncCommand, config: &CliConfig) -> Result<()> {
                 }
             }
         }
-        SyncCommand::World { command } => {
-            world::run(command).await?;
-        }
-        SyncCommand::Retry { bundle_id } => match bundle_id {
-            Some(id) => {
-                println!("Coming soon: `sync retry` — retry failed bundle: {id}");
-            }
-            None => {
-                println!("Coming soon: `sync retry` — retry all failed bundles.");
-            }
-        },
     }
 
     Ok(())
