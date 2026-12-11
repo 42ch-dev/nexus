@@ -852,24 +852,6 @@ async fn extract_via_llm(
 }
 
 /// Build a [`KbCandidate`] from one LLM-returned candidate JSON object,
-/// scoped to the novel `work_profile`.
-///
-/// Convenience wrapper around [`candidate_from_llm_json_for_profile`] with
-/// `work_profile = "novel"`. Kept for backward compatibility with existing
-/// novel-only callers that don't carry a work-profile parameter, and for
-/// `#[cfg(test)]` usage validating the novel path unchanged.
-///
-/// `pub(crate)`: reused by `tasks::LlmExtractTask` so there is a single
-/// LLM→KbCandidate mapping across the review-time hook and the task.
-// V1.55 P2 fix-wave (F-001): production callers now use
-// candidate_from_llm_json_for_profile directly; this wrapper remains for
-// tests and backward compatibility. lib dead_code warning suppressed.
-#[allow(dead_code)]
-pub(crate) fn candidate_from_llm_json(c: &serde_json::Value) -> Option<KbCandidate> {
-    candidate_from_llm_json_for_profile(c, "novel")
-}
-
-/// Build a [`KbCandidate`] from one LLM-returned candidate JSON object,
 /// producing a `proposed_payload` shaped for the given `work_profile`.
 ///
 /// Returns `None` when `canonical_name` is missing/empty (no point persisting
@@ -888,9 +870,8 @@ pub(crate) fn candidate_from_llm_json(c: &serde_json::Value) -> Option<KbCandida
 /// `source_quote`, `confidence`) so the adopt CLI can read them from either the
 /// dedicated columns or the JSON (llm-extract.md §3.1).
 ///
-/// V1.55 P2 fix-wave (F-001): extracted from the body of the former
-/// `candidate_from_llm_json` so game-bible extraction paths can call this
-/// with `work_profile = "game_bible"`.
+/// V1.55 P2 fix-wave (F-001): extracted from the former novel-only builder so
+/// every profile (novel, game bible, script) uses one materialization path.
 pub(crate) fn candidate_from_llm_json_for_profile(
     c: &serde_json::Value,
     work_profile: &str,
@@ -2397,7 +2378,7 @@ mod tests {
         assert_eq!(block_type_to_novel_category("nonsense"), "foundation");
     }
 
-    // ── V1.51 T-A P0: candidate_from_llm_json builder ─────────────────────────
+    // ── V1.51 T-A P0: candidate materialization ──────────────────────────────
 
     #[test]
     fn candidate_from_llm_json_builds_full_payload() {
@@ -2408,7 +2389,8 @@ mod tests {
             "confidence": 0.92,
             "source_quote": "...the eastern gate groaned open...",
         });
-        let built = candidate_from_llm_json(&c).expect("canonical_name present");
+        let built =
+            candidate_from_llm_json_for_profile(&c, "novel").expect("canonical_name present");
         assert_eq!(built.canonical_name_guess, "Azure Gate");
         assert_eq!(built.block_type, "scene");
         assert_eq!(built.confidence, Some(0.92));
@@ -2438,7 +2420,7 @@ mod tests {
             "confidence": 0.5,
             "source_quote": "q",
         });
-        assert!(candidate_from_llm_json(&c).is_none());
+        assert!(candidate_from_llm_json_for_profile(&c, "novel").is_none());
     }
 
     #[test]
@@ -2449,7 +2431,7 @@ mod tests {
             "confidence": 1.7,
             "source_quote": "q",
         });
-        let built = candidate_from_llm_json(&c).unwrap();
+        let built = candidate_from_llm_json_for_profile(&c, "novel").unwrap();
         assert_eq!(built.confidence, Some(1.0));
     }
 
@@ -2458,7 +2440,7 @@ mod tests {
         // Only canonical_name is required; block_type defaults to character,
         // confidence/source_quote to None.
         let c = serde_json::json!({"canonical_name": "Y"});
-        let built = candidate_from_llm_json(&c).unwrap();
+        let built = candidate_from_llm_json_for_profile(&c, "novel").unwrap();
         assert_eq!(built.block_type, "character");
         assert_eq!(built.confidence, None);
         assert_eq!(built.source_quote, None);
@@ -2550,13 +2532,14 @@ mod tests {
 
     #[test]
     fn candidate_from_llm_json_novel_profile_still_works() {
-        // Regression: the novel wrapper must produce novel_category as before.
+        // Regression: the novel profile must produce novel_category as before.
         let c = serde_json::json!({
             "canonical_name": "Azure Gate",
             "block_type": "scene",
             "confidence": 0.92,
         });
-        let built = candidate_from_llm_json(&c).expect("canonical_name present");
+        let built =
+            candidate_from_llm_json_for_profile(&c, "novel").expect("canonical_name present");
         let payload: serde_json::Value = serde_json::from_str(&built.proposed_payload).unwrap();
         assert_eq!(payload["attributes"]["novel_category"], "location");
         assert!(
