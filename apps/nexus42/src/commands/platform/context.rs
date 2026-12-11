@@ -28,6 +28,9 @@ use nexus_moment_context_assembly::cloud_stage::{
     AssembleMetadata, MemoryItemRef, TimelineEventRef,
 };
 
+/// Stage-0 keyword read uses the retained fragment-list page bound (50).
+const FRAGMENT_KEYWORD_LIMIT: usize = 50;
+
 #[derive(Debug, Subcommand)]
 pub enum ContextCommand {
     /// Assemble three-domain Moment context from local persistent stores (SSOT)
@@ -324,7 +327,7 @@ async fn build_stage0_from_local(
         )
     })?;
 
-    let (personality, experience, long_term_memories) =
+    let (personality, experience, long_term_memories, fragment_keywords) =
         with_read_only_core(config, async |core, principal| {
             let soul = core
                 .get_creator_soul(principal)
@@ -341,19 +344,35 @@ async fn build_stage0_from_local(
                 .list_creator_memories(principal)
                 .await
                 .map_err(map_core_error)?;
+            let fragment_keywords = if include_fragments {
+                match core
+                    .list_memory_fragments(principal, None, None, FRAGMENT_KEYWORD_LIMIT)
+                    .await
+                {
+                    Ok(response) => response
+                        .fragments
+                        .into_iter()
+                        .flat_map(|fragment| fragment.keywords)
+                        .collect(),
+                    Err(error) => {
+                        tracing::debug!(
+                            %error,
+                            "memory fragment keywords unavailable; omitting section"
+                        );
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
             Ok((
                 document.personality.unwrap_or_default(),
                 document.experience.unwrap_or_default(),
                 stage0_memories(records),
+                fragment_keywords,
             ))
         })
         .await?;
-
-    let fragment_keywords = if include_fragments {
-        collect_fragment_keywords(config).await
-    } else {
-        Vec::new()
-    };
 
     Ok(Stage0Assembly {
         personality,
@@ -425,61 +444,6 @@ fn build_two_stage_from_local(
         max_tokens: local.max_tokens,
         runtime_mode: *mode.inner(),
     }
-}
-
-/// Best-effort collection of fragment keywords from the daemon.
-/// Returns empty vec if daemon is unavailable or endpoint doesn't exist (404).
-async fn collect_fragment_keywords(config: &CliConfig) -> Vec<String> {
-    let url = format!("{}/v1/daemon/memory/fragments", config.daemon_url);
-
-    let response = match reqwest::Client::new()
-        .get(&url)
-        .timeout(std::time::Duration::from_secs(3))
-        .send()
-        .await
-    {
-        Ok(resp) => resp,
-        Err(e) => {
-            tracing::debug!(error = %e, "Failed to reach daemon for fragment keywords");
-            return Vec::new();
-        }
-    };
-
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        tracing::debug!("Daemon does not implement /v1/daemon/memory/fragments, skipping");
-        return Vec::new();
-    }
-
-    if !response.status().is_success() {
-        tracing::debug!(
-            status = %response.status(),
-            "Unexpected status from fragment keywords endpoint"
-        );
-        return Vec::new();
-    }
-
-    let data: serde_json::Value = match response.json().await {
-        Ok(d) => d,
-        Err(e) => {
-            tracing::debug!(error = %e, "Failed to parse fragment keywords response");
-            return Vec::new();
-        }
-    };
-
-    let mut keywords = Vec::new();
-    if let Some(fragments) = data.get("fragments").and_then(|v| v.as_array()) {
-        for fragment in fragments {
-            if let Some(kws) = fragment.get("keywords").and_then(|v| v.as_array()) {
-                for kw in kws {
-                    if let Some(s) = kw.as_str() {
-                        keywords.push(s.to_string());
-                    }
-                }
-            }
-        }
-    }
-
-    keywords
 }
 
 /// Open a shared `SqlitePool` for persistent stores.
