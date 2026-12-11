@@ -48,7 +48,7 @@ sysinfo = { version = "0.40.1", default-features = false, features = ["system"] 
 
 # v1.193 P2-T13: the `connect-client` feature retired with the Model A
 # `nexus_mcp_stdio_server` factory (deleted in P1-T6). The generic ACP
-# `mcp_servers` descriptors stay feature-free in `src/client.rs`/`skills.rs`.
+# `mcp_servers` descriptors stay feature-free in `src/client.rs`.
 
 [dev-dependencies]
 tokio = { workspace = true }
