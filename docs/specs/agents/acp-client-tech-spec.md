@@ -169,12 +169,6 @@ For implementer reference, the ACP protocol lifecycle:
 - `fs/write_text_file`, `fs/read_text_file`: Agent reads/writes files. No handler is registered, so these requests are refused.
 - `terminal/create`, `terminal/output`, `terminal/release`, `terminal/wait_for_exit`, `terminal/kill`: Terminal management. No handler is registered, so these requests are refused. Capability status is described in §2.
 
-### Appendix B: Residual Findings
-
-> **Durable roadmap:** DR-20, DR-21, DR-22 (ACP-R3..R11: daemon-mediated tool access + permission policy, session persistence, `terminal.kill`/`terminal.wait_for_exit`, `slash_commands`, `agent_plan`, persistent skills manifest, binary auto-update, `session.modes`).
->
-> Verify against current behavior before picking up.
-
 ## Invariants
 
 The normative constraints for this surface are stated in §Current state; a change must not break them.
