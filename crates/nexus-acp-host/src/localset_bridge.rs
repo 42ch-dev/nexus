@@ -1184,16 +1184,18 @@ impl LocalSetBridge {
             guard.and_then(|g| g.as_ref().map(|rt| rt.control.clone()))
         };
 
-        let mut evidence = if let Some(control) = control {
-            let (ack_tx, ack_rx) = oneshot::channel();
-            if !control.push(ControlMessage::Shutdown { ack: ack_tx }) {
-                return self.evidence_from_state();
-            }
-            self.receive_shutdown_ack_sync(ack_rx, deadline)
-                .unwrap_or_else(|| self.evidence_from_state())
-        } else {
-            self.evidence_from_state()
-        };
+        let mut evidence = control.map_or_else(
+            || self.evidence_from_state(),
+            |control| {
+                let (ack_tx, ack_rx) = oneshot::channel();
+                if control.push(ControlMessage::Shutdown { ack: ack_tx }) {
+                    self.receive_shutdown_ack_sync(ack_rx, deadline)
+                        .unwrap_or_else(|| self.evidence_from_state())
+                } else {
+                    self.evidence_from_state()
+                }
+            },
+        );
 
         evidence = self.join_runtime_thread_sync(evidence, deadline);
         let stats = self.counters.stats();
@@ -1841,6 +1843,24 @@ mod tests {
         assert_eq!(evidence.queued_at_shutdown, 0, "{evidence:?}");
         assert!(evidence.is_settled(), "{evidence:?}");
         assert!(evidence.unsettled_pending().is_empty(), "{evidence:?}");
+    }
+
+    #[test]
+    fn sync_shutdown_settles_when_relay_refuses_push() {
+        let bridge = LocalSetBridge::new();
+        install_exited_thread(&bridge);
+        bridge
+            .runtime
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .control
+            .close();
+
+        let evidence = bridge.shutdown_sync();
+        assert!(evidence.is_settled(), "{evidence:?}");
+        assert_eq!(bridge.settled_evidence(), Some(evidence));
     }
 
     /// Install a runtime whose owning thread panics, so `JoinHandle::join()`
