@@ -35,7 +35,7 @@ use crate::paths;
 use clap::Subcommand;
 use memory::MemoryCommand;
 use nexus_cloud_sync::platform_client::{PlatformClient, VerifyStatus};
-use nexus_contracts::{Creator, SetActiveWorkspaceRequest};
+use nexus_contracts::SetActiveWorkspaceRequest;
 use nexus_core::CoreHomeService;
 use nexus_knowledge::world_kb::KbStore;
 use soul::SoulCommand;
@@ -1433,38 +1433,6 @@ async fn rotate_credentials(config: &CliConfig, creator_id: Option<String>) -> R
     });
 
     auth::creator_auth::rotate_credentials(config, &id).await
-}
-
-/// Cache a Creator locally in `SQLite`
-#[allow(dead_code)]
-async fn cache_creator_locally(creator: &Creator) -> Result<()> {
-    use crate::config::state_db_path;
-    let db_path = state_db_path()?;
-
-    if let Some(parent) = db_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-
-    let pool = crate::db::Schema::init(&db_path).await?;
-
-    let cached_at = chrono::Utc::now().to_rfc3339();
-    let data = serde_json::to_string(creator)?;
-    let status_str = creator.status.as_str();
-    let creator_id = &*creator.creator_id;
-    let display_name = &*creator.display_name;
-    sqlx::query!(
-        "INSERT OR REPLACE INTO creators (creator_id, display_name, status, cached_at, data)
-         VALUES (?, ?, ?, ?, ?)",
-        creator_id,
-        display_name,
-        status_str,
-        cached_at,
-        data
-    )
-    .execute(&pool)
-    .await?;
-
-    Ok(())
 }
 
 #[cfg(test)]
