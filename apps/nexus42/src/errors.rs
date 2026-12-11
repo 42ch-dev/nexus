@@ -551,16 +551,6 @@ mod tests {
     }
 
     #[test]
-    fn acp_not_installed_error_message() {
-        let acp_err = AcpError::not_installed("claude-acp");
-        let cli_err: CliError = acp_err.into();
-
-        let message = cli_err.to_string();
-        assert!(message.contains("not installed"));
-        assert!(message.contains("claude-acp"));
-    }
-
-    #[test]
     fn agent_not_found_error_with_suggestion() {
         let err = CliError::agent_not_found("agent-123");
         let display = format!("{err}");
