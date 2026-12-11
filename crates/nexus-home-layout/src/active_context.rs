@@ -314,14 +314,6 @@ pub fn read_memory_provider_config(
     })
 }
 
-/// Read `active_creator_id` without failing on missing config.
-#[must_use]
-pub fn try_active_creator_id(nexus_root: &Path) -> Option<String> {
-    CliConfigSnapshot::load(nexus_root)
-        .ok()
-        .and_then(|cfg| cfg.active_creator_id)
-}
-
 /// Returns `None` when no creator is selected.
 #[must_use]
 pub fn try_resolve_state_db_path(user_home: &Path, nexus_root: &Path) -> Option<PathBuf> {
