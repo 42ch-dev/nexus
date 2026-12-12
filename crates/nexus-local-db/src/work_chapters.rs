@@ -2033,6 +2033,10 @@ fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
                 open_indent = Some(indent);
                 region.push_str(text);
             } else {
+                tracing::warn!(
+                    path = %path.display(),
+                    "chapter file has a preamble before frontmatter; frontmatter ignored"
+                );
                 break;
             }
         }
