@@ -541,6 +541,7 @@ fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, St
 
     let mut refs = Vec::new();
     let mut in_block = false;
+    let mut key_indent = 0;
     let mut seen_key = false;
     let mut closed = false;
     for line in lines {
@@ -564,13 +565,11 @@ fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, St
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            if indent > 0 {
+            if indent <= key_indent {
+                in_block = false;
+            } else {
                 return Err("world_refs must be a list".to_string());
             }
-            in_block = false;
-        }
-        if indent > 0 {
-            continue;
         }
         let Some((key, rest)) = trimmed.split_once(':') else {
             continue;
@@ -591,6 +590,7 @@ fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, St
             return Err("duplicate world_refs key".to_string());
         }
         seen_key = true;
+        key_indent = indent;
         let value = rest.trim();
         if value.is_empty() || value.starts_with('#') {
             in_block = true;
@@ -674,11 +674,15 @@ mod tests {
     }
 
     #[test]
-    fn parse_world_refs_ignores_nested_world_refs_key() {
+    fn parse_world_refs_reads_indented_keys() {
         assert_eq!(
-            parse_frontmatter_world_refs("---\nmeta:\n  world_refs: [\"char_a\"]\n---\nBody")
+            parse_frontmatter_world_refs("---\n  world_refs: [\"char_a\"]\n---\nBody").unwrap(),
+            Some(vec!["char_a".to_string()])
+        );
+        assert_eq!(
+            parse_frontmatter_world_refs("---\nmeta:\n  \"world_refs\": [\"char_a\"]\n---\nBody")
                 .unwrap(),
-            Some(Vec::new())
+            Some(vec!["char_a".to_string()])
         );
     }
 
@@ -1230,6 +1234,43 @@ Body text here.";
         .expect_err("a quoted world_refs key must not bypass the gate");
 
         assert_eq!(chapter_status(&pool, "wrk_refs_quoted").await, "draft");
+    }
+
+    /// A uniformly indented `world_refs` key must still be validated.
+    #[tokio::test]
+    async fn finalize_blocks_invalid_refs_under_indented_key() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_indented",
+            "wld_refs_indented",
+            "my-novel",
+            "[]",
+        )
+        .await;
+        let body_path = dir.path().join("Works/my-novel/Stories/ch01-ch01.md");
+        std::fs::write(
+            &body_path,
+            "---\n  status: draft\n  world_refs: [\"char_missing\"]\n---\nBody",
+        )
+        .unwrap();
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_indented",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .expect_err("an indented world_refs key must not bypass the gate");
+
+        assert_eq!(chapter_status(&pool, "wrk_refs_indented").await, "draft");
     }
 
     /// §3.5.1.4: empty `world_refs` needs no World/KB resolution.
