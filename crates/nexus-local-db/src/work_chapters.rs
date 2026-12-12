@@ -783,11 +783,6 @@ fn closes_frontmatter(line: &str, open_indent: usize) -> bool {
 /// chapter file itself.
 #[must_use]
 pub fn render_frontmatter_status(content: &str, status: &str) -> Option<String> {
-    // Only process files that start with a frontmatter delimiter.
-    if !content.trim_start().starts_with("---") {
-        return None;
-    }
-
     let mut output = Vec::new();
     let mut open_indent: Option<usize> = None;
     let mut status_set = false;
@@ -814,9 +809,12 @@ pub fn render_frontmatter_status(content: &str, status: &str) -> Option<String> 
                 }
                 continue;
             }
-            if let Some(indent) = frontmatter_open_indent(line) {
-                open_indent = Some(indent);
+            if line.trim().is_empty() {
+                output.push(line.to_string());
+                continue;
             }
+            let indent = frontmatter_open_indent(line)?;
+            open_indent = Some(indent);
             output.push(line.to_string());
             continue;
         }
@@ -1995,12 +1993,12 @@ fn parse_chapter_from_filename(filename: &str) -> Option<i32> {
 /// the rest of the file is UTF-8.
 ///
 /// Returns the frontmatter region; the body is never retained or decoded into a
-/// string. An unclosed block extends to EOF. A file whose first non-blank line
-/// is not a delimiter stops region capture there (it has no frontmatter), while
-/// its body is still read and validated. Body bytes are validated with a
-/// fixed-size scratch buffer that carries an incomplete UTF-8 sequence into the
-/// next chunk, so an invalid body still skips the chapter and scratch memory
-/// stays constant regardless of body line length.
+/// string. An unclosed block, or a file with no delimiter at all, extends to
+/// EOF. A preamble before the opening delimiter is tolerated for legacy files.
+/// Body bytes are validated with a fixed-size scratch buffer that carries an
+/// incomplete UTF-8 sequence into the next chunk, so an invalid body still
+/// skips the chapter and scratch memory stays constant regardless of body line
+/// length.
 fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
     use std::io::{BufRead, Read};
 
@@ -2031,13 +2029,8 @@ fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
             if closes_frontmatter(text, indent) {
                 break;
             }
-        } else if !text.trim().is_empty() {
-            if let Some(indent) = frontmatter_open_indent(text) {
-                open_indent = Some(indent);
-            } else {
-                // Body text before any delimiter: there is no frontmatter block.
-                break;
-            }
+        } else if let Some(indent) = frontmatter_open_indent(text) {
+            open_indent = Some(indent);
         }
     }
     let mut scratch = [0u8; CHUNK];
@@ -2090,12 +2083,8 @@ fn parse_frontmatter(content: &str) -> std::collections::HashMap<String, String>
                     .to_string();
                 map.insert(key, value);
             }
-        } else if !line.trim().is_empty() {
-            if let Some(indent) = frontmatter_open_indent(line) {
-                open_indent = Some(indent);
-            } else {
-                break;
-            }
+        } else if let Some(indent) = frontmatter_open_indent(line) {
+            open_indent = Some(indent);
         }
     }
 
@@ -3106,6 +3095,24 @@ mod tests {
         assert_eq!(
             frontmatter_region("Body first\n---\nstatus: draft\n---\n"),
             FrontmatterRegion::Absent
+        );
+    }
+
+    #[test]
+    fn parse_frontmatter_reads_fields_after_a_preamble() {
+        let parsed = parse_frontmatter(
+            "preamble line\n---\nvolume: 2\nstatus: finalized\nword_count: 42\n---\nBody",
+        );
+        assert_eq!(parsed.get("volume").map(String::as_str), Some("2"));
+        assert_eq!(parsed.get("status").map(String::as_str), Some("finalized"));
+        assert_eq!(parsed.get("word_count").map(String::as_str), Some("42"));
+    }
+
+    #[test]
+    fn render_frontmatter_status_rejects_a_later_delimiter() {
+        assert!(
+            render_frontmatter_status("----\nstatus: draft\n---\nBody", "finalized").is_none(),
+            "the writer must not rewrite a line the region readers treat as absent"
         );
     }
 
