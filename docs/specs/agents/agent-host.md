@@ -467,7 +467,7 @@ The TS provider (`packages/nexus-provider-acp`) follows the same policy: it deni
 
 When a provider does not support model/mode changes at the SDK level:
 - **Option A (implement with fallback)**: use ACP SDK config-option APIs. If the provider rejects with protocol error (-32603 or -32602), apply graceful fallback — emit `Status` warning and continue with default (only when `allow_model_fallback = true`). Borrowed from OpenDesign `acp.ts` model switching pattern.
-- **Option B (remove claim)**: set `set_model = false` and `set_mode = false` in the static descriptor. Only enable after successful ACP initialize negotiation confirms support.
+- **Option B (remove claim)**: keep `set_model = false` and `set_mode = false` in the static descriptor when the adapter cannot deliver them. A later upgrade needs its own implementation and test; it must not be inferred from initialize alone.
 
 **Key constraint**: the descriptor must never claim what the adapter cannot deliver.
 
@@ -963,9 +963,11 @@ Runtime-relevant ACP capabilities:
 `session_restore`, prompt modalities control `images` / `audio` /
 `embedded_context`, and MCP transports control `mcp_http` / `mcp_sse`.
 Protocol-baseline fields (text prompts, streaming, cancellation, structured
-tool calls, `set_mode`, diagnostics) remain static; `set_model` stays `false`
-until dynamic config-option discovery succeeds (§4.1.4). An unadvertised
-runtime capability is negotiated to `false`, never silently upgraded.
+tool calls, `set_mode`, diagnostics) remain static. `set_model` remains
+`false` in the descriptor; `SetModel` is attempted only when the connected
+agent exposes a Model config option and is never advertised ahead of that
+discovery. An unadvertised runtime capability is negotiated to `false`, never
+silently upgraded.
 
 #### 13.4 Permission requests
 
