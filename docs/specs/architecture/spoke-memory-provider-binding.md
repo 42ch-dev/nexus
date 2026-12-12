@@ -235,7 +235,7 @@ No memory text, request bodies, identity seeds, or proofs are copied into recove
 
 `memory-remote` is the smallest opt-in client cohort. It enables only the optional `spoke-connect` remote adapter, `tokio-tungstenite`, `futures-util`, and `ed25519-dalek` edges required by this client. Base core retains pure endpoint and credential-file validation without a Connect edge.
 
-Under `memory-remote`, `connect/mod.rs` exposes `ws_transport`; accept/session/peer-control modules remain under their existing cohorts, and `memory_remote.rs` is the remote client module. The feature does not enable `execution`, `connect-host`, `connect-client`, rmcp, cloud-sync, or cloud-domain. The pre-existing `nexus-cloud-sync legacy-sync` dependency is unrelated and unchanged.
+Under `memory-remote`, `connect/mod.rs` exposes `ws_transport`; accept/session/peer-control modules remain under their existing cohorts, and `memory_remote.rs` is the remote client module. The feature does not enable `execution`, `connect-host`, `connect-client`, rmcp, or cloud-sync. The pre-existing `nexus-cloud-sync legacy-sync` dependency is unrelated and unchanged.
 
 Default `nexus-core` has no Connect edge. Dependency review compares feature-off and feature-on graphs rather than asserting that unrelated workspace crates never contain cloud dependencies.
 

@@ -52,7 +52,7 @@ Global
 1. Every scoped entity MUST have exactly one canonical owning scope.
 2. Scope containment is strict and directional: lower scopes may reference ancestor IDs, but they MUST NOT claim ownership outside their parent chain.
 3. `World`, `Timeline`, `Event`, and `Moment` are narrative scopes. Their domain logic belongs to the local/narrative product line, not to cloud transport.
-4. `User` and `Pairing` are cloud-domain concepts. Cloud transport MUST use `nexus-cloud-domain` for their invariants.
+4. `User` and `Pairing` are platform-owned cloud concepts. Their domain invariants are owned by the private `nexus-platform`; this repo keeps only the wire schemas in `schemas/domain/` and generated types in `nexus-contracts`.
 5. Local `workspace_slug` is a storage partition under the active Creator. It can bind or stage multiple Worlds, but it is not a canonical entity scope in this hierarchy.
 
 #### 1.4 Three-Layer Timeline projection (Normative)
@@ -151,7 +151,7 @@ No new scope-ownership rule. No new uniqueness constraint. No new transition rul
 | Scope | Entity types that live here | Primary owner crate(s) |
 | --- | --- | --- |
 | `Global` | Schema bundle identity, contract schema versions, product-wide command/capability names, global runtime constants | `nexus-contracts`; `nexus42` for the CLI and headless `nexus-runtime` process (`apps/nexus42/src/bin/nexus-runtime.rs`) |
-| `User` | User account/profile, platform session, Pairing records. The former user-level knowledge index and user-global reference corpus were retired in V1.231 (ADR K1) and are not entity types | `nexus-cloud-domain` for User/Pairing invariants; `nexus-cloud-sync` for HTTP transport |
+| `User` | User account/profile, platform session, Pairing records. The former user-level knowledge index and user-global reference corpus were retired in V1.231 (ADR K1) and are not entity types | `nexus-contracts` for wire types; platform-owned invariants (`nexus-platform`); `nexus-cloud-sync` for HTTP transport |
 | `Creator` | Creator aggregate, Creator credentials/cache records, active Creator selection, workspace registrations, SOUL, long-term memory, review queue/personality I/O | `nexus-creator`; `nexus-creator-memory`; `nexus-home-layout`; `nexus-local-db` for local persistence mechanics |
 | `World` | World aggregate, world membership, fork branches, story manifests, manuscript state/projections, narrative KB graph, KnowledgeEntries, SourceAnchors | `nexus-narrative`; `nexus-knowledge` for KB graph insertion/query and KnowledgeEntry/SourceAnchor logic |
 | `Timeline` | Timeline branches/ordered history, timeline events, fork positions, recent timeline query projections | `nexus-narrative` |
@@ -218,8 +218,7 @@ explicitly declares uniqueness.
 | `nexus-contracts` | Cross-scope type foundation | Owns generated wire types and local DTOs. No business logic, no I/O, no parallel duplicate DTOs in application crates. |
 | `nexus-home-layout` | Storage paths for `User`/`Creator` local material | Owns stable `~/.nexus42/` path helpers only. It does not own entity invariants. |
 | `nexus-local-db` | Storage mechanics across Creator/workspace working copies | Owns SQLite initialization, migration, versioning, and shared local persistence APIs. It does not own narrative or User semantics. |
-| `nexus-cloud-domain` | `User`, `Pairing` | Owns User/Pairing domain invariants and mappings from contract types. No HTTP transport. |
-| `nexus-cloud-sync` | Cloud transport for User/Pairing and sync bundles | Owns platform HTTP and sync transport. It MUST use `nexus-cloud-domain` for User/Pairing invariants instead of reimplementing or bypassing them; current Cargo wiring includes this dependency. |
+| `nexus-cloud-sync` | Cloud transport for User/Pairing and sync bundles | Owns platform HTTP and sync transport. It must not reimplement or bypass platform-owned User/Pairing invariants; no local cloud-domain logic crate is wired. |
 | `nexus-creator` | `Creator` | Owns Creator aggregate logic, credential/cache hooks, active Creator local state, and conversions over contract types. No platform HTTP. |
 | `nexus-creator-memory` | `Creator` memory subdomain | Owns SOUL, long-term memory, review, and personality/experience I/O under Creator scope. |
 | `nexus-knowledge` | `World` (narrative KB) | World-scoped narrative knowledge crate (formerly the World tier of the merged `nexus-kb`): narrative KnowledgeEntries, SourceAnchors, graph insertion/query, narrative KB lifecycle; holds spoke `KnowledgeEntry` natively with `extensions.nexus` accessors via `nexus-spoke-adapter`. The former User-scoped tier (global knowledge/reference indexing and storage) was retired in V1.231 with `knowledge_entries` and `reference_sources` (ADR K1); the crate is World-KB-only. Does not own Creator memory semantics. |
@@ -909,7 +908,7 @@ operation is explicitly being performed.
 Cloud transport may synchronize or fetch representations of multiple scopes, but it
 does not own their domain invariants. In particular:
 
-- User/Pairing invariants go through `nexus-cloud-domain`.
+- User/Pairing invariants are platform-owned; this repo keeps only wire schemas and generated types.
 - Narrative World/Timeline/Event/KB invariants go through `nexus-narrative` and `nexus-knowledge`.
 - Moment assembly remains `nexus-moment-context-assembly`; optional cloud Stage-1 is an input source, not a replacement owner.
 
