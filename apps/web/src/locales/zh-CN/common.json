@@ -63,8 +63,6 @@
     "requestFailed": "请求失败",
     "couldNotCreateWork": "无法创建作品",
     "couldNotUpdateWork": "无法更新作品",
-    "couldNotDeleteWork": "无法删除作品",
-    "couldNotDeleteWorld": "无法删除世界",
     "couldNotCreateWorld": "无法创建世界",
     "couldNotCreateSchedule": "无法创建日程",
     "couldNotCreateFork": "无法创建分支",

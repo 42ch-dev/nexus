@@ -63,8 +63,6 @@
     "requestFailed": "Request failed",
     "couldNotCreateWork": "Could not create Work",
     "couldNotUpdateWork": "Could not update Work",
-    "couldNotDeleteWork": "Could not delete Work",
-    "couldNotDeleteWorld": "Could not delete World",
     "couldNotCreateWorld": "Could not create World",
     "couldNotCreateSchedule": "Could not create schedule",
     "couldNotCreateFork": "Could not create branch",
