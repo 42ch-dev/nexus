@@ -541,7 +541,7 @@ fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, St
 
     let mut refs = Vec::new();
     let mut in_block = false;
-    let mut block_indent = None;
+    let mut seen_key = false;
     let mut closed = false;
     for line in lines {
         let trimmed = line.trim();
@@ -559,28 +559,46 @@ fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, St
                 let value: String = serde_yaml::from_str(item)
                     .map_err(|err| format!("world_refs list item: {err}"))?;
                 refs.push(value);
-                block_indent.get_or_insert(indent);
                 continue;
             }
-            if trimmed.is_empty() {
+            if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            if block_indent.is_none_or(|block| indent < block) {
-                in_block = false;
-            } else {
+            if indent > 0 {
                 return Err("world_refs must be a list".to_string());
             }
+            in_block = false;
         }
-        if let Some(rest) = trimmed.strip_prefix("world_refs:") {
-            let value = rest.trim();
-            if value.is_empty() || value.starts_with('#') {
-                in_block = true;
-                continue;
-            }
-            let parsed: Option<Vec<String>> =
-                serde_yaml::from_str(value).map_err(|err| format!("world_refs value: {err}"))?;
-            refs = parsed.unwrap_or_default();
+        if indent > 0 {
+            continue;
         }
+        let Some((key, rest)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let key = key
+            .strip_prefix('"')
+            .and_then(|key| key.strip_suffix('"'))
+            .or_else(|| {
+                key.strip_prefix('\'')
+                    .and_then(|key| key.strip_suffix('\''))
+            })
+            .unwrap_or(key);
+        if key != "world_refs" {
+            continue;
+        }
+        if seen_key {
+            return Err("duplicate world_refs key".to_string());
+        }
+        seen_key = true;
+        let value = rest.trim();
+        if value.is_empty() || value.starts_with('#') {
+            in_block = true;
+            continue;
+        }
+        let parsed: Option<Vec<String>> =
+            serde_yaml::from_str(value).map_err(|err| format!("world_refs value: {err}"))?;
+        refs = parsed.unwrap_or_default();
     }
     if !closed {
         return Err("unclosed frontmatter".to_string());
@@ -618,6 +636,49 @@ mod tests {
             )
             .unwrap(),
             Some(vec!["char_a".to_string()])
+        );
+    }
+
+    #[test]
+    fn parse_world_refs_accepts_legal_block_shapes_and_key_spellings() {
+        assert_eq!(
+            parse_frontmatter_world_refs(
+                "---\nworld_refs:\n- char_a\n- loc_b\nstatus: draft\n---\nBody"
+            )
+            .unwrap(),
+            Some(vec!["char_a".to_string(), "loc_b".to_string()])
+        );
+        assert_eq!(
+            parse_frontmatter_world_refs(
+                "---\nworld_refs:\n  - char_a\n  # note\n  - loc_b\n---\nBody"
+            )
+            .unwrap(),
+            Some(vec!["char_a".to_string(), "loc_b".to_string()])
+        );
+        assert_eq!(
+            parse_frontmatter_world_refs("---\n\"world_refs\": [\"char_a\"]\n---\nBody").unwrap(),
+            Some(vec!["char_a".to_string()])
+        );
+        assert_eq!(
+            parse_frontmatter_world_refs("---\nworld_refs : [\"char_a\"]\n---\nBody").unwrap(),
+            Some(vec!["char_a".to_string()])
+        );
+    }
+
+    #[test]
+    fn parse_world_refs_rejects_nested_sequence_content() {
+        assert!(parse_frontmatter_world_refs(
+            "---\nworld_refs:\n  - char_a\n  nested: x\n---\nBody"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn parse_world_refs_ignores_nested_world_refs_key() {
+        assert_eq!(
+            parse_frontmatter_world_refs("---\nmeta:\n  world_refs: [\"char_a\"]\n---\nBody")
+                .unwrap(),
+            Some(Vec::new())
         );
     }
 
@@ -1092,6 +1153,83 @@ Body text here.";
         .expect_err("invalid world_refs must still block when the title is not strict YAML");
 
         assert_eq!(chapter_status(&pool, "wrk_refs_title").await, "draft");
+    }
+
+    /// A valid root-indented block list must finalize.
+    #[tokio::test]
+    async fn finalize_accepts_root_indented_world_refs() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_root_indent",
+            "wld_refs_root_indent",
+            "my-novel",
+            "[]",
+        )
+        .await;
+        let body_path = dir.path().join("Works/my-novel/Stories/ch01-ch01.md");
+        std::fs::write(
+            &body_path,
+            "---\nstatus: draft\nworld_refs:\n- char_known\n---\nBody",
+        )
+        .unwrap();
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_root_indent",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .unwrap();
+
+        assert_eq!(
+            chapter_status(&pool, "wrk_refs_root_indent").await,
+            "finalized"
+        );
+    }
+
+    /// A quoted key must not bypass validation.
+    #[tokio::test]
+    async fn finalize_blocks_invalid_refs_under_quoted_key() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_quoted",
+            "wld_refs_quoted",
+            "my-novel",
+            "[]",
+        )
+        .await;
+        let body_path = dir.path().join("Works/my-novel/Stories/ch01-ch01.md");
+        std::fs::write(
+            &body_path,
+            "---\nstatus: draft\n\"world_refs\": [\"char_missing\"]\n---\nBody",
+        )
+        .unwrap();
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_quoted",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .expect_err("a quoted world_refs key must not bypass the gate");
+
+        assert_eq!(chapter_status(&pool, "wrk_refs_quoted").await, "draft");
     }
 
     /// §3.5.1.4: empty `world_refs` needs no World/KB resolution.
