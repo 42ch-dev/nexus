@@ -509,9 +509,10 @@ impl NovelChapterTransition {
 /// `world_refs`, so it is treated as empty. `Err` is reserved for a declared
 /// root `world_refs` that cannot be read, so the caller fails closed.
 fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, String> {
-    // The gate only reads a document that starts with frontmatter; a body-first
-    // file is skipped rather than treated as an unclosed block.
-    if content.lines().next().map(str::trim) != Some("---") {
+    // The gate only reads a document whose first non-blank line is frontmatter;
+    // a body-first file is skipped rather than treated as an unclosed block.
+    let first_content = content.lines().find(|line| !line.trim().is_empty());
+    if first_content.map(str::trim) != Some("---") {
         return Ok(None);
     }
     match frontmatter_region(content) {
@@ -781,8 +782,13 @@ mod tests {
     #[test]
     fn parse_world_refs_requires_frontmatter_at_document_start() {
         assert_eq!(
-            parse_frontmatter_world_refs("\n---\nBody prose").unwrap(),
+            parse_frontmatter_world_refs("Body prose\n---\nworld_refs: [\"char_a\"]\n---\n")
+                .unwrap(),
             None
+        );
+        assert_eq!(
+            parse_frontmatter_world_refs("\n---\nworld_refs: [\"char_a\"]\n---\nBody").unwrap(),
+            Some(vec!["char_a".to_string()])
         );
     }
 
@@ -1361,6 +1367,43 @@ mod tests {
         .expect_err("a quoted world_refs key must not bypass the gate");
 
         assert_eq!(chapter_status(&pool, "wrk_refs_quoted").await, "draft");
+    }
+
+    /// A blank-led frontmatter block must still be validated.
+    #[tokio::test]
+    async fn finalize_blocks_invalid_refs_after_leading_blank() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_blank",
+            "wld_refs_blank",
+            "my-novel",
+            "[]",
+        )
+        .await;
+        let body_path = dir.path().join("Works/my-novel/Stories/ch01-ch01.md");
+        std::fs::write(
+            &body_path,
+            "\n---\nstatus: draft\nworld_refs: [\"char_missing\"]\n---\nBody",
+        )
+        .unwrap();
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_blank",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .expect_err("a blank-led frontmatter block must not bypass the gate");
+
+        assert_eq!(chapter_status(&pool, "wrk_refs_blank").await, "draft");
     }
 
     /// A uniformly indented `world_refs` key must still be validated.

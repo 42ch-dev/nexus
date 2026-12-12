@@ -1993,12 +1993,11 @@ fn parse_chapter_from_filename(filename: &str) -> Option<i32> {
 /// the rest of the file is UTF-8.
 ///
 /// Returns the frontmatter region; the body is never retained or decoded into a
-/// string. An unclosed block, or a file with no delimiter at all, extends to
-/// EOF. A preamble before the opening delimiter is tolerated for legacy files.
-/// Body bytes are validated with a fixed-size scratch buffer that carries an
-/// incomplete UTF-8 sequence into the next chunk, so an invalid body still
-/// skips the chapter and scratch memory stays constant regardless of body line
-/// length.
+/// string. An unclosed block extends to EOF. A file whose first non-blank line
+/// is not a delimiter has no frontmatter and yields an empty region. Body bytes
+/// are validated with a fixed-size scratch buffer that carries an incomplete
+/// UTF-8 sequence into the next chunk, so an invalid body still skips the
+/// chapter and scratch memory stays constant regardless of body line length.
 fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
     use std::io::{BufRead, Read};
 
@@ -2024,13 +2023,18 @@ fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
             break;
         }
         let text = std::str::from_utf8(&line).map_err(invalid_utf8)?;
-        region.push_str(text);
         if let Some(indent) = open_indent {
+            region.push_str(text);
             if closes_frontmatter(text, indent) {
                 break;
             }
-        } else if let Some(indent) = frontmatter_open_indent(text) {
-            open_indent = Some(indent);
+        } else if !text.trim().is_empty() {
+            if let Some(indent) = frontmatter_open_indent(text) {
+                open_indent = Some(indent);
+                region.push_str(text);
+            } else {
+                break;
+            }
         }
     }
     let mut scratch = [0u8; CHUNK];
@@ -2083,8 +2087,12 @@ fn parse_frontmatter(content: &str) -> std::collections::HashMap<String, String>
                     .to_string();
                 map.insert(key, value);
             }
-        } else if let Some(indent) = frontmatter_open_indent(line) {
-            open_indent = Some(indent);
+        } else if !line.trim().is_empty() {
+            if let Some(indent) = frontmatter_open_indent(line) {
+                open_indent = Some(indent);
+            } else {
+                break;
+            }
         }
     }
 
@@ -3099,13 +3107,15 @@ mod tests {
     }
 
     #[test]
-    fn parse_frontmatter_reads_fields_after_a_preamble() {
+    fn parse_frontmatter_ignores_preamble_and_reads_leading_blanks() {
         let parsed = parse_frontmatter(
             "preamble line\n---\nvolume: 2\nstatus: finalized\nword_count: 42\n---\nBody",
         );
+        assert!(parsed.is_empty(), "a preamble is not frontmatter");
+
+        let parsed = parse_frontmatter("\n  \n---\nvolume: 2\nstatus: finalized\n---\nBody");
         assert_eq!(parsed.get("volume").map(String::as_str), Some("2"));
         assert_eq!(parsed.get("status").map(String::as_str), Some("finalized"));
-        assert_eq!(parsed.get("word_count").map(String::as_str), Some("42"));
     }
 
     #[test]
