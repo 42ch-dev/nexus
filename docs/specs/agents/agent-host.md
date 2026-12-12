@@ -967,8 +967,9 @@ tool calls, `set_mode`, diagnostics) remain static. `set_model` remains
 `false` in the descriptor as a session-creation advertisement only. A
 per-operation `SetModel` is dispatched to the provider without a descriptor
 gate; it succeeds when the connected agent exposes a Model config option and
-otherwise fails `CapabilityUnsupported`. An unadvertised runtime capability is
-negotiated to `false`, never silently upgraded.
+otherwise fails `CapabilityUnsupported`. Apart from that per-operation
+dispatch, an unadvertised runtime capability is negotiated to `false`, never
+silently upgraded.
 
 #### 13.4 Permission requests
 
