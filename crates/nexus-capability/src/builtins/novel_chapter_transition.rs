@@ -13,6 +13,7 @@ use super::world_refs_validate::{
 };
 use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
+use nexus_local_db::work_chapters::{frontmatter_region, FrontmatterRegion};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -167,15 +168,25 @@ impl Capability for NovelChapterTransition {
                         full_path.display()
                     ))
                 })?;
-                let updated = Self::replace_frontmatter_field(&content, "status", &inp.to_status);
-                let executor = require_executor(self.executor.as_ref())?;
-                commit_work_bytes(executor, Path::new(ws_root), work_ref, rel_child, &updated)
-                    .await?;
-                info!(
-                    path = %full_path.display(),
-                    status = %inp.to_status,
-                    "frontmatter_status_updated"
-                );
+                if let Some(updated) = nexus_local_db::work_chapters::render_frontmatter_status(
+                    &content,
+                    &inp.to_status,
+                ) {
+                    let executor = require_executor(self.executor.as_ref())?;
+                    commit_work_bytes(executor, Path::new(ws_root), work_ref, rel_child, &updated)
+                        .await?;
+                    info!(
+                        path = %full_path.display(),
+                        status = %inp.to_status,
+                        "frontmatter_status_updated"
+                    );
+                } else {
+                    warn!(
+                        path = %full_path.display(),
+                        status = %inp.to_status,
+                        "frontmatter_status_skipped: no closed frontmatter block"
+                    );
+                }
             } else {
                 info!(
                     path = %full_path.display(),
@@ -480,48 +491,6 @@ impl NovelChapterTransition {
         );
         Ok(())
     }
-
-    /// Replace a single YAML frontmatter field value.
-    ///
-    /// Simple line-based replacement: finds `key: <old>` between `---` delimiters
-    /// and replaces with `key: <new>`.
-    fn replace_frontmatter_field(content: &str, key: &str, new_value: &str) -> String {
-        let mut result = String::with_capacity(content.len());
-        let mut in_frontmatter = false;
-        let mut found_first_delim = false;
-
-        for line in content.lines() {
-            let trimmed = line.trim();
-            if trimmed == "---" {
-                if found_first_delim {
-                    in_frontmatter = false;
-                } else {
-                    found_first_delim = true;
-                    in_frontmatter = true;
-                }
-                result.push_str(line);
-                result.push('\n');
-                continue;
-            }
-
-            if in_frontmatter && trimmed.starts_with(key) {
-                if let Some(rest) = trimmed.strip_prefix(key) {
-                    if rest.starts_with(':') || rest.starts_with(" :") {
-                        result.push_str(key);
-                        result.push_str(": ");
-                        result.push_str(new_value);
-                        result.push('\n');
-                        continue;
-                    }
-                }
-            }
-
-            result.push_str(line);
-            result.push('\n');
-        }
-
-        result
-    }
 }
 
 /// Parse `world_refs` from a chapter body's YAML frontmatter.
@@ -540,39 +509,25 @@ impl NovelChapterTransition {
 /// `world_refs`, so it is treated as empty. `Err` is reserved for a declared
 /// root `world_refs` that cannot be read, so the caller fails closed.
 fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, String> {
-    let Some(region) = frontmatter_region(content)? else {
+    // The gate only reads a document whose first non-blank line is frontmatter;
+    // a body-first file is skipped rather than treated as an unclosed block.
+    let first_content = content.lines().find(|line| !line.trim().is_empty());
+    if first_content.map(str::trim) != Some("---") {
         return Ok(None);
-    };
-    match serde_yaml::from_str::<serde_yaml::Value>(&region) {
-        Ok(serde_yaml::Value::Mapping(map)) => Ok(Some(world_refs_from_root_map(&map)?)),
-        Ok(_) => Ok(Some(Vec::new())),
-        Err(_) => parse_root_world_refs_lines(&region).map(Some),
+    }
+    match frontmatter_region(content) {
+        FrontmatterRegion::Absent => Ok(None),
+        FrontmatterRegion::Unclosed(_) => Err("unclosed frontmatter".to_string()),
+        FrontmatterRegion::Closed(region) => parse_region_world_refs(region).map(Some),
     }
 }
 
-/// The frontmatter between `---` delimiters at the opening indent or column zero.
-///
-/// A closing delimiter indented deeper than the opening is content (it may be
-/// inside a block scalar); if no closer appears, parsing fails closed.
-fn frontmatter_region(content: &str) -> Result<Option<String>, String> {
-    let mut lines = content.lines();
-    let Some(opening) = lines.next() else {
-        return Ok(None);
-    };
-    if opening.trim() != "---" {
-        return Ok(None);
+fn parse_region_world_refs(region: &str) -> Result<Vec<String>, String> {
+    match serde_yaml::from_str::<serde_yaml::Value>(region) {
+        Ok(serde_yaml::Value::Mapping(map)) => world_refs_from_root_map(&map),
+        Ok(_) => Ok(Vec::new()),
+        Err(_) => parse_root_world_refs_lines(region),
     }
-    let open_indent = opening.len() - opening.trim_start().len();
-    let mut region = String::new();
-    for line in lines {
-        let indent = line.len() - line.trim_start().len();
-        if line.trim() == "---" && (indent == open_indent || indent == 0) {
-            return Ok(Some(region));
-        }
-        region.push_str(line);
-        region.push('\n');
-    }
-    Err("unclosed frontmatter".to_string())
 }
 
 fn world_refs_from_root_map(map: &serde_yaml::Mapping) -> Result<Vec<String>, String> {
@@ -825,6 +780,19 @@ mod tests {
     }
 
     #[test]
+    fn parse_world_refs_requires_frontmatter_at_document_start() {
+        assert_eq!(
+            parse_frontmatter_world_refs("Body prose\n---\nworld_refs: [\"char_a\"]\n---\n")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            parse_frontmatter_world_refs("\n---\nworld_refs: [\"char_a\"]\n---\nBody").unwrap(),
+            Some(vec!["char_a".to_string()])
+        );
+    }
+
+    #[test]
     fn parse_world_refs_absent_or_empty_is_empty() {
         assert_eq!(
             parse_frontmatter_world_refs("---\ntitle: Intro\n---\nBody").unwrap(),
@@ -835,35 +803,6 @@ mod tests {
             Some(Vec::new())
         );
         assert_eq!(parse_frontmatter_world_refs("Body only").unwrap(), None);
-    }
-
-    #[test]
-    fn test_replace_frontmatter_status() {
-        let input = "\
----
-title: My Chapter
-chapter: 1
-status: draft
-word_count: 3200
----
-Body text here.";
-
-        let output =
-            NovelChapterTransition::replace_frontmatter_field(input, "status", "finalized");
-
-        assert!(output.contains("status: finalized"));
-        assert!(!output.contains("status: draft"));
-        assert!(output.contains("title: My Chapter"));
-        assert!(output.contains("word_count: 3200"));
-        assert!(output.contains("Body text here."));
-    }
-
-    #[test]
-    fn test_replace_frontmatter_preserves_no_frontmatter() {
-        let input = "Just body text, no frontmatter.";
-        let output =
-            NovelChapterTransition::replace_frontmatter_field(input, "status", "finalized");
-        assert_eq!(output, input.to_string() + "\n");
     }
 
     #[tokio::test]
@@ -942,6 +881,68 @@ Body text here.";
         let updated = std::fs::read_to_string(&chapter_path).unwrap();
         assert!(updated.contains("status: finalized"));
         assert!(!updated.contains("status: draft"));
+    }
+
+    #[tokio::test]
+    async fn test_chapter_transition_skips_file_without_frontmatter() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+        let dir = tempfile::tempdir().unwrap();
+        let chapter_path = dir.path().join("Works/my-novel/ch01-intro.md");
+        std::fs::create_dir_all(chapter_path.parent().unwrap()).unwrap();
+        let original = "Body text without frontmatter.";
+        std::fs::write(&chapter_path, original).unwrap();
+
+        let executor = RecordingExecutor::new();
+        let cap = NovelChapterTransition::new().with_workspace_executor(Some(executor.clone()));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_test",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+            "workspace_root": dir.path().to_str().unwrap(),
+            "work_ref": "my-novel",
+            "body_path": "Works/my-novel/ch01-intro.md",
+        }))
+        .await
+        .unwrap();
+
+        assert!(
+            executor.commits().is_empty(),
+            "a file with no frontmatter must not be rewritten"
+        );
+        let unchanged = std::fs::read_to_string(&chapter_path).unwrap();
+        assert_eq!(unchanged, original);
+    }
+
+    #[tokio::test]
+    async fn test_chapter_transition_skips_unclosed_frontmatter() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+        let dir = tempfile::tempdir().unwrap();
+        let chapter_path = dir.path().join("Works/my-novel/ch01-intro.md");
+        std::fs::create_dir_all(chapter_path.parent().unwrap()).unwrap();
+        let original = "---\nstatus: draft\nBody without a closing delimiter";
+        std::fs::write(&chapter_path, original).unwrap();
+
+        let executor = RecordingExecutor::new();
+        let cap = NovelChapterTransition::new().with_workspace_executor(Some(executor.clone()));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_test",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+            "workspace_root": dir.path().to_str().unwrap(),
+            "work_ref": "my-novel",
+            "body_path": "Works/my-novel/ch01-intro.md",
+        }))
+        .await
+        .unwrap();
+
+        assert!(
+            executor.commits().is_empty(),
+            "an unclosed frontmatter block must not be rewritten"
+        );
+        let unchanged = std::fs::read_to_string(&chapter_path).unwrap();
+        assert_eq!(unchanged, original);
     }
 
     #[tokio::test]
@@ -1366,6 +1367,43 @@ Body text here.";
         .expect_err("a quoted world_refs key must not bypass the gate");
 
         assert_eq!(chapter_status(&pool, "wrk_refs_quoted").await, "draft");
+    }
+
+    /// A blank-led frontmatter block must still be validated.
+    #[tokio::test]
+    async fn finalize_blocks_invalid_refs_after_leading_blank() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_blank",
+            "wld_refs_blank",
+            "my-novel",
+            "[]",
+        )
+        .await;
+        let body_path = dir.path().join("Works/my-novel/Stories/ch01-ch01.md");
+        std::fs::write(
+            &body_path,
+            "\n---\nstatus: draft\nworld_refs: [\"char_missing\"]\n---\nBody",
+        )
+        .unwrap();
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_blank",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .expect_err("a blank-led frontmatter block must not bypass the gate");
+
+        assert_eq!(chapter_status(&pool, "wrk_refs_blank").await, "draft");
     }
 
     /// A uniformly indented `world_refs` key must still be validated.
