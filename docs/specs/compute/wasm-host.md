@@ -298,8 +298,9 @@ uses its embedded, pre-warmed cache.
 hosted runtime:
 
 - `list_modules()` → `Vec<ModuleSummary>` — summary of every embedded module.
-- `get_module(id)` → `Option<ModuleDetail>` — full manifest for a single
-  embedded module.
+- `get_module(id)` → `Result<Option<ModuleDetail>, serde_json::Error>` — full
+  manifest for a single embedded module; `Ok(None)` is a missing module and
+  `Err(..)` a manifest that cannot be parsed.
 
 These functions back the retained `/v1/daemon/*` routes served by
 `apps/nexus-service`:
