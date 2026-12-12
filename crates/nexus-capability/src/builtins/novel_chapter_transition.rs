@@ -551,6 +551,9 @@ fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, St
 }
 
 /// The frontmatter between `---` delimiters at the opening indent or column zero.
+///
+/// A closing delimiter indented deeper than the opening is content (it may be
+/// inside a block scalar); if no closer appears, parsing fails closed.
 fn frontmatter_region(content: &str) -> Result<Option<String>, String> {
     let mut lines = content.lines();
     let Some(opening) = lines.next() else {
@@ -805,6 +808,13 @@ mod tests {
         assert_eq!(
             parse_frontmatter_world_refs("  ---\n  world_refs: [\"char_a\"]\n---\nBody").unwrap(),
             Some(vec!["char_a".to_string()])
+        );
+    }
+
+    #[test]
+    fn parse_world_refs_deeper_closer_is_content() {
+        assert!(
+            parse_frontmatter_world_refs("---\nworld_refs: [\"char_a\"]\n  ---\nBody").is_err()
         );
     }
 
@@ -1499,10 +1509,9 @@ Body text here.";
         newest.created_at = "2026-12-01T00:00:00Z".to_string();
         store.insert_knowledge_entry(newest).await.unwrap();
 
-        let selection =
-            super::super::world::admitted_creator_view_scope(&pool, "ctr_test", "wld_refs_window")
-                .await
-                .unwrap();
+        let selection = admitted_creator_view_scope(&pool, "ctr_test", "wld_refs_window")
+            .await
+            .unwrap();
         let listed = store
             .list_by_world_admitted("wld_refs_window", false, &selection)
             .await
