@@ -19,8 +19,8 @@
 //! keeping them spine-dispatchable.
 //!
 //! Config surface: the daemon-local `PeerToolsConfig.mcp_visibility` list
-//! (`~/.nexus42/connect/daemon.json`), read at the two construction sites
-//! (Model A stdio child, Model B embedded server). No wire/schema changes.
+//! (`~/.nexus42/connect/daemon.json`), read at the single production
+//! construction site (Model B embedded server). No wire/schema changes.
 
 use std::collections::HashSet;
 
