@@ -205,7 +205,7 @@ constants (the runtime SSOT). This section is the human-readable summary.
 
 - **Input**: `{ schema_version, policy_context, proposed_changes: [...], atomic }`
   (the delta package from `propose`, possibly agent-edited).
-- **Output**: `{ applied: [{ entity, entity_id, status: "applied"|"conflict", live_value? }], atomic_applied }`
+- **Output**: `{ applied: [{ entity, entity_id, field, status: "applied"|"conflict", live_value?, rationale }], atomic_applied, source_work_id? }`
 - **Gate**: world ownership (re-checked in tx) + lost-update guard.
 
 #### 6.4 `nexus.timeline.event.append`
