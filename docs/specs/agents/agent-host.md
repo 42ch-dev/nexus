@@ -386,7 +386,7 @@ Negotiation happens at session creation:
 1. Merge static provider descriptor with ACP initialize response or native descriptor.
 2. Apply host policy deny/allow toggles.
 3. Validate requested `CreateSessionRequest` features.
-4. Store negotiated descriptor on `HostSession`; all later ops check it before provider dispatch.
+4. Store negotiated descriptor on `HostSession`; later descriptor-gated ops check it before provider dispatch. `SetModel` is the documented exception: it is dispatched to the provider, which discovers a Model config option per operation (§13.3).
 
 **Truthfulness invariant (D-003)**: The descriptor must never claim capabilities that the adapter cannot deliver. If `AcpProvider` cannot implement `SetModel`/`SetMode`, the static descriptor must not claim them. See §4.1.4 for graceful fallback.
 
@@ -964,10 +964,11 @@ Runtime-relevant ACP capabilities:
 `embedded_context`, and MCP transports control `mcp_http` / `mcp_sse`.
 Protocol-baseline fields (text prompts, streaming, cancellation, structured
 tool calls, `set_mode`, diagnostics) remain static. `set_model` remains
-`false` in the descriptor; `SetModel` is attempted only when the connected
-agent exposes a Model config option and is never advertised ahead of that
-discovery. An unadvertised runtime capability is negotiated to `false`, never
-silently upgraded.
+`false` in the descriptor as a session-creation advertisement only. A
+per-operation `SetModel` is dispatched to the provider without a descriptor
+gate; it succeeds when the connected agent exposes a Model config option and
+otherwise fails `CapabilityUnsupported`. An unadvertised runtime capability is
+negotiated to `false`, never silently upgraded.
 
 #### 13.4 Permission requests
 
