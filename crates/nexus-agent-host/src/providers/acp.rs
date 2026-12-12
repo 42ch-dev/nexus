@@ -34,6 +34,9 @@ use crate::capability::model::{
     PlanUpdateEvent, ProtocolKind, ProviderDescriptor, ProviderHealth, TextDeltaEvent,
     ToolCallEvent, ToolCallUpdateEvent,
 };
+use crate::capability::negotiation::{
+    merge_provider_capabilities, runtime_capabilities_from_initialize,
+};
 use crate::config::{ProviderConfig, TimeoutConfig};
 use crate::error::{HostError, HostResult};
 use crate::ids::{HostOperationId, HostSessionId, ProviderId};
@@ -53,6 +56,9 @@ struct ConnectedAcpSession {
     /// Configuration options exposed by the agent at session creation.
     /// Used for dynamic model switching via `set_config_option`.
     config_options: Option<Vec<NexusConfigOption>>,
+    /// Capabilities merged from the static descriptor and this session's
+    /// ACP initialize response.
+    capabilities: CapabilityDescriptor,
 }
 
 /// ACP provider adapter.
@@ -77,6 +83,8 @@ pub struct AcpProvider {
     timeouts: TimeoutConfig,
     /// Shared environment `LocalSet` bridge (one OS thread per native env).
     localset_bridge: LocalSetBridge,
+    /// Static protocol descriptor used as the negotiation input.
+    static_capabilities: CapabilityDescriptor,
 }
 
 impl AcpProvider {
@@ -122,6 +130,7 @@ impl AcpProvider {
             sessions: Arc::new(RwLock::new(HashMap::new())),
             timeouts,
             localset_bridge,
+            static_capabilities: CapabilityDescriptor::acp_full(),
         })
     }
 
@@ -185,7 +194,7 @@ impl AcpProvider {
 
         let client_arc = Arc::new(client);
 
-        let session_result: HostResult<NexusSessionCreated> = async {
+        let session_result: HostResult<(NexusSessionCreated, CapabilityDescriptor)> = async {
             let connected = tokio::time::timeout(launch_dur, async {
                 loop {
                     if client_arc.is_connected().await {
@@ -240,10 +249,14 @@ impl AcpProvider {
                     ));
                 }
             };
-            let _ = init_result;
+
+            let runtime_caps =
+                runtime_capabilities_from_initialize(&self.static_capabilities, &init_result);
+            let capabilities =
+                merge_provider_capabilities(&self.static_capabilities, &runtime_caps);
 
             let acp_request = NexusNewSessionRequest::new(cwd);
-            tokio::select! {
+            let session_created = tokio::select! {
                 biased;
                 result = tokio::time::timeout(
                     self.timeouts.session_duration(),
@@ -275,11 +288,12 @@ impl AcpProvider {
                         Some(status.map_or_else(|e| e.to_string(), |status| status.to_string())),
                     ))
                 }
-            }
+            }?;
+            Ok((session_created, capabilities))
         }
         .await;
 
-        let session_created = match session_result {
+        let (session_created, capabilities) = match session_result {
             Ok(created) => created,
             Err(error) => match owned_process
                 .terminate(self.timeouts.shutdown_duration())
@@ -324,6 +338,7 @@ impl AcpProvider {
             process,
             acp_session_id: session_created.session_id,
             config_options: session_created.config_options,
+            capabilities,
         })
     }
 
@@ -630,7 +645,7 @@ impl ProviderAdapter for AcpProvider {
             provider_id: self.provider_id.clone(),
             display_name: self.display_name.clone(),
             protocol_kind: ProtocolKind::Acp,
-            capabilities: CapabilityDescriptor::acp_full(),
+            capabilities: self.static_capabilities.clone(),
         }
     }
 
@@ -706,6 +721,7 @@ impl ProviderAdapter for AcpProvider {
         });
 
         let host_session_id = HostSessionId::new();
+        let capabilities = connected.capabilities.clone();
 
         {
             let mut sessions = self.sessions.write().await;
@@ -715,7 +731,7 @@ impl ProviderAdapter for AcpProvider {
         Ok(ManagedSessionHandle {
             provider_id: self.provider_id.clone(),
             session_id: host_session_id,
-            capabilities: CapabilityDescriptor::acp_full(),
+            capabilities,
             process_identity,
         })
     }
@@ -1088,7 +1104,7 @@ impl ProviderAdapter for AcpProvider {
     }
 
     fn capabilities(&self) -> CapabilityDescriptor {
-        CapabilityDescriptor::acp_full()
+        self.static_capabilities.clone()
     }
 }
 
