@@ -19,7 +19,7 @@ Folder names, consumer-scope mapping, README rules, rename policy; **not** field
 **Do not confuse:**
 
 - **`schemas/domain/`** — wire **entity** shapes (Creator, World, …) used on platform-observed boundaries.
-- **`nexus-domain` / `nexus-cloud-domain` crates** — Rust **logic** crates; the monolith `nexus-domain` name is **retired** (platform slice → `nexus-cloud-domain`).
+- **Former `nexus-domain` / `nexus-cloud-domain` crates** — **retired**. This repo keeps `schemas/domain/` wire contracts and generated types in `nexus-contracts`; platform-owned domain logic lives in the private `nexus-platform`.
 
 ---
 
@@ -125,10 +125,10 @@ schemas/
 
 Wire entities aligned with platform `data-model-v1` §5–§10. Current inventory (verify on disk):
 
-| File | Role | Typical `nexus-cloud-domain` / app crate |
+| File | Role | Typical Rust consumer |
 | --- | --- | --- |
 | `creator.schema.json` | Creator wire shape | `nexus-creator` (logic), not duplicated in app |
-| `user.schema.json`, `pairing.schema.json` | Account bridge | `nexus-cloud-domain` (logic) |
+| `user.schema.json`, `pairing.schema.json` | Account bridge (platform-owned) | wire only; generated types in `nexus-contracts` |
 | `world.schema.json`, `world-membership.schema.json`, `fork-branch.schema.json` | Narrative graph | `nexus-narrative` / bundles |
 | `timeline-event.schema.json` | Narrative Timeline on wire | `nexus-narrative` + sync bundles |
 | `key-block.schema.json` | **Deleted.** Replaced by spoke `knowledge-entry.schema.json` — nexus consumes `KnowledgeEntry` from `@42ch/spoke-schemas` / `spoke-schemas`. See [`spoke-adapter-architecture.md`](spoke-adapter-architecture.md) §3. | Nexus KB type now sourced from spoke |

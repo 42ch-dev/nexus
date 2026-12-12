@@ -129,7 +129,7 @@ The runtime/preset contracts remain authoritative for the retained crates above.
 | `crates/nexus-orchestration`                      | New  | No             | graph-flow adapter, capability trait, preset loader, SQLite `SessionStorage`                  |
 | `crates/nexus-daemon-runtime`                     | —    | No             | **Deleted** — former orchestration engine host, lifecycle HSM, `HostFacade` prompt executor, HTTP trigger/query. Current owners: engine/supervisor in `crates/nexus-orchestration`, host composition in `crates/nexus-core`, HTTP family in `apps/nexus-service` |
 | `apps/nexus42`                                    | Ext. | Yes (via host) | Interactive `acp run`; no schedule command groups (retained scheduling CLI surface: `creator works cron` declaration editing) |
-| `crates/nexus-contracts`, `nexus-creator`, `nexus-cloud-domain`, … | Ext. | No | Application crates — current boundaries: [rust-core-service-boundary.md](../architecture/rust-core-service-boundary.md) §4.1–§4.2; legacy monolith `nexus-domain` retired after V1.21 (historical inventory: [local-cloud-crate-architecture.md](../../../.agents/adr/archived/architecture/2026-09-21-local-cloud-crate-architecture.md)) |
+| `crates/nexus-contracts`, `nexus-creator`, `nexus-capability`, … | Ext. | No | Application crates — current boundaries: [rust-core-service-boundary.md](../architecture/rust-core-service-boundary.md) §4.1–§4.2; legacy monolith `nexus-domain` retired after V1.21 (historical inventory: [local-cloud-crate-architecture.md](../../../.agents/adr/archived/architecture/2026-09-21-local-cloud-crate-architecture.md)) |
 
 #### 3.3 Data flow for one strategy tick
 

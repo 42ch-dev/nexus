@@ -3669,17 +3669,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nexus-cloud-domain"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "nexus-contracts",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "nexus-cloud-sync"
 version = "0.1.0"
 dependencies = [

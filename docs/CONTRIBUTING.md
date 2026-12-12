@@ -551,8 +551,7 @@ cargo test -p nexus-orchestration --test embedded_preset_trajectory --test sampl
 
 # every row's package set
 SQLX_OFFLINE=true cargo test -p nexus-contracts -p nexus-home-layout -p nexus-local-db \
-  -p nexus-cloud-domain -p nexus-config-metadata -p nexus-memory-conformance \
-  -p nexus-spoke-adapter
+  -p nexus-config-metadata -p nexus-memory-conformance -p nexus-spoke-adapter
 SQLX_OFFLINE=true cargo test -p nexus-orchestration -p nexus-creator -p nexus-creator-memory -p nexus-cloud-sync
 SQLX_OFFLINE=true cargo test -p nexus-knowledge -p nexus-narrative -p nexus-moment-context-assembly -p nexus-wasm-host
 SQLX_OFFLINE=true cargo test -p nexus-capability --features nexus-capability/wasm
