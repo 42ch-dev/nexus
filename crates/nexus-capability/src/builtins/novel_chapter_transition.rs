@@ -7,10 +7,15 @@
 //! Design: novel-writing/workflow-profile.md §4.1.2 (truth model), §5.1 (finalize gate).
 
 use super::work_commit::{commit_work_bytes, require_executor};
+use super::world::admitted_creator_view_scope;
+use super::world_refs_validate::{
+    validate_world_refs, ValidationStage, WorldRefSeverity, WorldRefsValidationParams,
+};
 use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use tracing::{info, warn};
@@ -227,6 +232,10 @@ impl NovelChapterTransition {
             )));
         }
 
+        if inp.to_status == "finalized" {
+            self.validate_finalize_world_refs(pool, inp, &row).await?;
+        }
+
         let actual_wc = if inp.to_status == "finalized" {
             inp.actual_word_count
         } else {
@@ -253,6 +262,120 @@ impl NovelChapterTransition {
             }
         }
 
+        Ok(())
+    }
+
+    /// Enforce the §3.5.1.4 finalize contract: every chapter `world_refs`
+    /// entry must resolve to a World KB `canonical_name` under `works.world_id`.
+    ///
+    /// A Work with no `world_id` is legacy-worldless and only warns. A chapter
+    /// body or workspace root the caller cannot resolve is skipped with a log,
+    /// matching the existing frontmatter-update path's tolerance for bodies
+    /// that are not present in this workspace.
+    async fn validate_finalize_world_refs(
+        &self,
+        pool: &sqlx::SqlitePool,
+        inp: &TransitionInput,
+        row: &nexus_local_db::work_chapters::WorkChapterRecord,
+    ) -> Result<(), CapabilityError> {
+        let Some(body_path) = row.body_path.as_deref().or_else(|| {
+            inp.body_path
+                .as_deref()
+                .filter(|p| Path::new(p).starts_with("Works"))
+        }) else {
+            warn!(work_id = %inp.work_id, chapter = inp.chapter, "world_refs_validation_skipped: no body path");
+            return Ok(());
+        };
+        let workspace_root = match &inp.workspace_root {
+            Some(root) => std::path::PathBuf::from(root),
+            None => {
+                if let Some(Ok(root)) = self.executor.as_ref().map(|e| e.workspace_root()) {
+                    root
+                } else {
+                    warn!(work_id = %inp.work_id, chapter = inp.chapter, "world_refs_validation_skipped: no workspace root");
+                    return Ok(());
+                }
+            }
+        };
+        let full_path = workspace_root.join(body_path);
+        let content = match std::fs::read_to_string(&full_path) {
+            Ok(content) => content,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                warn!(path = %full_path.display(), "world_refs_validation_skipped: body file not found");
+                return Ok(());
+            }
+            Err(err) => {
+                return Err(CapabilityError::Internal(format!(
+                    "read chapter file {}: {err}",
+                    full_path.display()
+                )));
+            }
+        };
+        let Some(world_refs) = parse_frontmatter_world_refs(&content) else {
+            warn!(path = %full_path.display(), "world_refs_validation_skipped: frontmatter unreadable");
+            return Ok(());
+        };
+
+        // The works row is the authority for the World and creator; the
+        // capability input never supplies either.
+        let work: Option<(String, Option<String>)> =
+            sqlx::query_as("SELECT creator_id, world_id FROM works WHERE work_id = ?")
+                .bind(&inp.work_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| CapabilityError::Internal(format!("read works row: {e}")))?;
+        let Some((creator_id, world_id)) = work else {
+            warn!(work_id = %inp.work_id, "world_refs_validation_skipped: no works row");
+            return Ok(());
+        };
+
+        let valid_ids: HashSet<String> = if let Some(world_id) = &world_id {
+            let selection = admitted_creator_view_scope(pool, &creator_id, world_id).await?;
+            let entries = nexus_local_db::kb_store::SqliteKbStore::new(pool.clone())
+                .list_by_world_admitted(world_id, false, &selection)
+                .await
+                .map_err(|e| CapabilityError::Internal(format!("kb list: {e}")))?;
+            entries
+                .into_iter()
+                .map(|entry| entry.canonical_name)
+                .collect()
+        } else {
+            HashSet::new()
+        };
+
+        let params = WorldRefsValidationParams {
+            stage: ValidationStage::Finalize,
+            is_world_bound: world_id.is_some(),
+            force: inp.force,
+        };
+        let result = validate_world_refs(&world_refs, &valid_ids, &params);
+        for finding in &result.findings {
+            let severity = match finding.severity {
+                WorldRefSeverity::Error => "error",
+                WorldRefSeverity::Warning => "warning",
+            };
+            warn!(
+                work_id = %inp.work_id,
+                chapter = inp.chapter,
+                entry = %finding.entry,
+                severity,
+                message = %finding.message,
+                "world_refs_validation_finding"
+            );
+        }
+        if result.blocks {
+            let details = result
+                .findings
+                .iter()
+                .filter(|finding| finding.severity == WorldRefSeverity::Error)
+                .map(|finding| finding.message.clone())
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(CapabilityError::InputInvalid(format!(
+                "chapter {} world_refs validation failed: {details}",
+                inp.chapter
+            )));
+        }
         Ok(())
     }
 
@@ -323,10 +446,64 @@ impl NovelChapterTransition {
     }
 }
 
+#[derive(Deserialize, Default)]
+struct ChapterFrontmatter {
+    #[serde(default)]
+    world_refs: Option<Vec<String>>,
+}
+
+/// Parse `world_refs` from a chapter body's YAML frontmatter.
+///
+/// Returns `None` when the frontmatter is absent or not valid YAML, so an
+/// unreadable chapter is left to the existing transition behavior instead of
+/// being reported as an invalid reference.
+fn parse_frontmatter_world_refs(content: &str) -> Option<Vec<String>> {
+    let mut lines = content.lines();
+    if lines.next()?.trim() != "---" {
+        return None;
+    }
+    let mut yaml = String::new();
+    for line in lines {
+        if line.trim() == "---" {
+            let frontmatter: ChapterFrontmatter = serde_yaml::from_str(&yaml).ok()?;
+            return Some(frontmatter.world_refs.unwrap_or_default());
+        }
+        yaml.push_str(line);
+        yaml.push('\n');
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pool_test_support::fresh_pool;
+    use nexus_knowledge::world_kb::KbStore;
+
+    #[test]
+    fn parse_world_refs_inline_and_block_lists() {
+        assert_eq!(
+            parse_frontmatter_world_refs("---\nworld_refs: [\"char_a\", loc_b]\n---\nBody"),
+            Some(vec!["char_a".to_string(), "loc_b".to_string()])
+        );
+        assert_eq!(
+            parse_frontmatter_world_refs("---\nworld_refs:\n  - char_a\n  - loc_b\n---\nBody"),
+            Some(vec!["char_a".to_string(), "loc_b".to_string()])
+        );
+    }
+
+    #[test]
+    fn parse_world_refs_absent_or_empty_is_empty() {
+        assert_eq!(
+            parse_frontmatter_world_refs("---\ntitle: Intro\n---\nBody"),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            parse_frontmatter_world_refs("---\nworld_refs: []\n---\nBody"),
+            Some(Vec::new())
+        );
+        assert_eq!(parse_frontmatter_world_refs("Body only"), None);
+    }
 
     #[test]
     fn test_replace_frontmatter_status() {
@@ -471,6 +648,91 @@ Body text here.";
     //    Its value is the chapter number of the latest finalized row, not the
     //    chapter currently being outlined or drafted."
 
+    /// Seed a World-bound Work whose chapter body references `world_refs`.
+    async fn seed_world_bound_work(
+        pool: &sqlx::SqlitePool,
+        workspace_root: &std::path::Path,
+        work_id: &str,
+        world_id: &str,
+        work_ref: &str,
+        world_refs: &str,
+    ) {
+        nexus_local_db::ensure_creator_row(pool, "ctr_test", "Test Creator")
+            .await
+            .unwrap();
+        nexus_local_db::narrative_write::create_world(
+            pool,
+            "ctr_test",
+            "Test World",
+            "test-world",
+            "private",
+            "manual",
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE narrative_worlds SET world_id = ? WHERE owner_creator_id = ?")
+            .bind(world_id)
+            .bind("ctr_test")
+            .execute(pool)
+            .await
+            .unwrap();
+
+        let mut kb = nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord::new(
+            world_id,
+            nexus_contracts::BlockType::Character,
+            "char_known",
+        );
+        kb.holder_entry_id = None;
+        kb.disclosure = None;
+        nexus_local_db::kb_store::SqliteKbStore::new(pool.clone())
+            .insert_knowledge_entry(kb)
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO works (work_id, creator_id, workspace_slug, status, title, \
+             long_term_goal, initial_idea, intake_status, inspiration_log, \
+             primary_preset_id, schedule_ids, current_chapter, total_planned_chapters, \
+             world_id, work_ref, created_at, updated_at) \
+             VALUES (?, 'ctr_test', 'default', 'draft', 'Test', 'Goal', 'Idea', \
+             'complete', '[]', 'novel-writing', '[]', 0, 3, ?, ?, ?, ?)",
+        )
+        .bind(work_id)
+        .bind(world_id)
+        .bind(work_ref)
+        .bind("2026-06-15T10:00:00Z")
+        .bind("2026-06-15T10:00:00Z")
+        .execute(pool)
+        .await
+        .unwrap();
+
+        nexus_local_db::work_chapters::seed_chapters(
+            pool,
+            work_id,
+            work_ref,
+            3,
+            "2026-06-15T10:00:00Z",
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE work_chapters SET status = 'draft' WHERE work_id = ? AND chapter = 1")
+            .bind(work_id)
+            .execute(pool)
+            .await
+            .unwrap();
+
+        let body = format!(
+            "---\ntitle: Intro\nchapter: 1\nstatus: draft\nword_count: 2500\nworld_refs: {world_refs}\n---\nBody text."
+        );
+        let full_path = workspace_root
+            .join("Works")
+            .join(work_ref)
+            .join("Stories")
+            .join("ch01-ch01.md");
+        std::fs::create_dir_all(full_path.parent().unwrap()).unwrap();
+        std::fs::write(full_path, body).unwrap();
+    }
+
     /// Insert a minimal work row with `current_chapter = 0`.
     async fn insert_test_work(pool: &sqlx::SqlitePool, work_id: &str) {
         // SAFETY: INSERT against works — runtime query.
@@ -609,5 +871,161 @@ Body text here.";
             2,
             "§4.5.2 invariant: finalize ch2 → current_chapter becomes 2 (just-finalized)"
         );
+    }
+
+    async fn chapter_status(pool: &sqlx::SqlitePool, work_id: &str) -> String {
+        sqlx::query_scalar("SELECT status FROM work_chapters WHERE work_id = ? AND chapter = 1")
+            .bind(work_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// §3.5.1.4: an invalid `world_refs` entry blocks the finalize transition.
+    #[tokio::test]
+    async fn finalize_blocks_invalid_world_refs() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_bad",
+            "wld_refs_bad",
+            "my-novel",
+            r#"["char_missing"]"#,
+        )
+        .await;
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        let err = cap
+            .run(serde_json::json!({
+                "work_id": "wrk_refs_bad",
+                "chapter": 1,
+                "from_status": "draft",
+                "to_status": "finalized",
+            }))
+            .await
+            .expect_err("an unknown world_refs entry must block finalize");
+
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("char_missing"),
+            "the refusal names the invalid entry: {msg}"
+        );
+        assert_eq!(
+            chapter_status(&pool, "wrk_refs_bad").await,
+            "draft",
+            "the transition must not mutate the chapter row"
+        );
+    }
+
+    /// §3.5.1.4: `force` overrides blocking finalize findings.
+    #[tokio::test]
+    async fn finalize_force_overrides_invalid_world_refs() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_force",
+            "wld_refs_force",
+            "my-novel",
+            r#"["char_missing"]"#,
+        )
+        .await;
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_force",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+            "force": true,
+            "reason": "author approved provisional entity",
+        }))
+        .await
+        .unwrap();
+
+        assert_eq!(chapter_status(&pool, "wrk_refs_force").await, "finalized");
+    }
+
+    /// §3.5.1.4: a `canonical_name` present under the Work's World passes.
+    #[tokio::test]
+    async fn finalize_accepts_valid_world_refs() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_ok",
+            "wld_refs_ok",
+            "my-novel",
+            r#"["char_known"]"#,
+        )
+        .await;
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_ok",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .unwrap();
+
+        assert_eq!(chapter_status(&pool, "wrk_refs_ok").await, "finalized");
+    }
+
+    /// §3.5.1.4: legacy worldless Works warn but do not block finalize.
+    #[tokio::test]
+    async fn finalize_legacy_worldless_warns_without_blocking() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        insert_test_work(&pool, "wrk_refs_legacy").await;
+        nexus_local_db::work_chapters::seed_chapters(
+            &pool,
+            "wrk_refs_legacy",
+            "my-novel",
+            1,
+            "2026-06-15T10:00:00Z",
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE work_chapters SET status = 'draft' WHERE work_id = 'wrk_refs_legacy'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let body_path = dir.path().join("Works/my-novel/Stories/ch01-ch01.md");
+        std::fs::create_dir_all(body_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &body_path,
+            "---\nstatus: draft\nworld_refs: [\"char_missing\"]\n---\nBody",
+        )
+        .unwrap();
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_legacy",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .unwrap();
+
+        assert_eq!(chapter_status(&pool, "wrk_refs_legacy").await, "finalized");
     }
 }
