@@ -526,10 +526,10 @@ impl NovelChapterTransition {
 
 /// Parse `world_refs` from a chapter body's YAML frontmatter.
 ///
-/// The region ends at the next `---` with the opening delimiter's indent, so
-/// a `---` inside an indented block scalar is content, not a delimiter. The
-/// region is parsed as YAML and only the root-level `world_refs` key is read;
-/// a nested `meta.world_refs` is unrelated.
+/// The region ends at the next `---` at the opening indent or column zero, so
+/// a deeper `---` inside an indented block scalar is content, not a delimiter.
+/// The region is parsed as YAML and only the root-level `world_refs` key is
+/// read; a nested `meta.world_refs` is unrelated.
 ///
 /// If the YAML has an error elsewhere (for example an unquoted title with a
 /// colon), a root-only line fallback derives the minimum key indent and reads
