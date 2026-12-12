@@ -259,9 +259,11 @@ pub const REGISTRY_SNAPSHOT_VERSION: &str = "2026-12-12.v1";
 /// This is a minimal, executable list (capability IDs only) — not the full
 /// registry metadata. It excludes `scaffold-equivalent` profile metadata,
 /// `catalog-only` IDs, and `OUT` IDs from the logical catalog in
-/// `docs/specs/agents/acp-capability-set.md`; every listed id resolves through
+/// `docs/specs/agents/acp-capability-set.md`. In an `execution`-enabled build
+/// every listed id resolves through
 /// `nexus_core::owner::capabilities::host_tool_registry()` or the
-/// `nexus-capability` builtin registry.
+/// `nexus-capability` builtin registry; the `nexus.*` host-tool half is
+/// unresolvable in a cohort that compiles `owner` out.
 pub const REGISTRY_SNAPSHOT_CAPABILITIES: &[&str] = &[
     "nexus.context.whoami",
     "nexus.workspace.info",

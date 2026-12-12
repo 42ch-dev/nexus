@@ -6,6 +6,10 @@
 //! claim an executable surface the binary does not have, so each snapshot id
 //! must resolve through either the core host-tool registry or the
 //! orchestration capability registry.
+//!
+//! This target runs with the crate's maximal feature cohort (`execution` +
+//! `compute` + `provider-host` + `connect-client`), so it proves resolution in
+//! that cohort only; a cohort without `owner` cannot bind the host-tool half.
 
 #[test]
 fn registry_snapshot_ids_resolve() {
