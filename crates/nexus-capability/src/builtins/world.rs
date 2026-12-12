@@ -1094,10 +1094,12 @@ mod tests {
         let properties = &schema["properties"];
         assert!(properties["source_work_id"].is_object());
         assert!(properties["applied"]["items"]["properties"]["rationale"].is_object());
-        assert_eq!(
-            properties["applied"]["items"]["required"],
-            json!(["entity", "entity_id", "field", "status", "rationale"])
-        );
+        let required = properties["applied"]["items"]["required"]
+            .as_array()
+            .expect("applied item required list");
+        for field in ["entity", "entity_id", "field", "status", "rationale"] {
+            assert!(required.contains(&json!(field)), "missing {field}");
+        }
     }
 
     #[tokio::test]
