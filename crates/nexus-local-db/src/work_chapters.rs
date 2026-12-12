@@ -3103,6 +3103,10 @@ mod tests {
         };
 
         assert_eq!(
+            region("---\nstatus: draft\n---\nBody"),
+            Some("status: draft\n")
+        );
+        assert_eq!(
             region("  ---\nstatus: draft\n  ---\nBody"),
             Some("status: draft\n")
         );

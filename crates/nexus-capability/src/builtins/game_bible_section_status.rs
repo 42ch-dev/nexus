@@ -502,6 +502,41 @@ mod tests {
     }
 
     #[test]
+    fn block_scalar_delimiter_does_not_close_frontmatter() {
+        let content = "---\nnotes: |\n  ---\n  scene break\nsection_status: draft\nsection_weight: critical\n---\n# Overview\n";
+        assert_eq!(
+            extract_frontmatter_field(content, "section_status").unwrap(),
+            "draft"
+        );
+
+        let updated = replace_frontmatter_field(content, "section_status", "reviewed").unwrap();
+        assert!(updated.contains("section_status: reviewed"), "{updated}");
+        assert!(updated.contains("section_weight: critical"), "{updated}");
+        assert!(
+            updated.contains("  ---"),
+            "block content must survive: {updated}"
+        );
+        assert!(updated.contains("# Overview"), "{updated}");
+        assert_eq!(
+            updated.lines().filter(|line| *line == "---").count(),
+            2,
+            "{updated}"
+        );
+    }
+
+    #[test]
+    fn near_miss_delimiter_does_not_close_frontmatter() {
+        let content = "---\ntitle: T\n---foo\nsection_status: draft\n---\n# Overview\n";
+        assert_eq!(
+            extract_frontmatter_field(content, "section_status").unwrap(),
+            "draft"
+        );
+        let updated = replace_frontmatter_field(content, "section_status", "reviewed").unwrap();
+        assert!(updated.contains("---foo"), "{updated}");
+        assert!(updated.contains("section_status: reviewed"), "{updated}");
+    }
+
+    #[test]
     fn replace_non_existent_field_errors() {
         let content = "---\n---\n# Empty\n";
         assert!(replace_frontmatter_field(content, "section_status", "reviewed").is_err());
