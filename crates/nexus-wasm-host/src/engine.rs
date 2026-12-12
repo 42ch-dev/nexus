@@ -21,14 +21,6 @@ pub struct WasmModule {
     pub(crate) module: Module,
 }
 
-impl WasmModule {
-    /// Returns the underlying wasmtime module (for advanced embedding).
-    #[must_use]
-    pub const fn as_wasmtime(&self) -> &Module {
-        &self.module
-    }
-}
-
 /// Owns the wasmtime engine and compiles compute modules.
 ///
 /// Construct once (e.g. at daemon startup in P-last) and reuse for every
