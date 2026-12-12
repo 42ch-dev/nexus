@@ -444,7 +444,7 @@ impl Capability for WorldDeltaApply {
         nexus_preset::capability_catalog::NEXUS_WORLD_DELTA_APPLY_INPUT_SCHEMA
     }
     fn output_schema(&self) -> &'static str {
-        r#"{"type":"object","properties":{"applied":{"type":"array"},"atomic_applied":{"type":"boolean"}},"required":["applied","atomic_applied"],"additionalProperties":false}"#
+        r#"{"type":"object","properties":{"applied":{"type":"array","items":{"type":"object","properties":{"entity":{"type":"string"},"entity_id":{"type":"string"},"field":{"type":"string"},"status":{"type":"string","enum":["applied","conflict"]},"live_value":{},"rationale":{"type":"string"}},"required":["entity","entity_id","field","status","rationale"],"additionalProperties":false}},"atomic_applied":{"type":"boolean"},"source_work_id":{"type":["string","null"]}},"required":["applied","atomic_applied"],"additionalProperties":false}"#
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1075,7 +1075,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out["applied"][0]["status"], "applied");
+        assert_eq!(out["applied"][0]["rationale"], "agent rename");
         assert_eq!(out["atomic_applied"], true);
+        assert_eq!(out["source_work_id"], "wrk_local");
 
         let title: String =
             sqlx::query_scalar("SELECT title FROM narrative_worlds WHERE world_id = 'wld_a'")
@@ -1083,6 +1085,21 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(title, "Renamed World");
+    }
+
+    #[test]
+    fn world_delta_apply_output_schema_covers_emitted_fields() {
+        let schema: Value =
+            serde_json::from_str(WorldDeltaApply::new().output_schema()).expect("valid schema");
+        let properties = &schema["properties"];
+        assert!(properties["source_work_id"].is_object());
+        assert!(properties["applied"]["items"]["properties"]["rationale"].is_object());
+        let required = properties["applied"]["items"]["required"]
+            .as_array()
+            .expect("applied item required list");
+        for field in ["entity", "entity_id", "field", "status", "rationale"] {
+            assert!(required.contains(&json!(field)), "missing {field}");
+        }
     }
 
     #[tokio::test]
