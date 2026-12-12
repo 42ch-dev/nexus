@@ -1,7 +1,7 @@
 {
   "assets": [
     {
-      "content_hash": "f6048026ec3970f0e046bb4f0b693acd40c56f386e74ff8615dff76b9cbc4aad",
+      "content_hash": "374b8551c7c874b09824e325c60c55a468489811edbe6d4ad7816a6ba134a515",
       "id": "prompts/draft-chapter.md",
       "kind": "template",
       "path": "prompts/draft-chapter.md"

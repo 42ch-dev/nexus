@@ -278,43 +278,12 @@ impl NovelChapterTransition {
         inp: &TransitionInput,
         row: &nexus_local_db::work_chapters::WorkChapterRecord,
     ) -> Result<(), CapabilityError> {
-        let Some(body_path) = row.body_path.as_deref().or_else(|| {
-            inp.body_path
-                .as_deref()
-                .filter(|p| Path::new(p).starts_with("Works"))
-        }) else {
-            warn!(work_id = %inp.work_id, chapter = inp.chapter, "world_refs_validation_skipped: no body path");
+        let Some(world_refs) = self.chapter_world_refs(inp, row)? else {
             return Ok(());
         };
-        let workspace_root = match &inp.workspace_root {
-            Some(root) => std::path::PathBuf::from(root),
-            None => {
-                if let Some(Ok(root)) = self.executor.as_ref().map(|e| e.workspace_root()) {
-                    root
-                } else {
-                    warn!(work_id = %inp.work_id, chapter = inp.chapter, "world_refs_validation_skipped: no workspace root");
-                    return Ok(());
-                }
-            }
-        };
-        let full_path = workspace_root.join(body_path);
-        let content = match std::fs::read_to_string(&full_path) {
-            Ok(content) => content,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                warn!(path = %full_path.display(), "world_refs_validation_skipped: body file not found");
-                return Ok(());
-            }
-            Err(err) => {
-                return Err(CapabilityError::Internal(format!(
-                    "read chapter file {}: {err}",
-                    full_path.display()
-                )));
-            }
-        };
-        let Some(world_refs) = parse_frontmatter_world_refs(&content) else {
-            warn!(path = %full_path.display(), "world_refs_validation_skipped: frontmatter unreadable");
+        if world_refs.is_empty() {
             return Ok(());
-        };
+        }
 
         // The works row is the authority for the World and creator; the
         // capability input never supplies either.
@@ -329,26 +298,135 @@ impl NovelChapterTransition {
             return Ok(());
         };
 
-        let valid_ids: HashSet<String> = if let Some(world_id) = &world_id {
-            let selection = admitted_creator_view_scope(pool, &creator_id, world_id).await?;
-            let entries = nexus_local_db::kb_store::SqliteKbStore::new(pool.clone())
-                .list_by_world_admitted(world_id, false, &selection)
-                .await
-                .map_err(|e| CapabilityError::Internal(format!("kb list: {e}")))?;
-            entries
-                .into_iter()
-                .map(|entry| entry.canonical_name)
-                .collect()
-        } else {
-            HashSet::new()
-        };
+        let valid_ids =
+            Self::world_ref_names(pool, &creator_id, world_id.as_deref(), &world_refs).await?;
+        Self::enforce_world_refs(inp, &world_refs, &valid_ids, world_id.is_some())
+    }
 
+    /// Read `world_refs` from the chapter body this transition targets.
+    fn chapter_world_refs(
+        &self,
+        inp: &TransitionInput,
+        row: &nexus_local_db::work_chapters::WorkChapterRecord,
+    ) -> Result<Option<Vec<String>>, CapabilityError> {
+        let Some(body_path) = row.body_path.as_deref().or_else(|| {
+            inp.body_path
+                .as_deref()
+                .filter(|p| Path::new(p).starts_with("Works"))
+        }) else {
+            warn!(work_id = %inp.work_id, chapter = inp.chapter, "world_refs_validation_skipped: no body path");
+            return Ok(None);
+        };
+        let workspace_root = match &inp.workspace_root {
+            Some(root) => std::path::PathBuf::from(root),
+            None => {
+                if let Some(Ok(root)) = self.executor.as_ref().map(|e| e.workspace_root()) {
+                    root
+                } else {
+                    warn!(work_id = %inp.work_id, chapter = inp.chapter, "world_refs_validation_skipped: no workspace root");
+                    return Ok(None);
+                }
+            }
+        };
+        let full_path = workspace_root.join(body_path);
+        let content = match std::fs::read_to_string(&full_path) {
+            Ok(content) => content,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                warn!(path = %full_path.display(), "world_refs_validation_skipped: body file not found");
+                return Ok(None);
+            }
+            Err(err) => {
+                return Err(CapabilityError::Internal(format!(
+                    "read chapter file {}: {err}",
+                    full_path.display()
+                )));
+            }
+        };
+        match parse_frontmatter_world_refs(&content) {
+            Ok(Some(refs)) => Ok(Some(refs)),
+            Ok(None) => {
+                warn!(path = %full_path.display(), "world_refs_validation_skipped: no frontmatter");
+                Ok(None)
+            }
+            Err(err) => Err(CapabilityError::InputInvalid(format!(
+                "chapter {} frontmatter world_refs unreadable: {err}",
+                inp.chapter
+            ))),
+        }
+    }
+
+    /// Resolve the admitted canonical names referenced by one chapter.
+    async fn world_ref_names(
+        pool: &sqlx::SqlitePool,
+        creator_id: &str,
+        world_id: Option<&str>,
+        world_refs: &[String],
+    ) -> Result<HashSet<String>, CapabilityError> {
+        let Some(world_id) = world_id else {
+            return Ok(HashSet::new());
+        };
+        let selection = admitted_creator_view_scope(pool, creator_id, world_id).await?;
+        // Target only the referenced names: the admitted world listing is
+        // capped at 500 rows, so using it as the valid-name universe would
+        // reject newer entities in a large World.
+        let mut candidates = HashSet::new();
+        for raw in world_refs {
+            let name = raw.trim();
+            if name.is_empty() {
+                continue;
+            }
+            candidates.insert(name.to_string());
+            if let Some(stripped) = name.strip_prefix("wka_") {
+                if !stripped.is_empty() {
+                    candidates.insert(stripped.to_string());
+                }
+            }
+        }
+        let mut entry_ids = Vec::new();
+        for name in candidates {
+            let rows: Vec<(String,)> = sqlx::query_as(
+                "SELECT key_block_id FROM kb_key_blocks \
+                 WHERE owner_kind = 'world' AND world_id = ? AND canonical_name = ? \
+                 AND status NOT IN ('deleted', 'merged', 'deprecated')",
+            )
+            .bind(world_id)
+            .bind(&name)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| CapabilityError::Internal(format!("kb name lookup: {e}")))?;
+            entry_ids.extend(rows.into_iter().map(|row| row.0));
+        }
+        let entries = if entry_ids.is_empty() {
+            Vec::new()
+        } else {
+            nexus_local_db::kb_store::SqliteKbStore::new(pool.clone())
+                .list_entries_by_ids_admitted(&entry_ids, &selection)
+                .await
+                .map_err(|e| CapabilityError::Internal(format!("kb admitted lookup: {e}")))?
+        };
+        let mut valid: HashSet<String> = entries
+            .into_iter()
+            .map(|entry| entry.canonical_name)
+            .collect();
+        // The pre-§3.5.1.4 prompt told authors to write wka_<canonical_name>;
+        // accept that documented legacy shape for in-flight chapters.
+        let aliases: Vec<String> = valid.iter().map(|name| format!("wka_{name}")).collect();
+        valid.extend(aliases);
+        Ok(valid)
+    }
+
+    fn enforce_world_refs(
+        inp: &TransitionInput,
+        world_refs: &[String],
+        valid_ids: &HashSet<String>,
+        is_world_bound: bool,
+    ) -> Result<(), CapabilityError> {
         let params = WorldRefsValidationParams {
             stage: ValidationStage::Finalize,
-            is_world_bound: world_id.is_some(),
+            is_world_bound,
             force: inp.force,
         };
-        let result = validate_world_refs(&world_refs, &valid_ids, &params);
+        let result = validate_world_refs(world_refs, valid_ids, &params);
         for finding in &result.findings {
             let severity = match finding.severity {
                 WorldRefSeverity::Error => "error",
@@ -446,32 +524,68 @@ impl NovelChapterTransition {
     }
 }
 
-#[derive(Deserialize, Default)]
-struct ChapterFrontmatter {
-    #[serde(default)]
-    world_refs: Option<Vec<String>>,
-}
-
 /// Parse `world_refs` from a chapter body's YAML frontmatter.
 ///
-/// Returns `None` when the frontmatter is absent or not valid YAML, so an
-/// unreadable chapter is left to the existing transition behavior instead of
-/// being reported as an invalid reference.
-fn parse_frontmatter_world_refs(content: &str) -> Option<Vec<String>> {
+/// Only the `world_refs` entry is typed; unrelated frontmatter fields are
+/// never parsed as YAML, so a title such as `Chapter 1: The Fall` cannot
+/// disable the finalize gate.
+///
+/// Returns `Ok(None)` when the file has no frontmatter (nothing to validate).
+/// Returns `Err` when a frontmatter declares `world_refs` in a form this
+/// parser cannot read, so the caller can fail closed instead of skipping.
+fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, String> {
     let mut lines = content.lines();
-    if lines.next()?.trim() != "---" {
-        return None;
+    if lines.next().map(str::trim) != Some("---") {
+        return Ok(None);
     }
-    let mut yaml = String::new();
+
+    let mut refs = Vec::new();
+    let mut in_block = false;
+    let mut block_indent = None;
+    let mut closed = false;
     for line in lines {
-        if line.trim() == "---" {
-            let frontmatter: ChapterFrontmatter = serde_yaml::from_str(&yaml).ok()?;
-            return Some(frontmatter.world_refs.unwrap_or_default());
+        let trimmed = line.trim();
+        let indent = line.len() - line.trim_start().len();
+        if trimmed == "---" {
+            closed = true;
+            break;
         }
-        yaml.push_str(line);
-        yaml.push('\n');
+        if in_block {
+            if let Some(item) = trimmed.strip_prefix('-') {
+                let item = item.trim();
+                if item.is_empty() {
+                    return Err("world_refs list contains an empty entry".to_string());
+                }
+                let value: String = serde_yaml::from_str(item)
+                    .map_err(|err| format!("world_refs list item: {err}"))?;
+                refs.push(value);
+                block_indent.get_or_insert(indent);
+                continue;
+            }
+            if trimmed.is_empty() {
+                continue;
+            }
+            if block_indent.is_none_or(|block| indent < block) {
+                in_block = false;
+            } else {
+                return Err("world_refs must be a list".to_string());
+            }
+        }
+        if let Some(rest) = trimmed.strip_prefix("world_refs:") {
+            let value = rest.trim();
+            if value.is_empty() || value.starts_with('#') {
+                in_block = true;
+                continue;
+            }
+            let parsed: Option<Vec<String>> =
+                serde_yaml::from_str(value).map_err(|err| format!("world_refs value: {err}"))?;
+            refs = parsed.unwrap_or_default();
+        }
     }
-    None
+    if !closed {
+        return Err("unclosed frontmatter".to_string());
+    }
+    Ok(Some(refs))
 }
 
 #[cfg(test)]
@@ -483,26 +597,47 @@ mod tests {
     #[test]
     fn parse_world_refs_inline_and_block_lists() {
         assert_eq!(
-            parse_frontmatter_world_refs("---\nworld_refs: [\"char_a\", loc_b]\n---\nBody"),
+            parse_frontmatter_world_refs("---\nworld_refs: [\"char_a\", loc_b]\n---\nBody")
+                .unwrap(),
             Some(vec!["char_a".to_string(), "loc_b".to_string()])
         );
         assert_eq!(
-            parse_frontmatter_world_refs("---\nworld_refs:\n  - char_a\n  - loc_b\n---\nBody"),
+            parse_frontmatter_world_refs(
+                "---\nworld_refs:\n  - char_a\n  - loc_b\nstatus: draft\n---\nBody"
+            )
+            .unwrap(),
             Some(vec!["char_a".to_string(), "loc_b".to_string()])
         );
     }
 
     #[test]
+    fn parse_world_refs_ignores_unrelated_yaml_errors() {
+        assert_eq!(
+            parse_frontmatter_world_refs(
+                "---\ntitle: Chapter 1: The Fall\nworld_refs: [\"char_a\"]\n---\nBody"
+            )
+            .unwrap(),
+            Some(vec!["char_a".to_string()])
+        );
+    }
+
+    #[test]
+    fn parse_world_refs_malformed_value_is_error() {
+        assert!(parse_frontmatter_world_refs("---\nworld_refs: [unterminated\n---\nBody").is_err());
+        assert!(parse_frontmatter_world_refs("---\nworld_refs: char_a\n---\nBody").is_err());
+    }
+
+    #[test]
     fn parse_world_refs_absent_or_empty_is_empty() {
         assert_eq!(
-            parse_frontmatter_world_refs("---\ntitle: Intro\n---\nBody"),
+            parse_frontmatter_world_refs("---\ntitle: Intro\n---\nBody").unwrap(),
             Some(Vec::new())
         );
         assert_eq!(
-            parse_frontmatter_world_refs("---\nworld_refs: []\n---\nBody"),
+            parse_frontmatter_world_refs("---\nworld_refs: []\n---\nBody").unwrap(),
             Some(Vec::new())
         );
-        assert_eq!(parse_frontmatter_world_refs("Body only"), None);
+        assert_eq!(parse_frontmatter_world_refs("Body only").unwrap(), None);
     }
 
     #[test]
@@ -920,6 +1055,161 @@ Body text here.";
             "draft",
             "the transition must not mutate the chapter row"
         );
+    }
+
+    /// §3.5.1.4: an unrelated malformed YAML title must not disable the gate.
+    #[tokio::test]
+    async fn finalize_blocks_invalid_refs_despite_malformed_title() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_title",
+            "wld_refs_title",
+            "my-novel",
+            r#"["char_missing"]"#,
+        )
+        .await;
+        let body_path = dir.path().join("Works/my-novel/Stories/ch01-ch01.md");
+        std::fs::write(
+            &body_path,
+            "---\ntitle: Chapter 1: The Fall\nstatus: draft\nworld_refs: [\"char_missing\"]\n---\nBody",
+        )
+        .unwrap();
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_title",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .expect_err("invalid world_refs must still block when the title is not strict YAML");
+
+        assert_eq!(chapter_status(&pool, "wrk_refs_title").await, "draft");
+    }
+
+    /// §3.5.1.4: empty `world_refs` needs no World/KB resolution.
+    #[tokio::test]
+    async fn finalize_empty_refs_skips_world_resolution() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_empty",
+            "wld_refs_empty",
+            "my-novel",
+            "[]",
+        )
+        .await;
+        sqlx::query("UPDATE works SET world_id = 'wld_missing' WHERE work_id = 'wrk_refs_empty'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_empty",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .unwrap();
+
+        assert_eq!(chapter_status(&pool, "wrk_refs_empty").await, "finalized");
+    }
+
+    /// The old prompt's `wka_<canonical_name>` shape still finalizes.
+    #[tokio::test]
+    async fn finalize_accepts_legacy_wka_ref() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_legacy_wka",
+            "wld_refs_legacy_wka",
+            "my-novel",
+            r#"["wka_char_known"]"#,
+        )
+        .await;
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_legacy_wka",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .unwrap();
+
+        assert_eq!(
+            chapter_status(&pool, "wrk_refs_legacy_wka").await,
+            "finalized"
+        );
+    }
+
+    /// A valid ref newer than the 500-row admitted listing still resolves.
+    #[tokio::test]
+    async fn finalize_resolves_ref_beyond_world_listing_window() {
+        use super::super::work_commit::test_support::RecordingExecutor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_db_dir, pool) = fresh_pool().await;
+        seed_world_bound_work(
+            &pool,
+            dir.path(),
+            "wrk_refs_window",
+            "wld_refs_window",
+            "my-novel",
+            r#"["char_newest"]"#,
+        )
+        .await;
+
+        let store = nexus_local_db::kb_store::SqliteKbStore::new(pool.clone());
+        for i in 0..500 {
+            let mut kb = nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord::new(
+                "wld_refs_window",
+                nexus_contracts::BlockType::Item,
+                &format!("item_filler_{i:03}"),
+            );
+            kb.created_at = format!("2026-01-01T00:{:02}:{:02}Z", i / 60, i % 60);
+            store.insert_knowledge_entry(kb).await.unwrap();
+        }
+        let mut newest = nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord::new(
+            "wld_refs_window",
+            nexus_contracts::BlockType::Character,
+            "char_newest",
+        );
+        newest.created_at = "2026-12-01T00:00:00Z".to_string();
+        store.insert_knowledge_entry(newest).await.unwrap();
+
+        let cap = NovelChapterTransition::with_pool(pool.clone())
+            .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
+        cap.run(serde_json::json!({
+            "work_id": "wrk_refs_window",
+            "chapter": 1,
+            "from_status": "draft",
+            "to_status": "finalized",
+        }))
+        .await
+        .unwrap();
+
+        assert_eq!(chapter_status(&pool, "wrk_refs_window").await, "finalized");
     }
 
     /// §3.5.1.4: `force` overrides blocking finalize findings.
