@@ -996,8 +996,8 @@ state first.
 
 Implementation authorities: `apps/nexus42/src/commands/ops.rs`,
 `crates/nexus-orchestration/src/resume_rules.rs`,
-`crates/nexus-orchestration/src/storage/inspect.rs`, and
-`crates/nexus-orchestration/src/storage/sqlite.rs`.
+`crates/nexus-session-storage/src/storage/inspect.rs`, and
+`crates/nexus-session-storage/src/storage/sqlite.rs`.
 
 #### 6.4 `nexus42 acp`（能力协议命令组）
 
