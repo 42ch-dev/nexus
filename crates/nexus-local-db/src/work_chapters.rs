@@ -780,6 +780,14 @@ pub fn frontmatter_region(content: &str) -> FrontmatterRegion<'_> {
     }
 }
 
+fn line_ending(line: &str) -> &'static str {
+    if line.ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
 fn leading_indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
@@ -823,7 +831,7 @@ pub fn render_frontmatter_status(content: &str, status: &str) -> Option<String> 
         if line.trim_start().starts_with("status:") {
             new_region.push_str("status: ");
             new_region.push_str(status);
-            new_region.push('\n');
+            new_region.push_str(line_ending(line));
             status_set = true;
         } else {
             new_region.push_str(line);
@@ -832,7 +840,7 @@ pub fn render_frontmatter_status(content: &str, status: &str) -> Option<String> 
     if !status_set {
         new_region.push_str("status: ");
         new_region.push_str(status);
-        new_region.push('\n');
+        new_region.push_str(line_ending(closing));
     }
 
     let mut output = String::with_capacity(content.len() + status.len() + 10);
@@ -3167,6 +3175,22 @@ mod tests {
         let rendered =
             render_frontmatter_status("  ---\nstatus: draft\n---\nBody", "finalized").unwrap();
         assert!(rendered.contains("status: finalized"), "{rendered}");
+    }
+
+    #[test]
+    fn render_frontmatter_status_keeps_crlf_terminators() {
+        let rendered =
+            render_frontmatter_status("---\r\nstatus: draft\r\n---\r\nBody", "finalized").unwrap();
+        assert_eq!(
+            rendered, "---\r\nstatus: finalized\r\n---\r\nBody",
+            "a replaced status line keeps the document terminator"
+        );
+
+        let rendered = render_frontmatter_status("---\r\n---\r\nBody", "finalized").unwrap();
+        assert_eq!(
+            rendered, "---\r\nstatus: finalized\r\n---\r\nBody",
+            "an inserted status line matches the document terminator"
+        );
     }
 
     #[test]
