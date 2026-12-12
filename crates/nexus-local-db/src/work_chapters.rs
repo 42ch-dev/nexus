@@ -2035,7 +2035,7 @@ fn read_frontmatter_region(path: &std::path::Path) -> std::io::Result<String> {
             } else {
                 tracing::warn!(
                     path = %path.display(),
-                    "chapter file has a preamble before frontmatter; frontmatter ignored"
+                    "chapter file has no leading frontmatter; frontmatter ignored"
                 );
                 break;
             }
