@@ -3167,13 +3167,6 @@ fn insert_nested(
 
 // HostToolCallTask — invoke a nexus.* tool from a schedule tick (DF-47, V1.42 P3)
 
-/// Type alias for the dispatch slot used by `HostToolCallTask`.
-/// Wraps an `Arc<Mutex<Option<Arc<dyn DaemonToolDispatch>>>>` for interior
-/// mutability without consuming the dispatch on use.
-type DaemonDispatchSlot = std::sync::Arc<
-    std::sync::Mutex<Option<std::sync::Arc<dyn nexus_capability::DaemonToolDispatch>>>,
->;
-
 /// A task that calls a `nexus.*` host tool through the daemon's unified registry.
 ///
 /// Production wiring for DF-47: the schedule executor can invoke read-only
@@ -3184,10 +3177,8 @@ type DaemonDispatchSlot = std::sync::Arc<
 ///
 /// Design: `agent-nexus-tool-bridge.md` §7.4, V1.42 P3.
 pub struct HostToolCallTask {
-    /// Daemon-side tool dispatch provider (test-oriented, wraps Arc<Mutex<Option<...>>>).
-    dispatch: Option<DaemonDispatchSlot>,
-    /// Direct dispatch reference (production path, no Mutex overhead).
-    direct_dispatch: Option<std::sync::Arc<dyn nexus_capability::DaemonToolDispatch>>,
+    /// Dispatch reference stored by `from_dispatch`.
+    direct_dispatch: std::sync::Arc<dyn nexus_capability::DaemonToolDispatch>,
     /// Tool name, e.g. `"nexus.orchestration.schedule_status"`.
     tool_name: String,
     /// Tool parameters (may contain template references rendered at runtime).
@@ -3197,32 +3188,7 @@ pub struct HostToolCallTask {
 }
 
 impl HostToolCallTask {
-    /// Create a new `HostToolCallTask`.
-    ///
-    /// `dispatch`: the daemon-side tool dispatch provider. `None` for test stub mode.
-    /// `task_id`: unique identifier for this task instance.
-    /// `tool_name`: the `nexus.*` tool to invoke.
-    /// `args`: tool parameters (JSON object, may contain template placeholders).
-    #[must_use]
-    pub fn new(
-        dispatch: Option<DaemonDispatchSlot>,
-        task_id: impl Into<String>,
-        tool_name: impl Into<String>,
-        args: serde_json::Value,
-    ) -> Self {
-        Self {
-            dispatch,
-            direct_dispatch: None,
-            task_id: task_id.into(),
-            tool_name: tool_name.into(),
-            args,
-        }
-    }
-
-    /// Create with a direct dispatch reference (production path from `StateCompositeTask`).
-    ///
-    /// This avoids the `Mutex<Option<...>>` wrapper used by the test-oriented `new()`.
-    /// The dispatch is stored directly; `run()` skips the lock/unlock overhead.
+    /// Create with the dispatch reference `StateCompositeTask` already holds.
     #[must_use]
     pub fn from_dispatch(
         dispatch: std::sync::Arc<dyn nexus_capability::DaemonToolDispatch>,
@@ -3231,24 +3197,7 @@ impl HostToolCallTask {
         args: serde_json::Value,
     ) -> Self {
         Self {
-            dispatch: None,
-            direct_dispatch: Some(dispatch),
-            task_id: task_id.into(),
-            tool_name: tool_name.into(),
-            args,
-        }
-    }
-
-    /// Create in stub mode (no daemon dispatch, for testing).
-    #[must_use]
-    pub fn new_stub(
-        task_id: impl Into<String>,
-        tool_name: impl Into<String>,
-        args: serde_json::Value,
-    ) -> Self {
-        Self {
-            dispatch: None,
-            direct_dispatch: None,
+            direct_dispatch: dispatch,
             task_id: task_id.into(),
             tool_name: tool_name.into(),
             args,
@@ -3283,59 +3232,20 @@ impl Task for HostToolCallTask {
             uuid::Uuid::new_v4()
         );
 
-        let result_value = if let Some(ref dispatch_ref) = self.direct_dispatch {
-            // Production path (direct): call through injected dispatch.
-            // A host-tool dispatch is an external effect — mark the step so a
-            // failed post-effect commit persists an interrupted disposition
-            // rather than blindly rewinding (Important 3).
-            context.set(crate::engine::EXTERNAL_EFFECT_MARKER, true)?;
-            dispatch_ref
-                .dispatch_tool(&self.tool_name, &rendered_args, &request_id)
-                .await
-                .map_err(|e| {
-                    graph_flow::GraphError::TaskExecutionFailed(format!(
-                        "daemon tool dispatch failed for {}: {e}",
-                        self.tool_name
-                    ))
-                })?
-        } else if let Some(ref dispatch_arc) = self.dispatch {
-            // Test-oriented path: call through Mutex-wrapped dispatch slot.
-            // A host-tool dispatch is an external effect (Important 3).
-            context.set(crate::engine::EXTERNAL_EFFECT_MARKER, true)?;
-            let dispatch = {
-                let guard = dispatch_arc.lock().map_err(|e| {
-                    graph_flow::GraphError::TaskExecutionFailed(format!(
-                        "daemon tool dispatch lock: {e}"
-                    ))
-                })?;
-                guard
-                    .as_ref()
-                    .ok_or_else(|| {
-                        graph_flow::GraphError::TaskExecutionFailed(
-                            "daemon tool dispatch not available".into(),
-                        )
-                    })?
-                    .clone()
-            };
-
-            dispatch
-                .dispatch_tool(&self.tool_name, &rendered_args, &request_id)
-                .await
-                .map_err(|e| {
-                    graph_flow::GraphError::TaskExecutionFailed(format!(
-                        "daemon tool dispatch failed for {}: {e}",
-                        self.tool_name
-                    ))
-                })?
-        } else {
-            // Stub mode: return a synthetic result.
-            serde_json::json!({
-                "stub": true,
-                "tool_name": self.tool_name,
-                "args": rendered_args,
-                "request_id": request_id,
-            })
-        };
+        // A host-tool dispatch is an external effect — mark the step so a
+        // failed post-effect commit persists an interrupted disposition
+        // rather than blindly rewinding (Important 3).
+        context.set(crate::engine::EXTERNAL_EFFECT_MARKER, true)?;
+        let result_value = self
+            .direct_dispatch
+            .dispatch_tool(&self.tool_name, &rendered_args, &request_id)
+            .await
+            .map_err(|e| {
+                graph_flow::GraphError::TaskExecutionFailed(format!(
+                    "daemon tool dispatch failed for {}: {e}",
+                    self.tool_name
+                ))
+            })?;
 
         // Store the result in context for downstream nodes.
         let context_key = format!("host_tool.{}.result", self.task_id);
