@@ -185,7 +185,7 @@ First and only impl: `GraphFlowEngine` wraps `graph_flow::FlowRunner` + our `Sql
 
 #### 4.3 SQLite `SessionStorage` implementation
 
-New impl in `crates/nexus-orchestration/src/storage/sqlite.rs`:
+New impl in `crates/nexus-session-storage/src/storage/sqlite.rs`:
 
 ```rust
 pub struct SqliteSessionStorage {

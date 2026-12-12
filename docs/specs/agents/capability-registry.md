@@ -27,7 +27,7 @@ Non-overlap rule: **catalog = ID + one-liner**; **registry = handler + wire + fa
 
 The catalog declares **29 rows: 27 `nexus.*` and 2 `fs/*`**, reserved in every build regardless of features. `build_registry` binds a handler for each row the build links: **28 in the default build** (the empty `default` feature set leaves `nexus.strategy.generate` reserved but unbound) and **29 with `strategy-authoring`**. [`capability_compute.rs`](../../../crates/nexus-core/tests/capability_compute.rs), `host_tool_registry_roster_is_the_declared_nexus_surface`, pins the reserved set and excludes `nexus.profile.*` grouping metadata; that target's dev-dependency enables `strategy-authoring`, so its `host_tool_registry()` is the 29-row build. Dynamic peer/user entries are additional spine resolutions, not part of this static count.
 
-The [`nexus-orchestration` `CapabilityRegistry`](../../../crates/nexus-orchestration/src/capability/mod.rs) is a **separate registry** of orchestration `Capability` implementations. Its live admitted user entries may be resolved by the core spine; it does not own the static host-tool dispatch table. ACP **agent discovery/selection** is yet another surface, governed by [registry-integration.md](registry-integration.md), not by this spec.
+The [`nexus-capability` `CapabilityRegistry`](../../../crates/nexus-capability/src/lib.rs) is a **separate registry** of orchestration `Capability` implementations. Its live admitted user entries may be resolved by the core spine; it does not own the static host-tool dispatch table. ACP **agent discovery/selection** is yet another surface, governed by [registry-integration.md](registry-integration.md), not by this spec.
 
 ---
 
@@ -75,22 +75,22 @@ The [`nexus-orchestration` `CapabilityRegistry`](../../../crates/nexus-orchestra
 
 #### Body contract
 
-The `registry.refresh` capability (`crates/nexus-orchestration/src/capability/builtins/registry.rs`)
+The `registry.refresh` capability (`crates/nexus-capability/src/builtins/registry.rs`)
 has the following contract:
 
-- **`force` param wired**: `RegistryRefreshInput.force` is
-  parsed and honored. In synthetic mode it is a no-op (embedded snapshot is
-  always fresh). In CDN mode it bypasses cache freshness. Logged via
-  `tracing::info!(force, ...)`.
+- **Input**: `RegistryRefreshInput` is an empty object. The historical
+  `force` field was removed in V1.58 P0 (QC2 M-1); callers that still send
+  `{"force": ...}` are tolerated because serde ignores unknown fields.
 - **Tracing spans**: `run()` is wrapped in a
-  `tracing::info_span!("registry_refresh", force, cdn_configured, generated_at)`
+  `tracing::info_span!("registry_refresh", cdn_configured, %now)`
   covering admission → fetch → response phases.
 - **Shared reqwest client**: a `LazyLock<reqwest::Client>`
   (`SHARED_CDN_CLIENT`) with `redirect(Policy::limited(0))` + connection
   pooling is reused across invocations. Per-request timeout applied via
   `.timeout()` on the request builder.
 - **Help text**: `registry_refresh_help_text()` documents
-  HTTPS-only + public-internet requirement + `force` semantics.
+  HTTPS-only + public-internet requirement; it deliberately does not mention
+  `force` (removed in V1.58 P0, QC2 M-1).
 - **Body-size cap configurable**: `CdnConfig.max_body_bytes`
   (default 8 MiB via `DEFAULT_MAX_CDN_BODY_SIZE`); `CdnConfig::new`
   constructor.
@@ -114,10 +114,10 @@ has the following contract:
 Failure-path test vectors for `registry.refresh`:
 - `registry_refresh_rejects_invalid_input_type` — non-object input →
   `CapabilityError::InputInvalid`.
-- `registry_refresh_rejects_non_boolean_force` — string `force` →
-  `CapabilityError::InputInvalid`.
-- `registry_refresh_rejects_unknown_field_strictly` — documents the
+- `registry_refresh_rejects_unknown_field_silently` — documents the
   serde-default contract (unknown fields ignored, not rejected).
+- `registry_refresh_tolerates_historical_force_field` — the removed `force`
+  payload is still accepted and ignored.
 
 ---
 
@@ -228,7 +228,7 @@ These 5 capabilities are `shipped` with an
 orchestration `CapabilityRegistry` handler (Registry row ref = `orchestration`,
 **not** `host_tool`). They are registered in
 `CapabilityRegistry::{with_builtins, with_builtins_and_pool, with_runtime_deps}`
-in `crates/nexus-orchestration/src/capability/mod.rs`, NOT in
+in `crates/nexus-capability/src/lib.rs`, NOT in
 `host_tool_registry()`. Each is admission-gated by creator world-ownership
 (`ensure_world_owned` — `owner_creator_id` match). Per-ID test vectors (success +
 failure + admission gate) live inline in each handler module.
@@ -242,7 +242,7 @@ in [`world-delta-propose-apply.md`](../contracts/world-delta-propose-apply.md) (
 - **id**: `nexus.world.state.query`
 - **access**: `Read`
 - **admission**: creator world-ownership (`ensure_world_owned`).
-- **handler**: `WorldStateQuery::run()` in `crates/nexus-orchestration/src/capability/builtins/world.rs`. Joined read via `SqliteNarrativeGateway` (world state + timeline) and `SqliteKbStore::list_by_world` (KB blocks).
+- **handler**: `WorldStateQuery::run()` in `crates/nexus-capability/src/builtins/world.rs`. Joined read via `SqliteNarrativeGateway` (world state + timeline) and `SqliteKbStore::list_by_world` (KB blocks).
 - **ACP wire**: `{world_id, creator_id, slice?: "kb"|"timeline"|"all", branch_id?, limit?}` → `{world_id, world, kb_blocks: [...], timeline: [...], generated_at}`
 - **failure mode**: `Forbidden` (cross-creator); `InputInvalid` (bad input); `WorkerUnavailable` (no pool).
 - **test vectors**: `world_state_query_success`, `world_state_query_rejects_cross_creator` (admission gate), `world_state_query_rejects_invalid_input`.
@@ -272,7 +272,7 @@ in [`world-delta-propose-apply.md`](../contracts/world-delta-propose-apply.md) (
 - **id**: `nexus.timeline.event.append`
 - **access**: `Write`
 - **admission**: creator world-ownership.
-- **handler**: `TimelineEventAppend::run()` in `crates/nexus-orchestration/src/capability/builtins/timeline.rs` — immutable append via `narrative_write::append_event`. New events are always `provisional`; `event_id` collisions are rejected (canon immutability, acp §6).
+- **handler**: `TimelineEventAppend::run()` in `crates/nexus-capability/src/builtins/timeline.rs` — immutable append via `narrative_write::append_event`. New events are always `provisional`; `event_id` collisions are rejected (canon immutability, acp §6).
 - **ACP wire**: `{world_id, creator_id, branch_id, event_type, title?, summary?, event_id?}` → `{event_id, sequence_no, status: "provisional", created_at}`
 - **failure mode**: `Forbidden` (cross-creator); `InputInvalid` (event_id collision, bad input, sequence conflict).
 - **test vectors**: `timeline_event_append_success`, `timeline_event_append_rejects_cross_creator`, `timeline_event_append_rejects_collision`.
@@ -282,7 +282,7 @@ in [`world-delta-propose-apply.md`](../contracts/world-delta-propose-apply.md) (
 - **id**: `nexus.fork.create`
 - **access**: `Write`
 - **admission**: creator world-ownership.
-- **handler**: `ForkCreate::run()` in `crates/nexus-orchestration/src/capability/builtins/fork.rs` — allocates a new `fbk_*` branch id and materializes it with a `fork_created` marker event. **PD-01 boundary**: local timeline branching only; community/social fork is platform-only.
+- **handler**: `ForkCreate::run()` in `crates/nexus-capability/src/builtins/fork.rs` — allocates a new `fbk_*` branch id and materializes it with a `fork_created` marker event. **PD-01 boundary**: local timeline branching only; community/social fork is platform-only.
 - **ACP wire**: `{world_id, creator_id, parent_branch_id, forked_from_event_id, label?}` → `{branch_id, parent_branch_id, forked_from_event_id, created_at}`
 - **failure mode**: `Forbidden` (cross-creator); `InputInvalid` (fork point event not found on parent branch, bad input).
 - **test vectors**: `fork_create_success`, `fork_create_rejects_cross_creator`, `fork_create_rejects_bad_fork_point`.
@@ -293,12 +293,12 @@ The normative constraints for this surface are stated in §Current state; a chan
 
 ## Where it lives
 
-- `crates/nexus-orchestration/src/capability/builtins/registry.rs`
+- `crates/nexus-capability/src/builtins/registry.rs`
 - `crates/nexus-orchestration/benches/registry_refresh_latency.rs`
-- `crates/nexus-orchestration/src/capability/mod.rs`
-- `crates/nexus-orchestration/src/capability/builtins/world.rs`
-- `crates/nexus-orchestration/src/capability/builtins/timeline.rs`
-- `crates/nexus-orchestration/src/capability/builtins/fork.rs`
+- `crates/nexus-capability/src/lib.rs`
+- `crates/nexus-capability/src/builtins/world.rs`
+- `crates/nexus-capability/src/builtins/timeline.rs`
+- `crates/nexus-capability/src/builtins/fork.rs`
 
 ## Change obligations
 
