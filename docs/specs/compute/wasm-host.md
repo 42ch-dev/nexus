@@ -300,7 +300,8 @@ hosted runtime:
 - `list_modules()` → `Vec<ModuleSummary>` — summary of every embedded module.
 - `get_module(id)` → `Result<Option<ModuleDetail>, serde_json::Error>` — full
   manifest for a single embedded module; `Ok(None)` is a missing module and
-  `Err(..)` a manifest that cannot be parsed.
+  `Err(..)` a manifest that cannot be parsed. The core owner maps that error to
+  `Internal` when serving the route.
 
 These functions back the retained `/v1/daemon/*` routes served by
 `apps/nexus-service`:
@@ -318,8 +319,11 @@ for the authoring guide.
 
 ### 8. Error taxonomy
 
-All errors from the WASM compute host are variants of `ComputeError` (defined in
-`crates/nexus-wasm-host/src/error.rs`). The taxonomy is organized by failure
+All errors from the WASM compute host's invocation, compilation, and
+cache-warmup paths are variants of `ComputeError` (defined in
+`crates/nexus-wasm-host/src/error.rs`). The registry surface is the exception:
+`get_module` returns a raw `serde_json::Error`, which the core owner maps to
+`Internal` when serving the route. The taxonomy below is organized by failure
 category.
 
 #### 8.1 Module loading and compilation
