@@ -517,8 +517,8 @@ fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, St
     }
     match frontmatter_region(content) {
         FrontmatterRegion::Absent => Ok(None),
-        FrontmatterRegion::Unclosed(_) => Err("unclosed frontmatter".to_string()),
-        FrontmatterRegion::Closed(region) => parse_region_world_refs(region).map(Some),
+        FrontmatterRegion::Unclosed { .. } => Err("unclosed frontmatter".to_string()),
+        FrontmatterRegion::Closed { region, .. } => parse_region_world_refs(region).map(Some),
     }
 }
 

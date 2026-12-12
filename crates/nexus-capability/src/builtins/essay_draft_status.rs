@@ -24,6 +24,7 @@ use super::novel_scaffold_sanitize::validate_work_ref;
 use super::work_commit::{commit_work_bytes, require_executor, resolve_works_dirs};
 use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
+use nexus_local_db::work_chapters::{frontmatter_region, FrontmatterRegion};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -160,35 +161,32 @@ impl Capability for EssayDraftStatusFinalize {
 /// Frontmatter is delimited by `---` lines at the start of the file.
 /// Returns the full content with updated frontmatter.
 fn update_frontmatter_status(content: &str) -> Result<String, CapabilityError> {
-    let trimmed = content.trim_start();
-    if !trimmed.starts_with("---") {
-        return Err(CapabilityError::InputInvalid(
-            "draft.md does not have YAML frontmatter (missing opening '---')".into(),
-        ));
-    }
-
-    let after_open = &trimmed[3..]; // skip opening ---
-    let closing_idx = after_open
-        .find("\n---")
-        .or_else(|| after_open.find("\r\n---"));
-    let Some(closing_idx) = closing_idx else {
-        return Err(CapabilityError::InputInvalid(
-            "draft.md frontmatter is not closed (missing closing '---')".into(),
-        ));
+    let parsed = frontmatter_region(content);
+    let FrontmatterRegion::Closed {
+        header,
+        region,
+        closing,
+        body,
+    } = parsed
+    else {
+        let message = match parsed {
+            FrontmatterRegion::Absent => {
+                "draft.md does not have YAML frontmatter (missing opening '---')"
+            }
+            _ => "draft.md frontmatter is not closed (missing closing '---')",
+        };
+        return Err(CapabilityError::InputInvalid(message.into()));
     };
 
-    let fm_body = &after_open[..closing_idx];
-    let rest = &after_open[closing_idx..]; // includes \n--- and body
-
     // Build new frontmatter: same keys but status=finalized + word_count updated.
-    let word_count = count_body_words(rest);
+    let word_count = body.split_whitespace().count();
 
     let mut new_fm = String::new();
     let mut found_status = false;
     let mut found_word_count = false;
     let mut found_title = false;
 
-    for line in fm_body.lines() {
+    for line in region.lines() {
         let trimmed_line = line.trim();
         if trimmed_line.is_empty() || trimmed_line.starts_with('#') {
             // Preserve empty lines and comments
@@ -252,10 +250,13 @@ fn update_frontmatter_status(content: &str) -> Result<String, CapabilityError> {
         new_fm
     };
 
-    // `rest` already starts with `\n---` (it's the slice from the closing
-    // delimiter onward), so we must NOT add another `\n---` here — that
-    // would produce a double closing delimiter and corrupt the frontmatter.
-    Ok(format!("---\n{new_fm}{rest}"))
+    let mut result = String::with_capacity(content.len() + new_fm.len());
+    result.push_str(header);
+    result.push_str(&new_fm);
+    result.push('\n');
+    result.push_str(closing);
+    result.push_str(body);
+    Ok(result)
 }
 
 /// Reorder frontmatter so `title` comes first.
@@ -272,7 +273,10 @@ fn reorder_frontmatter_title_first(fm: &str) -> String {
 
 /// Count words in the essay body (after frontmatter `---` closing).
 fn count_body_words(text: &str) -> usize {
-    let body = text.find("\n---").map_or(text, |idx| &text[idx + 4..]);
+    let body = match frontmatter_region(text) {
+        FrontmatterRegion::Closed { body, .. } => body,
+        FrontmatterRegion::Absent | FrontmatterRegion::Unclosed { .. } => text,
+    };
     body.split_whitespace().count()
 }
 
@@ -400,6 +404,21 @@ mod tests {
         assert!(
             result.contains("status: finalized"),
             "should change status: {result}"
+        );
+    }
+
+    #[test]
+    fn update_frontmatter_ignores_near_miss_and_block_delimiters() {
+        let content = "---\ntitle: T\n---foo\nnotes: |\n  ---\nstatus: draft\nword_count: 0\n---\n\nbody words";
+        let result = update_frontmatter_status(content).unwrap();
+        assert!(result.contains("---foo"), "{result}");
+        assert!(result.contains("  ---"), "{result}");
+        assert!(result.contains("status: finalized"), "{result}");
+        assert!(result.contains("body words"), "{result}");
+        assert_eq!(
+            result.lines().filter(|line| *line == "---").count(),
+            2,
+            "{result}"
         );
     }
 
