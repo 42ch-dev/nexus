@@ -85,22 +85,6 @@ export const DESKTOP_OPERATIONS = [
 
 export type DesktopOperation = (typeof DESKTOP_OPERATIONS)[number];
 
-export type NullPayloadOperations =
-  | 'get_workspace_root'
-  | 'ensure_setup_bootstrap'
-  | 'get_entrance'
-  | 'get_setup_completed'
-  | 'get_agent_profile'
-  | 'get_connection_config'
-  | 'delete_connection_config'
-  | 'get_daemon_status'
-  | 'start_daemon'
-  | 'stop_daemon'
-  | 'restart_daemon'
-  | 'reset_local_database'
-  | 'toggle_maximize_window';
-
-
 export type EntranceId = 'developer' | 'content-creator';
 
 export interface AgentProfile {
@@ -439,22 +423,6 @@ function validateCredentialUpdate(raw: unknown): ConnectionCredentialUpdate {
 
 type PayloadValidator = (operation: DesktopOperation, payload: unknown) => unknown;
 
-const NULL_PAYLOAD_OPS: Record<NullPayloadOperations, true> = {
-  get_workspace_root: true,
-  ensure_setup_bootstrap: true,
-  get_entrance: true,
-  get_setup_completed: true,
-  get_agent_profile: true,
-  get_connection_config: true,
-  delete_connection_config: true,
-  get_daemon_status: true,
-  start_daemon: true,
-  stop_daemon: true,
-  restart_daemon: true,
-  reset_local_database: true,
-  toggle_maximize_window: true,
-};
-
 const OPERATION_VALIDATORS: Record<DesktopOperation, PayloadValidator> = {
   open_with: (_op, payload) => validatePathPayload(payload, 'path'),
   reveal_in_finder: (_op, payload) => validatePathPayload(payload, 'path'),
@@ -556,10 +524,6 @@ export function parseDesktopRequest(raw: unknown): DesktopRequest {
   const request: DesktopRequest = { version: DESKTOP_ENVELOPE_VERSION, request_id, operation };
   if (validated !== undefined && validated !== null) request.payload = validated;
   return request;
-}
-
-export function isNullPayloadOperation(operation: DesktopOperation): boolean {
-  return operation in NULL_PAYLOAD_OPS;
 }
 
 /**
