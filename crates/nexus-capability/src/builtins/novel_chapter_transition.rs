@@ -550,7 +550,7 @@ fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, St
     }
 }
 
-/// The frontmatter between matching `---` delimiters at the same indent.
+/// The frontmatter between `---` delimiters at the opening indent or column zero.
 fn frontmatter_region(content: &str) -> Result<Option<String>, String> {
     let mut lines = content.lines();
     let Some(opening) = lines.next() else {
@@ -562,7 +562,8 @@ fn frontmatter_region(content: &str) -> Result<Option<String>, String> {
     let open_indent = opening.len() - opening.trim_start().len();
     let mut region = String::new();
     for line in lines {
-        if line.trim() == "---" && line.len() - line.trim_start().len() == open_indent {
+        let indent = line.len() - line.trim_start().len();
+        if line.trim() == "---" && (indent == open_indent || indent == 0) {
             return Ok(Some(region));
         }
         region.push_str(line);
@@ -796,9 +797,13 @@ mod tests {
     }
 
     #[test]
-    fn parse_world_refs_accepts_uniformly_indented_delimiters() {
+    fn parse_world_refs_accepts_indented_or_column_zero_closers() {
         assert_eq!(
             parse_frontmatter_world_refs("  ---\n  world_refs: [\"char_a\"]\n  ---\nBody").unwrap(),
+            Some(vec!["char_a".to_string()])
+        );
+        assert_eq!(
+            parse_frontmatter_world_refs("  ---\n  world_refs: [\"char_a\"]\n---\nBody").unwrap(),
             Some(vec!["char_a".to_string()])
         );
     }
