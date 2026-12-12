@@ -1377,6 +1377,21 @@ Body text here.";
         newest.created_at = "2026-12-01T00:00:00Z".to_string();
         store.insert_knowledge_entry(newest).await.unwrap();
 
+        let selection =
+            super::super::world::admitted_creator_view_scope(&pool, "ctr_test", "wld_refs_window")
+                .await
+                .unwrap();
+        let listed = store
+            .list_by_world_admitted("wld_refs_window", false, &selection)
+            .await
+            .unwrap();
+        assert!(
+            !listed
+                .iter()
+                .any(|entry| entry.canonical_name == "char_newest"),
+            "the 500-row listing must exclude the newest entry for this regression to mean anything"
+        );
+
         let cap = NovelChapterTransition::with_pool(pool.clone())
             .with_workspace_executor(Some(RecordingExecutor::at(dir.path())));
         cap.run(serde_json::json!({
