@@ -526,50 +526,74 @@ impl NovelChapterTransition {
 
 /// Parse `world_refs` from a chapter body's YAML frontmatter.
 ///
-/// Only the `world_refs` entry is typed; unrelated frontmatter fields are
-/// never parsed as YAML, so a title such as `Chapter 1: The Fall` cannot
-/// disable the finalize gate.
+/// The region ends at the next `---` that starts at column zero, so a `---`
+/// inside an indented block scalar is content, not a delimiter. The region is
+/// parsed as YAML and only the root-level `world_refs` key is read; a nested
+/// `meta.world_refs` is unrelated.
 ///
-/// Returns `Ok(None)` when the file has no frontmatter (nothing to validate).
-/// Returns `Err` when a frontmatter declares `world_refs` in a form this
-/// parser cannot read, so the caller can fail closed instead of skipping.
+/// If the YAML has an error elsewhere (for example an unquoted title with a
+/// colon), a root-only line fallback reads `world_refs` without typing the
+/// other fields, so unrelated malformed YAML cannot disable the gate.
+///
+/// Returns `Ok(None)` when the file has no frontmatter. Returns `Err` when a
+/// root `world_refs` cannot be read, so the caller fails closed.
 fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, String> {
+    let Some(region) = frontmatter_region(content)? else {
+        return Ok(None);
+    };
+    match serde_yaml::from_str::<serde_yaml::Value>(&region) {
+        Ok(serde_yaml::Value::Mapping(map)) => Ok(Some(world_refs_from_root_map(&map)?)),
+        Ok(serde_yaml::Value::Null) => Ok(Some(Vec::new())),
+        Ok(_) => Err("frontmatter is not a mapping".to_string()),
+        Err(_) => parse_root_world_refs_lines(&region).map(Some),
+    }
+}
+
+/// The frontmatter between two column-zero `---` delimiters.
+fn frontmatter_region(content: &str) -> Result<Option<String>, String> {
     let mut lines = content.lines();
-    if lines.next().map(str::trim) != Some("---") {
+    if lines.next().map(str::trim_end) != Some("---") {
         return Ok(None);
     }
-
-    let mut refs = Vec::new();
-    let mut in_block = false;
-    let mut key_indent = 0;
-    let mut seen_key = false;
-    let mut closed = false;
+    let mut region = String::new();
     for line in lines {
+        if line.trim_end() == "---" {
+            return Ok(Some(region));
+        }
+        region.push_str(line);
+        region.push('\n');
+    }
+    Err("unclosed frontmatter".to_string())
+}
+
+fn world_refs_from_root_map(map: &serde_yaml::Mapping) -> Result<Vec<String>, String> {
+    let Some(value) = map.get(serde_yaml::Value::String("world_refs".to_string())) else {
+        return Ok(Vec::new());
+    };
+    match value {
+        serde_yaml::Value::Null => Ok(Vec::new()),
+        serde_yaml::Value::Sequence(items) => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| "world_refs must contain only strings".to_string())
+            })
+            .collect(),
+        _ => Err("world_refs must be a list".to_string()),
+    }
+}
+
+/// Root-only fallback for frontmatter that is not valid YAML end to end.
+fn parse_root_world_refs_lines(region: &str) -> Result<Vec<String>, String> {
+    let mut refs = Vec::new();
+    let mut lines = region.lines().peekable();
+    let mut seen_key = false;
+    while let Some(line) = lines.next() {
         let trimmed = line.trim();
         let indent = line.len() - line.trim_start().len();
-        if trimmed == "---" {
-            closed = true;
-            break;
-        }
-        if in_block {
-            if let Some(item) = trimmed.strip_prefix('-') {
-                let item = item.trim();
-                if item.is_empty() {
-                    return Err("world_refs list contains an empty entry".to_string());
-                }
-                let value: String = serde_yaml::from_str(item)
-                    .map_err(|err| format!("world_refs list item: {err}"))?;
-                refs.push(value);
-                continue;
-            }
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-            if indent <= key_indent {
-                in_block = false;
-            } else {
-                return Err("world_refs must be a list".to_string());
-            }
+        if indent > 0 || trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
         }
         let Some((key, rest)) = trimmed.split_once(':') else {
             continue;
@@ -590,20 +614,37 @@ fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, St
             return Err("duplicate world_refs key".to_string());
         }
         seen_key = true;
-        key_indent = indent;
         let value = rest.trim();
         if value.is_empty() || value.starts_with('#') {
-            in_block = true;
+            while let Some(next) = lines.peek() {
+                let next_trimmed = next.trim();
+                let next_indent = next.len() - next.trim_start().len();
+                if next_trimmed.is_empty() || next_trimmed.starts_with('#') {
+                    lines.next();
+                    continue;
+                }
+                let Some(item) = next_trimmed.strip_prefix('-') else {
+                    if next_indent == 0 {
+                        break;
+                    }
+                    return Err("world_refs must be a list".to_string());
+                };
+                let item = item.trim();
+                if item.is_empty() {
+                    return Err("world_refs list contains an empty entry".to_string());
+                }
+                let parsed: String = serde_yaml::from_str(item)
+                    .map_err(|err| format!("world_refs list item: {err}"))?;
+                refs.push(parsed);
+                lines.next();
+            }
             continue;
         }
         let parsed: Option<Vec<String>> =
             serde_yaml::from_str(value).map_err(|err| format!("world_refs value: {err}"))?;
         refs = parsed.unwrap_or_default();
     }
-    if !closed {
-        return Err("unclosed frontmatter".to_string());
-    }
-    Ok(Some(refs))
+    Ok(refs)
 }
 
 #[cfg(test)]
@@ -674,15 +715,37 @@ mod tests {
     }
 
     #[test]
-    fn parse_world_refs_reads_indented_keys() {
+    fn parse_world_refs_reads_indented_root_keys() {
         assert_eq!(
             parse_frontmatter_world_refs("---\n  world_refs: [\"char_a\"]\n---\nBody").unwrap(),
             Some(vec!["char_a".to_string()])
         );
+    }
+
+    #[test]
+    fn parse_world_refs_ignores_nested_keys() {
+        assert_eq!(
+            parse_frontmatter_world_refs(
+                "---\ntitle: \"Ch 1\"\nworld_refs: []\nmeta:\n  world_refs: [\"char_bogus\"]\n---\nBody"
+            )
+            .unwrap(),
+            Some(Vec::new())
+        );
         assert_eq!(
             parse_frontmatter_world_refs("---\nmeta:\n  \"world_refs\": [\"char_a\"]\n---\nBody")
                 .unwrap(),
-            Some(vec!["char_a".to_string()])
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn parse_world_refs_ignores_indented_delimiters_in_block_scalars() {
+        assert_eq!(
+            parse_frontmatter_world_refs(
+                "---\ntitle: \"Ch 1\"\nnotes: |\n  ---\n  scene break\nworld_refs: [\"char_bogus\"]\n---\nBody"
+            )
+            .unwrap(),
+            Some(vec!["char_bogus".to_string()])
         );
     }
 
