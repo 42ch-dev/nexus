@@ -24,8 +24,3 @@ export function EmbeddedRouteReady({ children }: { children: ReactNode }) {
 
   return <>{children}</>;
 }
-
-/** @deprecated Use EmbeddedRouteReady inside embedded lazy routes. */
-export function EmbedReadyNotifier() {
-  return <EmbeddedRouteReady>{null}</EmbeddedRouteReady>;
-}
