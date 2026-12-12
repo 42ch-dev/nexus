@@ -105,10 +105,11 @@ use nexus_contracts::local::acp::{
     NexusAgentCapabilities, NexusAgentInfo, NexusAuthMethod, NexusCancelResult, NexusConfigKind,
     NexusConfigOption, NexusConfigOptionCategory, NexusConfigSelect, NexusConfigSelectGroup,
     NexusConfigSelectOption, NexusConfigSelectOptions, NexusContentBlock, NexusInitializeRequest,
-    NexusInitializeResponse, NexusListSessionsRequest, NexusListSessionsResponse, NexusMcpServer,
-    NexusNewSessionRequest, NexusPromptCompleted, NexusPromptRequest, NexusProtocolVersion,
-    NexusSessionCreated, NexusSessionId, NexusSessionInfo, NexusSessionModeState,
-    NexusSetConfigOptionRequest, NexusSetConfigOptionResponse, NexusStopReason,
+    NexusInitializeResponse, NexusListSessionsRequest, NexusListSessionsResponse,
+    NexusMcpCapabilities, NexusMcpServer, NexusNewSessionRequest, NexusPromptCapabilities,
+    NexusPromptCompleted, NexusPromptRequest, NexusProtocolVersion, NexusSessionCreated,
+    NexusSessionId, NexusSessionInfo, NexusSessionModeState, NexusSetConfigOptionRequest,
+    NexusSetConfigOptionResponse, NexusStopReason,
 };
 
 //
@@ -165,6 +166,15 @@ fn nexus_agent_info_from_sdk(impl_: &Implementation) -> NexusAgentInfo {
 const fn nexus_agent_capabilities_from_sdk(caps: &AgentCapabilities) -> NexusAgentCapabilities {
     NexusAgentCapabilities {
         load_session: caps.load_session,
+        prompt_capabilities: NexusPromptCapabilities {
+            image: caps.prompt_capabilities.image,
+            audio: caps.prompt_capabilities.audio,
+            embedded_context: caps.prompt_capabilities.embedded_context,
+        },
+        mcp_capabilities: NexusMcpCapabilities {
+            http: caps.mcp_capabilities.http,
+            sse: caps.mcp_capabilities.sse,
+        },
     }
 }
 
@@ -2390,9 +2400,19 @@ mod tests {
 
     #[test]
     fn agent_capabilities_from_sdk() {
-        let sdk_caps = AgentCapabilities::new().load_session(true);
+        use agent_client_protocol::v1::schema::{McpCapabilities, PromptCapabilities};
+
+        let sdk_caps = AgentCapabilities::new()
+            .load_session(true)
+            .prompt_capabilities(PromptCapabilities::new().image(true).embedded_context(true))
+            .mcp_capabilities(McpCapabilities::new().http(true));
         let nexus_caps = nexus_agent_capabilities_from_sdk(&sdk_caps);
         assert!(nexus_caps.load_session);
+        assert!(nexus_caps.prompt_capabilities.image);
+        assert!(!nexus_caps.prompt_capabilities.audio);
+        assert!(nexus_caps.prompt_capabilities.embedded_context);
+        assert!(nexus_caps.mcp_capabilities.http);
+        assert!(!nexus_caps.mcp_capabilities.sse);
 
         let sdk_caps_false = AgentCapabilities::new().load_session(false);
         let nexus_caps_false = nexus_agent_capabilities_from_sdk(&sdk_caps_false);

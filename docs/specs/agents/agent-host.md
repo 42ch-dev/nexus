@@ -958,6 +958,15 @@ Runtime-relevant ACP capabilities:
 - Cancellation
 - Permission requests
 
+`nexus-agent-host` merges its static descriptor with the initialize
+`agentCapabilities` it actually receives: `loadSession` controls
+`session_restore`, prompt modalities control `images` / `audio` /
+`embedded_context`, and MCP transports control `mcp_http` / `mcp_sse`.
+Protocol-baseline fields (text prompts, streaming, cancellation, structured
+tool calls, `set_mode`, diagnostics) remain static; `set_model` stays `false`
+until dynamic config-option discovery succeeds (§4.1.4). An unadvertised
+runtime capability is negotiated to `false`, never silently upgraded.
+
 #### 13.4 Permission requests
 
 ACP providers can request permissions (`session/request_permission`) with allow/reject options. Host policy must choose deterministic outcomes in managed-only mode. See §4.1.3 for the full handling flow.
