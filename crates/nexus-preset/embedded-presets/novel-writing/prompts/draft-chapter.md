@@ -72,7 +72,7 @@ world_refs: []
 - `chapter` — chapter number (integer, matches outline)
 - `status` — `draft` (first write), `revised`, or `finalized`
 - `word_count` — auto-calculated from body length after writing
-- `world_refs` — list of World KB anchor IDs referenced in this chapter (e.g. `["wka_char_alice"]`)
+- `world_refs` — list of World KB `canonical_name` values referenced in this chapter (e.g. `["char_alice"]`)
 
 ## Content Guidelines
 
