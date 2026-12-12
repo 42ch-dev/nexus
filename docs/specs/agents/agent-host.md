@@ -386,7 +386,7 @@ Negotiation happens at session creation:
 1. Merge static provider descriptor with ACP initialize response or native descriptor.
 2. Apply host policy deny/allow toggles.
 3. Validate requested `CreateSessionRequest` features.
-4. Store negotiated descriptor on `HostSession`; all later ops check it before provider dispatch.
+4. Store negotiated descriptor on `HostSession`; later descriptor-gated ops check it before provider dispatch. `SetModel` is the documented exception: it is dispatched to the provider, which discovers a Model config option per operation (§13.3).
 
 **Truthfulness invariant (D-003)**: The descriptor must never claim capabilities that the adapter cannot deliver. If `AcpProvider` cannot implement `SetModel`/`SetMode`, the static descriptor must not claim them. See §4.1.4 for graceful fallback.
 
@@ -467,7 +467,7 @@ The TS provider (`packages/nexus-provider-acp`) follows the same policy: it deni
 
 When a provider does not support model/mode changes at the SDK level:
 - **Option A (implement with fallback)**: use ACP SDK config-option APIs. If the provider rejects with protocol error (-32603 or -32602), apply graceful fallback — emit `Status` warning and continue with default (only when `allow_model_fallback = true`). Borrowed from OpenDesign `acp.ts` model switching pattern.
-- **Option B (remove claim)**: set `set_model = false` and `set_mode = false` in the static descriptor. Only enable after successful ACP initialize negotiation confirms support.
+- **Option B (remove claim)**: keep `set_model = false` and `set_mode = false` in the static descriptor when the adapter cannot deliver them. A later upgrade needs its own implementation and test; it must not be inferred from initialize alone.
 
 **Key constraint**: the descriptor must never claim what the adapter cannot deliver.
 
@@ -957,6 +957,19 @@ Runtime-relevant ACP capabilities:
 - Session config options for mode/model
 - Cancellation
 - Permission requests
+
+`nexus-agent-host` merges its static descriptor with the initialize
+`agentCapabilities` it actually receives: `loadSession` controls
+`session_restore`, prompt modalities control `images` / `audio` /
+`embedded_context`, and MCP transports control `mcp_http` / `mcp_sse`.
+Protocol-baseline fields (text prompts, streaming, cancellation, structured
+tool calls, `set_mode`, diagnostics) remain static. `set_model` remains
+`false` in the descriptor as a session-creation advertisement only. A
+per-operation `SetModel` is dispatched to the provider without a descriptor
+gate; it succeeds when the connected agent exposes a Model config option and
+otherwise fails `CapabilityUnsupported`. Apart from that per-operation
+dispatch, an unadvertised runtime capability is negotiated to `false`, never
+silently upgraded.
 
 #### 13.4 Permission requests
 
