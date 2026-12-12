@@ -452,7 +452,6 @@ The normative constraints for this surface are stated in §Current state; a chan
 - `crates/nexus-core/src/owner/handle_ops.rs`
 - `crates/nexus-contracts/src/local/schedule/http.rs`
 - `crates/nexus-local-db/migrations/`
-- `crates/nexus-capability/src/builtins/context_summarize.rs`
 
 ## Change obligations
 

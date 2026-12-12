@@ -78,19 +78,19 @@ The [`nexus-capability` `CapabilityRegistry`](../../../crates/nexus-capability/s
 The `registry.refresh` capability (`crates/nexus-capability/src/builtins/registry.rs`)
 has the following contract:
 
-- **`force` param wired**: `RegistryRefreshInput.force` is
-  parsed and honored. In synthetic mode it is a no-op (embedded snapshot is
-  always fresh). In CDN mode it bypasses cache freshness. Logged via
-  `tracing::info!(force, ...)`.
+- **Input**: `RegistryRefreshInput` is an empty object. The historical
+  `force` field was removed in V1.58 P0 (QC2 M-1); callers that still send
+  `{"force": ...}` are tolerated because serde ignores unknown fields.
 - **Tracing spans**: `run()` is wrapped in a
-  `tracing::info_span!("registry_refresh", force, cdn_configured, generated_at)`
+  `tracing::info_span!("registry_refresh", cdn_configured, %now)`
   covering admission → fetch → response phases.
 - **Shared reqwest client**: a `LazyLock<reqwest::Client>`
   (`SHARED_CDN_CLIENT`) with `redirect(Policy::limited(0))` + connection
   pooling is reused across invocations. Per-request timeout applied via
   `.timeout()` on the request builder.
 - **Help text**: `registry_refresh_help_text()` documents
-  HTTPS-only + public-internet requirement + `force` semantics.
+  HTTPS-only + public-internet requirement; it deliberately does not mention
+  `force` (removed in V1.58 P0, QC2 M-1).
 - **Body-size cap configurable**: `CdnConfig.max_body_bytes`
   (default 8 MiB via `DEFAULT_MAX_CDN_BODY_SIZE`); `CdnConfig::new`
   constructor.
@@ -114,10 +114,10 @@ has the following contract:
 Failure-path test vectors for `registry.refresh`:
 - `registry_refresh_rejects_invalid_input_type` — non-object input →
   `CapabilityError::InputInvalid`.
-- `registry_refresh_rejects_non_boolean_force` — string `force` →
-  `CapabilityError::InputInvalid`.
-- `registry_refresh_rejects_unknown_field_strictly` — documents the
+- `registry_refresh_rejects_unknown_field_silently` — documents the
   serde-default contract (unknown fields ignored, not rejected).
+- `registry_refresh_tolerates_historical_force_field` — the removed `force`
+  payload is still accepted and ignored.
 
 ---
 
