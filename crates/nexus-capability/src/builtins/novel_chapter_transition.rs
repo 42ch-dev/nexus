@@ -532,27 +532,28 @@ impl NovelChapterTransition {
 /// `meta.world_refs` is unrelated.
 ///
 /// If the YAML has an error elsewhere (for example an unquoted title with a
-/// colon), a root-only line fallback reads `world_refs` without typing the
-/// other fields, so unrelated malformed YAML cannot disable the gate.
+/// colon), a root-only line fallback derives the root indent from the first
+/// content line and reads `world_refs` without typing the other fields, so
+/// unrelated malformed YAML cannot disable the gate.
 ///
-/// Returns `Ok(None)` when the file has no frontmatter. Returns `Err` when a
-/// root `world_refs` cannot be read, so the caller fails closed.
+/// A non-mapping document (a scalar or sequence) declares no root
+/// `world_refs`, so it is treated as empty. `Err` is reserved for a declared
+/// root `world_refs` that cannot be read, so the caller fails closed.
 fn parse_frontmatter_world_refs(content: &str) -> Result<Option<Vec<String>>, String> {
     let Some(region) = frontmatter_region(content)? else {
         return Ok(None);
     };
     match serde_yaml::from_str::<serde_yaml::Value>(&region) {
         Ok(serde_yaml::Value::Mapping(map)) => Ok(Some(world_refs_from_root_map(&map)?)),
-        Ok(serde_yaml::Value::Null) => Ok(Some(Vec::new())),
-        Ok(_) => Err("frontmatter is not a mapping".to_string()),
+        Ok(_) => Ok(Some(Vec::new())),
         Err(_) => parse_root_world_refs_lines(&region).map(Some),
     }
 }
 
-/// The frontmatter between two column-zero `---` delimiters.
+/// The frontmatter between an opening `---` and a column-zero closing `---`.
 fn frontmatter_region(content: &str) -> Result<Option<String>, String> {
     let mut lines = content.lines();
-    if lines.next().map(str::trim_end) != Some("---") {
+    if lines.next().map(str::trim) != Some("---") {
         return Ok(None);
     }
     let mut region = String::new();
@@ -589,10 +590,15 @@ fn parse_root_world_refs_lines(region: &str) -> Result<Vec<String>, String> {
     let mut refs = Vec::new();
     let mut lines = region.lines().peekable();
     let mut seen_key = false;
+    let mut root_indent = None;
     while let Some(line) = lines.next() {
         let trimmed = line.trim();
         let indent = line.len() - line.trim_start().len();
-        if indent > 0 || trimmed.is_empty() || trimmed.starts_with('#') {
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let root = *root_indent.get_or_insert(indent);
+        if indent != root {
             continue;
         }
         let Some((key, rest)) = trimmed.split_once(':') else {
@@ -624,7 +630,7 @@ fn parse_root_world_refs_lines(region: &str) -> Result<Vec<String>, String> {
                     continue;
                 }
                 let Some(item) = next_trimmed.strip_prefix('-') else {
-                    if next_indent == 0 {
+                    if next_indent <= indent {
                         break;
                     }
                     return Err("world_refs must be a list".to_string());
@@ -746,6 +752,37 @@ mod tests {
             )
             .unwrap(),
             Some(vec!["char_bogus".to_string()])
+        );
+    }
+
+    #[test]
+    fn parse_world_refs_fallback_reads_uniformly_indented_root_key() {
+        assert_eq!(
+            parse_frontmatter_world_refs(
+                "---\n  title: Chapter 1: The Fall\n  world_refs: [\"char_bogus\"]\n---\nBody"
+            )
+            .unwrap(),
+            Some(vec!["char_bogus".to_string()])
+        );
+    }
+
+    #[test]
+    fn parse_world_refs_non_mapping_frontmatter_is_empty() {
+        assert_eq!(
+            parse_frontmatter_world_refs("---\nDraft notes\n---\nBody").unwrap(),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            parse_frontmatter_world_refs("---\n- scene hooks\n---\nBody").unwrap(),
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn parse_world_refs_accepts_indented_opening_delimiter() {
+        assert_eq!(
+            parse_frontmatter_world_refs("  ---\nworld_refs: [\"char_a\"]\n---\nBody").unwrap(),
+            Some(vec!["char_a".to_string()])
         );
     }
 
