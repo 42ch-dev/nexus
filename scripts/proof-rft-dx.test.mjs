@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -309,13 +309,13 @@ test('scrubBootstrapTokenLine blanks the boot line in place and keeps later appe
       await holder.read(buf, 0, length, 0);
       return buf.toString('utf8');
     };
-    // The held fd sees the blanked bytes only if the scrub kept the inode and
-    // the length; a rename swap would leave this fd reading the token.
+    // The held fd sees the blanked bytes only if the scrub kept the inode; a
+    // rename swap would leave this fd reading the token.
     const text = await readAll(size);
     assert.doesNotMatch(text, /token=t/);
     assert.match(text, /line-a/);
     assert.match(text, /line-b/);
-    assert.equal(Buffer.byteLength(text), size);
+    assert.equal((await stat(log)).size, size);
     await holder.write('line-c\n', size);
     assert.match(await readAll(size + 'line-c\n'.length), /line-c/);
     assert.equal(await scrubBootstrapTokenLine(log), false);
