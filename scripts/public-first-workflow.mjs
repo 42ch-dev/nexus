@@ -778,11 +778,14 @@ function readObservedSync(path, maxBytes, refuseSize) {
 /** Streamed digest: a debug CLI binary is ~175 MB and is never buffered whole. */
 async function sha256Fd(fd, size) {
   const hash = createHash('sha256');
-  if (size === 0) return hash.digest('hex');
-  for await (const chunk of createReadStream(null, { fd, start: 0, end: size - 1, autoClose: false })) {
-    hash.update(chunk);
+  let read = 0;
+  if (size > 0) {
+    for await (const chunk of createReadStream(null, { fd, start: 0, end: size - 1, autoClose: false })) {
+      read += chunk.length;
+      hash.update(chunk);
+    }
   }
-  return hash.digest('hex');
+  return { sha256: hash.digest('hex'), bytes: read };
 }
 
 function sleep(ms) {
@@ -1283,21 +1286,21 @@ async function artifactIdentity(path, { required = true } = {}) {
   let fd;
   try {
     fd = openSync(path, 'r');
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      if (required) throw blocked('missing_prerequisite', `prepared artifact missing at ${path}`);
-      return { path, present: false };
-    }
-    throw error;
+  } catch {
+    // An unstatable path is not a prepared artifact; the old existsSync probe
+    // reported the same for every open/stat failure.
+    if (required) throw blocked('missing_prerequisite', `prepared artifact missing at ${path}`);
+    return { path, present: false };
   }
   try {
     const stat = fstatSync(fd);
+    const { sha256, bytes } = await sha256Fd(fd, stat.size);
     return {
       path,
       present: true,
-      bytes: stat.size,
+      bytes,
       mtime_ms: Math.floor(stat.mtimeMs),
-      sha256: await sha256Fd(fd, stat.size),
+      sha256,
     };
   } finally {
     closeSync(fd);
@@ -1357,7 +1360,7 @@ function assertDeterministicReceipt(receiptPath, { current }) {
       throw blocked('receipt_mismatch', `--deterministic-receipt ${receiptPath} does not exist`);
     }
     if (typeof error?.code === 'string') {
-      throw blocked('receipt_mismatch', `--deterministic-receipt ${receiptPath} is not a receipt (${error.code})`);
+      throw blocked('receipt_mismatch', `--deterministic-receipt ${receiptPath} cannot be read (${error.message})`);
     }
     throw error;
   }

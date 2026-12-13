@@ -27,7 +27,7 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -823,6 +823,54 @@ test('an unreadable receipt path is the contracted receipt refusal, not an inter
       },
     );
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an artifact that shrank between the size check and the read reports the bytes it digested', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pfw-artifact-shrink-'));
+  const path = join(dir, 'artifact.bin');
+  writePinnedArtifact(path, 20, 0x61);
+  const unpatch = patchFs((fs) => {
+    const real = fs.statSync;
+    fs.statSync = (target, ...rest) =>
+      target === path ? { ...real(target, ...rest), size: 64 } : real(target, ...rest);
+    return () => {
+      fs.statSync = real;
+    };
+  });
+  try {
+    const identity = await artifactIdentity(path);
+    assert.equal(identity.bytes, 20);
+    assert.equal(identity.sha256, createHash('sha256').update(readFileSync(path)).digest('hex'));
+  } finally {
+    unpatch();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an unreadable artifact path keeps the old missing/present classification', async (t) => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) {
+    t.skip('permission fixtures are not reproducible for this user');
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'pfw-artifact-denied-'));
+  const locked = join(dir, 'locked');
+  const path = join(locked, 'cli.bin');
+  mkdirSync(locked, { recursive: true, mode: 0o700 });
+  writeFileSync(path, 'x', { mode: 0o600 });
+  chmodSync(locked, 0o000);
+  try {
+    assert.deepEqual(await artifactIdentity(path, { required: false }), { path, present: false });
+    await assert.rejects(
+      () => artifactIdentity(path),
+      (error) => {
+        assertDriverFailure(error, 'blocked', 'missing_prerequisite');
+        return true;
+      },
+    );
+  } finally {
+    chmodSync(locked, 0o700);
     rmSync(dir, { recursive: true, force: true });
   }
 });
