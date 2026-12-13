@@ -143,7 +143,6 @@
 
 import {
   closeSync,
-  constants,
   existsSync,
   fstatSync,
   fsyncSync,
@@ -374,15 +373,9 @@ function resolveWindowsPowerShell() {
   if (typeof systemRoot !== 'string' || systemRoot === '' || !isAbsolute(systemRoot)) return null;
   const expected = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const expectedTail = ['WindowsPowerShell', 'v1.0', 'powershell.exe'].join(sep).toLowerCase();
-  let fd;
   try {
-    if (process.platform === 'win32') {
-      if (lstatSync(expected).isSymbolicLink()) return null;
-      if (!statSync(expected).isFile()) return null;
-    } else {
-      fd = openSync(expected, constants.O_RDONLY | constants.O_NOFOLLOW);
-      if (!fstatSync(fd).isFile()) return null;
-    }
+    if (lstatSync(expected).isSymbolicLink()) return null;
+    if (!statSync(expected).isFile()) return null;
     const resolved = realpathSync(expected);
     const resolvedSystem32 = realpathSync(join(systemRoot, 'System32'));
     if (!resolved.toLowerCase().startsWith(`${resolvedSystem32.toLowerCase()}${sep}`)) return null;
@@ -390,8 +383,6 @@ function resolveWindowsPowerShell() {
     return { powershell: expected, systemRoot };
   } catch {
     return null;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
   }
 }
 
