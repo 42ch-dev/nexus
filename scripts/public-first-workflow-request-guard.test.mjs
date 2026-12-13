@@ -46,14 +46,20 @@
  */
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import {
   chmodSync,
+  closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -849,13 +855,30 @@ function firstAttempt(child) {
   return child.result.attempts[0];
 }
 
+/** Read content and identity from one open file description. */
+function readObserved(path) {
+  const fd = openSync(path, 'r');
+  try {
+    const stats = fstatSync(fd);
+    return { content: readFileSync(fd, 'utf8'), ino: stats.ino };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Every event the guard wrote, parsed. Names are ordered for stable messages. */
 function readEvents(attemptDir) {
   const eventsDir = join(attemptDir, 'events');
-  if (!existsSync(eventsDir)) return [];
-  return readdirSync(eventsDir)
+  let names;
+  try {
+    names = readdirSync(eventsDir);
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+  return names
     .sort()
-    .map((name) => JSON.parse(readFileSync(join(eventsDir, name), 'utf8')));
+    .map((name) => JSON.parse(readObserved(join(eventsDir, name)).content));
 }
 
 function summarize(events) {
@@ -868,8 +891,12 @@ function summarize(events) {
 
 function readMarker(attemptDir) {
   const markerPath = join(attemptDir, 'evidence-failed');
-  if (!existsSync(markerPath)) return null;
-  return JSON.parse(readFileSync(markerPath, 'utf8'));
+  try {
+    return JSON.parse(readObserved(markerPath).content);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
 }
 
 function restoreAttemptDir(attemptDir) {
@@ -1219,7 +1246,7 @@ test('a second launch cannot reset a spent attempt', async () => {
     assert.equal(firstAttempt(first).status, 200);
 
     const spentPath = join(attemptDir, 'spent');
-    const before = { content: readFileSync(spentPath, 'utf8'), ino: statSync(spentPath).ino };
+    const before = readObserved(spentPath);
 
     const second = await runGuardChild(options);
     assertChildRan(second, 'launch-2');
@@ -1227,7 +1254,7 @@ test('a second launch cannot reset a spent attempt', async () => {
     assert.equal(second.result.transport.dispatches, 0);
     assert.equal(endpoint.requests.length, 1);
 
-    const after = { content: readFileSync(spentPath, 'utf8'), ino: statSync(spentPath).ino };
+    const after = readObserved(spentPath);
     assert.deepEqual(after, before, 'the slot was rewritten or replaced by the second launch');
 
     const { loaded, admitted, denied } = summarize(readEvents(attemptDir));
@@ -1235,6 +1262,137 @@ test('a second launch cannot reset a spent attempt', async () => {
     assert.equal(admitted.length, 1);
     assert.equal(denied.length, 1);
   });
+});
+
+test('attempt-directory type is checked on the opened directory', { skip: process.platform === 'win32' }, async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const swapPath = join(FIXTURE_ROOT, 'attempt-dir-fstat.mjs');
+    writeFileSync(swapPath, `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const fstatSync = fs.fstatSync;
+fs.fstatSync = (fd, ...rest) => {
+  const stats = fstatSync(fd, ...rest);
+  return stats.isDirectory() ? new fs.Stats() : stats;
+};
+syncBuiltinESMExports();
+`);
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, swapPath, GUARD_PATH],
+    });
+    assertChildRan(child, 'attempt-dir-fstat');
+    assert.equal(firstAttempt(child).error?.code, 'attempt_dir_missing');
+    assert.equal(child.result.transport.dispatches, 0);
+  });
+});
+
+test('Windows attempt-directory validation keeps the ACL trust gate reachable', { skip: process.platform === 'win32' }, async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, windowsAclPath('allowed'), GUARD_PATH],
+    });
+    assertChildRan(child, 'windows-attempt-dir');
+    assert.equal(firstAttempt(child).status, 200);
+    assert.equal(child.result.trace.filter((entry) => entry.kind === 'acl-exec').length, 1);
+  });
+});
+
+test('marker presence comes from opening the marker itself', async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const preload = join(FIXTURE_ROOT, 'marker-open.mjs');
+    writeFileSync(preload, `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+const marker = join(process.env.NEXUS_WORKFLOW_ATTEMPT_DIR, 'evidence-failed');
+const existsSync = fs.existsSync;
+fs.existsSync = (path) => String(path) === marker ? false : existsSync(path);
+const writeFileSync = fs.writeFileSync;
+fs.writeFileSync = (path, ...rest) => String(path) === marker && existsSync(marker)
+  ? undefined
+  : writeFileSync(path, ...rest);
+writeFileSync(marker, JSON.stringify({
+  schema: 'nexus-request-guard-evidence-failed/1',
+  reason: 'event_write_failed', kind: null, pid: 1, at: '1970-01-01T00:00:00.000Z',
+}));
+syncBuiltinESMExports();
+`);
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, preload, GUARD_PATH],
+    });
+    assertChildRan(child, 'marker-open');
+    assert.equal(firstAttempt(child).error?.code, 'evidence_write_failed');
+    assert.equal(child.result.transport.dispatches, 0);
+  });
+});
+
+test('PowerShell trust is checked on the Windows path observation', { skip: process.platform === 'win32' }, async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const swapPath = join(FIXTURE_ROOT, 'powershell-swap.mjs');
+    writeFileSync(swapPath, `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+const root = process.env.SystemRoot;
+const target = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+const statSync = fs.statSync;
+fs.statSync = (path, ...rest) => {
+  const stats = statSync(path, ...rest);
+  return String(path) === target && stats.isFile() ? new fs.Stats() : stats;
+};
+syncBuiltinESMExports();
+`);
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, windowsAclPath('allowed'), swapPath, GUARD_PATH],
+    });
+    assertChildRan(child, 'powershell-swap');
+    assert.equal(firstAttempt(child).error?.code, 'attempt_dir_insecure');
+    assert.equal(child.result.trace.filter((entry) => entry.kind === 'acl-exec').length, 0);
+  });
+});
+
+test('evidence content and inode come from the same open file', () => {
+  const dir = makeAttemptDir();
+  const path = join(dir, 'observed');
+  writeFileSync(path, 'original');
+  const originalIno = statSync(path).ino;
+  const originalFstat = fs.fstatSync;
+  const replacement = join(dir, 'replacement');
+  writeFileSync(replacement, 'replacement');
+  try {
+    fs.fstatSync = () => {
+      const fd = openSync(path, 'r');
+      const stats = originalFstat(fd);
+      closeSync(fd);
+      renameSync(replacement, path);
+      return stats;
+    };
+    syncBuiltinESMExports();
+    const observed = readObserved(path);
+    assert.equal(observed.content, 'original');
+    assert.equal(observed.ino, originalIno);
+    assert.notEqual(observed.ino, statSync(path).ino);
+  } finally {
+    fs.fstatSync = originalFstat;
+    syncBuiltinESMExports();
+  }
 });
 
 test('a fresh attempt directory is a fresh budget', async () => {

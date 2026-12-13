@@ -144,6 +144,7 @@
 import {
   closeSync,
   existsSync,
+  fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -483,11 +484,18 @@ function validateWindowsAttemptDirAcl(dir) {
 
 function validateAttemptDir(dir) {
   if (!isAbsolute(dir)) return { category: DENY.attemptDirMissing, problem: 'attempt_dir_not_absolute' };
+  let fd;
   let stats;
   try {
-    stats = statSync(dir);
+    if (process.platform === 'win32') stats = statSync(dir);
+    else {
+      fd = openSync(dir, 'r');
+      stats = fstatSync(fd);
+    }
   } catch {
     return { category: DENY.attemptDirMissing, problem: 'attempt_dir_missing' };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
   if (!stats.isDirectory()) return { category: DENY.attemptDirMissing, problem: 'attempt_dir_not_a_directory' };
   if (process.platform === 'win32') {
@@ -704,7 +712,18 @@ function syncExisting(target, dirs) {
 
 /** Has any process sharing this attempt left the terminal evidence marker? */
 function markerPresent(state) {
-  return state.attemptDir !== null && existsSync(join(state.attemptDir, MARKER_NAME));
+  if (state.attemptDir === null) return false;
+  let fd;
+  try {
+    fd = openSync(join(state.attemptDir, MARKER_NAME), 'r');
+    return true;
+  } catch (error) {
+    if (error !== null && typeof error === 'object' && error.code === 'ENOENT') return false;
+    taint(state, null, MARKER_REASONS.eventWriteFailed);
+    return true;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 function writeEvent(state, kind, category, problems = null) {
