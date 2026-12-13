@@ -716,10 +716,24 @@ fn verify_stories_dir_in_workspace(
 pub enum FrontmatterRegion<'a> {
     /// The document does not start with a frontmatter delimiter.
     Absent,
-    /// The block closed; the slice excludes both delimiters.
-    Closed(&'a str),
-    /// The block never closed; the slice excludes the opening delimiter.
-    Unclosed(&'a str),
+    /// The block closed.
+    Closed {
+        /// Bytes through the opening delimiter line.
+        header: &'a str,
+        /// Bytes between the delimiters.
+        region: &'a str,
+        /// The closing delimiter line.
+        closing: &'a str,
+        /// Bytes after the closing delimiter line.
+        body: &'a str,
+    },
+    /// The block never closed.
+    Unclosed {
+        /// Bytes through the opening delimiter line.
+        header: &'a str,
+        /// The remaining bytes after the opening delimiter line.
+        region: &'a str,
+    },
 }
 
 /// Return the chapter frontmatter block and whether it closed.
@@ -731,13 +745,19 @@ pub enum FrontmatterRegion<'a> {
 pub fn frontmatter_region(content: &str) -> FrontmatterRegion<'_> {
     let mut offset = 0;
     let mut open_indent = None;
+    let mut header_end = 0;
     let mut region_start = 0;
     for line in content.split_inclusive('\n') {
         let line_start = offset;
         offset += line.len();
         if let Some(indent) = open_indent {
             if closes_frontmatter(line, indent) {
-                return FrontmatterRegion::Closed(&content[region_start..line_start]);
+                return FrontmatterRegion::Closed {
+                    header: &content[..header_end],
+                    region: &content[region_start..line_start],
+                    closing: &content[line_start..offset],
+                    body: &content[offset..],
+                };
             }
             continue;
         }
@@ -748,11 +768,23 @@ pub fn frontmatter_region(content: &str) -> FrontmatterRegion<'_> {
             return FrontmatterRegion::Absent;
         };
         open_indent = Some(indent);
+        header_end = offset;
         region_start = offset;
     }
     match open_indent {
-        Some(_) => FrontmatterRegion::Unclosed(&content[region_start..]),
+        Some(_) => FrontmatterRegion::Unclosed {
+            header: &content[..header_end],
+            region: &content[region_start..],
+        },
         None => FrontmatterRegion::Absent,
+    }
+}
+
+fn line_ending(line: &str) -> &'static str {
+    if line.ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
     }
 }
 
@@ -783,54 +815,40 @@ fn closes_frontmatter(line: &str, open_indent: usize) -> bool {
 /// chapter file itself.
 #[must_use]
 pub fn render_frontmatter_status(content: &str, status: &str) -> Option<String> {
-    let mut output = Vec::new();
-    let mut open_indent: Option<usize> = None;
-    let mut status_set = false;
-    let mut body_started = false;
-
-    for line in content.lines() {
-        if !body_started {
-            if let Some(indent) = open_indent {
-                if closes_frontmatter(line, indent) {
-                    // Closing delimiter: ensure DB status is written first.
-                    if !status_set {
-                        output.push(format!("status: {status}"));
-                        status_set = true;
-                    }
-                    output.push(line.to_string());
-                    body_started = true;
-                    continue;
-                }
-                if line.trim_start().starts_with("status:") {
-                    output.push(format!("status: {status}"));
-                    status_set = true;
-                } else {
-                    output.push(line.to_string());
-                }
-                continue;
-            }
-            if line.trim().is_empty() {
-                output.push(line.to_string());
-                continue;
-            }
-            let indent = frontmatter_open_indent(line)?;
-            open_indent = Some(indent);
-            output.push(line.to_string());
-            continue;
-        }
-        output.push(line.to_string());
-    }
-
-    // If frontmatter was never opened or never closed, leave the file alone.
-    if open_indent.is_none() || !body_started {
+    let FrontmatterRegion::Closed {
+        header,
+        region,
+        closing,
+        body,
+    } = frontmatter_region(content)
+    else {
         return None;
+    };
+
+    let mut new_region = String::with_capacity(region.len() + status.len() + 10);
+    let mut status_set = false;
+    for line in region.split_inclusive('\n') {
+        if line.trim_start().starts_with("status:") {
+            new_region.push_str("status: ");
+            new_region.push_str(status);
+            new_region.push_str(line_ending(line));
+            status_set = true;
+        } else {
+            new_region.push_str(line);
+        }
+    }
+    if !status_set {
+        new_region.push_str("status: ");
+        new_region.push_str(status);
+        new_region.push_str(line_ending(closing));
     }
 
-    let mut new_content = output.join("\n");
-    if content.ends_with('\n') && !new_content.ends_with('\n') {
-        new_content.push('\n');
-    }
-    Some(new_content)
+    let mut output = String::with_capacity(content.len() + status.len() + 10);
+    output.push_str(header);
+    output.push_str(&new_region);
+    output.push_str(closing);
+    output.push_str(body);
+    Some(output)
 }
 
 /// Refuse chapter reconcile for an explicitly non-novel Work profile.
@@ -3083,30 +3101,49 @@ mod tests {
     // nexus-core's `work_artifact` tests.
     #[test]
     fn frontmatter_region_uses_opening_indent_or_column_zero() {
+        let region = |content| match frontmatter_region(content) {
+            FrontmatterRegion::Closed { region, .. } => Some(region),
+            _ => None,
+        };
+        let unclosed = |content| match frontmatter_region(content) {
+            FrontmatterRegion::Unclosed { region, .. } => Some(region),
+            _ => None,
+        };
+
         assert_eq!(
-            frontmatter_region("---\nstatus: draft\n---\nBody"),
-            FrontmatterRegion::Closed("status: draft\n")
+            region("---\nstatus: draft\n---\nBody"),
+            Some("status: draft\n")
         );
         assert_eq!(
-            frontmatter_region("  ---\nstatus: draft\n  ---\nBody"),
-            FrontmatterRegion::Closed("status: draft\n")
+            region("  ---\nstatus: draft\n  ---\nBody"),
+            Some("status: draft\n")
         );
         assert_eq!(
-            frontmatter_region("  ---\nstatus: draft\n---\nBody"),
-            FrontmatterRegion::Closed("status: draft\n")
+            region("  ---\nstatus: draft\n---\nBody"),
+            Some("status: draft\n")
         );
         assert_eq!(
-            frontmatter_region("---\nstatus: draft\n  ---\nBody"),
-            FrontmatterRegion::Unclosed("status: draft\n  ---\nBody")
+            unclosed("---\nstatus: draft\n  ---\nBody"),
+            Some("status: draft\n  ---\nBody")
         );
         assert_eq!(frontmatter_region("Body only\n"), FrontmatterRegion::Absent);
         assert_eq!(
-            frontmatter_region("\n  \n---\nstatus: draft\n---\nBody"),
-            FrontmatterRegion::Closed("status: draft\n")
+            region("\n  \n---\nstatus: draft\n---\nBody"),
+            Some("status: draft\n")
         );
         assert_eq!(
             frontmatter_region("Body first\n---\nstatus: draft\n---\n"),
             FrontmatterRegion::Absent
+        );
+
+        assert_eq!(
+            frontmatter_region("---\nstatus: draft\n---\nBody"),
+            FrontmatterRegion::Closed {
+                header: "---\n",
+                region: "status: draft\n",
+                closing: "---\n",
+                body: "Body",
+            }
         );
     }
 
@@ -3138,6 +3175,22 @@ mod tests {
         let rendered =
             render_frontmatter_status("  ---\nstatus: draft\n---\nBody", "finalized").unwrap();
         assert!(rendered.contains("status: finalized"), "{rendered}");
+    }
+
+    #[test]
+    fn render_frontmatter_status_keeps_crlf_terminators() {
+        let rendered =
+            render_frontmatter_status("---\r\nstatus: draft\r\n---\r\nBody", "finalized").unwrap();
+        assert_eq!(
+            rendered, "---\r\nstatus: finalized\r\n---\r\nBody",
+            "a replaced status line keeps the document terminator"
+        );
+
+        let rendered = render_frontmatter_status("---\r\n---\r\nBody", "finalized").unwrap();
+        assert_eq!(
+            rendered, "---\r\nstatus: finalized\r\n---\r\nBody",
+            "an inserted status line matches the document terminator"
+        );
     }
 
     #[test]
