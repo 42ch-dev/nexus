@@ -171,10 +171,13 @@ import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  closeSync,
   createReadStream,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -756,10 +759,29 @@ function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+/**
+ * One observation for a bounded read: the size check and the bytes come from
+ * the same open file description, so a file that changes between them cannot
+ * be accepted under the size that was checked.
+ */
+function readObservedSync(path, maxBytes, refuseSize) {
+  const fd = openSync(path, 'r');
+  try {
+    const stat = fstatSync(fd);
+    if (stat.size > maxBytes) refuseSize(stat.size);
+    return { buffer: readFileSync(fd), size: stat.size };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Streamed digest: a debug CLI binary is ~175 MB and is never buffered whole. */
-async function sha256File(path) {
+async function sha256Fd(fd, size) {
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  if (size === 0) return hash.digest('hex');
+  for await (const chunk of createReadStream(null, { fd, start: 0, end: size - 1, autoClose: false })) {
+    hash.update(chunk);
+  }
   return hash.digest('hex');
 }
 
@@ -960,14 +982,19 @@ function takeAttemptDir(path) {
 
 /** Read one guard record from the attempt directory, refusing anything unsafe. */
 function readGuardRecord(path) {
-  const stat = statSync(path);
-  if (stat.size > GUARD_RECORD_MAX_BYTES) {
+  const { buffer, size } = readObservedSync(path, GUARD_RECORD_MAX_BYTES, (bytes) => {
     throw failed(
       'guard_event_malformed',
-      `guard record ${basenameOf(path)} is ${stat.size} bytes; the guard contract records a small JSON object`,
+      `guard record ${basenameOf(path)} is ${bytes} bytes; the guard contract records a small JSON object`,
+    );
+  });
+  if (buffer.length !== size) {
+    throw failed(
+      'guard_event_malformed',
+      `guard record ${basenameOf(path)} changed size while it was read; the bounded read cannot vouch for its content`,
     );
   }
-  return { text: readFileSync(path, 'utf8'), bytes: stat.size };
+  return { text: buffer.toString('utf8'), bytes: size };
 }
 
 function assertGuardRecordSafe(value, path) {
@@ -1253,18 +1280,28 @@ function captureGuardAttempt(dir) {
 }
 
 async function artifactIdentity(path, { required = true } = {}) {
-  if (!existsSync(path)) {
-    if (required) throw blocked('missing_prerequisite', `prepared artifact missing at ${path}`);
-    return { path, present: false };
+  let fd;
+  try {
+    fd = openSync(path, 'r');
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      if (required) throw blocked('missing_prerequisite', `prepared artifact missing at ${path}`);
+      return { path, present: false };
+    }
+    throw error;
   }
-  const stat = statSync(path);
-  return {
-    path,
-    present: true,
-    bytes: stat.size,
-    mtime_ms: Math.floor(stat.mtimeMs),
-    sha256: await sha256File(path),
-  };
+  try {
+    const stat = fstatSync(fd);
+    return {
+      path,
+      present: true,
+      bytes: stat.size,
+      mtime_ms: Math.floor(stat.mtimeMs),
+      sha256: await sha256Fd(fd, stat.size),
+    };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**
@@ -1306,19 +1343,31 @@ function assertDeterministicReceipt(receiptPath, { current }) {
   if (typeof receiptPath !== 'string' || !isAbsolute(receiptPath)) {
     throw blocked('receipt_mismatch', `--deterministic-receipt ${JSON.stringify(receiptPath)} is not an absolute path`);
   }
-  if (!existsSync(receiptPath)) {
-    throw blocked('receipt_mismatch', `--deterministic-receipt ${receiptPath} does not exist`);
+  let observed = null;
+  try {
+    observed = readObservedSync(receiptPath, RECEIPT_READ_MAX_BYTES, (bytes) => {
+      throw blocked(
+        'receipt_mismatch',
+        `--deterministic-receipt ${receiptPath} is ${bytes} bytes, which is not a receipt`,
+      );
+    });
+  } catch (error) {
+    if (error instanceof DriverFailure) throw error;
+    if (error?.code === 'ENOENT') {
+      throw blocked('receipt_mismatch', `--deterministic-receipt ${receiptPath} does not exist`);
+    }
+    throw error;
   }
-  const size = statSync(receiptPath).size;
-  if (size > RECEIPT_READ_MAX_BYTES) {
+  if (observed.buffer.length !== observed.size) {
     throw blocked(
       'receipt_mismatch',
-      `--deterministic-receipt ${receiptPath} is ${size} bytes, which is not a receipt`,
+      `--deterministic-receipt ${receiptPath} changed size while it was read; the digest and the parsed receipt ` +
+        'must come from the same bytes',
     );
   }
   let receipt = null;
   try {
-    receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+    receipt = JSON.parse(observed.buffer.toString('utf8'));
   } catch (error) {
     throw blocked('receipt_mismatch', `--deterministic-receipt ${receiptPath} is not JSON: ${error.message}`);
   }
@@ -1379,7 +1428,7 @@ function assertDeterministicReceipt(receiptPath, { current }) {
         `${JSON.stringify(guard ?? null)}`,
     );
   }
-  return { receipt, guard, receipt_sha256: sha256(readFileSync(receiptPath)) };
+  return { receipt, guard, receipt_sha256: sha256(observed.buffer) };
 }
 
 /**
