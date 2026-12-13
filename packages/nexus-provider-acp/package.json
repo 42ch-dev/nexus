@@ -34,7 +34,8 @@
     "build": "tsup src/index.ts --format cjs,esm && tsc --emitDeclarationOnly",
     "dev": "tsc --emitDeclarationOnly --watch & tsup src/index.ts --format cjs,esm --watch & wait",
     "clean": "rm -rf dist",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm run build && node --test tests/cancel-deadline.test.mjs tests/cleanup-fence.test.mjs tests/cleanup-retry-fence.test.mjs tests/delivery.test.mjs tests/fixture-modes.test.mjs tests/identity-reuse.test.mjs tests/pre-engine-cleanup-fence.test.mjs tests/recipe-validation.test.mjs tests/terminal-inspect.test.mjs tests/win32-process-identity.test.mjs tests/helpers/temp-dirs.test.mjs"
   },
   "dependencies": {
     "@42ch/nexus-contracts": "workspace:*",

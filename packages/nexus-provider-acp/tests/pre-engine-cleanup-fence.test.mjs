@@ -46,7 +46,11 @@ describe('pre-engine cleanup fence', () => {
       });
     });
     const boundIdentity = observeProcessIdentity(child);
-    const reap = await reapChild(child, boundIdentity, 50);
+    // A zero budget is the contract's deterministic unconfirmed branch. A
+    // small budget is not: `reapChild` slices the SIGTERM and SIGKILL waits out
+    // of one budget, so a 50ms budget leaves a 0ms window after SIGKILL and
+    // races the child's exit event — confirmed flips under parallel load.
+    const reap = await reapChild(child, boundIdentity, 0);
     assert.equal(reap.confirmed, false);
 
     const owner = {
