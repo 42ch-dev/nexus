@@ -832,11 +832,13 @@ test('an artifact that shrank between the size check and the read reports the by
   const path = join(dir, 'artifact.bin');
   writePinnedArtifact(path, 20, 0x61);
   const unpatch = patchFs((fs) => {
-    const real = fs.statSync;
-    fs.statSync = (target, ...rest) =>
-      target === path ? { ...real(target, ...rest), size: 64 } : real(target, ...rest);
+    const real = fs.fstatSync;
+    fs.fstatSync = (fd, ...rest) => {
+      const stat = real(fd, ...rest);
+      return stat.size === 20 ? { ...stat, size: 64 } : stat;
+    };
     return () => {
-      fs.statSync = real;
+      fs.fstatSync = real;
     };
   });
   try {
