@@ -594,17 +594,18 @@ jobs:
           node apps/nexus-service/tooling/run-service-tests.mjs --self-test
           node apps/nexus-service/tooling/check-service-test-discovery.mjs --self-test
           node apps/nexus-service/tooling/check-service-test-discovery.mjs
-      - name: Test native config publication
-        # The read-only prerequisite suite seeds its homes through `cargo run -q
-        # -p nexus-core-node --bin native-wire-fixture-seed`. The service-native
-        # step above already spawns that binary, so the seed is warm here and
-        # both suites run against the staged addon. The read-only Rust half
+      - name: Test nexus-native facade suites
+        # `pnpm test` owns the file list, so CI and local runs cannot drift.
+        # The loader-compatibility negatives, the TSFN callback round-trip and
+        # the callback lifecycle suites were listed there but never invoked by
+        # CI, so their green was local-only.
+        # The suites seed their homes through `cargo run -q -p nexus-core-node
+        # --bin native-wire-fixture-seed`. The service-native step above already
+        # spawns that binary, so the seed is warm here and every suite runs
+        # against the staged addon. The read-only Rust half
         # (`crates/nexus-core/tests/readonly_config_open.rs`) runs in the
         # rust-tests job.
-        run: |
-          node --test packages/nexus-native/tests/config-publication.test.mjs \
-            packages/nexus-native/tests/readonly-config.test.mjs \
-            packages/nexus-native/tests/helpers/temp-dirs.test.mjs
+        run: pnpm --filter @42ch/nexus-native run test
 
   web-build:
     name: Web app build & typecheck
