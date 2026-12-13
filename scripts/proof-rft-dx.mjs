@@ -2,6 +2,7 @@
 /** RFT DX proof runner — cold/warm/no-Cargo evidence for web/studio/shared-ui. */
 import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { closeSync, openSync } from 'node:fs';
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { cpus, freemem, totalmem, arch, platform, release } from 'node:os';
 import { join, relative, resolve } from 'node:path';
@@ -15,13 +16,13 @@ import {
   RunningDaemonCompatibilityError,
   assertCompatibleBackend,
   assertCompatibleRunningService,
+  assertStandaloneServiceStatus,
   computeContractHash,
   computeDbSchemaRange,
   defaultArtifactPath,
   formatRunningDaemonRefusal,
   getRepoRoot,
   getHostTriple,
-  isStandaloneServiceStatus,
   manifestPathForArtifact,
   readBackendManifest,
   readStandaloneServiceStatus,
@@ -253,12 +254,23 @@ async function startServiceNonBlocking({ repoRoot, port, env }) {
       `Standalone service is not built at ${entry}; run: pnpm dev (it builds the service) or cd apps/nexus-service && npx tsc -p tsconfig.json`,
     );
   }
-  const home = env.HOME ?? env.USERPROFILE ?? '';
-  const child = spawn(process.execPath, [entry, '--home', home, '--host', '127.0.0.1', '--port', String(port)], {
-    env,
-    stdio: 'ignore',
-  });
-  child.on('error', () => {});
+  const devDir = join(repoRoot, '.dev');
+  await mkdir(devDir, { recursive: true });
+  const logFd = openSync(join(devDir, 'nexus-service.log'), 'a');
+  let child;
+  try {
+    const home = env.HOME ?? env.USERPROFILE ?? '';
+    child = spawn(process.execPath, [entry, '--home', home, '--host', '127.0.0.1', '--port', String(port)], {
+      env,
+      stdio: ['ignore', logFd, logFd],
+    });
+    await new Promise((resolvePromise, reject) => {
+      child.once('spawn', resolvePromise);
+      child.once('error', reject);
+    });
+  } finally {
+    closeSync(logFd);
+  }
   return child;
 }
 
@@ -418,10 +430,6 @@ export async function writeEvidence(outDir, payload) {
   return target;
 }
 
-export function recordServiceOwnership(wasRunning) {
-  return { startedByRunner: !wasRunning, wasRunning };
-}
-
 export async function ensureServiceRunning({
   repoRoot,
   port,
@@ -433,24 +441,30 @@ export async function ensureServiceRunning({
 }) {
   const { baseUrl } = resolveDaemonEndpoint({ portEnv: String(port), urlEnv: env.VITE_DAEMON_URL });
   const status = await readStandaloneServiceStatus(baseUrl, { fetchImpl }).catch(() => null);
-  const ownership = recordServiceOwnership(isStandaloneServiceStatus(status));
-  let child = null;
-  if (ownership.startedByRunner) {
-    if ((await listenerPidOf(port)) !== null) {
+  if (status !== null) {
+    return { baseUrl, startedByRunner: false, child: null, status: assertStandaloneServiceStatus(status, { baseUrl, port }) };
+  }
+  if ((await listenerPidOf(port)) !== null) {
+    // A bound port may be the standalone service still booting; let health decide.
+    try {
+      await healthWaiter(baseUrl, { deadlineMs: 120_000 });
+    } catch (err) {
       throw new RunningDaemonCompatibilityError(
         formatRunningDaemonRefusal({
           baseUrl,
           port,
-          reason: `the listener on port ${port} is not the standalone TS service`,
+          reason: err instanceof Error ? err.message : String(err),
         }),
         { port },
       );
     }
-    child = await spawnService({ repoRoot, port, env });
+    const liveStatus = await assertCompatibleRunningService({ baseUrl, port, fetchImpl });
+    return { baseUrl, startedByRunner: false, child: null, status: liveStatus };
   }
+  const child = await spawnService({ repoRoot, port, env });
   await healthWaiter(baseUrl, { deadlineMs: 120_000 });
-  await assertCompatibleRunningService({ baseUrl, port, fetchImpl });
-  return { baseUrl, startedByRunner: ownership.startedByRunner, child };
+  const liveStatus = await assertCompatibleRunningService({ baseUrl, port, fetchImpl });
+  return { baseUrl, startedByRunner: true, child, status: liveStatus };
 }
 
 async function validateEndpointGraph(baseUrl) {

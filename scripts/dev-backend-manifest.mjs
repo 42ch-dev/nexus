@@ -560,6 +560,20 @@ export async function waitForDaemonHealth(
   throw new Error(`Daemon health not ready at ${baseUrl} within ${deadlineMs}ms`);
 }
 
+export function assertStandaloneServiceStatus(status, { baseUrl, port }) {
+  if (!isStandaloneServiceStatus(status)) {
+    throw new RunningDaemonCompatibilityError(
+      formatRunningDaemonRefusal({
+        baseUrl,
+        port,
+        reason: `implementation_scope ${JSON.stringify(status?.implementation_scope)} is not ${JSON.stringify(STANDALONE_SERVICE_SCOPE_PREFIX)}`,
+      }),
+      { port },
+    );
+  }
+  return status;
+}
+
 export async function assertCompatibleRunningService({
   baseUrl,
   port,
@@ -574,19 +588,7 @@ export async function assertCompatibleRunningService({
       port,
     });
   }
-
-  if (!isStandaloneServiceStatus(status)) {
-    throw new RunningDaemonCompatibilityError(
-      formatRunningDaemonRefusal({
-        baseUrl,
-        port,
-        reason: `implementation_scope ${JSON.stringify(status?.implementation_scope)} is not ${JSON.stringify(STANDALONE_SERVICE_SCOPE_PREFIX)}`,
-      }),
-      { port },
-    );
-  }
-
-  return status;
+  return assertStandaloneServiceStatus(status, { baseUrl, port });
 }
 
 export async function prepareDevCliWebEnvironment(env = process.env) {
