@@ -254,6 +254,8 @@ describe('ConfirmDialog', () => {
     const overlay = container.ownerDocument.body.querySelector('.fixed.inset-0')!;
     fireEvent.pointerDown(overlay, { pointerType: 'mouse', bubbles: true, button: 0 });
     fireEvent.click(overlay, { bubbles: true });
+    // Deferred outside dismissal dispatches on a microtask for untrusted events.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(onOpenChange).toHaveBeenCalledTimes(2);
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
