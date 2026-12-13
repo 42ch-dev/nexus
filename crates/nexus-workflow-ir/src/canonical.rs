@@ -9,7 +9,7 @@
 //! Apply is undecided.
 //!
 //! See docs/specs/contracts/workflow-ir-content-hash.md. The Delta bundle digest in
-//! docs/specs/contracts/canonical-hash.md is a different hash under the same field name.
+//! docs/specs/contracts/canonical-hash.md is a different hash (`canonical_hash`, `sha256:` prefix).
 
 use crate::{WorkflowDocument, WorkflowNestBindingExpansion};
 use serde_json::Value;

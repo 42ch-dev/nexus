@@ -7,9 +7,9 @@ Strategy approval and Apply bind, the bytes it covers, how those bytes are frame
 output encoding. It does not define hash-membership policy (which members *should*
 participate) — it records the members the current implementation feeds.
 
-This is **not** the Delta bundle digest. That one is SHA-256 over `deltas[]`, documented in
-[`canonical-hash.md`](canonical-hash.md); the two pages describe different hashes that happen
-to share a field name.
+This is **not** the Delta bundle digest. That one is SHA-256 over `deltas[]`, stored in a
+different field (`canonical_hash`) and written with a `sha256:` prefix; see
+[`canonical-hash.md`](canonical-hash.md).
 
 ## Current state
 
