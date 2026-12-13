@@ -25,8 +25,10 @@
  *     fixture never declared — must be detected rather than ignored.
  */
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -687,6 +689,190 @@ test('a receipt recorded before artifact digests existed is stale, and the deter
       },
     );
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The three reads below share one shape: a size is observed, then the content
+ * is read. Patching the CJS `fs` property (and syncing the ESM named bindings)
+ * makes the old two-observation code see a stale size while the file on disk is
+ * already larger — the exact window a swap exploits. Each case fails if the
+ * implementation goes back to observing the file twice.
+ */
+function patchFs(mutate) {
+  const cjsFs = createRequire(import.meta.url)('node:fs');
+  const restore = mutate(cjsFs);
+  syncBuiltinESMExports();
+  return () => {
+    restore();
+    syncBuiltinESMExports();
+  };
+}
+
+test('a guard record that grew after the size check is refused, never accepted under the stale size', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pfw-guard-race-'));
+  const events = join(dir, 'events');
+  mkdirSync(events, { recursive: true, mode: 0o700 });
+  const eventPath = join(events, 'loaded-1-abcdef12.json');
+  writeFileSync(eventPath, 'x'.repeat(8_193), { mode: 0o600 });
+  const unpatch = patchFs((fs) => {
+    const real = fs.statSync;
+    fs.statSync = (target, ...rest) =>
+      target === eventPath ? { ...real(target, ...rest), size: 10 } : real(target, ...rest);
+    return () => {
+      fs.statSync = real;
+    };
+  });
+  try {
+    assert.throws(
+      () => readAttemptDir(dir),
+      (error) => {
+        assertDriverFailure(error, 'failed', 'guard_event_malformed');
+        assert.match(error.message, /8193 bytes/);
+        return true;
+      },
+    );
+  } finally {
+    unpatch();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a receipt that grew between the size check and the read is refused, and its digest is the parsed bytes', () => {
+  const recorded = { path: '/tmp/artifact', present: true, bytes: 1, mtime_ms: 1, sha256: 'aa' };
+  const artifacts = { cli: { ...recorded }, runtime: { node: '22.0.0', platform: 'darwin', arch: 'arm64' } };
+  const guard = {
+    admitted: 1,
+    denied: 0,
+    loaded_dsh: 1,
+    event_files: 3,
+    spent: 'model_request_admitted',
+    problems: [],
+    evidence_integrity: 'complete',
+    evidence_failed_marker: null,
+  };
+  const current = { cli: { ...recorded }, runtime: artifacts.runtime };
+  const dir = mkdtempSync(join(tmpdir(), 'pfw-receipt-race-'));
+  const receiptPath = join(dir, 'receipt.json');
+  writeFileSync(
+    receiptPath,
+    JSON.stringify({ schema: 'public-first-workflow-receipt/1', mode: 'deterministic', outcome: 'ok', facts: { artifacts, guard } }),
+  );
+  const unpatch = patchFs((fs) => {
+    const real = fs.fstatSync;
+    fs.fstatSync = (fd, ...rest) => {
+      const stat = real(fd, ...rest);
+      return { ...stat, size: stat.size - 10 };
+    };
+    return () => {
+      fs.fstatSync = real;
+    };
+  });
+  try {
+    assert.throws(
+      () => assertDeterministicReceipt(receiptPath, { current }),
+      (error) => {
+        assertDriverFailure(error, 'blocked', 'receipt_mismatch');
+        assert.match(error.message, /changed size while it was read/);
+        return true;
+      },
+    );
+  } finally {
+    unpatch();
+  }
+  try {
+    const { receipt_sha256 } = assertDeterministicReceipt(receiptPath, { current });
+    assert.equal(receipt_sha256, createHash('sha256').update(readFileSync(receiptPath)).digest('hex'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an artifact identity takes size, mtime and digest from one observation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pfw-artifact-race-'));
+  const path = join(dir, 'artifact.bin');
+  writePinnedArtifact(path, 64, 0x61);
+  const unpatch = patchFs((fs) => {
+    const real = fs.statSync;
+    fs.statSync = (target, ...rest) =>
+      target === path ? { ...real(target, ...rest), size: 1, mtimeMs: 1 } : real(target, ...rest);
+    return () => {
+      fs.statSync = real;
+    };
+  });
+  try {
+    const identity = await artifactIdentity(path);
+    assert.equal(identity.bytes, 64);
+    assert.equal(identity.mtime_ms, PINNED_MTIME.getTime());
+    assert.equal(identity.sha256, 'ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb');
+  } finally {
+    unpatch();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an unreadable receipt path is the contracted receipt refusal, not an internal failure', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pfw-receipt-dir-'));
+  try {
+    assert.throws(
+      () => assertDeterministicReceipt(dir, { current: { runtime: {} } }),
+      (error) => {
+        assertDriverFailure(error, 'blocked', 'receipt_mismatch');
+        return true;
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an artifact that shrank between the size check and the read reports the bytes it digested', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pfw-artifact-shrink-'));
+  const path = join(dir, 'artifact.bin');
+  writePinnedArtifact(path, 20, 0x61);
+  const unpatch = patchFs((fs) => {
+    const real = fs.fstatSync;
+    fs.fstatSync = (fd, ...rest) => {
+      const stat = real(fd, ...rest);
+      return stat.size === 20 ? { ...stat, size: 64 } : stat;
+    };
+    return () => {
+      fs.fstatSync = real;
+    };
+  });
+  try {
+    const identity = await artifactIdentity(path);
+    assert.equal(identity.bytes, 20);
+    assert.equal(identity.sha256, createHash('sha256').update(readFileSync(path)).digest('hex'));
+  } finally {
+    unpatch();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an unreadable artifact path keeps the old missing/present classification', async (t) => {
+  if (process.platform === 'win32' || process.getuid?.() === 0) {
+    t.skip('permission fixtures are not reproducible for this user');
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'pfw-artifact-denied-'));
+  const locked = join(dir, 'locked');
+  const path = join(locked, 'cli.bin');
+  mkdirSync(locked, { recursive: true, mode: 0o700 });
+  writeFileSync(path, 'x', { mode: 0o600 });
+  chmodSync(locked, 0o000);
+  try {
+    assert.deepEqual(await artifactIdentity(path, { required: false }), { path, present: false });
+    await assert.rejects(
+      () => artifactIdentity(path),
+      (error) => {
+        assertDriverFailure(error, 'blocked', 'missing_prerequisite');
+        return true;
+      },
+    );
+  } finally {
+    chmodSync(locked, 0o700);
     rmSync(dir, { recursive: true, force: true });
   }
 });
