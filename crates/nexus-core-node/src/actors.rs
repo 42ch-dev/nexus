@@ -88,6 +88,7 @@ use nexus_core::{
     ActorKnowledgePage, ActorKnowledgeViewQuery, ActorKnowledgeViewService, AdmittedActor,
     CoreError, CHARACTER_WIRE_INVALID_PREFIX,
 };
+use nexus_creator::is_valid_creator_id;
 use nexus_knowledge::world_kb::knowledge_entry::{parse_stored_created_at, KnowledgeEntryRecord};
 use nexus_local_db::{CharacterPatch, FieldPatch};
 use serde::de::DeserializeOwned;
@@ -183,13 +184,6 @@ fn resolve_query_limit(raw: Option<i64>) -> usize {
         .unwrap_or(MEMORY_DEFAULT_LIMIT)
         .clamp(1, i64::try_from(MEMORY_MAX_LIMIT).unwrap_or(i64::MAX));
     usize::try_from(clamped).unwrap_or(MEMORY_MAX_LIMIT)
-}
-
-/// Retained creator-id shape guard (`ctr_` + ASCII alphanumerics).
-fn valid_creator_id(creator_id: &str) -> bool {
-    creator_id.len() > 4
-        && creator_id.starts_with("ctr_")
-        && creator_id[4..].bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// The standalone napi surface carries no ACP capability registry, so the
@@ -1224,7 +1218,7 @@ impl NativeCore {
                     resource: "pending_review".to_string(),
                 });
             }
-            if !valid_creator_id(query.creator_id.as_str()) {
+            if !is_valid_creator_id(query.creator_id.as_str()) {
                 return Err(CoreError::InvalidInput {
                     field: "creator_id".to_string(),
                     reason: "creator_id must start with 'ctr_' followed by alphanumeric characters"
@@ -1254,7 +1248,7 @@ impl NativeCore {
                     resource: "pending_review".to_string(),
                 });
             }
-            if !valid_creator_id(query.creator_id.as_str()) {
+            if !is_valid_creator_id(query.creator_id.as_str()) {
                 return Err(CoreError::InvalidInput {
                     field: "creator_id".to_string(),
                     reason: "creator_id must start with 'ctr_' followed by alphanumeric characters"
@@ -1285,7 +1279,7 @@ impl NativeCore {
                     resource: "pending_review".to_string(),
                 });
             }
-            if !valid_creator_id(query.creator_id.as_str()) {
+            if !is_valid_creator_id(query.creator_id.as_str()) {
                 return Err(CoreError::InvalidInput {
                     field: "creator_id".to_string(),
                     reason: "creator_id must start with 'ctr_' followed by alphanumeric characters"
@@ -1313,7 +1307,7 @@ impl NativeCore {
                     resource: "pending_review".to_string(),
                 });
             }
-            if !valid_creator_id(request.creator_id.as_str()) {
+            if !is_valid_creator_id(request.creator_id.as_str()) {
                 return Err(CoreError::InvalidInput {
                     field: "creator_id".to_string(),
                     reason: "creator_id must start with 'ctr_' followed by alphanumeric characters"
@@ -1340,7 +1334,7 @@ impl NativeCore {
                     resource: "memory_fragments".to_string(),
                 });
             }
-            if !valid_creator_id(query.creator_id.as_str()) {
+            if !is_valid_creator_id(query.creator_id.as_str()) {
                 return Err(CoreError::InvalidInput {
                     field: "creator_id".to_string(),
                     reason: "creator_id must start with 'ctr_' followed by alphanumeric characters"
@@ -1370,7 +1364,7 @@ impl NativeCore {
                     resource: "soul_narrative".to_string(),
                 });
             }
-            if !valid_creator_id(request.creator_id.as_str()) {
+            if !is_valid_creator_id(request.creator_id.as_str()) {
                 return Err(CoreError::InvalidInput {
                     field: "creator_id".to_string(),
                     reason: "creator_id must start with 'ctr_' followed by alphanumeric characters"

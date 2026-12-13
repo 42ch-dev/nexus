@@ -194,7 +194,7 @@ impl From<LocalIdentity> for nexus_contracts::local::domain::LocalIdentity {
 /// Generate an anonymous identity ID: `ctr_anon` + 12 random hex chars.
 ///
 /// Format: `ctr_anonA1b2C3d4E5f6` (within `CreatorId` `^ctr_[a-zA-Z0-9]+$` pattern).
-fn generate_anonymous_id() -> String {
+pub fn generate_anonymous_id() -> String {
     let random: String = uuid::Uuid::new_v4()
         .to_string()
         .replace('-', "")
@@ -207,7 +207,7 @@ fn generate_anonymous_id() -> String {
 /// Generate a persistent local identity ID: `ctr_local` + 12 random hex chars.
 ///
 /// Format: `ctr_localA1b2C3d4E5f6` (within `CreatorId` `^ctr_[a-zA-Z0-9]+$` pattern).
-fn generate_local_id() -> String {
+pub fn generate_local_id() -> String {
     let random: String = uuid::Uuid::new_v4()
         .to_string()
         .replace('-', "")

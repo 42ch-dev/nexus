@@ -124,6 +124,7 @@ nexus-connect = { path = "../nexus-connect", optional = true }
 # `nexus-core → nexus-execution` only.
 nexus-execution = { path = "../nexus-execution", optional = true }
 nexus-narrative = { path = "../nexus-narrative" }
+nexus-creator = { path = "../nexus-creator" }
 nexus-creator-memory = { path = "../nexus-creator-memory" }
 # v1.245 extraction: the in-process memory provider. The edge runs
 # `nexus-core → nexus-memory-provider` only, and it is not optional — the
