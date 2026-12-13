@@ -88,6 +88,7 @@ The corpus is organized by subject area under `docs/specs/<class>/`. Every page 
 | --- | --- |
 | [`contracts/canonical-hash.md`](contracts/canonical-hash.md) | Delta bundle `canonical_hash` (OSS companion) |
 | [`contracts/findings-lifecycle.md`](contracts/findings-lifecycle.md) | Findings Lifecycle — Cross-Profile Master |
+| [`contracts/workflow-ir-content-hash.md`](contracts/workflow-ir-content-hash.md) | Workflow IR `content_hash` |
 | [`contracts/world-delta-propose-apply.md`](contracts/world-delta-propose-apply.md) | World Delta Propose / Apply — Local Parity Overlay |
 
 ### `creator/`
