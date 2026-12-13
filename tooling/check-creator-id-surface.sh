@@ -15,12 +15,17 @@
 # is the deliberately wider wire precheck, not this rule, so assertions 2 and 3
 # do not match it.
 #
-# A single lexer pass per file tracks code, `//` comments, `/* … */` comments
-# (nested), strings and char literals, and emits a code projection of the same
-# length (non-code becomes spaces, newlines kept). Declaration counting runs on
-# that projection, so a declaration-shaped comment or string neither counts nor
-# hides real code. This is the same projection shape as
-# `tooling/check-kb-stub-surface.sh`.
+# Two projections come from one lexer pass per file:
+#   - declarations are counted on the projection that blanks comments AND
+#     string/char contents, so a declaration-shaped comment or string neither
+#     counts nor hides real code;
+#   - copy detection uses a projection that blanks comments but KEEPS string
+#     literals (the banned spelling lives inside a string), and tolerates
+#     whitespace/newlines between `format!(` and the literal, so a
+#     rustfmt-split copy is still caught while a comment that quotes the
+#     spelling is not.
+# The lexer is a fork of `tooling/check-kb-stub-surface.sh`'s; that script's
+# fixtures remain the reference for the projection rules.
 #
 # The scan covers the tracked set (`git ls-files` under `crates/` and `apps/`);
 # a tracked file that cannot be read aborts the run instead of being skipped.
@@ -46,8 +51,9 @@ fail() {
   exit 1
 }
 
-# Emits `HELPER <name> <path> <line> <prefix>` for every declaration.
-scan_declarations() {
+# Emits `HELPER <name> <path> <line> <prefix>`, and `COPY <path>` / `PAIR <path>`
+# for generation and shape-rule copies, from one lexer pass per file.
+scan() {
   ( cd "$SCAN_ROOT" || exit 1
     if [ -e .git ]; then
       git ls-files -- 'crates/**/*.rs' 'apps/**/*.rs' > "$SCRATCH" || {
@@ -67,8 +73,12 @@ scan_declarations() {
 use strict;
 use warnings;
 
+# Non-code characters become spaces; newlines are kept so byte offsets and line
+# numbers survive. With $keep_strings false, string and char contents are
+# blanked too; with it true they are copied, which is how a copy hiding inside
+# a string literal stays visible.
 sub project_code {
-  my ($src) = @_;
+  my ($src, $keep_strings) = @_;
   my $n = length $src;
   my $out = '';
   my $i = 0;
@@ -118,9 +128,10 @@ sub project_code {
           $j++;
           last if $ch eq '"';
         }
+        $j = $n if $j > $n;
       }
       my $chunk = substr($src, $i, $j - $i);
-      $chunk =~ tr/\n/ /c;
+      if ($keep_strings) { $chunk =~ tr/\n/ /; } else { $chunk =~ tr/\n/ /c; }
       $out .= $chunk;
       $i = $j;
       next;
@@ -136,7 +147,7 @@ sub project_code {
       }
       if (defined $j) {
         my $chunk = substr($src, $i, $j - $i);
-        $chunk =~ tr/\n/ /c;
+        if ($keep_strings) { $chunk =~ tr/\n/ /; } else { $chunk =~ tr/\n/ /c; }
         $out .= $chunk;
         $i = $j;
         next;
@@ -161,6 +172,7 @@ while (my $path = <$list>) {
     $src .= $buf;
   }
   close $fh or die "FAIL: read failed for $path: $!\n";
+
   my $code = project_code($src);
   for my $name (@names) {
     my $decl = qr/\b((?:pub(?:\s*\([^)]*\))?\s+)?
@@ -175,32 +187,27 @@ while (my $path = <$list>) {
       print "HELPER\t$name\t$path\t$line\t$prefix\n";
     }
   }
+
+  my $copy_code = project_code($src, 1);
+  if ($copy_code =~ /format!\s*\(\s*"ctr_(local|anon)\{/) {
+    print "COPY\t$path\n";
+  } elsif ($copy_code =~ /starts_with\s*\(\s*"ctr_"\s*\)/
+    && $copy_code =~ /is_(?:ascii_)?alphanumeric/) {
+    print "PAIR\t$path\n";
+  }
 }
 PERL
   )
 }
 
-# Files whose text generates or shape-checks a creator id outside the owner.
-scan_copies() {
-  ( cd "$SCAN_ROOT" || exit 1
-    while IFS= read -r f; do
-      if grep -qE 'format!\("ctr_(local|anon)\{' "$f"; then
-        echo "$f"
-      fi
-      if grep -qE 'starts_with\("ctr_"\)' "$f" \
-        && grep -qE 'is_ascii_alphanumeric|is_alphanumeric' "$f"; then
-        echo "$f"
-      fi
-    done < "$SCRATCH"
-  )
-}
-
 check() {
   local hits rows count name path line pre failed=0
+  command -v perl >/dev/null 2>&1 || fail "perl is required for the code-state lexer"
+  [ -d "$SCAN_ROOT/crates" ] || fail "no crates/ directory under $SCAN_ROOT"
   [ -f "$SCAN_ROOT/$OWNER" ] || fail "owner $OWNER is missing under $SCAN_ROOT"
   SCRATCH="$(mktemp "${TMPDIR:-/tmp}/creator-id-surface.XXXXXX")"
   trap 'rm -f "$SCRATCH"' EXIT
-  hits="$(scan_declarations)" || { rm -f "$SCRATCH"; exit 1; }
+  hits="$(scan)" || { rm -f "$SCRATCH"; exit 1; }
 
   for name in "${HELPERS[@]}"; do
     rows="$(printf '%s\n' "$hits" | awk -F'\t' -v want="$name" '$1 == "HELPER" && $2 == want')"
@@ -223,7 +230,7 @@ check() {
     fi
   done
 
-  rows="$(scan_copies)"
+  rows="$(printf '%s\n' "$hits" | awk -F'\t' '$1 == "COPY" || $1 == "PAIR" { print $2 }' | sort -u)"
   if [ -n "$rows" ]; then
     for path in $rows; do
       [ "$path" = "$OWNER" ] && continue
@@ -286,7 +293,7 @@ selftest() {
     fi
   }
 
-  for case_dir in valid missing duplicate inline; do
+  for case_dir in valid missing duplicate inline mention; do
     make_valid_fixture "$work/$case_dir"
   done
 
@@ -300,22 +307,32 @@ pub fn is_valid_creator_id(s: &str) -> bool {
 }
 RS
 
+  # rustfmt splits the macro arguments across lines; the copy must still match.
   cat > "$work/inline/crates/consumer/src/extra.rs" <<'RS'
 pub fn mint() -> String {
-    format!("ctr_local{random}")
+    format!(
+        "ctr_local{random}"
+    )
 }
+RS
+
+  # A comment quoting the banned spelling is documentation, not a copy.
+  cat > "$work/mention/crates/consumer/src/extra.rs" <<'RS'
+// Mirrors format!("ctr_local{random}") in the owner; this mention is not a copy.
+pub fn note() {}
 RS
 
   expect valid 0 "PASS: creator-id rule is owned"
   expect missing 1 "found 0"
   expect duplicate 1 "found 2"
   expect inline 1 "duplicated outside"
+  expect mention 0 "PASS: creator-id rule is owned"
 
   if [ "$failures" -ne 0 ]; then
     echo "FAIL: $failures self-test case(s) failed"
     exit 1
   fi
-  echo "PASS: self-test — clean tree accepted; missing, duplicate and inline-copy fixtures rejected"
+  echo "PASS: self-test — clean tree and comment mention accepted; missing, duplicate and rustfmt-split inline copy rejected"
 }
 
 case "${1:-}" in
