@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /** RFT DX proof runner — cold/warm/no-Cargo evidence for web/studio/shared-ui. */
 import { execFile, spawn } from 'node:child_process';
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { closeSync, openSync } from 'node:fs';
+import { access, chmod, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { cpus, freemem, totalmem, arch, platform, release } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,16 +13,19 @@ import {
   BackendCompatibilityError,
   CURRENT_WRITER_PROTOCOL,
   REMEDIATION_COMMAND,
+  RunningDaemonCompatibilityError,
   assertCompatibleBackend,
-  assertCompatibleRunningDaemon,
+  assertCompatibleRunningService,
+  assertStandaloneServiceStatus,
   computeContractHash,
   computeDbSchemaRange,
   defaultArtifactPath,
+  formatRunningDaemonRefusal,
   getRepoRoot,
   getHostTriple,
-  isDaemonCliStatusRunning,
   manifestPathForArtifact,
   readBackendManifest,
+  readStandaloneServiceStatus,
   refreshBackend,
   resolveDaemonEndpoint,
   resolveListenerPid,
@@ -239,13 +244,67 @@ export async function traceDuringEdit(rootPids, fn, { intervalMs = DX1_SAMPLE_IN
   }
 }
 
-async function startDaemonNonBlocking(artifactPath, port, env) {
-  await new Promise((resolvePromise, reject) => {
-    const child = spawn(artifactPath, ['daemon', 'start', '--port', String(port)], { env, stdio: 'ignore' });
-    child.on('error', reject);
-    child.on('close', () => resolvePromise());
-    setTimeout(resolvePromise, 1000);
-  });
+const SERVICE_ENTRY_RELATIVE = 'apps/nexus-service/dist/main.js';
+const SERVICE_LOG_RELATIVE = '.dev/nexus-service.log';
+
+/**
+ * Blank the service boot line: its URL carries a single-use bootstrap token, and
+ * no token may outlive that use on disk (auth-session invariant). The line is
+ * overwritten in place at the same length so the service's open fd keeps
+ * appending to this inode.
+ */
+export async function scrubBootstrapTokenLine(logPath) {
+  let buf;
+  try {
+    buf = await readFile(logPath);
+  } catch {
+    return false;
+  }
+  const needle = Buffer.from('[nexus-service] open: ');
+  let index = buf.indexOf(needle);
+  if (index === -1) return false;
+  while (index !== -1) {
+    const newline = buf.indexOf(0x0a, index);
+    const end = newline === -1 ? buf.length : newline;
+    buf.fill(0x20, index, end);
+    index = buf.indexOf(needle, end);
+  }
+  const handle = await open(logPath, 'r+');
+  try {
+    await handle.write(buf, 0, buf.length, 0);
+  } finally {
+    await handle.close();
+  }
+  return true;
+}
+
+/** Start the standalone TS service (the only dev HTTP host; cli-spec §6.3). */
+async function startServiceNonBlocking({ repoRoot, port, env }) {
+  const entry = join(repoRoot, SERVICE_ENTRY_RELATIVE);
+  if (!(await pathExists(entry))) {
+    throw new Error(
+      `Standalone service is not built at ${entry}; run: pnpm dev (it builds the service) or cd apps/nexus-service && npx tsc -p tsconfig.json`,
+    );
+  }
+  const devDir = join(repoRoot, '.dev');
+  await mkdir(devDir, { recursive: true, mode: 0o700 });
+  await chmod(devDir, 0o700);
+  const logFd = openSync(join(repoRoot, SERVICE_LOG_RELATIVE), 'w', 0o600);
+  let child;
+  try {
+    const home = env.HOME ?? env.USERPROFILE ?? '';
+    child = spawn(process.execPath, [entry, '--home', home, '--host', '127.0.0.1', '--port', String(port)], {
+      env,
+      stdio: ['ignore', logFd, logFd],
+    });
+    await new Promise((resolvePromise, reject) => {
+      child.once('spawn', resolvePromise);
+      child.once('error', reject);
+    });
+  } finally {
+    closeSync(logFd);
+  }
+  return child;
 }
 
 async function sleep(ms) { await new Promise(r => setTimeout(r, ms)); }
@@ -404,21 +463,45 @@ export async function writeEvidence(outDir, payload) {
   return target;
 }
 
-export function recordDaemonOwnership(wasRunning) {
-  return { startedByRunner: !wasRunning, wasRunning };
-}
-export async function ensureDaemonTracked({ artifactPath, port, env }) {
-  const manifest = await readBackendManifest(artifactPath);
+export async function ensureServiceRunning({
+  repoRoot,
+  port,
+  env,
+  fetchImpl = globalThis.fetch,
+  listenerPidOf = resolveListenerPid,
+  spawnService = startServiceNonBlocking,
+  healthWaiter = waitForDaemonHealth,
+}) {
   const { baseUrl } = resolveDaemonEndpoint({ portEnv: String(port), urlEnv: env.VITE_DAEMON_URL });
-  const statusOutput = (await exec(artifactPath, ['daemon', 'status', '--port', String(port)], { env })).stdout;
-  const wasRunning = isDaemonCliStatusRunning(statusOutput);
-  const ownership = recordDaemonOwnership(wasRunning);
-  if (ownership.startedByRunner) {
-    await startDaemonNonBlocking(artifactPath, port, env);
+  const status = await readStandaloneServiceStatus(baseUrl, { fetchImpl }).catch(() => null);
+  if (status !== null) {
+    return { baseUrl, startedByRunner: false, child: null, status: assertStandaloneServiceStatus(status, { baseUrl, port }) };
   }
-  await waitForDaemonHealth(baseUrl, { expectedPackageVersion: manifest.packageVersion, deadlineMs: 120_000 });
-  await assertCompatibleRunningDaemon({ baseUrl, manifest, port, daemonStatusOutput: statusOutput });
-  return { baseUrl, manifest, startedByRunner: ownership.startedByRunner };
+  if ((await listenerPidOf(port)) !== null) {
+    // A bound port may be the standalone service still booting; let health decide.
+    try {
+      await healthWaiter(baseUrl, { deadlineMs: 120_000 });
+    } catch (err) {
+      throw new RunningDaemonCompatibilityError(
+        formatRunningDaemonRefusal({
+          baseUrl,
+          port,
+          reason: err instanceof Error ? err.message : String(err),
+        }),
+        { port },
+      );
+    }
+    const liveStatus = await assertCompatibleRunningService({ baseUrl, port, fetchImpl });
+    return { baseUrl, startedByRunner: false, child: null, status: liveStatus };
+  }
+  const child = await spawnService({ repoRoot, port, env });
+  try {
+    await healthWaiter(baseUrl, { deadlineMs: 120_000 });
+  } finally {
+    await scrubBootstrapTokenLine(join(repoRoot, SERVICE_LOG_RELATIVE));
+  }
+  const liveStatus = await assertCompatibleRunningService({ baseUrl, port, fetchImpl });
+  return { baseUrl, startedByRunner: true, child, status: liveStatus };
 }
 
 async function validateEndpointGraph(baseUrl) {
@@ -533,12 +616,13 @@ export async function runSurfaceLoop(options) {
   const command = process.argv.join(' ');
   let runError = null;
   let environment = null;
-  const cleanupOutcome = { restoredMarker: false, childrenStopped: false, daemonStopped: false };
+  const cleanupOutcome = { restoredMarker: false, childrenStopped: false, serviceStopped: false };
   const partial = { surface };
   let markerEdit = null;
   const children = [];
   let watcherChild = null;
-  let daemonStartedByRunner = false;
+  let serviceStartedByRunner = false;
+  let serviceChild = null;
   let artifactPath = null;
   let manifest = null;
   let runEnv = baseEnv;
@@ -552,8 +636,9 @@ export async function runSurfaceLoop(options) {
     manifest = await assertCompatibleBackend({ artifactPath, contractHash, protocolVersion: CURRENT_WRITER_PROTOCOL });
     let endpointCheck = null;
     if (config.needsDaemon) {
-      const ensured = await ensureDaemonTracked({ artifactPath, port, env: runEnv });
-      daemonStartedByRunner = ensured.startedByRunner;
+      const ensured = await ensureServiceRunning({ repoRoot, port, env: runEnv });
+      serviceStartedByRunner = ensured.startedByRunner;
+      serviceChild = ensured.child;
       endpointCheck = await validateEndpointGraph(ensured.baseUrl);
     }
     const markerPath = join(repoRoot, config.markerRelative);
@@ -650,12 +735,12 @@ export async function runSurfaceLoop(options) {
         cleanupOutcome.restoreError = restoreErr instanceof Error ? restoreErr.message : String(restoreErr);
       }
     }
-    if (daemonStartedByRunner && artifactPath) {
+    if (serviceStartedByRunner && serviceChild) {
       try {
-        await exec(artifactPath, ['daemon', 'stop', '--port', String(port)], { env: runEnv });
-        cleanupOutcome.daemonStopped = true;
+        await killProcessTree(serviceChild);
+        cleanupOutcome.serviceStopped = true;
       } catch (stopErr) {
-        cleanupOutcome.daemonStopError = stopErr instanceof Error ? stopErr.message : String(stopErr);
+        cleanupOutcome.serviceStopError = stopErr instanceof Error ? stopErr.message : String(stopErr);
       }
     }
     if (runError) {
@@ -724,26 +809,26 @@ export async function runNegativeCase(name, { port, outDir, repoRoot, env }) {
       artifactMeta = { path: fakeArtifact, manifestPath: manifestPathForArtifact(fakeArtifact), sha256: await sha256File(fakeArtifact), manifestSha256: await sha256File(manifestPathForArtifact(fakeArtifact)), contractHash: manifest.contractHash };
       try { await assertCompatibleBackend({ artifactPath: fakeArtifact, contractHash, protocolVersion: CURRENT_WRITER_PROTOCOL }); }
       catch (err) { observedError = err.message; pass = err instanceof BackendCompatibilityError && observedError.includes('digest'); }
-    } else if (name === 'incompatible-daemon') {
-      const manifest = await assertCompatibleBackend({ artifactPath, contractHash, protocolVersion: CURRENT_WRITER_PROTOCOL });
-      artifactMeta = await buildArtifactRecord(artifactPath, manifest);
-      const stalePort = port + 7; const staleUrl = `http://127.0.0.1:${stalePort}`; let started = false;
+    } else if (name === 'incompatible-service') {
+      const stalePort = port + 7; const staleUrl = `http://127.0.0.1:${stalePort}`;
+      const foreign = createServer((_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok', version: '0.0.0-test', implementation_scope: 'foreign-runtime' }));
+      });
+      await new Promise((resolvePromise, reject) => {
+        foreign.once('error', reject);
+        foreign.listen(stalePort, '127.0.0.1', resolvePromise);
+      });
       try {
-        await startDaemonNonBlocking(artifactPath, stalePort, env); started = true;
-        await waitForDaemonHealth(staleUrl, { expectedPackageVersion: manifest.packageVersion, deadlineMs: 120_000 });
-        const statusOutput = (await exec(artifactPath, ['daemon', 'status', '--port', String(stalePort)], { env })).stdout;
         try {
-          await assertCompatibleRunningDaemon({
-            baseUrl: staleUrl,
-            manifest: { ...manifest, sha256: 'd'.repeat(64) },
-            port: stalePort,
-            daemonStatusOutput: statusOutput,
-          });
+          await assertCompatibleRunningService({ baseUrl: staleUrl, port: stalePort });
         } catch (err) {
           observedError = err.message;
-          pass = Boolean(observedError.includes('stop')) || observedError.includes('digest');
+          pass = err instanceof RunningDaemonCompatibilityError && /stop/i.test(observedError);
         }
-      } finally { if (started) await exec(artifactPath, ['daemon', 'stop', '--port', String(stalePort)]); }
+      } finally {
+        await new Promise(resolvePromise => foreign.close(resolvePromise));
+      }
     } else throw new Error(`Unknown negative case: ${name}`);
 
     sampleMeta.outcome = pass ? 'refused-as-expected' : 'unexpected-pass';
@@ -892,7 +977,7 @@ export async function runRefreshReproof({ outDir, repoRoot }) {
 }
 
 function printHelp() {
-  console.log(`Usage:\n  node scripts/proof-rft-dx.mjs --surface <web|studio|shared-ui> --samples 30 --cold-samples 10 --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --negative <missing-artifact|mismatched-contract|wrong-digest|incompatible-daemon> --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --boundary-demo --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --refresh-reproof --out <dir>\n  node scripts/proof-rft-dx.mjs --surface web --inject-fail --samples 0 --cold-samples 0 --port 18420 --out <dir>`);
+  console.log(`Usage:\n  node scripts/proof-rft-dx.mjs --surface <web|studio|shared-ui> --samples 30 --cold-samples 10 --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --negative <missing-artifact|mismatched-contract|wrong-digest|incompatible-service> --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --boundary-demo --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --refresh-reproof --out <dir>\n  node scripts/proof-rft-dx.mjs --surface web --inject-fail --samples 0 --cold-samples 0 --port 18420 --out <dir>`);
 }
 
 async function main() {

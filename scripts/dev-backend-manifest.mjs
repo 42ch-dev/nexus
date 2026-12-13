@@ -14,6 +14,9 @@ export const CURRENT_WRITER_PROTOCOL = 0;
 export const DEFAULT_DAEMON_PORT = 8420;
 export const DEFAULT_DAEMON_HOST = '127.0.0.1';
 export const HEALTH_PATH = '/v1/daemon/runtime/health';
+export const SERVICE_STATUS_PATH = '/v1/daemon/daemon/status';
+/** Prefix the standalone TS service reports in `implementation_scope`. */
+export const STANDALONE_SERVICE_SCOPE_PREFIX = 'standalone-service';
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -424,88 +427,37 @@ export function resolveDaemonEndpoint({ portEnv, urlEnv } = {}) {
   const baseUrl = `http://${DEFAULT_DAEMON_HOST}:${port}`;
   return { baseUrl, port };
 }
-export function isDaemonCliStatusRunning(statusOutput) {
-  return /Status:\s*(?:✓\s*Running|\[running\])/i.test(statusOutput);
+/** The standalone TS service is the only supported dev HTTP host (cli-spec §6.3). */
+export function isStandaloneServiceStatus(status) {
+  return String(status?.implementation_scope ?? '').startsWith(STANDALONE_SERVICE_SCOPE_PREFIX);
 }
 
-export function parseDaemonStatusPid(statusOutput) {
-  const match = statusOutput.match(/^\s*PID:\s*(\d+)\s*$/m);
-  return match ? Number.parseInt(match[1], 10) : null;
-}
-
-export function extractDaemonHealthIdentity(health) {
-  if (!health || typeof health !== 'object') {
-    return null;
+export async function readStandaloneServiceStatus(baseUrl, { timeoutMs = 5000, fetchImpl = globalThis.fetch } = {}) {
+  if (typeof fetchImpl !== 'function') {
+    throw new Error('fetch is unavailable for service status validation');
   }
-
-  const identity = {};
-  if (typeof health.contractHash === 'string') {
-    identity.contractHash = health.contractHash;
-  }
-  if (Number.isInteger(health.writerProtocol) && health.writerProtocol >= 0) {
-    identity.writerProtocol = health.writerProtocol;
-  }
-  if (
-    health.dbSchemaRange &&
-    typeof health.dbSchemaRange === 'object' &&
-    typeof health.dbSchemaRange.min === 'string' &&
-    typeof health.dbSchemaRange.max === 'string'
-  ) {
-    identity.dbSchemaRange = {
-      min: health.dbSchemaRange.min,
-      max: health.dbSchemaRange.max,
-    };
-  }
-  if (typeof health.sha256 === 'string') {
-    identity.sha256 = health.sha256;
-  }
-  if (typeof health.artifactSha256 === 'string') {
-    identity.artifactSha256 = health.artifactSha256;
-  }
-
-  return Object.keys(identity).length ? identity : null;
-}
-
-function formatDbSchemaRange(range) {
-  return `${range.min}..${range.max}`;
-}
-
-export function assertDaemonHealthIdentityMatchesManifest(health, manifest) {
-  const exposed = extractDaemonHealthIdentity(health);
-  if (!exposed) {
-    return null;
-  }
-
-  if (exposed.contractHash !== undefined && exposed.contractHash !== manifest.contractHash) {
-    return `Daemon contractHash ${JSON.stringify(exposed.contractHash)} does not match manifest contractHash ${manifest.contractHash}.`;
-  }
-  if (exposed.writerProtocol !== undefined && exposed.writerProtocol !== manifest.writerProtocol) {
-    return `Daemon writerProtocol ${exposed.writerProtocol} does not match manifest writerProtocol ${manifest.writerProtocol}.`;
-  }
-  if (exposed.dbSchemaRange !== undefined) {
-    const daemonRange = formatDbSchemaRange(exposed.dbSchemaRange);
-    const manifestRange = formatDbSchemaRange(manifest.dbSchemaRange);
-    if (daemonRange !== manifestRange) {
-      return `Daemon dbSchemaRange ${daemonRange} does not match manifest dbSchemaRange ${manifestRange}.`;
+  const url = new URL(SERVICE_STATUS_PATH, baseUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(url, { signal: controller.signal });
+    if (!response.ok) {
+      throw new Error(`Service status request failed with HTTP ${response.status} at ${url}`);
     }
+    const body = await response.text();
+    try {
+      return JSON.parse(body);
+    } catch {
+      throw new Error(`Service status response at ${url} was not valid JSON`);
+    }
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      throw new Error(`Service status request timed out after ${timeoutMs}ms at ${url}`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-
-  const artifactDigest = exposed.sha256 ?? exposed.artifactSha256;
-  if (artifactDigest !== undefined && artifactDigest !== manifest.sha256) {
-    return `Daemon artifact sha256 ${artifactDigest} does not match manifest sha256 ${manifest.sha256}.`;
-  }
-
-  const hasFullContractIdentity =
-    exposed.contractHash !== undefined &&
-    exposed.writerProtocol !== undefined &&
-    exposed.dbSchemaRange !== undefined;
-  const hasArtifactIdentity = artifactDigest !== undefined;
-
-  if (hasFullContractIdentity || hasArtifactIdentity) {
-    return null;
-  }
-
-  return 'Daemon health response exposes partial backend identity fields that do not cover the manifest compatibility contract.';
 }
 
 export async function resolveListenerPid(port, execImpl = exec) {
@@ -522,119 +474,9 @@ export async function resolveListenerPid(port, execImpl = exec) {
   }
 }
 
-export async function resolveProcessExecutablePath(pid, execImpl = exec) {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return null;
-  }
-
-  if (process.platform === 'linux') {
-    try {
-      const { readlink } = await import('node:fs/promises');
-      return await readlink(`/proc/${pid}/exe`);
-    } catch {
-      return null;
-    }
-  }
-
-  try {
-    const { stdout } = await execImpl('lsof', ['-p', String(pid), '-Fn']);
-    const lines = stdout.split('\n');
-    for (let index = 0; index < lines.length; index += 1) {
-      if (lines[index] !== 'ftxt') {
-        continue;
-      }
-      const pathLine = lines[index + 1];
-      if (!pathLine?.startsWith('n/')) {
-        continue;
-      }
-      const path = pathLine.slice(1).trim();
-      if (path && !path.endsWith(' (deleted)')) {
-        return path;
-      }
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-}
-
-export async function verifyRunningDaemonArtifactIdentity({
-  manifest,
-  port,
-  daemonStatusOutput = '',
-  execImpl = exec,
-}) {
-  const pid = parseDaemonStatusPid(daemonStatusOutput) ?? await resolveListenerPid(port, execImpl);
-  if (!pid) {
-    return {
-      verified: false,
-      reason:
-        'Unable to resolve the running daemon process to verify artifact identity against the selected manifest.',
-    };
-  }
-
-  const executablePath = await resolveProcessExecutablePath(pid, execImpl);
-  if (!executablePath) {
-    return {
-      verified: false,
-      reason:
-        `Unable to resolve executable path for running daemon PID ${pid} to verify artifact identity against the selected manifest.`,
-    };
-  }
-
-  const digest = await sha256File(executablePath);
-  if (digest !== manifest.sha256) {
-    return {
-      verified: false,
-      reason: `Running daemon executable digest ${digest} does not match manifest sha256 ${manifest.sha256}.`,
-    };
-  }
-
-  return { verified: true, executablePath, digest };
-}
-
-export async function verifyRunningDaemonIdentity({
-  health,
-  manifest,
-  port,
-  daemonStatusOutput = '',
-  execImpl = exec,
-}) {
-  const healthMismatch = assertDaemonHealthIdentityMatchesManifest(health, manifest);
-  if (healthMismatch) {
-    return { compatible: false, reason: healthMismatch };
-  }
-
-  const exposed = extractDaemonHealthIdentity(health);
-  if (exposed) {
-    const hasFullContractIdentity =
-      exposed.contractHash !== undefined &&
-      exposed.writerProtocol !== undefined &&
-      exposed.dbSchemaRange !== undefined;
-    const hasArtifactIdentity = exposed.sha256 !== undefined || exposed.artifactSha256 !== undefined;
-    if (hasFullContractIdentity || hasArtifactIdentity) {
-      return { compatible: true, source: 'health' };
-    }
-  }
-
-  const artifactIdentity = await verifyRunningDaemonArtifactIdentity({
-    manifest,
-    port,
-    daemonStatusOutput,
-    execImpl,
-  });
-  if (!artifactIdentity.verified) {
-    return { compatible: false, reason: artifactIdentity.reason };
-  }
-
-  return { compatible: true, source: 'process-artifact' };
-}
-
-
 export function formatRunningDaemonRefusal({ baseUrl, port, reason }) {
   return (
-    `Incompatible daemon already running at ${baseUrl}: ${reason} ` +
+    `Incompatible service already running at ${baseUrl}: ${reason} ` +
     `Stop that process — it is the listener on port ${port} ` +
     `(lsof -nP -iTCP:${port} -sTCP:LISTEN -t prints its PID). ` +
     `Then refresh the backend if needed (${REMEDIATION_COMMAND}) and restart dev.`
@@ -718,40 +560,35 @@ export async function waitForDaemonHealth(
   throw new Error(`Daemon health not ready at ${baseUrl} within ${deadlineMs}ms`);
 }
 
-export async function assertCompatibleRunningDaemon({
+export function assertStandaloneServiceStatus(status, { baseUrl, port }) {
+  if (!isStandaloneServiceStatus(status)) {
+    throw new RunningDaemonCompatibilityError(
+      formatRunningDaemonRefusal({
+        baseUrl,
+        port,
+        reason: `implementation_scope ${JSON.stringify(status?.implementation_scope)} is not ${JSON.stringify(STANDALONE_SERVICE_SCOPE_PREFIX)}`,
+      }),
+      { port },
+    );
+  }
+  return status;
+}
+
+export async function assertCompatibleRunningService({
   baseUrl,
-  manifest,
   port,
   fetchImpl = globalThis.fetch,
-  daemonStatusOutput = '',
-  execImpl = exec,
 }) {
-  let healthResult;
+  let status;
   try {
-    healthResult = await validateDaemonHealth(baseUrl, {
-      fetchImpl,
-      expectedPackageVersion: manifest.packageVersion,
-    });
+    status = await readStandaloneServiceStatus(baseUrl, { fetchImpl });
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     throw new RunningDaemonCompatibilityError(formatRunningDaemonRefusal({ baseUrl, port, reason }), {
       port,
     });
   }
-
-  const identity = await verifyRunningDaemonIdentity({
-    health: healthResult.health,
-    manifest,
-    port,
-    daemonStatusOutput,
-    execImpl,
-  });
-  if (!identity.compatible) {
-    throw new RunningDaemonCompatibilityError(
-      formatRunningDaemonRefusal({ baseUrl, port, reason: identity.reason }),
-      { port },
-    );
-  }
+  return assertStandaloneServiceStatus(status, { baseUrl, port });
 }
 
 export async function prepareDevCliWebEnvironment(env = process.env) {
