@@ -15,17 +15,19 @@
 # is the deliberately wider wire precheck, not this rule, so assertions 2 and 3
 # do not match it.
 #
-# Two projections come from one lexer pass per file:
-#   - declarations are counted on the projection that blanks comments AND
-#     string/char contents, so a declaration-shaped comment or string neither
-#     counts nor hides real code;
-#   - copy detection uses a projection that blanks comments but KEEPS string
-#     literals (the banned spelling lives inside a string), and tolerates
-#     whitespace/newlines between `format!(` and the literal, so a
-#     rustfmt-split copy is still caught while a comment that quotes the
-#     spelling is not.
+# One lexer pass per file emits TWO projections of the same source:
+#   - the declaration projection blanks comments AND string/char contents, so a
+#     declaration-shaped comment or string neither counts nor hides real code;
+#   - the copy projection blanks comments but KEEPS string literals (the banned
+#     spelling lives inside a string), and tolerates whitespace/newlines
+#     between `format!(` and the literal, so a rustfmt-split copy is still
+#     caught while a comment that quotes the spelling is not.
+# Both projections come out of the SAME traversal, so they cannot drift apart.
 # The lexer is a fork of `tooling/check-kb-stub-surface.sh`'s; that script's
-# fixtures remain the reference for the projection rules.
+# fixtures remain the reference for the projection rules it shares. The
+# copy projection has no upstream counterpart (upstream calls `project_code`
+# once and never keeps string literals), so this script's own `--selftest`
+# fixtures are its reference.
 #
 # The scan covers the tracked set (`git ls-files` under `crates/` and `apps/`);
 # a tracked file that cannot be read aborts the run instead of being skipped.
@@ -52,7 +54,8 @@ fail() {
 }
 
 # Emits `HELPER <name> <path> <line> <prefix>`, and `COPY <path>` / `PAIR <path>`
-# for generation and shape-rule copies, from one lexer pass per file.
+# for generation and shape-rule copies. One lexer pass per file emits both
+# projections, so declaration counting and copy detection see the same source.
 scan() {
   ( cd "$SCAN_ROOT" || exit 1
     if [ -e .git ]; then
@@ -74,18 +77,21 @@ use strict;
 use warnings;
 
 # Non-code characters become spaces; newlines are kept so byte offsets and line
-# numbers survive. With $keep_strings false, string and char contents are
-# blanked too; with it true they are copied, which is how a copy hiding inside
-# a string literal stays visible.
+# numbers survive. One traversal returns TWO projections of the same source:
+# the first blanks string and char contents as well, so a declaration-shaped
+# string neither counts nor hides real code; the second keeps string and char
+# contents, which is how a copy hiding inside a string literal stays visible.
 sub project_code {
-  my ($src, $keep_strings) = @_;
+  my ($src) = @_;
   my $n = length $src;
   my $out = '';
+  my $keep = '';
   my $i = 0;
   while ($i < $n) {
     pos($src) = $i;
     if ($src =~ /\G([^\/"']+)/gc) {
       $out .= $1;
+      $keep .= $1;
       $i = pos($src);
       next;
     }
@@ -95,6 +101,7 @@ sub project_code {
       my $end = index($src, "\n", $i);
       $end = $n if $end < 0;
       $out .= ' ' x ($end - $i);
+      $keep .= ' ' x ($end - $i);
       $i = $end;
       next;
     }
@@ -109,6 +116,7 @@ sub project_code {
       my $chunk = substr($src, $i, $j - $i);
       $chunk =~ tr/\n/ /c;
       $out .= $chunk;
+      $keep .= $chunk;
       $i = $j;
       next;
     }
@@ -131,8 +139,10 @@ sub project_code {
         $j = $n if $j > $n;
       }
       my $chunk = substr($src, $i, $j - $i);
-      if ($keep_strings) { $chunk =~ tr/\n/ /; } else { $chunk =~ tr/\n/ /c; }
-      $out .= $chunk;
+      my $blanked = $chunk; $blanked =~ tr/\n/ /c;
+      my $kept = $chunk; $kept =~ tr/\n/ /;
+      $out .= $blanked;
+      $keep .= $kept;
       $i = $j;
       next;
     }
@@ -147,16 +157,19 @@ sub project_code {
       }
       if (defined $j) {
         my $chunk = substr($src, $i, $j - $i);
-        if ($keep_strings) { $chunk =~ tr/\n/ /; } else { $chunk =~ tr/\n/ /c; }
-        $out .= $chunk;
+        my $blanked = $chunk; $blanked =~ tr/\n/ /c;
+        my $kept = $chunk; $kept =~ tr/\n/ /;
+        $out .= $blanked;
+        $keep .= $kept;
         $i = $j;
         next;
       }
     }
     $out .= $c;
+    $keep .= $c;
     $i++;
   }
-  return $out;
+  return ($out, $keep);
 }
 
 my ($listfile, @names) = @ARGV;
@@ -173,7 +186,7 @@ while (my $path = <$list>) {
   }
   close $fh or die "FAIL: read failed for $path: $!\n";
 
-  my $code = project_code($src);
+  my ($code, $copy_code) = project_code($src);
   for my $name (@names) {
     my $decl = qr/\b((?:pub(?:\s*\([^)]*\))?\s+)?
                     (?:(?:async|unsafe|const|extern(?:\s+"[^"]*")?)\s+)*)
@@ -188,7 +201,6 @@ while (my $path = <$list>) {
     }
   }
 
-  my $copy_code = project_code($src, 1);
   if ($copy_code =~ /format!\s*\(\s*"ctr_(local|anon)\{/) {
     print "COPY\t$path\n";
   } elsif ($copy_code =~ /starts_with\s*\(\s*"ctr_"\s*\)/
