@@ -606,6 +606,13 @@ jobs:
         # (`crates/nexus-core/tests/readonly_config_open.rs`) runs in the
         # rust-tests job.
         run: pnpm --filter @42ch/nexus-native run test
+      - name: Test provider-acp suites
+        # `pnpm test` owns the file list, so CI and local runs cannot drift.
+        # The ten suites under `packages/nexus-provider-acp/tests` had no
+        # execution path: the package had no `test` script and no workflow
+        # called one, so their green was local-only. They need only the built
+        # contracts and provider-acp `dist`, both built above.
+        run: pnpm --filter @42ch/nexus-provider-acp run test
 
   web-build:
     name: Web app build & typecheck
