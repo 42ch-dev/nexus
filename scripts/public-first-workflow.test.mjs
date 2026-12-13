@@ -811,3 +811,18 @@ test('an artifact identity takes size, mtime and digest from one observation', a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('an unreadable receipt path is the contracted receipt refusal, not an internal failure', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pfw-receipt-dir-'));
+  try {
+    assert.throws(
+      () => assertDeterministicReceipt(dir, { current: { runtime: {} } }),
+      (error) => {
+        assertDriverFailure(error, 'blocked', 'receipt_mismatch');
+        return true;
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

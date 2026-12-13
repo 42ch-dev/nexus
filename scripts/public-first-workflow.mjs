@@ -1356,6 +1356,9 @@ function assertDeterministicReceipt(receiptPath, { current }) {
     if (error?.code === 'ENOENT') {
       throw blocked('receipt_mismatch', `--deterministic-receipt ${receiptPath} does not exist`);
     }
+    if (typeof error?.code === 'string') {
+      throw blocked('receipt_mismatch', `--deterministic-receipt ${receiptPath} is not a receipt (${error.code})`);
+    }
     throw error;
   }
   if (observed.buffer.length !== observed.size) {
