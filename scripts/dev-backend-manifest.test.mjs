@@ -10,12 +10,11 @@ import {
   CURRENT_WRITER_PROTOCOL,
   RunningDaemonCompatibilityError,
   assertCompatibleBackend,
-  assertCompatibleRunningDaemon,
-  assertDaemonHealthIdentityMatchesManifest,
+  assertCompatibleRunningService,
   computeContractHash,
   computeDbSchemaRange,
   computeDbSchemaRangeFromNames,
-  isDaemonCliStatusRunning,
+  isStandaloneServiceStatus,
   manifestPathForArtifact,
   readBackendManifest,
   refreshBackend,
@@ -300,102 +299,67 @@ test('validateDaemonHealth rejects non-ok status responses', async () => {
   );
 });
 
-test('assertCompatibleRunningDaemon refuses incompatible running daemon with actionable guidance', async () => {
-  const manifest = {
-    packageVersion: '0.1.0',
-  };
+test('isStandaloneServiceStatus matches only the standalone service scope prefix', () => {
+  assert.equal(isStandaloneServiceStatus({ implementation_scope: 'standalone-service (P4-T1)' }), true);
+  assert.equal(isStandaloneServiceStatus({ implementation_scope: 'foreign-runtime' }), false);
+  assert.equal(isStandaloneServiceStatus({}), false);
+  assert.equal(isStandaloneServiceStatus(null), false);
+});
+
+test('assertCompatibleRunningService accepts the standalone TS service', async () => {
+  const status = await assertCompatibleRunningService({
+    baseUrl: 'http://127.0.0.1:19998',
+    port: 19998,
+    fetchImpl: async () => ({
+      ok: true,
+      text: async () =>
+        JSON.stringify({
+          schema_version: 2,
+          lifecycle_state: 'running',
+          version: '0.1.0',
+          implementation_scope: 'standalone-service (P4-T1)',
+        }),
+    }),
+  });
+  assert.equal(status.implementation_scope, 'standalone-service (P4-T1)');
+});
+
+test('assertCompatibleRunningService refuses a foreign listener with actionable guidance', async () => {
   await assert.rejects(
     () =>
-      assertCompatibleRunningDaemon({
+      assertCompatibleRunningService({
         baseUrl: 'http://127.0.0.1:19999',
-        manifest,
         port: 19999,
         fetchImpl: async () => ({
           ok: true,
-          text: async () => JSON.stringify({ status: 'bad', version: '9.9.9' }),
+          text: async () => JSON.stringify({ status: 'ok', implementation_scope: 'foreign-runtime' }),
         }),
       }),
     err => {
       assert.ok(err instanceof RunningDaemonCompatibilityError);
       assert.match(err.message, /the listener on port 19999/);
+      assert.match(err.message, /implementation_scope/);
       assert.doesNotMatch(err.message, /nexus42 daemon/);
-      assert.match(err.message, new RegExp(REMEDIATION_COMMAND.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      expectRemediation(err);
       return true;
     },
   );
 });
 
-test('isDaemonCliStatusRunning treats successful not-running status as not running', () => {
-  const output = `Daemon Status:
-  URL: http://127.0.0.1:8420
-  Status: ✗ Not running`;
-  assert.equal(isDaemonCliStatusRunning(output), false);
-});
-
-test('isDaemonCliStatusRunning treats reported running status as running', () => {
-  const output = `Daemon Status:
-  URL: http://127.0.0.1:8420
-  Status: ✓ Running
-  Version: "0.1.0"
-  PID: 4242`;
-  assert.equal(isDaemonCliStatusRunning(output), true);
-});
-
-test('assertDaemonHealthIdentityMatchesManifest refuses same-version stale contract hash', () => {
-  const manifest = {
-    contractHash: 'a'.repeat(64),
-    writerProtocol: CURRENT_WRITER_PROTOCOL,
-    dbSchemaRange: computeDbSchemaRangeFromNames(['20260417_000001_initial']),
-    sha256: 'b'.repeat(64),
-  };
-  const reason = assertDaemonHealthIdentityMatchesManifest(
-    {
-      status: 'ok',
-      version: '0.1.0',
-      contractHash: 'c'.repeat(64),
-      writerProtocol: CURRENT_WRITER_PROTOCOL,
-      dbSchemaRange: manifest.dbSchemaRange,
-    },
-    manifest,
-  );
-  assert.match(reason, /contractHash/);
-});
-
-test('assertCompatibleRunningDaemon refuses same-version stale contract identity without killing', async () => {
-  const manifest = {
-    packageVersion: '0.1.0',
-    contractHash: 'a'.repeat(64),
-    writerProtocol: CURRENT_WRITER_PROTOCOL,
-    dbSchemaRange: computeDbSchemaRangeFromNames(['20260417_000001_initial']),
-    sha256: 'b'.repeat(64),
-  };
+test('assertCompatibleRunningService refuses an unreachable status endpoint', async () => {
   await assert.rejects(
     () =>
-      assertCompatibleRunningDaemon({
-        baseUrl: 'http://127.0.0.1:18888',
-        manifest,
-        port: 18888,
-        fetchImpl: async () => ({
-          ok: true,
-          text: async () =>
-            JSON.stringify({
-              status: 'ok',
-              version: manifest.packageVersion,
-              contractHash: 'c'.repeat(64),
-              writerProtocol: CURRENT_WRITER_PROTOCOL,
-              dbSchemaRange: manifest.dbSchemaRange,
-            }),
-        }),
-        execImpl: async () => {
-          throw new Error('must not inspect or kill foreign daemon process');
+      assertCompatibleRunningService({
+        baseUrl: 'http://127.0.0.1:19997',
+        port: 19997,
+        fetchImpl: async () => {
+          throw new Error('connect ECONNREFUSED');
         },
       }),
     err => {
       assert.ok(err instanceof RunningDaemonCompatibilityError);
-      assert.match(err.message, /contractHash/);
-      assert.match(err.message, /the listener on port 18888/);
-      assert.doesNotMatch(err.message, /nexus42 daemon/);
-      assert.doesNotMatch(err.message, /must not inspect or kill foreign daemon process/);
+      assert.match(err.message, /ECONNREFUSED/);
+      expectRemediation(err);
       return true;
     },
   );
@@ -426,11 +390,6 @@ test('resolveDaemonEndpoint rejects non-loopback VITE_DAEMON_URL hosts', () => {
     () => resolveDaemonEndpoint({ urlEnv: 'http://192.168.1.10:8420' }),
     /host must be loopback/,
   );
-});
-
-test('isDaemonCliStatusRunning accepts explicit [running] token', () => {
-  const output = `Daemon Status:\n  URL: http://127.0.0.1:8420\n  Status: [running]\n  PID: 42`;
-  assert.equal(isDaemonCliStatusRunning(output), true);
 });
 
 test('assertCompatibleBackend refuses targetTriple mismatch with remediation text', async () => {

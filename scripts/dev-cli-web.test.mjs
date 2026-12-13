@@ -29,11 +29,23 @@ if (!Number.isInteger(port) || port <= 0) {
   console.error('.fixture-port is missing or invalid');
   process.exit(1);
 }
-process.stdout.write('export VITE_DAEMON_URL="http://127.0.0.1:' + port + '"\\n');
-process.stdout.write('export NEXUS42_DAEMON_PORT="' + port + '"\\n');
-process.stdout.write('export NEXUS42_ARTIFACT="' + process.cwd() + '/packages/nexus-native-fixture/native/nexus_core_node.node"\\n');
-process.stdout.write('export NEXUS42_DEV_HOST="127.0.0.1"\\n');
-process.stdout.write('export NEXUS42_DEV_ALLOW_REMOTE="0"\\n');
+export async function assertCompatibleRunningService({ baseUrl }) {
+  const res = await fetch(baseUrl + '/v1/daemon/daemon/status');
+  if (!res.ok) throw new Error('service status failed');
+  const status = await res.json();
+  const scope = String(status.implementation_scope ?? '');
+  if (!scope.startsWith('standalone-service')) {
+    throw new Error('refusing: the running endpoint is not the standalone TS service (' + scope + ')');
+  }
+  return status;
+}
+if (process.argv[2] === '--preflight') {
+  process.stdout.write('export VITE_DAEMON_URL="http://127.0.0.1:' + port + '"\\n');
+  process.stdout.write('export NEXUS42_DAEMON_PORT="' + port + '"\\n');
+  process.stdout.write('export NEXUS42_ARTIFACT="' + process.cwd() + '/packages/nexus-native-fixture/native/nexus_core_node.node"\\n');
+  process.stdout.write('export NEXUS42_DEV_HOST="127.0.0.1"\\n');
+  process.stdout.write('export NEXUS42_DEV_ALLOW_REMOTE="0"\\n');
+}
 `;
 }
 

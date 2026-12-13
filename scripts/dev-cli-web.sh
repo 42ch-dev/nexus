@@ -64,19 +64,16 @@ if [ ! -f "${SERVICE_ROOT}/dist/main.js" ]; then
 fi
 
 SERVICE_PID=""
-# Health must be the standalone TS service, not any old daemon: the
+# Health must be the standalone TS service, not any other listener: the
 # unguarded daemon/status envelope carries the TS-only implementation_scope.
+# The identity rule lives in scripts/dev-backend-manifest.mjs, not here.
 health_ok() {
   node --input-type=module -e "
-    const base = process.argv[1];
+    import { assertCompatibleRunningService } from './scripts/dev-backend-manifest.mjs';
     try {
-      const res = await fetch(base + '/v1/daemon/daemon/status');
-      if (!res.ok) process.exit(1);
-      const status = await res.json();
-      const scope = String(status.implementation_scope ?? '');
-      process.exit(scope.startsWith('standalone-service') ? 0 : 1);
+      await assertCompatibleRunningService({ baseUrl: process.argv[1], port: Number(process.argv[2]) });
     } catch { process.exit(1); }
-  " "${BASE_URL}"
+  " "${BASE_URL}" "${PORT}"
 }
 
 SERVICE_STARTED=0
@@ -134,17 +131,15 @@ fi
 
 echo "==> validating running service identity"
 node --input-type=module -e "
-const base = process.argv[1];
-const res = await fetch(base + '/v1/daemon/daemon/status');
-if (!res.ok) { console.error('service status failed'); process.exit(1); }
-const status = await res.json();
-const scope = String(status.implementation_scope ?? '');
-if (!scope.startsWith('standalone-service')) {
-  console.error('refusing: the running endpoint is not the standalone TS service (' + scope + ')');
+import { assertCompatibleRunningService } from './scripts/dev-backend-manifest.mjs';
+try {
+  const status = await assertCompatibleRunningService({ baseUrl: process.argv[1], port: Number(process.argv[2]) });
+  console.log('    standalone TS service compatible (' + status.implementation_scope + ')');
+} catch (err) {
+  console.error(err.message ?? err);
   process.exit(1);
 }
-console.log('    standalone TS service compatible (runtime identity confirmed)');
-" "${BASE_URL}"
+" "${BASE_URL}" "${PORT}"
 
 echo "==> starting web dev server (http://localhost:5173)"
 export VITE_DAEMON_URL

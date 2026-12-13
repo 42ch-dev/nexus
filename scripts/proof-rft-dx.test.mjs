@@ -25,7 +25,10 @@ import {
   measureColdLaunchSample,
   recordFailureAfterCleanup,
   assertEndpointOwnedByForest,
+  ensureServiceRunning,
+  recordServiceOwnership,
 } from './proof-rft-dx.mjs';
+import { RunningDaemonCompatibilityError } from './dev-backend-manifest.mjs';
 
 test('nearestRankP95 uses nearest-rank p95', () => {
   const samples = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
@@ -145,10 +148,86 @@ test('writeEvidence records failure JSON without overwriting', async () => {
   await rm(outDir, { recursive: true, force: true });
 });
 
-test('recordDaemonOwnership marks first ensure start as runner-owned', async () => {
-  const { recordDaemonOwnership } = await import('./proof-rft-dx.mjs');
-  assert.deepEqual(recordDaemonOwnership(false), { startedByRunner: true, wasRunning: false });
-  assert.deepEqual(recordDaemonOwnership(true), { startedByRunner: false, wasRunning: true });
+test('recordServiceOwnership marks first ensure start as runner-owned', () => {
+  assert.deepEqual(recordServiceOwnership(false), { startedByRunner: true, wasRunning: false });
+  assert.deepEqual(recordServiceOwnership(true), { startedByRunner: false, wasRunning: true });
+});
+
+const serviceStatus = () => ({
+  ok: true,
+  text: async () => JSON.stringify({ status: 'ok', version: '0.1.0', implementation_scope: 'standalone-service (P4-T1)' }),
+});
+
+test('ensureServiceRunning reuses a running standalone service without spawning', async () => {
+  let spawned = 0;
+  const result = await ensureServiceRunning({
+    repoRoot: '/repo',
+    port: 19996,
+    env: { VITE_DAEMON_URL: 'http://127.0.0.1:19996' },
+    fetchImpl: async () => serviceStatus(),
+    listenerPidOf: async () => 4242,
+    spawnService: async () => {
+      spawned += 1;
+      return { pid: 1 };
+    },
+    healthWaiter: async () => ({}),
+  });
+  assert.equal(spawned, 0);
+  assert.equal(result.startedByRunner, false);
+  assert.equal(result.child, null);
+});
+
+test('ensureServiceRunning starts the standalone service when the port is free', async () => {
+  let spawned = 0;
+  let calls = 0;
+  const child = { pid: 777 };
+  const result = await ensureServiceRunning({
+    repoRoot: '/repo',
+    port: 19995,
+    env: { VITE_DAEMON_URL: 'http://127.0.0.1:19995' },
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('connect ECONNREFUSED');
+      return serviceStatus();
+    },
+    listenerPidOf: async () => null,
+    spawnService: async () => {
+      spawned += 1;
+      return child;
+    },
+    healthWaiter: async () => ({}),
+  });
+  assert.equal(spawned, 1);
+  assert.equal(result.startedByRunner, true);
+  assert.equal(result.child, child);
+});
+
+test('ensureServiceRunning refuses a foreign listener instead of spawning', async () => {
+  let spawned = 0;
+  await assert.rejects(
+    () =>
+      ensureServiceRunning({
+        repoRoot: '/repo',
+        port: 19994,
+        env: { VITE_DAEMON_URL: 'http://127.0.0.1:19994' },
+        fetchImpl: async () => ({
+          ok: true,
+          text: async () => JSON.stringify({ status: 'ok', implementation_scope: 'foreign-runtime' }),
+        }),
+        listenerPidOf: async () => 5150,
+        spawnService: async () => {
+          spawned += 1;
+          return { pid: 1 };
+        },
+        healthWaiter: async () => ({}),
+      }),
+    err => {
+      assert.ok(err instanceof RunningDaemonCompatibilityError);
+      assert.match(err.message, /the listener on port 19994/);
+      return true;
+    },
+  );
+  assert.equal(spawned, 0);
 });
 
 
