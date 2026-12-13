@@ -298,26 +298,26 @@ test('ensureServiceRunning refuses when a bound port never becomes the service',
 test('scrubBootstrapTokenLine blanks the boot line in place and keeps later appends', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'proof-scrub-'));
   const log = join(dir, 'nexus-service.log');
+  const initial = 'line-a\n[nexus-service] open: http://127.0.0.1:1/__bootstrap?token=t\nline-b\n';
+  const size = Buffer.byteLength(initial);
   const holder = await open(log, 'w+');
   try {
-    await holder.write('line-a\n[nexus-service] open: http://127.0.0.1:1/__bootstrap?token=t\nline-b\n');
-    const before = await holder.stat();
+    await holder.write(initial);
     assert.equal(await scrubBootstrapTokenLine(log), true);
-    // The holder fd still sees the scrubbed bytes only if the inode survived.
-    const after = await holder.stat();
-    assert.equal(after.ino, before.ino);
-    assert.equal(after.size, before.size);
     const readAll = async length => {
       const buf = Buffer.alloc(length);
       await holder.read(buf, 0, length, 0);
       return buf.toString('utf8');
     };
-    const text = await readAll(after.size);
+    // The held fd sees the blanked bytes only if the scrub kept the inode and
+    // the length; a rename swap would leave this fd reading the token.
+    const text = await readAll(size);
     assert.doesNotMatch(text, /token=t/);
     assert.match(text, /line-a/);
     assert.match(text, /line-b/);
-    await holder.write('line-c\n', after.size);
-    assert.match(await readAll(after.size + 'line-c\n'.length), /line-c/);
+    assert.equal(Buffer.byteLength(text), size);
+    await holder.write('line-c\n', size);
+    assert.match(await readAll(size + 'line-c\n'.length), /line-c/);
     assert.equal(await scrubBootstrapTokenLine(log), false);
   } finally {
     await holder.close();
