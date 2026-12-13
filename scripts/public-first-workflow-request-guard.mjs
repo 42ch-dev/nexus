@@ -144,12 +144,12 @@
 import {
   closeSync,
   existsSync,
+  fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
   realpathSync,
-  statSync,
   writeSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -372,9 +372,11 @@ function resolveWindowsPowerShell() {
   if (typeof systemRoot !== 'string' || systemRoot === '' || !isAbsolute(systemRoot)) return null;
   const expected = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const expectedTail = ['WindowsPowerShell', 'v1.0', 'powershell.exe'].join(sep).toLowerCase();
+  let fd;
   try {
     if (lstatSync(expected).isSymbolicLink()) return null;
-    if (!statSync(expected).isFile()) return null;
+    fd = openSync(expected, 'r');
+    if (!fstatSync(fd).isFile()) return null;
     const resolved = realpathSync(expected);
     const resolvedSystem32 = realpathSync(join(systemRoot, 'System32'));
     if (!resolved.toLowerCase().startsWith(`${resolvedSystem32.toLowerCase()}${sep}`)) return null;
@@ -382,6 +384,8 @@ function resolveWindowsPowerShell() {
     return { powershell: expected, systemRoot };
   } catch {
     return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -483,11 +487,15 @@ function validateWindowsAttemptDirAcl(dir) {
 
 function validateAttemptDir(dir) {
   if (!isAbsolute(dir)) return { category: DENY.attemptDirMissing, problem: 'attempt_dir_not_absolute' };
+  let fd;
   let stats;
   try {
-    stats = statSync(dir);
+    fd = openSync(dir, 'r');
+    stats = fstatSync(fd);
   } catch {
     return { category: DENY.attemptDirMissing, problem: 'attempt_dir_missing' };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
   if (!stats.isDirectory()) return { category: DENY.attemptDirMissing, problem: 'attempt_dir_not_a_directory' };
   if (process.platform === 'win32') {
@@ -704,7 +712,18 @@ function syncExisting(target, dirs) {
 
 /** Has any process sharing this attempt left the terminal evidence marker? */
 function markerPresent(state) {
-  return state.attemptDir !== null && existsSync(join(state.attemptDir, MARKER_NAME));
+  if (state.attemptDir === null) return false;
+  let fd;
+  try {
+    fd = openSync(join(state.attemptDir, MARKER_NAME), 'r');
+    return true;
+  } catch (error) {
+    if (error !== null && typeof error === 'object' && error.code === 'ENOENT') return false;
+    taint(state, null, MARKER_REASONS.eventWriteFailed);
+    return true;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 function writeEvent(state, kind, category, problems = null) {
