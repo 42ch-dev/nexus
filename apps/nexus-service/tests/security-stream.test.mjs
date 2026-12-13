@@ -1169,8 +1169,8 @@ describe('security-stream (P4-T2)', () => {
     const budget = await import(join(serviceRoot, 'dist/environment-budget.js'));
     const { OperationEventHub } = await import(join(serviceRoot, 'dist/sse.js'));
     budget.resetEnvironmentBudgetForTests();
-    let filled = 0;
-    while (budget.tryReserveEnvironmentBytes(1 << 20)) filled += 1;
+    let _filled = 0;
+    while (budget.tryReserveEnvironmentBytes(1 << 20)) _filled += 1;
     const saturated = budget.environmentBudgetReserved();
     assert.ok(saturated >= 8 * 1024 * 1024 - (1 << 20));
     const hub = new OperationEventHub('00000000-0000-4000-8000-000000000070', '00000000-0000-4000-8000-000000000071');
