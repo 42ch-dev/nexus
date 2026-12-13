@@ -60,9 +60,14 @@ describe('loader negative', () => {
   });
 
   test('rejects a wrong-target artifact', () => {
-    assert.throws(() =>
-      assertCompatibility({ ...valid, target_triple: 'x86_64-unknown-linux-gnu' }, expected),
-    );
+    // Must differ from the host-derived triple on every platform: a hardcoded
+    // linux value passes on a linux runner and the negative never fires.
+    const wrongTarget =
+      expected.target_triple === 'x86_64-unknown-linux-gnu'
+        ? 'aarch64-apple-darwin'
+        : 'x86_64-unknown-linux-gnu';
+    assert.notEqual(wrongTarget, expected.target_triple);
+    assert.throws(() => assertCompatibility({ ...valid, target_triple: wrongTarget }, expected));
   });
 
   test('rejects package version mismatch against the platform package', () => {
