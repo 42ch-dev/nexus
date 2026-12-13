@@ -51,6 +51,7 @@ nexus-home-layout = { path = "../nexus-home-layout" }
 nexus-orchestration = { path = "../nexus-orchestration" }
 nexus-local-db = { path = "../nexus-local-db" }
 nexus-knowledge = { path = "../nexus-knowledge" }
+nexus-creator = { path = "../nexus-creator" }
 nexus-creator-memory = { path = "../nexus-creator-memory" }
 
 [build-dependencies]

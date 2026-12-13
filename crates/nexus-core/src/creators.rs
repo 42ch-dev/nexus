@@ -28,6 +28,7 @@ use nexus_contracts::generated::daemon_api::creators::{
     set_active_creator_response::SetActiveCreatorResponse,
 };
 use nexus_contracts::{CreatorDetail, CreatorDetailHolderEntryId};
+use nexus_creator::generate_local_id;
 use nexus_home_layout::active_context::{read_active_creator_id, try_resolve_state_db_path};
 use nexus_home_layout::validate_creator_id_safe;
 
@@ -181,13 +182,7 @@ impl CoreHomeService {
     pub async fn create_creator(&self, display_name: String) -> CoreResult<CreatorDetail> {
         let display_name = validated_display_name(&display_name)?;
 
-        let random: String = uuid::Uuid::new_v4()
-            .to_string()
-            .replace('-', "")
-            .chars()
-            .take(12)
-            .collect();
-        let creator_id = format!("ctr_local{random}");
+        let creator_id = generate_local_id();
         validate_creator_id_safe(&creator_id).map_err(|reason| CoreError::Internal {
             category: format!("CREATOR_ID_GENERATION_ERROR: {reason}"),
         })?;

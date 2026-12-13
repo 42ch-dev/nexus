@@ -24,6 +24,7 @@ use nexus_contracts::generated::daemon_api::workspace::{
 };
 use nexus_contracts::CreatorDetail;
 use nexus_contracts::{CoreHomeConfiguration, CoreRegisterCreatorRequest};
+use nexus_creator::generate_local_id;
 use nexus_home_layout::active_context::{read_active_creator_id, CliConfigSnapshot};
 use nexus_home_layout::{
     operational_workspace_dir, validate_creator_id_safe, workspace_state_db_path,
@@ -191,7 +192,7 @@ impl CoreHomeService {
         let pool = nexus_local_db::init_pool(&global_db)
             .await
             .map_err(local_db_err)?;
-        let creator_id = mint_local_creator_id();
+        let creator_id = generate_local_id();
         let created_at = chrono::Utc::now().to_rfc3339();
         let inserted = nexus_local_db::create_local_identity(
             &pool,
@@ -765,19 +766,6 @@ fn collision_error(display: &str, matches: &[nexus_local_db::LocalIdentityRow]) 
             "creator name collision: {display} is already used by persistent identities {ids:?}"
         ),
     }
-}
-
-/// Mint a persistent local creator id — `ctr_local` + 12 hex chars from a
-/// UUID v4. The pattern is the public contract (same inline copy the daemon
-/// `create_creator` handler uses; the private helper is not cross-crate).
-fn mint_local_creator_id() -> String {
-    let random: String = uuid::Uuid::new_v4()
-        .to_string()
-        .replace('-', "")
-        .chars()
-        .take(12)
-        .collect();
-    format!("ctr_local{random}")
 }
 
 /// Validate a workspace slug through the one shared slug rule
