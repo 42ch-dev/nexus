@@ -143,6 +143,7 @@
 
 import {
   closeSync,
+  constants,
   existsSync,
   fstatSync,
   fsyncSync,
@@ -150,6 +151,7 @@ import {
   mkdirSync,
   openSync,
   realpathSync,
+  statSync,
   writeSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -374,9 +376,13 @@ function resolveWindowsPowerShell() {
   const expectedTail = ['WindowsPowerShell', 'v1.0', 'powershell.exe'].join(sep).toLowerCase();
   let fd;
   try {
-    if (lstatSync(expected).isSymbolicLink()) return null;
-    fd = openSync(expected, 'r');
-    if (!fstatSync(fd).isFile()) return null;
+    if (process.platform === 'win32') {
+      if (lstatSync(expected).isSymbolicLink()) return null;
+      if (!statSync(expected).isFile()) return null;
+    } else {
+      fd = openSync(expected, constants.O_RDONLY | constants.O_NOFOLLOW);
+      if (!fstatSync(fd).isFile()) return null;
+    }
     const resolved = realpathSync(expected);
     const resolvedSystem32 = realpathSync(join(systemRoot, 'System32'));
     if (!resolved.toLowerCase().startsWith(`${resolvedSystem32.toLowerCase()}${sep}`)) return null;
@@ -490,8 +496,11 @@ function validateAttemptDir(dir) {
   let fd;
   let stats;
   try {
-    fd = openSync(dir, 'r');
-    stats = fstatSync(fd);
+    if (process.platform === 'win32') stats = statSync(dir);
+    else {
+      fd = openSync(dir, 'r');
+      stats = fstatSync(fd);
+    }
   } catch {
     return { category: DENY.attemptDirMissing, problem: 'attempt_dir_missing' };
   } finally {

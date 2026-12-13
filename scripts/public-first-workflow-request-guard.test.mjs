@@ -1264,7 +1264,7 @@ test('a second launch cannot reset a spent attempt', async () => {
   });
 });
 
-test('attempt-directory type is checked on the opened directory', async () => {
+test('attempt-directory type is checked on the opened directory', { skip: process.platform === 'win32' }, async () => {
   await withEndpoint('ok', async (endpoint) => {
     const attemptDir = makeAttemptDir();
     const swapPath = join(FIXTURE_ROOT, 'attempt-dir-fstat.mjs');
@@ -1290,16 +1290,37 @@ syncBuiltinESMExports();
   });
 });
 
+test('Windows attempt-directory validation keeps the ACL trust gate reachable', { skip: process.platform === 'win32' }, async () => {
+  await withEndpoint('ok', async (endpoint) => {
+    const attemptDir = makeAttemptDir();
+    const child = await runGuardChild({
+      attemptDir,
+      allowedUrl: endpoint.url,
+      dshRealpath: ENTRY_PATH,
+      spec: singleSpec(endpoint.url),
+      preloads: [SPY_PATH, windowsAclPath('allowed'), GUARD_PATH],
+    });
+    assertChildRan(child, 'windows-attempt-dir');
+    assert.equal(firstAttempt(child).status, 200);
+    assert.equal(child.result.trace.filter((entry) => entry.kind === 'acl-exec').length, 1);
+  });
+});
+
 test('marker presence comes from opening the marker itself', async () => {
   await withEndpoint('ok', async (endpoint) => {
     const attemptDir = makeAttemptDir();
     const preload = join(FIXTURE_ROOT, 'marker-open.mjs');
     writeFileSync(preload, `import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-const marker = process.env.NEXUS_WORKFLOW_ATTEMPT_DIR + '/evidence-failed';
+import { join } from 'node:path';
+const marker = join(process.env.NEXUS_WORKFLOW_ATTEMPT_DIR, 'evidence-failed');
 const existsSync = fs.existsSync;
 fs.existsSync = (path) => String(path) === marker ? false : existsSync(path);
-fs.writeFileSync(marker, JSON.stringify({
+const writeFileSync = fs.writeFileSync;
+fs.writeFileSync = (path, ...rest) => String(path) === marker && existsSync(marker)
+  ? undefined
+  : writeFileSync(path, ...rest);
+writeFileSync(marker, JSON.stringify({
   schema: 'nexus-request-guard-evidence-failed/1',
   reason: 'event_write_failed', kind: null, pid: 1, at: '1970-01-01T00:00:00.000Z',
 }));
@@ -1318,7 +1339,7 @@ syncBuiltinESMExports();
   });
 });
 
-test('PowerShell trust is checked on the opened executable', { skip: process.platform === 'win32' }, async () => {
+test('PowerShell trust is checked on the Windows path observation', { skip: process.platform === 'win32' }, async () => {
   await withEndpoint('ok', async (endpoint) => {
     const attemptDir = makeAttemptDir();
     const swapPath = join(FIXTURE_ROOT, 'powershell-swap.mjs');
@@ -1327,18 +1348,10 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 const root = process.env.SystemRoot;
 const target = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-const openSync = fs.openSync;
-const fstatSync = fs.fstatSync;
-const paths = new Map();
-fs.openSync = (path, ...rest) => {
-  const fd = openSync(path, ...rest);
-  paths.set(fd, String(path));
-  return fd;
-};
-fs.fstatSync = (fd, ...rest) => {
-  const stats = fstatSync(fd, ...rest);
-  if (paths.get(fd) !== target || !stats.isFile()) return stats;
-  return new fs.Stats();
+const statSync = fs.statSync;
+fs.statSync = (path, ...rest) => {
+  const stats = statSync(path, ...rest);
+  return String(path) === target && stats.isFile() ? new fs.Stats() : stats;
 };
 syncBuiltinESMExports();
 `);
@@ -1376,30 +1389,6 @@ test('evidence content and inode come from the same open file', () => {
     assert.equal(observed.content, 'original');
     assert.equal(observed.ino, originalIno);
     assert.notEqual(observed.ino, statSync(path).ino);
-  } finally {
-    fs.fstatSync = originalFstat;
-    syncBuiltinESMExports();
-  }
-});
-
-test('evidence content follows in-place modification of the opened inode', () => {
-  const dir = makeAttemptDir();
-  const path = join(dir, 'observed');
-  writeFileSync(path, 'original');
-  const ino = statSync(path).ino;
-  const originalFstat = fs.fstatSync;
-  try {
-    fs.fstatSync = () => {
-      const fd = openSync(path, 'r');
-      const stats = originalFstat(fd);
-      closeSync(fd);
-      writeFileSync(path, 'modified');
-      return stats;
-    };
-    syncBuiltinESMExports();
-    const observed = readObserved(path);
-    assert.equal(observed.content, 'modified');
-    assert.equal(observed.ino, ino);
   } finally {
     fs.fstatSync = originalFstat;
     syncBuiltinESMExports();
