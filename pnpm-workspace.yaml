@@ -71,6 +71,10 @@ overrides:
   '@apidevtools/json-schema-ref-parser@16>js-yaml': '>=5.4.1 <6'
   esbuild: '^0.28.1'
   nanoid: '>=3.3.18 <4'
+  # 1.2.4 stops treating the dialog scrim as an outside-pointer target, so
+  # ConfirmDialog's scrim click no longer dismisses (nexus-ui test). Keep the
+  # known-good patch until the overlay interaction is adapted to the new API.
+  '@radix-ui/react-dismissable-layer': '1.2.1'
 
 # pnpm >= 10 blocks dependency lifecycle scripts unless allowlisted
 # (`allowBuilds`, name -> bool map). These two ran their postinstall
