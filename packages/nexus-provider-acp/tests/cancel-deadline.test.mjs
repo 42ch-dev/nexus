@@ -9,6 +9,18 @@ function resolveNode() {
   return realpathSync(execFileSync('which', ['node'], { encoding: 'utf8' }).trim());
 }
 
+// A deadline test can only assert "the reap could not confirm" if the owned
+// child survives SIGTERM. A child that dies on SIGTERM reports a confirmed
+// cleanup whenever the deadline timer leaves a few milliseconds, which flips
+// the assertion under load.
+function spawnTermResistantChild() {
+  return spawn(
+    resolveNode(),
+    ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
+    { stdio: ['pipe', 'pipe', 'pipe'] },
+  );
+}
+
 function makeOwner(child, generation = 'gen-cancel') {
   const boundIdentity = observeProcessIdentity(child);
   return {
@@ -43,9 +55,7 @@ async function waitForDeath(child, budgetMs = 3000) {
 
 describe('cancel honours the request deadline', () => {
   test('a never-settling prompt does not block the owned-child reap', async () => {
-    const child = spawn(resolveNode(), ['-e', 'setInterval(() => {}, 1000)'], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const child = spawnTermResistantChild();
     await new Promise((resolve) => setTimeout(resolve, 150));
     assert.ok(child.pid, 'owned child must be running');
 
@@ -135,9 +145,7 @@ describe('cancel honours the request deadline', () => {
   });
 
   test('shutdown honours the deadline for a busy session', async () => {
-    const child = spawn(resolveNode(), ['-e', 'setInterval(() => {}, 1000)'], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const child = spawnTermResistantChild();
     await new Promise((resolve) => setTimeout(resolve, 150));
 
     const engine = createTestEngine();
@@ -171,14 +179,6 @@ describe('cancel honours the request deadline', () => {
 });
 
 describe('one absolute deadline per handler', () => {
-  function spawnTermResistantChild() {
-    return spawn(
-      resolveNode(),
-      ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
-      { stdio: ['pipe', 'pipe', 'pipe'] },
-    );
-  }
-
   const DEADLINE_TOLERANCE_MS = 600;
 
   test('cancel spends only the supplied deadline, then fences a live owner', async () => {
