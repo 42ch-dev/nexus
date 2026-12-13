@@ -76,8 +76,6 @@
         "apps/desktop-electron/scripts/verify-package.mjs",
         "apps/desktop-electron/src/native-smoke.mjs",
         "packages/nexus-native/scripts/build.mjs",
-        "packages/nexus-native/scripts/proof-core.mjs",
-        "packages/nexus-native/scripts/proof-provider.mjs",
         "scripts/proof-rft-dx.mjs",
         "scripts/refresh-dev-backend.mjs",
         "scripts/rft-inventory.mjs"
