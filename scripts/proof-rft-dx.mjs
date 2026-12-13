@@ -3,7 +3,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { closeSync, openSync } from 'node:fs';
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { cpus, freemem, totalmem, arch, platform, release } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -245,6 +245,29 @@ export async function traceDuringEdit(rootPids, fn, { intervalMs = DX1_SAMPLE_IN
 }
 
 const SERVICE_ENTRY_RELATIVE = 'apps/nexus-service/dist/main.js';
+const SERVICE_LOG_RELATIVE = '.dev/nexus-service.log';
+
+/**
+ * Drop the service boot line: its URL carries a single-use bootstrap token, and
+ * no token may outlive that use on disk (auth-session invariant).
+ */
+export async function scrubBootstrapTokenLine(logPath) {
+  let text;
+  try {
+    text = await readFile(logPath, 'utf8');
+  } catch {
+    return false;
+  }
+  if (!text.includes('[nexus-service] open: ')) return false;
+  const kept = text
+    .split('\n')
+    .filter(line => !line.includes('[nexus-service] open: '))
+    .join('\n');
+  const tmp = `${logPath}.scrub`;
+  await writeFile(tmp, kept, { mode: 0o600 });
+  await rename(tmp, logPath);
+  return true;
+}
 
 /** Start the standalone TS service (the only dev HTTP host; cli-spec §6.3). */
 async function startServiceNonBlocking({ repoRoot, port, env }) {
@@ -255,8 +278,9 @@ async function startServiceNonBlocking({ repoRoot, port, env }) {
     );
   }
   const devDir = join(repoRoot, '.dev');
-  await mkdir(devDir, { recursive: true });
-  const logFd = openSync(join(devDir, 'nexus-service.log'), 'a');
+  await mkdir(devDir, { recursive: true, mode: 0o700 });
+  await chmod(devDir, 0o700);
+  const logFd = openSync(join(repoRoot, SERVICE_LOG_RELATIVE), 'w', 0o600);
   let child;
   try {
     const home = env.HOME ?? env.USERPROFILE ?? '';
@@ -462,7 +486,11 @@ export async function ensureServiceRunning({
     return { baseUrl, startedByRunner: false, child: null, status: liveStatus };
   }
   const child = await spawnService({ repoRoot, port, env });
-  await healthWaiter(baseUrl, { deadlineMs: 120_000 });
+  try {
+    await healthWaiter(baseUrl, { deadlineMs: 120_000 });
+  } finally {
+    await scrubBootstrapTokenLine(join(repoRoot, SERVICE_LOG_RELATIVE));
+  }
   const liveStatus = await assertCompatibleRunningService({ baseUrl, port, fetchImpl });
   return { baseUrl, startedByRunner: true, child, status: liveStatus };
 }

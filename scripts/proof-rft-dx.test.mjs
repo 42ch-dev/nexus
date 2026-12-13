@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -26,6 +26,7 @@ import {
   recordFailureAfterCleanup,
   assertEndpointOwnedByForest,
   ensureServiceRunning,
+  scrubBootstrapTokenLine,
 } from './proof-rft-dx.mjs';
 import { RunningDaemonCompatibilityError } from './dev-backend-manifest.mjs';
 
@@ -282,16 +283,32 @@ test('ensureServiceRunning refuses when a bound port never becomes the service',
           throw new Error('must not spawn while a listener is bound');
         },
         healthWaiter: async () => {
-          throw new Error('Daemon health not ready at http://127.0.0.1:19992 within 120000ms');
+          throw new Error('connect ECONNREFUSED');
         },
       }),
     err => {
       assert.ok(err instanceof RunningDaemonCompatibilityError);
-      assert.match(err.message, /Daemon health not ready/);
+      assert.match(err.message, /connect ECONNREFUSED/);
       assert.match(err.message, /pnpm dev:backend:refresh/);
       return true;
     },
   );
+});
+
+test('scrubBootstrapTokenLine drops the boot line and keeps the rest', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'proof-scrub-'));
+  const log = join(dir, 'nexus-service.log');
+  try {
+    await writeFile(log, 'line-a\n[nexus-service] open: http://127.0.0.1:1/__bootstrap?token=t\nline-b\n');
+    assert.equal(await scrubBootstrapTokenLine(log), true);
+    const text = await readFile(log, 'utf8');
+    assert.doesNotMatch(text, /token=t/);
+    assert.match(text, /line-a/);
+    assert.match(text, /line-b/);
+    assert.equal(await scrubBootstrapTokenLine(log), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('ensureServiceRunning surfaces a spawn failure without waiting for health', async () => {
