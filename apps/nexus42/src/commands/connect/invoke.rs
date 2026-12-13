@@ -2940,19 +2940,18 @@ mod tests {
     /// its own budget and returned `invoke_busy`.)
     #[tokio::test(flavor = "multi_thread")]
     async fn compute_serializer_waiter_fails_fast_and_releases_lane() {
-        let (handler, lane, serializer, peer, _temp, _modules_dir, _pool) =
+        let (handler, _lane, serializer, peer, _temp, _modules_dir, _pool) =
             test_compute_handler(BridgeLimits {
                 max_concurrent_invokes: 1,
                 invoke_deadline: Duration::from_millis(400),
                 ..BridgeLimits::default()
             })
             .await;
+        // Hold only the serializer: the compute reaches the bounded serializer
+        // wait deterministically, without depending on a sleep for lane timing.
         let _serializer_held = serializer
             .try_acquire_owned()
             .expect("test holds the compute serializer");
-        let held_lane = lane
-            .try_acquire_owned()
-            .expect("test holds the only lane permit");
 
         let handler_for_task = Arc::clone(&handler);
         let payload = serde_json::json!({
@@ -2961,8 +2960,6 @@ mod tests {
             "computable": {},
         });
         let invoke = tokio::spawn(async move { handler_for_task(&peer, "compute", payload) });
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        drop(held_lane);
 
         let result = invoke.await.expect("compute invoke completes");
         match result {

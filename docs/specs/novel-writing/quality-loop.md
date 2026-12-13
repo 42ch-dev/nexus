@@ -259,7 +259,7 @@ Findings maturity closes the novel quality loop: durable findings enrich the wri
 
 #### 9.1 Producer
 
-- `novel-chapter-review` preset id hoisted to `crates/nexus-orchestration/src/preset_ids.rs::NOVEL_CHAPTER_REVIEW_PRESET_ID` (SSOT).
+- `novel-chapter-review` preset id hoisted to `crates/nexus-preset/src/preset_ids.rs::NOVEL_CHAPTER_REVIEW_PRESET_ID` (SSOT).
 - `Works/<work_ref>/Logs/review/review-report.md` is parsed to populate `kind`/`severity`/`body`/optional `rule_suggestion` per finding row (per §2.1 vocabulary).
 - Report file read is bounded (256 KiB cap); on miss/parse failure the placeholder synthesis is used and a `tracing::warn!` is emitted with `work_id`/`chapter`/`schedule_id`/`size_bytes`/`cap_bytes`.
 - Findings are persisted in a single SQLite transaction (idempotent retries).
@@ -310,7 +310,7 @@ Finding creation MUST NOT fork or cancel the active FL-E auto-chain driver sched
 
 - `apps/nexus-service`
 - `crates/nexus-orchestration/embedded-rules/writing-craft.md`
-- `crates/nexus-orchestration/src/preset_ids.rs::NOVEL_CHAPTER_REVIEW_PRESET_ID`
+- `crates/nexus-preset/src/preset_ids.rs::NOVEL_CHAPTER_REVIEW_PRESET_ID`
 
 ## Change obligations
 

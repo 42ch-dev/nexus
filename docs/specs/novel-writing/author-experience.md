@@ -179,24 +179,24 @@ Normative finding semantics: [quality-loop.md](quality-loop.md) §3.4.
 
 #### 4.1 Machine-readable status (`--json`)
 
-For **`work_profile=novel`** only, `creator works status <work_id> --json` **extends** the daemon GET work payload:
+For **`work_profile=novel`** only, `creator works status <work_id> --json` **extends** the Work status payload:
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| *(work fields)* | object | yes | Unchanged from daemon GET `/v1/daemon/works/{id}` |
-| `findings` | array | conditional | Three-state: present-with-data when the findings endpoint is reachable; present-empty when reachable but no open findings; **omitted** when the daemon findings endpoint is unreachable (best-effort degradation). See §4.1 best-effort paragraph (W-1 reconcile) |
+| *(work fields)* | object | yes | Unchanged from the retained Work read |
+| `findings` | array | conditional | Three-state: present-with-data when the findings read succeeds; present-empty when it succeeds with no open findings; **omitted** when the findings read fails or exceeds its timeout (best-effort degradation). See §4.1 best-effort paragraph (W-1 reconcile) |
 | `findings_truncated` | boolean | no | Present (and `true`) only when `findings[]` hit the fetch cap (`FINDINGS_FETCH_LIMIT = 50`); signals more open findings may exist beyond the fetched page. Omitted otherwise (qc3 F-003) |
 | `findings_stale` | object | no | Present when 96h master-review stale banner would show (human parity). **Creator-global scope** (not work-scoped): the payload mirrors the human-path stale banner which is printed before the work block and spans all of the creator's works. A JSON consumer must not assume `findings_stale.stale_count` is scoped to the queried `work_id` (W-2 reconcile) |
 
 Generic (non-novel) works: **omit** `findings` fetch; json output is work API only.
 
-**Best-effort degradation**: `findings` is fetched via the daemon findings endpoint
-with a short timeout (`FINDINGS_FETCH_TIMEOUT`, 5 s). When that endpoint is
-unreachable, `findings` is **omitted** (rather than fabricated as an empty array)
+**Best-effort degradation**: `findings` is read through the direct core
+with a 5 s bound (`FINDINGS_FETCH_TIMEOUT`). When that read fails or exceeds
+the bound, `findings` is **omitted** (rather than fabricated as an empty array)
 so a JSON consumer can distinguish a genuinely findings-free Work from a
-transient daemon fault. `findings_stale` follows the same novel-only,
-best-effort contract and uses a matching short timeout (`STALE_FETCH_TIMEOUT`,
-5 s; qc3 F-002) so neither subcall can block the JSON status command beyond ~5 s.
+transient core read fault. `findings_stale` follows the same novel-only,
+best-effort contract and uses a matching 5 s bound (`STALE_FETCH_TIMEOUT`;
+qc3 F-002) so neither subcall can block the JSON status command beyond ~5 s.
 The two subcalls run concurrently (`tokio::join!`; qc3 F-001), bounding the
 JSON-path fetch by the slower of the two rather than their sum.
 

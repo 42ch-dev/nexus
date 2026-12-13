@@ -239,22 +239,17 @@ pub struct ChildSessionParams {
     pub initial_context: graph_flow::Context,
 }
 
-/// Thin wrapper around [`graph_flow::Context`].
+/// Per-session context token.
 ///
-/// In future tasks this will carry engine-specific metadata alongside the
-/// graph-flow context (e.g. creator memory keys, preset input bindings).
+/// Carries no engine-specific metadata yet; `graph_flow::Context` travels on
+/// the session and child-session request fields.
 #[derive(Debug, Clone)]
-pub struct Context {
-    #[allow(dead_code)] // reserved for engine-specific metadata; no public accessor yet
-    inner: graph_flow::Context,
-}
+pub struct Context;
 
 impl Context {
     #[must_use]
-    pub fn new() -> Self {
-        Self {
-            inner: graph_flow::Context::new(),
-        }
+    pub const fn new() -> Self {
+        Self
     }
 }
 

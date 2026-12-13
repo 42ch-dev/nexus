@@ -188,13 +188,6 @@ impl BundleBuilder {
         self
     }
 
-    /// Add multiple deltas to the bundle.
-    #[must_use]
-    pub fn add_deltas(mut self, deltas: Vec<LocalDelta>) -> Self {
-        self.deltas.extend(deltas);
-        self
-    }
-
     /// Set the base world revision for optimistic concurrency.
     #[must_use]
     pub const fn base_world_revision(mut self, revision: u64) -> Self {

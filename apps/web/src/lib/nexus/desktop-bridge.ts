@@ -39,11 +39,6 @@ export function getDesktopBridge(): DesktopBridge | null {
   return bridge;
 }
 
-/** True when the typed preload bridge (version 1) is present. */
-export function hasDesktopBridge(): boolean {
-  return getDesktopBridge() !== null;
-}
-
 /**
  * Invoke one frozen desktop operation through the typed bridge. Fails fast
  * with a plain `Error` when the bridge is absent (browser defensive path);

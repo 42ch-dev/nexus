@@ -10,11 +10,7 @@ pub type Result<T> = std::result::Result<T, CliError>;
 
 /// Nexus CLI errors
 #[derive(Debug)]
-#[allow(dead_code)]
 pub enum CliError {
-    #[allow(dead_code)]
-    WorkspaceNotInitialized,
-
     #[allow(dead_code)]
     AuthenticationRequired,
 
@@ -82,44 +78,6 @@ pub enum CliError {
         handle: String,
         /// Human-readable reason.
         reason: String,
-    },
-
-    /// Agent not found with ID
-    AgentNotFound {
-        /// Agent ID that was requested
-        agent_id: String,
-        /// User-friendly message
-        message: String,
-        /// Suggested fix
-        suggestion: String,
-    },
-
-    /// Session expired
-    SessionExpired {
-        /// Session ID that expired
-        session_id: String,
-        /// User-friendly message
-        message: String,
-        /// Suggested fix
-        suggestion: String,
-    },
-
-    /// Permission denied for tool execution
-    PermissionDenied {
-        /// Tool that was blocked
-        tool: String,
-        /// Reason for denial
-        reason: String,
-        /// User-friendly message
-        message: String,
-        /// Suggested fix
-        suggestion: String,
-    },
-
-    /// Extract mode requires a World-bound Work (DF-69, spec §3.2).
-    WorldRequiredForExtract {
-        /// Work ID that is worldless
-        work_id: String,
     },
 
     /// V1.176 P0 T2 (AR-89): the display name matches one or more existing
@@ -219,7 +177,6 @@ impl std::error::Error for CliError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::WorkspaceNotInitialized => write!(f, "Workspace not initialized.\n\n  Suggestion: Run `nexus42 creator workspace init workspace` first."),
             Self::AuthenticationRequired => write!(f, "Authentication required.\n\n  Suggestion: Run `nexus42 platform auth login` first."),
             Self::CreatorNotSelected => write!(f, "Creator not selected.\n\n  Suggestion: Run `nexus42 creator use <creator-ref>` first."),
 
@@ -266,21 +223,6 @@ impl fmt::Display for CliError {
                      and contain only lowercase letters, digits, dots, hyphens, and underscores."
                 )
             }
-            Self::AgentNotFound { message, suggestion, .. }
-            | Self::SessionExpired { message, suggestion, .. }
-            | Self::PermissionDenied { message, suggestion, .. } => {
-                write!(f, "{message}\n\n  Suggestion: {suggestion}")
-            }
-
-            Self::WorldRequiredForExtract { work_id } => {
-                write!(
-                    f,
-                    "422 world_required_for_extract: Work {work_id} is not World-bound.\n\n  \
-                     Suggestion: Extract mode requires a Work with an associated World. \
-                     Bind the Work to a World first, or use --mode review for worldless Works."
-                )
-            }
-
             Self::CreatorNameCollision {
                 display_name,
                 matches,
@@ -369,44 +311,6 @@ impl fmt::Display for CliError {
             }
             Self::Other(msg) => write!(f, "{msg}"),
             Self::ComputeExit { message, .. } => write!(f, "{message}"),
-        }
-    }
-}
-
-impl CliError {
-    /// Create an `AgentNotFound` error with agent ID
-    #[allow(dead_code)]
-    pub fn agent_not_found(agent_id: impl Into<String>) -> Self {
-        let agent_id = agent_id.into();
-        Self::AgentNotFound {
-            agent_id: agent_id.clone(),
-            message: format!("Agent '{agent_id}' not found."),
-            suggestion: "List available agents with `nexus42 acp agent list`.".to_string(),
-        }
-    }
-
-    /// Create a `SessionExpired` error with session ID
-    #[allow(dead_code)]
-    pub fn session_expired(session_id: impl Into<String>) -> Self {
-        let session_id = session_id.into();
-        Self::SessionExpired {
-            session_id: session_id.clone(),
-            message: format!("Session '{session_id}' has expired."),
-            suggestion: "Create a new session with `nexus42 acp agent connect <agent>`."
-                .to_string(),
-        }
-    }
-
-    /// Create a `PermissionDenied` error for tool execution
-    #[allow(dead_code)]
-    pub fn permission_denied(tool: impl Into<String>, reason: impl Into<String>) -> Self {
-        let tool = tool.into();
-        let reason = reason.into();
-        Self::PermissionDenied {
-            tool: tool.clone(),
-            reason,
-            message: format!("Permission denied for tool: {tool}"),
-            suggestion: "Check your permissions with `nexus42 platform auth status`.".to_string(),
         }
     }
 }
@@ -548,56 +452,6 @@ mod tests {
         assert!(message.contains("ACP error"));
         assert!(message.contains("timed out"));
         assert!(message.contains("initialize"));
-    }
-
-    #[test]
-    fn acp_not_installed_error_message() {
-        let acp_err = AcpError::not_installed("claude-acp");
-        let cli_err: CliError = acp_err.into();
-
-        let message = cli_err.to_string();
-        assert!(message.contains("not installed"));
-        assert!(message.contains("claude-acp"));
-    }
-
-    #[test]
-    fn agent_not_found_error_with_suggestion() {
-        let err = CliError::agent_not_found("agent-123");
-        let display = format!("{err}");
-
-        assert!(display.contains("Agent 'agent-123' not found"));
-        assert!(display.contains("Suggestion:"));
-        assert!(display.contains("nexus42 acp agent list"));
-    }
-
-    #[test]
-    fn session_expired_error_with_suggestion() {
-        let err = CliError::session_expired("sess-abc");
-        let display = format!("{err}");
-
-        assert!(display.contains("Session 'sess-abc' has expired"));
-        assert!(display.contains("Suggestion:"));
-        assert!(display.contains("nexus42 acp agent connect"));
-    }
-
-    #[test]
-    fn permission_denied_error_with_suggestion() {
-        let err = CliError::permission_denied("file_write", "Workspace policy denies write");
-        let display = format!("{err}");
-
-        assert!(display.contains("Permission denied for tool: file_write"));
-        assert!(display.contains("Suggestion:"));
-        assert!(display.contains("nexus42 platform auth status"));
-    }
-
-    #[test]
-    fn workspace_not_initialized_with_suggestion() {
-        let err = CliError::WorkspaceNotInitialized;
-        let display = format!("{err}");
-
-        assert!(display.contains("Workspace not initialized"));
-        assert!(display.contains("Suggestion:"));
-        assert!(display.contains("nexus42 creator workspace init"));
     }
 
     #[test]

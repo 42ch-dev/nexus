@@ -4,10 +4,12 @@
 //! the canonical IR (top-level `content_hash` excluded, object keys sorted recursively,
 //! compact UTF-8 JSON), then the sorted resolved asset hash set, then the sorted resolved
 //! nest-child hash set. Nested members are hashed through the document body itself, so an
-//! expanded nest needs no extra input; a `defer_until_apply` child is unresolved by contract
-//! and is excluded until Apply records its hash.
+//! expanded nest needs no extra input. A `defer_until_apply` child is unresolved by contract
+//! and contributes no identity input before Apply; whether it should enter the identity after
+//! Apply is undecided.
 //!
-//! see docs/specs/contracts/canonical-hash.md.
+//! See docs/specs/contracts/workflow-ir-content-hash.md. The Delta bundle digest in
+//! docs/specs/contracts/canonical-hash.md is a different hash (`canonical_hash`, `sha256:` prefix).
 
 use crate::{WorkflowDocument, WorkflowNestBindingExpansion};
 use serde_json::Value;
@@ -227,5 +229,47 @@ mod tests {
             Err(CanonicalHashError::MissingMemberHash("nests[n1]".into()))
         );
         assert!(content_hash(&deferred).is_ok());
+    }
+
+    /// The page and this test lock each other: the example document comes from the page.
+    const HASH_SPEC: &str =
+        include_str!("../../../docs/specs/contracts/workflow-ir-content-hash.md");
+
+    fn documented_example() -> WorkflowDocument {
+        let block = HASH_SPEC
+            .split_once("```json\n")
+            .expect("the page carries a JSON example")
+            .1
+            .split_once("\n```")
+            .expect("the example is fenced")
+            .0;
+        serde_json::from_str(block).expect("the example is a document")
+    }
+
+    fn documented_digest() -> &'static str {
+        HASH_SPEC
+            .split_once("Golden digest: `")
+            .expect("the page declares the digest")
+            .1
+            .split_once('`')
+            .expect("the digest is inline code")
+            .0
+    }
+
+    #[test]
+    fn golden_vector_matches_documented_digest() {
+        assert_eq!(
+            hash_of(&documented_example()),
+            documented_digest(),
+            "keep in sync with docs/specs/contracts/workflow-ir-content-hash.md"
+        );
+    }
+
+    #[test]
+    fn one_changed_byte_changes_the_digest() {
+        let mut value = serde_json::to_value(documented_example()).expect("serializes");
+        value["meta"]["description"] = Value::from("hash probe!");
+        let edited: WorkflowDocument = serde_json::from_value(value).expect("edited");
+        assert_ne!(hash_of(&edited), documented_digest());
     }
 }

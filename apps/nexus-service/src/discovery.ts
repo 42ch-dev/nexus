@@ -214,11 +214,6 @@ interface PublishedDiscovery {
 
 let published: PublishedDiscovery | null = null;
 
-/** The record this process currently owns, if any. Test/observability seam. */
-export function publishedDiscovery(): Readonly<PublishedDiscovery> | null {
-  return published;
-}
-
 /**
  * Atomically publish the discovery record for `record.instance_id`:
  * exclusive temp file (0600) in the run directory, then rename over the leaf.

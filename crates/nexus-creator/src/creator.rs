@@ -5,7 +5,7 @@
 //!
 //! **Note:** The `pair_with_user` / `unpair` methods here manage the
 //! `user_id` field on the Creator aggregate. The actual `Pairing` record
-//! creation lives in `nexus-cloud-domain`. Callers should coordinate both.
+//! is platform-owned; this repo keeps only the wire schema and generated types.
 
 use crate::errors::CreatorError;
 use serde::{Deserialize, Serialize};
@@ -140,8 +140,8 @@ impl Creator {
     /// Link this creator to a user.
     ///
     /// Sets the `user_id` field on the Creator aggregate.
-    /// The actual `Pairing` record must be created separately in
-    /// `nexus-cloud-domain`.
+    /// The actual `Pairing` record is platform-owned; this repo keeps only the
+    /// wire schema and generated types.
     ///
     /// # Errors
     /// Returns `Err(CreatorError::InvalidState)` if not active.

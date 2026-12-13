@@ -2857,22 +2857,6 @@ pub fn default_preset_for_stage(stage: &str) -> Option<&'static str> {
         .map(|(_, presets)| presets[0])
 }
 
-/// Reverse mapping: given a preset ID, return the FL-E stage it belongs to.
-///
-/// Used by the generic `creator run <preset_id>` runner (V1.45 §4) to
-/// determine whether a preset is an FL-E stage-advance preset and, if so,
-/// which stage to advance.
-///
-/// Returns `None` for preset IDs that are not in any FL-E stage allowlist
-/// (e.g. `novel-brainstorm`, `novel-review-master`, audit presets).
-#[must_use]
-pub fn stage_for_preset(preset_id: &str) -> Option<&'static str> {
-    STAGE_PRESET_ALLOWLIST
-        .iter()
-        .find(|(_, presets)| presets.contains(&preset_id))
-        .map(|(stage, _)| *stage)
-}
-
 /// Returns all allowed preset IDs for a given FL-E stage.
 ///
 /// Returns `None` if the stage is not a valid FL-E stage.

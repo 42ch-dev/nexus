@@ -17,7 +17,6 @@ pub mod client;
 pub mod error;
 pub mod localset_bridge;
 pub mod registry;
-pub mod skills;
 pub mod transport;
 
 #[allow(unused_imports)]
@@ -30,9 +29,6 @@ pub use registry::{
     AgentEntry, BinaryDistribution, CacheMeta, Distribution, NpxDistribution, PlatformBinary,
     Registry, RegistryClient, REGISTRY_URL,
 };
-
-#[allow(unused_imports)]
-pub use skills::capabilities;
 
 #[allow(unused_imports)]
 pub use transport::{AgentSpawner, ManagedAcpProcess, Platform, ProcessBirthToken};

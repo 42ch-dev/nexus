@@ -11,6 +11,8 @@
 
 use crate::errors::{CliError, Result};
 use clap::Subcommand;
+use std::future::Future;
+use std::time::Duration;
 
 use crate::config::CliConfig;
 use crate::core::{finish_direct, map_core_error, open_direct_core};
@@ -32,6 +34,11 @@ use nexus_home_layout;
 pub mod chronology;
 pub mod cron;
 pub mod outline;
+
+/// Bounded read for `creator works status` enrichment.
+async fn bounded<T>(budget: Duration, future: impl Future<Output = T>) -> Option<T> {
+    tokio::time::timeout(budget, future).await.ok()
+}
 
 /// Work management subcommands (DF-60 §6.2H).
 #[derive(Debug, Subcommand)]
@@ -1630,6 +1637,12 @@ fn inspiration_item_wire(item: nexus_core::WorkInspirationItem) -> InspirationLi
 /// may exist beyond the read page.
 const FINDINGS_FETCH_LIMIT: usize = 50;
 
+/// Upper bound for the open-findings read in `works status`.
+const FINDINGS_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Upper bound for the stale-findings read in `works status`.
+const STALE_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Stale-findings threshold for the status banner: 96h.
 ///
 /// The retired daemon adapter resolved this from
@@ -1673,8 +1686,9 @@ async fn fetch_open_findings(
     principal: &Principal,
     work_id: &str,
 ) -> FindingsResult {
-    let read = core
-        .list_findings(
+    let read = bounded(
+        FINDINGS_FETCH_TIMEOUT,
+        core.list_findings(
             principal,
             work_id.to_string(),
             ListFindingsQuery {
@@ -1682,10 +1696,11 @@ async fn fetch_open_findings(
                 limit: Some(u32::try_from(FINDINGS_FETCH_LIMIT).unwrap_or(u32::MAX)),
                 ..ListFindingsQuery::default()
             },
-        )
-        .await;
+        ),
+    )
+    .await;
     match read {
-        Ok(resp) => {
+        Some(Ok(resp)) => {
             if let Ok(serde_json::Value::Array(items)) = serde_json::to_value(&resp.items) {
                 FindingsResult::Fetched(items)
             } else {
@@ -1696,7 +1711,7 @@ async fn fetch_open_findings(
                 FindingsResult::Unavailable
             }
         }
-        Err(error) => {
+        Some(Err(error)) => {
             tracing::warn!(
                 work_id = %work_id,
                 error = %error,
@@ -1704,28 +1719,48 @@ async fn fetch_open_findings(
             );
             FindingsResult::Unavailable
         }
+        None => {
+            tracing::warn!(
+                work_id = %work_id,
+                budget = ?FINDINGS_FETCH_TIMEOUT,
+                "open findings read timed out; degrading to Unavailable"
+            );
+            FindingsResult::Unavailable
+        }
     }
 }
 
 /// Read the creator-global stale-findings summary — best-effort, `None` on
-/// failure (parity with the human stale banner).
+/// failure or timeout (parity with the human stale banner).
 ///
-/// The returned value is the wire shape `GET /v1/daemon/findings/stale`
-/// served, so the `--json` status keeps its key set.
+/// The returned value is the wire shape the retired stale route served, so the
+/// `--json` status keeps its key set.
 async fn fetch_stale_findings(
     core: &CoreService,
     principal: &Principal,
 ) -> Option<serde_json::Value> {
-    let report = core
-        .list_stale_findings(principal, STALE_FINDINGS_THRESHOLD_SECS)
-        .await
-        .map_err(|error| {
+    let report = match bounded(
+        STALE_FETCH_TIMEOUT,
+        core.list_stale_findings(principal, STALE_FINDINGS_THRESHOLD_SECS),
+    )
+    .await
+    {
+        Some(Ok(report)) => report,
+        Some(Err(error)) => {
             tracing::warn!(
                 error = %error,
                 "stale findings read failed; degrading to None"
             );
-        })
-        .ok()?;
+            return None;
+        }
+        None => {
+            tracing::warn!(
+                budget = ?STALE_FETCH_TIMEOUT,
+                "stale findings read timed out; degrading to None"
+            );
+            return None;
+        }
+    };
     serde_json::to_value(stale_findings_wire(report)).ok()
 }
 
@@ -1957,7 +1992,7 @@ impl FindingsSummary {
 /// - `FindingsResult::Fetched(vec)` with empty vec → one line: "none open"
 ///   (v1.193 P2-T1: the `creator run novel-review-master` suggestion went with
 ///   the removed runner — no CLI preset dispatch entrance is claimed)
-/// - `FindingsResult::Unavailable` → "findings: unavailable (daemon error)"
+/// - `FindingsResult::Unavailable` → "findings: unavailable"
 fn print_findings_summary(result: &FindingsResult) {
     for line in format_findings_summary_lines(result) {
         println!("{line}");
@@ -1971,13 +2006,13 @@ fn print_findings_summary(result: &FindingsResult) {
 /// `capture_findings_output` (previously the helper mirrored the production
 /// logic, risking silent drift).
 ///
-/// - `FindingsResult::Unavailable` → one-line `["findings: unavailable (daemon error)"]`
+/// - `FindingsResult::Unavailable` → one-line `["findings: unavailable"]`
 /// - `FindingsResult::Fetched([])` → one line: "none open"
 /// - `FindingsResult::Fetched([...])` → summary line + top findings (sanitized)
 fn format_findings_summary_lines(result: &FindingsResult) -> Vec<String> {
     let findings = match result {
         FindingsResult::Unavailable => {
-            return vec!["findings: unavailable (daemon error)".to_string()];
+            return vec!["findings: unavailable".to_string()];
         }
         FindingsResult::Fetched(vec) => vec,
     };
@@ -2384,7 +2419,14 @@ mod tests {
     fn format_findings_summary_lines_unavailable_branch() {
         let lines = format_findings_summary_lines(&FindingsResult::Unavailable);
         assert_eq!(lines.len(), 1, "Unavailable renders exactly one line");
-        assert_eq!(lines[0], "findings: unavailable (daemon error)");
+        assert_eq!(lines[0], "findings: unavailable");
+        assert!(!lines[0].contains("daemon"));
+    }
+
+    #[tokio::test]
+    async fn bounded_read_times_out() {
+        let pending = std::future::pending::<()>();
+        assert_eq!(bounded(Duration::from_millis(1), pending).await, None);
     }
 
     #[test]
@@ -2774,25 +2816,6 @@ mod tests {
     #[test]
     fn print_completion_lock_hint_no_ops_when_workspace_unresolvable() {
         print_completion_lock_hint("MYNOVEL", "wrk_test");
-    }
-
-    #[test]
-    fn display_unavailable_findings() {
-        let result = FindingsResult::Unavailable;
-        let output = match result {
-            FindingsResult::Unavailable => "findings: unavailable (daemon error)".to_string(),
-            FindingsResult::Fetched(vec) => {
-                let is_truncated = vec.len() == FINDINGS_FETCH_LIMIT;
-                let summary = FindingsSummary::from_findings_json(&vec, is_truncated);
-                if summary.open_count == 0 {
-                    "findings: none open".to_string()
-                } else {
-                    format!("findings: {} open", summary.open_count)
-                }
-            }
-        };
-        assert!(output.contains("unavailable"));
-        assert!(!output.contains("none open"));
     }
 
     use clap::Parser;

@@ -14,7 +14,7 @@ nexus-wasm-host` crate: wasmtime runtime, engine lifecycle, per-invocation sandb
 | **Document class** | Master |
 | **Pillar (V1.122)** | **Computable** — this spec is the host-runtime contract for the [Computable](../../../STRATEGY.md) pillar (the WASM layer that makes worlds *react*). Computable is a product pillar distinct from the `Compute (Capability)` mechanism ([`CONCEPTS.md`](../../../CONCEPTS.md)); this crate is the host side of the [`compute-module-abi.md`](compute-module-abi.md) contract. Pillar framing: `pillar-framing.md`. |
 | **Scope** | `nexus-wasm-host` crate: wasmtime runtime, engine lifecycle, per-invocation sandbox, limits, wall-time watchdog, embedded module loading, user module discovery, error taxonomy, host function implementation |
-| **Last updated** | 2026-06-23 — V1.62 P2; 2026-08-01 — V1.147 added §2.3 direct-lane invocation note (no ABI change) |
+| **Last updated** | 2026-06-23 — V1.62 P2; 2026-08-01 — V1.147 added §2.3 direct-lane invocation note (no ABI change); 2026-12-12 — aligned host-construction, cache-warmup, and user-module prose with the post-daemon runtime boundary (no ABI change) |
 | **Related** | [compute-module-abi.md](compute-module-abi.md), [orchestration-engine.md](../orchestration/orchestration-engine.md) §8 (narrative.compute), [entity-scope-model.md](../architecture/entity-scope-model.md) §5.5.9, [`crates/nexus-wasm-host/AGENTS.md`](../../../crates/nexus-wasm-host/AGENTS.md) |
 
 This Master is normative for the `nexus-wasm-host` crate — the sandboxed
@@ -24,10 +24,10 @@ It consolidates the crate's `AGENTS.md`, the V1.61 compass grill decisions
 (Q1/Q6/Q10), and the source-level implementation details into a single durable
 reference.
 
-The `nexus-wasm-host` crate is the **runtime**; it does not wire itself into
-the daemon. Three callers invoke it — the `narrative.compute` capability
+The `nexus-wasm-host` crate is the **runtime**; it does not own a process or a
+transport. Three callers invoke it — the `narrative.compute` capability
 (orchestration), the `ComputablePort` spoke adapter, and, since V1.147, the
-direct Control Room lane (`compute_runs` handler — see §2.3). Read
+direct Control Room lane (`compute_runs` domain operation — see §2.3). Read
 [compute-module-abi.md](compute-module-abi.md) for the module-side contract
 that this crate implements on the host side.
 
@@ -43,8 +43,9 @@ runtime. It enables two wasmtime features at engine construction:
 - **Epoch interruption** (`Config::epoch_interruption(true)`) — enables a
   wall-time watchdog thread to trap runaway modules via `Engine::increment_epoch()`.
 
-The host constructs a single `WasmEngine` at daemon startup and reuses it for
-every `compute()` call. The engine holds a default `SandboxConfig`; per-call
+The hosted core factory constructs one `WasmEngine` per owner lifetime, and the
+Connect host constructs one per process; each reuses its engine for every
+`compute()` call. The engine holds a default `SandboxConfig`; per-call
 overrides come from the module's `manifest.json` (see §4).
 
 The host does **not** enable WASI — compute modules are pure functions without
@@ -56,16 +57,20 @@ them (see §9).
 
 ### 2. Engine lifecycle
 
-#### 2.1 Single daemon-wide engine
+#### 2.1 One engine per compute host
 
-The daemon constructs exactly one `WasmEngine` instance at boot (P-last V1.61
-T1). The engine is created with the default `SandboxConfig` and the
-fuel + epoch-interruption features enabled. All compute modules — both
-embedded and user-discovered — are compiled and cached against this single
-engine.
+The hosted core factory constructs exactly one `WasmEngine` when it installs
+the compute runtime bundle
+(`crates/nexus-core/src/owner/production.rs`), and the Connect host constructs
+exactly one per process
+(`crates/nexus-spoke-adapter/src/adapter/computable_port.rs`). The engine is
+created with the default `SandboxConfig` and the fuel + epoch-interruption
+features enabled. All compute modules compiled by that host — the embedded set
+for the hosted factory, embedded or user-store for the Connect host — are
+cached against this engine.
 
 ```rust
-// Construct once, reuse for the lifetime of the daemon.
+// Construct once per compute host, reuse for its lifetime.
 let engine = WasmEngine::new()?; // enables fuel + epoch-interruption
 ```
 
@@ -78,14 +83,21 @@ and inserts it into the cache. Subsequent `compute()` calls retrieve the cached
 a one-time cost per module; instantiation (per-call) is cheap because wasmtime
 shares compiled code across instances.
 
-The module cache is populated at daemon boot in two phases:
+The two hosts populate the cache differently:
 
-1. **Embedded modules** — loaded from `include_dir!` (compiled into the binary).
-2. **User modules** — discovered by scanning `~/.nexus42/modules/`.
+1. **Embedded modules** — the hosted factory compiles every `include_dir!`
+   module (compiled into the binary) in one `warm_embedded` pass at install
+   time.
+2. **User modules** — never pre-warmed. The Connect host resolves a module on
+   demand from `~/.nexus42/modules/<id>/` on each invoke and compiles it into
+   its per-process cache through `get_or_compile`. The hosted factory does not
+   scan that directory.
 
-Cache warmup failures are aggregated into a single `ComputeError::CacheWarmup`
-so a single bad module does not block the daemon. Individual module errors are
-logged at `warn!`.
+Embedded warmup failures are aggregated into a single
+`ComputeError::CacheWarmup`. The hosted factory logs the error and withholds
+the engine/cache bundle rather than installing a partial one, so the embedded
+registry still lists modules while every invocation refuses with the typed
+missing-runtime error. Lazy user-module failures surface on the invoking call.
 
 #### 2.3 Invocation callers (V1.147)
 
@@ -96,9 +108,10 @@ This host has three invocation callers, all exercising the same
    inside a Harness session; may auto-apply output inline.
 2. **`ComputablePort` spoke adapter** — spoke protocol consumers; entry-scoped
    `compute_sessions` rows, `settle`-flag apply control.
-3. **Direct Control Room lane** (V1.147) — the daemon `compute_runs` handler
-   makes the invocation surface HTTP-reachable (`POST /v1/daemon/compute/run`,
-   tier-2 protected). It adds a **Run / Accept / Discard** lifecycle at the
+3. **Direct Control Room lane** (V1.147) — the `compute_runs` domain operation
+   behind `POST /v1/daemon/compute/run` (served by `apps/nexus-service`) makes
+   the invocation surface HTTP-reachable (tier-2 protected). It adds a
+   **Run / Accept / Discard** lifecycle at the
    handler/DB layer — review-then-apply, never auto-apply; accepted Runs stamp
    canon `compute_result` Timeline events with `extensions.nexus.compute`
    provenance (`module_id`, `module_version`, `run_id`, `source_kind:
@@ -243,45 +256,55 @@ embedded modules. To add a new embedded module:
 
 #### 6.3 Runtime loading
 
-At daemon boot, the host reads all embedded modules from `include_dir!` and
-compiles them into the module cache (§2.2). Embedded modules are identified by
-the `MODULE_IDS` constant and are always available — they do not depend on the
-user's filesystem.
+When the hosted factory installs the compute runtime, it reads all embedded
+modules from `include_dir!` and compiles them into the module cache (§2.2).
+Embedded modules are identified by the `MODULE_IDS` constant and do not depend
+on the user's filesystem.
 
 ---
 
 ### 7. User module discovery
 
-The host scans `~/.nexus42/modules/` at daemon boot for user-installed compute
-modules. The scan is a single-level directory walk: each subdirectory is expected
-to contain `<id>.wasm` and `manifest.json`.
+The Connect host resolves user-installed compute modules on demand from
+`~/.nexus42/modules/` when a user-modules directory is configured for that
+adapter. There is no boot-time scan: each requested module id names one
+single-level directory expected to contain `<id>.wasm` and `manifest.json`.
 
-#### 7.1 Scan rules
+#### 7.1 Resolution rules
 
-1. List subdirectories of `~/.nexus42/modules/`.
-2. For each subdirectory, check for `<dirname>.wasm` + `manifest.json`.
+1. Join the requested `module_id` to the configured user-modules directory.
+   The id must be a single path component: separators and `.`/`..` are
+   rejected.
+2. Check for `<id>.wasm` + `manifest.json`; both are required.
 3. Parse `manifest.json`; validate required fields.
-4. Compile the `.wasm` and insert into the module cache (§2.2).
-5. On parse/compile failure, log a `warn!` and skip the module — individual
-   failures do not block the daemon.
+4. Read the wasm and manifest under the three-step consistency fence, then
+   compile through `get_or_compile` into the per-process cache (§2.2).
+5. On failure, refuse that invocation with a typed `InvalidInput` or
+   `InternalError`. No other module and no host startup is affected.
 
-#### 7.2 Priority
+#### 7.2 Source selection
 
-User modules with the same `module_id` as an embedded module **replace** the
-embedded version. The user scan runs after embedded loading; if a user module
-has the same `module_id`, its entry overwrites the embedded entry in the cache.
-This lets users override or patch shipped modules.
+User-module selection is per Connect host, not a cache-wide override. When a
+user-modules directory is configured for the adapter, `load_module` resolves
+every module id from that store and does not fall back to the embedded copy; a
+missing user module is an `InvalidInput` refusal. Without a configured
+directory, the adapter uses the embedded module set. The hosted factory always
+uses its embedded, pre-warmed cache.
 
 #### 7.3 Registry API (V1.114 P2)
 
 `nexus-wasm-host` exposes the embedded module set as a read-only registry via
 [`src/registry.rs`](../../../crates/nexus-wasm-host/src/registry.rs) for the
-daemon runtime:
+hosted runtime:
 
-- `list_modules()` → `Vec<ModuleSummary>` — summary of every installed module.
-- `get_module(id)` → `Option<ModuleDetail>` — full manifest for a single module.
+- `list_modules()` → `Vec<ModuleSummary>` — summary of every embedded module.
+- `get_module(id)` → `Result<Option<ModuleDetail>, serde_json::Error>` — full
+  manifest for a single embedded module; `Ok(None)` is a missing module and
+  `Err(..)` a manifest that cannot be parsed. The core owner maps that error to
+  `Internal` when serving the route.
 
-These functions back the daemon endpoints:
+These functions back the retained `/v1/daemon/*` routes served by
+`apps/nexus-service`:
 
 - `GET /v1/daemon/compute/modules` — returns `ListModulesResponse { items, has_more }`.
 - `GET /v1/daemon/compute/modules/{module_id}` — returns the full `ModuleDetail`.
@@ -296,8 +319,11 @@ for the authoring guide.
 
 ### 8. Error taxonomy
 
-All errors from the WASM compute host are variants of `ComputeError` (defined in
-`crates/nexus-wasm-host/src/error.rs`). The taxonomy is organized by failure
+All errors from the WASM compute host's invocation, compilation, and
+cache-warmup paths are variants of `ComputeError` (defined in
+`crates/nexus-wasm-host/src/error.rs`). The registry surface is the exception:
+`get_module` returns a raw `serde_json::Error`, which the core owner maps to
+`Internal` when serving the route. The taxonomy below is organized by failure
 category.
 
 #### 8.1 Module loading and compilation
@@ -306,7 +332,7 @@ category.
 | --- | --- |
 | `InvalidModule(String)` | The bytes are not a valid WebAssembly module. |
 | `Io(std::io::Error)` | Filesystem error reading a `.wasm` or `manifest.json`. |
-| `CacheWarmup(String)` | Aggregated failures during module cache warmup at boot (so a single bad module does not abort daemon start). |
+| `CacheWarmup(String)` | Aggregated failures during embedded module cache warmup; the hosted factory withholds the compute runtime bundle when any embedded module fails. |
 
 #### 8.2 Instantiation and linking
 

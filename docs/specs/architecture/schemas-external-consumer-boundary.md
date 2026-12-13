@@ -46,7 +46,7 @@ Folder names, consumer-scope tree, and product-line mapping:
 | --- | --- | --- |
 | `schemas/platform/http-bff/*` | **Yes** — `nexus-platform` | Platform HTTP request/response contracts |
 | `schemas/platform/sync/*` | **Yes** — `nexus-platform` | CLI ↔ platform sync wire: bundle envelope (codegen canonical), pull request/response, conflict, delta, sync-command. `bundle-refinement.schema.json` is a validation-only refinement (codegen-skipped). |
-| `schemas/domain/*` | **Yes** — `nexus-platform` (transitive via `$ref`) | Wire entities embedded in sync bundles & platform bodies — **not** the Rust `nexus-domain`/`nexus-cloud-domain` logic crates |
+| `schemas/domain/*` | **Yes** — `nexus-platform` (transitive via `$ref`) | Wire entities embedded in sync bundles & platform bodies — **not** a local Rust logic crate; the former `nexus-domain`/`nexus-cloud-domain` crates are retired |
 | `schemas/common/*` | **Yes** (when `$ref`'d by wire) | Shared identifiers, enums, value objects (`SourceAnchor`, `VersionRef`) |
 | `schemas/daemon-api/compute/*` | **Yes** — external WASM modules + generated clients | Compute module ABI envelopes (`ComputeInput`/`ComputeOutput`). |
 | `schemas/daemon-api/<concern>/*` | **Yes** — cross-language Daemon API consumers | Current concern inventory is normative in [schemas-directory-layout.md](schemas-directory-layout.md) §1; it includes agent-host, authoring/diagnostic, narrative-resource, runtime/tool, CRUD, orchestration, preset, compute, and common surfaces. |

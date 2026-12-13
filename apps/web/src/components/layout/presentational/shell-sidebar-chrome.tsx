@@ -52,11 +52,6 @@ export interface ShellSidebarChromeProps {
    * match is preserved (backward-compatible).
    */
   isActiveItem?: (item: ShellNavItem, activeRoute: string) => boolean;
-  /**
-   * @deprecated V1.118 P2 — work-context drill-in is retired; keep one release
-   * for downstream fixtures. Do not pass from production sidebar.
-   */
-  drillInItems?: ShellNavItem[];
   /** Optional label for the Creator tab (defaults to English for fixtures). */
   creatorTabLabel?: string;
   /** Optional label for the Orchestrator tab (defaults to English for fixtures). */
@@ -102,7 +97,6 @@ export function ShellSidebarChrome({
   panelContent,
   renderNavItem = defaultRenderNavItem,
   isActiveItem,
-  drillInItems,
   creatorTabLabel = 'Creator',
   orchestratorTabLabel = 'Orchestrator',
   primaryNavigationAriaLabel = 'Primary navigation',
@@ -150,29 +144,7 @@ export function ShellSidebarChrome({
 
       {/* V1.130: tab switch moved to footer (功能区 footer) */}
 
-      {drillInItems ? (
-        <ul
-          className="flex flex-1 flex-col gap-0.5 overflow-auto py-1"
-          role="tabpanel"
-          id={`${modeTabIdBase}-panel`}
-          aria-labelledby={`${modeTabIdBase}-${activeTab}`}
-          data-testid="shell-sidebar-panel"
-        >
-          {drillInItems.map((item) => (
-            <NavItemLi
-              key={item.to}
-              item={item}
-              activeRoute={activeRoute}
-              isActiveItem={isActiveItem}
-              renderNavItem={renderNavItem}
-              renderSubmenu={renderSubmenu}
-              hasSubmenu={hasSubmenu}
-              onOpenSubmenu={handleOpenSubmenu}
-              isSubmenuOpenForItem={submenuItem?.to === item.to}
-            />
-          ))}
-        </ul>
-      ) : panelContent ? (
+      {panelContent ? (
         <div
           className="flex flex-1 flex-col overflow-auto py-2"
           role="tabpanel"

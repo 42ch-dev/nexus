@@ -141,12 +141,11 @@ otherwise cancels. Nothing is persisted. No `fs/*` or
 `terminal/*` handler is registered, so those requests are refused by the
 protocol layer.
 
-The frozen V1.0 capability IDs are defined in
-[`crates/nexus-acp-host/src/skills.rs`](../../../crates/nexus-acp-host/src/skills.rs):
-`file_system.read`, `file_system.write`, `terminal.create`, `terminal.output`,
-`terminal.release`. They are reference-only: the client sends the SDK's empty
-capability defaults at `initialize`, because advertising a capability the host
-cannot serve would invite unsupported agent requests.
+The frozen V1.0 capability IDs are `file_system.read`, `file_system.write`,
+`terminal.create`, `terminal.output`, and `terminal.release`. They are
+reference-only: the client sends the SDK's empty capability defaults at
+`initialize`, because advertising a capability the host cannot serve would
+invite unsupported agent requests.
 
 Agent registry/catalog behavior is owned by
 [registry-integration.md](registry-integration.md); the unified Host/Provider
@@ -184,7 +183,6 @@ The normative constraints for this surface are stated in §Current state; a chan
 - `crates/nexus-acp-host/src/error.rs`
 - `crates/nexus-acp-host/src/transport.rs`
 - `packages/nexus-provider-acp/src/process-owner.ts`
-- `crates/nexus-acp-host/src/skills.rs`
 
 ## Change obligations
 

@@ -2,10 +2,7 @@
 //! surface extracted from `apps/nexus42/src/commands/mcp/mod.rs` (V1.174 P0
 //! T5, AR-70/71/72), generic over an [`McpBackend`].
 //!
-//! Two concrete backends exist:
-//! - **Model A** (stdio child, `apps/nexus42`): a `DaemonClient`-loopback-HTTP
-//!   adapter — every `tools/list` is a live `GET /v1/daemon/tools` and every
-//!   `tools/call` is a live `POST …/tool-executions` (AR-71).
+//! One concrete backend exists:
 //! - **Model B** (embedded, `connect/mcp_embedded.rs`): an in-process adapter
 //!   over the same spine as direct function calls (DF-88).
 //!
@@ -102,8 +99,8 @@ pub enum ToolCallOutcome {
     NotAuthorized { tool_name: String },
 }
 
-/// The spine face a concrete MCP backend adapts (AR-71 Model A loopback
-/// HTTP; DF-88 Model B in-process function calls).
+/// The spine face a concrete MCP backend adapts (DF-88 Model B in-process
+/// function calls).
 ///
 /// The backend is responsible for resolving the live catalog and executing
 /// one tool through the spine, mapping the outcome into the
@@ -113,9 +110,8 @@ pub enum ToolCallOutcome {
 ///
 /// `advertise_tool_list_changed` reports whether the backend runs the AR-79
 /// catalog-watch loop and can deliver `notifications/tools/list_changed`.
-/// Model A (stdio child) overrides to `true`; the embedded server has no
-/// watcher (Model-A-only, AR-79 #5) and must not advertise a capability it
-/// never delivers.
+/// A backend without a watcher must not advertise a capability it never
+/// delivers; the embedded server keeps the default `false`.
 pub trait McpBackend: Send + Sync + 'static {
     /// Resolve the live catalog rows (same shape as `GET /v1/daemon/tools`).
     fn list_tools(&self) -> impl Future<Output = Result<Vec<CatalogRow>, McpError>> + Send;
@@ -129,7 +125,7 @@ pub trait McpBackend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<ToolCallOutcome, McpError>> + Send;
 
     /// Whether this backend delivers `notifications/tools/list_changed`
-    /// (AR-79). Default `false` — only the stdio child's watcher overrides.
+    /// (AR-79). Default `false`; a backend that runs a watcher overrides.
     fn advertise_tool_list_changed(&self) -> bool {
         false
     }
@@ -410,8 +406,8 @@ mod tests {
     fn get_info_advertises_list_changed_only_when_backend_delivers_it() {
         // AR-79 #4 (F-6): the advertisement must carry
         // `tools.listChanged: true` ONLY when the backend runs the catalog
-        // watcher. Model A (stdio child) overrides to `true`; the embedded
-        // server (no watcher) keeps the honest default `false`.
+        // watcher; the embedded server (no watcher) keeps the honest default
+        // `false`.
         let watcher = McpBridgeHandler {
             backend: StubBackend { advertise: true },
             policy: VisibilityPolicy::absent(),

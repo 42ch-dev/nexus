@@ -47,9 +47,9 @@ Placement rule: runnable product surfaces → `apps/`; reusable Rust libraries �
 | **Local** | Rust core authority, orchestration, agent host, Creator / memory, narrative, World KB, moment assembly, web/desktop UI | `nexus42` CLI direct calls + `nexus-runtime` Connect; the Electron/TS service serves `/v1/daemon/*` for browser/desktop |
 | **Cloud enhancement** | Platform HTTP, sync, registration, optional cloud context stage | CLI / `nexus-cloud-sync` — **never** through the local service HTTP |
 
-**Hard isolation:** the local service host must not depend on cloud sync or cloud-domain crates, and must not expose cloud HTTP or sync proxies. Local UI is part of the local line: it talks only to the local API and must not assume cloud-only product surfaces.
+**Hard isolation:** the local service host must not depend on cloud sync or cloud-domain logic, and must not expose cloud HTTP or sync proxies. Local UI is part of the local line: it talks only to the local API and must not assume cloud-only product surfaces.
 
-Operational actor for agents and orchestration is **`Creator`**. `User` / `Pairing` are platform-bridge concepts owned by the cloud domain.
+Operational actor for agents and orchestration is **`Creator`**. `User` / `Pairing` are platform-owned wire concepts; this repo keeps only schemas and generated types.
 
 ---
 

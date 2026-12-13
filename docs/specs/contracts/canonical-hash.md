@@ -34,6 +34,11 @@ Wire shapes: `schemas/platform/sync/` (`delta.schema.json`, `bundle.schema.json`
 
 Context Assembly / graph reads default to the **graph tag** unless stated otherwise.
 
+Workflow IR documents also expose a `content_hash`, and it is **not** this digest: it is
+BLAKE3 over the canonical IR plus the resolved member hashes, written as bare 64-character
+hex, and documented in [`workflow-ir-content-hash.md`](workflow-ir-content-hash.md). Never
+feed one to a consumer that expects the other.
+
 ### Golden vector (frozen)
 
 Do not change without updating platform golden tests and the OSS implementation crate

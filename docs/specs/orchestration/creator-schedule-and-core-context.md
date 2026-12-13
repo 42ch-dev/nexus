@@ -55,9 +55,9 @@ This document answers those five questions by defining **Creator Schedule** (que
 - **When all Schedules complete, creator returns to idle** — no hidden default loop (the `_system.maintenance` preset handles system housekeeping, which is not per-creator).
 - **In-flight input edits are accepted but do not preempt the current execution** — a user core-context edit (§9) writes a new `core_context` version; the running `Session` finishes the **current state's enter actions + exit evaluation** on the previous version and picks up the new version at the **next state transition**. This preserves the "core_context is stable during execution" guarantee while honouring user intent on the next cycle.
 - **`core_context` is immutable-versioned** — every derivation step produces a new `core_context_version` row; the Schedule holds a pointer to the current version; history is user-queryable.
-- **`iterated_experience` derivation is the preset `context_update` hook plus the `context.summarize` capability** — the capability (`crates/nexus-orchestration/src/capability/builtins/context_summarize.rs`) writes the reserved `kind: "llm_summarize"` derivation without schema migration.
+- **`iterated_experience` derivation is the preset `context_update` hook plus the `context.summarize` capability** — the capability (`crates/nexus-capability/src/builtins/context_summarize.rs`) writes the reserved `kind: "llm_summarize"` derivation without schema migration.
 - **Seed → first `core_context` semantics governed by preset** — preset YAML declares the initial-action behaviour; built-in presets default to "seed content becomes `core_context` v0 verbatim"; a preset may declare a one-shot LLM expansion step and the engine will execute it. **Durable roadmap:** DR-17.
-- **Trigger model**: on-demand triggers (`schedule start`, auto-advance, `timer.wait_until`) plus wall-clock / cron triggers via a hand-rolled clock poller in `crates/nexus-orchestration/src/scheduler/` using `cron` + `chrono-tz` (see [`crate-selection-best-practices.md`](../../../.agents/knowledge/crate-selection-best-practices.md) §2.7 for the four hard constraints this implementation satisfies).
+- **Trigger model**: on-demand triggers (`schedule start`, auto-advance, `timer.wait_until`) plus wall-clock / cron triggers via a hand-rolled clock poller in `crates/nexus-orchestration/src/schedule/` using `cron` + `chrono-tz` (see [`crate-selection-best-practices.md`](../../../.agents/knowledge/crate-selection-best-practices.md) §2.7 for the four hard constraints this implementation satisfies).
 - **Schedule and core_context types are local** — per [schemas-external-consumer-boundary.md](../architecture/schemas-external-consumer-boundary.md) §2, platform never observes these; they live as hand-coded Rust in `crates/nexus-contracts/src/local/schedule/` (or the appropriate local submodule).
 - **Auto-chain side-input** — inspiration append (`creator works inspire --note`, agent `nexus.work.patch`) and research KB writes during an active FL-E driver schedule produce new `core_context` versions or external KB artifacts but **must not** create a second active stage driver or cancel the current one. The running session completes the current state on the prior snapshot; enriched context is visible at the **next** state transition. See [creator-workflow.md](../creator/creator-workflow.md) §5.5.
 
@@ -228,7 +228,7 @@ Every Schedule has a strictly-increasing `CoreContextVersion` sequence beginning
 
 #### 6.3 `LlmSummarize` derivation kind
 
-- **`LlmSummarize`** — the `context.summarize` capability (`crates/nexus-orchestration/src/capability/builtins/context_summarize.rs`) emits this derivation kind. The enum is `#[non_exhaustive]` and the JSON serialized form uses tagged enums, so the addition required no schema migration. Storage and query endpoints handle this variant.
+- **`LlmSummarize`** — the `context.summarize` capability (`crates/nexus-capability/src/builtins/context_summarize.rs`) emits this derivation kind. The enum is `#[non_exhaustive]` and the JSON serialized form uses tagged enums, so the addition required no schema migration. Storage and query endpoints handle this variant.
 
 #### 6.4 What the engine actually prompts with
 
@@ -401,7 +401,7 @@ The LLM-driven `core_context` iteration handover is shipped: the reserved `LlmSu
 
 #### 11.1 What the capability adds
 
-- New capability `context.summarize` (`crates/nexus-orchestration/src/capabilities/context_summarize.rs`) that takes (current `core_context`, state execution trace, optional template) and writes a new `core_context_versions` row with `derivation_kind = 'llm_summarize'`.
+- New capability `context.summarize` (`crates/nexus-capability/src/builtins/context_summarize.rs`) that takes (current `core_context`, state execution trace, optional template) and writes a new `core_context_versions` row with `derivation_kind = 'llm_summarize'`.
 
 ### 13. Open Questions Deferred
 
@@ -419,7 +419,7 @@ Deferred. Schedule-level policy (who can author a preset that invokes a capabili
 
 #### OQ-6-extension — Cron / wall-clock triggers
 
-The `scheduled_at` column and the clock poller move `Pending` Schedules to `Running` when `now() >= scheduled_at` (subject to admission rules). Implemented in `crates/nexus-orchestration/src/scheduler/`; no schema migration is required.
+The `scheduled_at` column and the clock poller move `Pending` Schedules to `Running` when `now() >= scheduled_at` (subject to admission rules). Implemented in `crates/nexus-orchestration/src/schedule/`; no schema migration is required.
 
 #### OQ-S2 from schemas-boundary-v1 §9 — Schedule schema evolution policy
 
@@ -444,15 +444,14 @@ The normative constraints for this surface are stated in §Current state; a chan
 
 ## Where it lives
 
-- `crates/nexus-orchestration/src/capability/builtins/context_summarize.rs`
-- `crates/nexus-orchestration/src/scheduler/`
+- `crates/nexus-capability/src/builtins/context_summarize.rs`
+- `crates/nexus-orchestration/src/schedule/`
 - `crates/nexus-contracts/src/local/schedule/`
 - `apps/nexus-service`
 - `apps/nexus-service/src/server.ts`
 - `crates/nexus-core/src/owner/handle_ops.rs`
 - `crates/nexus-contracts/src/local/schedule/http.rs`
 - `crates/nexus-local-db/migrations/`
-- `crates/nexus-orchestration/src/capabilities/context_summarize.rs`
 
 ## Change obligations
 

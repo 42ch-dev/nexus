@@ -10,8 +10,6 @@ pub const MAX_HASH_LEN: usize = 64;
 pub const MAX_ENCODED_BODY: usize = 1_398_104; // ceil(1MiB * 4/3)
 /// Max serialized intent entries JSON length.
 pub const MAX_ENTRIES_JSON: usize = 512_000;
-/// Max stage/backup basename length.
-pub const MAX_BASENAME_LEN: usize = 256;
 
 /// Validate a manifest-relative path.
 ///
@@ -84,45 +82,4 @@ pub fn validate_entries_json_len(json: &str) -> Result<(), SessionError> {
         ));
     }
     Ok(())
-}
-
-/// Validate a private stage/backup basename.
-///
-/// # Errors
-///
-/// Returns [`SessionError::ManifestInvalid`] when the name is empty, exceeds
-/// [`MAX_BASENAME_LEN`], contains a separator or `..`, or lacks the reserved
-/// `.nexus-` prefix.
-pub fn validate_stage_basename(name: &str) -> Result<(), SessionError> {
-    if name.is_empty() || name.len() > MAX_BASENAME_LEN {
-        return Err(SessionError::ManifestInvalid(
-            "invalid stage basename".into(),
-        ));
-    }
-    if name.contains('/') || name.contains('\\') || name.contains("..") {
-        return Err(SessionError::ManifestInvalid(
-            "invalid stage basename".into(),
-        ));
-    }
-    if !name.starts_with(".nexus-") {
-        return Err(SessionError::ManifestInvalid(
-            "invalid stage basename".into(),
-        ));
-    }
-    Ok(())
-}
-
-/// Validate a durable-intent operation name.
-///
-/// # Errors
-///
-/// Returns [`SessionError::ManifestInvalid`] when `op` is not one of
-/// `create`, `modify`, or `delete`.
-pub fn validate_intent_op(op: &str) -> Result<(), SessionError> {
-    match op {
-        "create" | "modify" | "delete" => Ok(()),
-        _ => Err(SessionError::ManifestInvalid(format!(
-            "invalid intent op: {op}"
-        ))),
-    }
 }

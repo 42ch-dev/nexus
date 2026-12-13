@@ -402,10 +402,7 @@ const fn scan_protocol_key(kind: Option<&NexusAgentScanEntryProtocolKind>) -> &'
 /// an unusable command string. A registry that cannot be read yields no
 /// registry rows — never a fabricated candidate; native PATH rows stand on
 /// their own.
-async fn registry_scan_entries(
-    config: &AgentHostConfig,
-    probe_dirs: &[PathBuf],
-) -> Vec<NexusAgentScanEntry> {
+async fn registry_scan_entries(probe_dirs: &[PathBuf]) -> Vec<NexusAgentScanEntry> {
     let Ok(client) = nexus_acp_host::registry::RegistryClient::new() else {
         return Vec::new();
     };
@@ -415,7 +412,7 @@ async fn registry_scan_entries(
         return Vec::new();
     };
     let Ok(registry_entries) =
-        nexus_agent_host::discovery::acp_registry::entries_from_registry(config, &registry.agents)
+        nexus_agent_host::discovery::acp_registry::entries_from_registry(&registry.agents)
     else {
         return Vec::new();
     };
@@ -1369,7 +1366,7 @@ impl HostHandle {
                         let probe_dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
                             .map_or_default(|path| std::env::split_paths(&path).collect());
                         let native = native_scan_entries(&config, &probe_dirs).map_err(host_err)?;
-                        let registry = registry_scan_entries(&config, &probe_dirs).await;
+                        let registry = registry_scan_entries(&probe_dirs).await;
                         let entries = merge_scan_entries(native, registry);
                         Ok(CoreHostQueryResponse {
                             scan: Some(CoreHostQueryResponseScan { entries }),

@@ -31,8 +31,6 @@ pub mod cli;
 pub mod commands;
 pub mod config;
 #[cfg(feature = "cli")]
-pub mod context;
-#[cfg(feature = "cli")]
 pub(crate) mod core;
 #[cfg(feature = "cli")]
 pub mod creator_identity;

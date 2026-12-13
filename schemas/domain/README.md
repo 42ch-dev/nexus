@@ -5,7 +5,7 @@
 **Not** the Rust `nexus-domain` crate (retired). Logic crates import generated types from `nexus-contracts`:
 
 - Creator → `nexus-creator`
-- User / Pairing → `nexus-cloud-domain`
+- User / Pairing → wire schema here; generated types in `nexus-contracts` (platform-owned logic lives in `nexus-platform`)
 - Narrative / KB on wire → `nexus-narrative`, `nexus-knowledge`, etc.
 
 **Layout:** [schemas-directory-layout.md](../../docs/specs/architecture/schemas-directory-layout.md) §3.3.

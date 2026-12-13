@@ -6,6 +6,7 @@
 use crate::capability::model::{CapabilityDescriptor, CreateSessionRequest};
 use crate::error::{HostError, HostResult};
 use crate::ids::ProviderId;
+use nexus_contracts::local::acp::NexusInitializeResponse;
 
 /// Negotiated capabilities after merging static descriptor, runtime response,
 /// and policy.
@@ -46,6 +47,37 @@ pub const fn merge_provider_capabilities(
         set_model: static_descriptor.set_model && runtime_caps.set_model,
         set_mode: static_descriptor.set_mode && runtime_caps.set_mode,
         diagnostics: static_descriptor.diagnostics && runtime_caps.diagnostics,
+    }
+}
+
+/// Project the runtime-advertised subset of an ACP initialize response onto a
+/// static descriptor.
+///
+/// The ACP initialize response only speaks for the capabilities it
+/// advertises. Fields it does not advertise stay at their static, protocol-
+/// baseline value; the subsequent [`merge_provider_capabilities`] intersection
+/// turns an unadvertised runtime capability into `false`.
+#[must_use]
+pub const fn runtime_capabilities_from_initialize(
+    static_descriptor: &CapabilityDescriptor,
+    response: &NexusInitializeResponse,
+) -> CapabilityDescriptor {
+    let agent = &response.agent_capabilities;
+    CapabilityDescriptor {
+        text_prompt: static_descriptor.text_prompt,
+        streaming: static_descriptor.streaming,
+        cancellation: static_descriptor.cancellation,
+        session_restore: agent.load_session,
+        structured_tool_calls: static_descriptor.structured_tool_calls,
+        mcp_http: agent.mcp_capabilities.http,
+        mcp_sse: agent.mcp_capabilities.sse,
+        mcp_stdio: static_descriptor.mcp_stdio,
+        images: agent.prompt_capabilities.image,
+        audio: agent.prompt_capabilities.audio,
+        embedded_context: agent.prompt_capabilities.embedded_context,
+        set_model: static_descriptor.set_model,
+        set_mode: static_descriptor.set_mode,
+        diagnostics: static_descriptor.diagnostics,
     }
 }
 
@@ -186,6 +218,62 @@ mod tests {
         assert!(!merged.set_model, "static disabled should override");
         assert!(merged.streaming, "both enabled should remain");
         assert!(merged.set_mode, "acp_full declares stable set_mode");
+    }
+
+    #[test]
+    fn initialize_negotiation_downgrades_unadvertised_capabilities() {
+        let static_caps = CapabilityDescriptor::acp_full();
+        let response = NexusInitializeResponse {
+            protocol_version: nexus_contracts::local::acp::NexusProtocolVersion::v1(),
+            agent_capabilities: nexus_contracts::local::acp::NexusAgentCapabilities::default(),
+            agent_info: None,
+            auth_methods: vec![],
+        };
+        let runtime_caps = runtime_capabilities_from_initialize(&static_caps, &response);
+        let merged = merge_provider_capabilities(&static_caps, &runtime_caps);
+
+        assert!(!merged.session_restore);
+        assert!(!merged.images);
+        assert!(!merged.audio);
+        assert!(!merged.embedded_context);
+        assert!(!merged.mcp_http);
+        assert!(!merged.mcp_sse);
+        assert!(
+            merged.text_prompt,
+            "protocol-baseline text prompts remain advertised"
+        );
+    }
+
+    #[test]
+    fn initialize_negotiation_keeps_advertised_capabilities() {
+        let static_caps = CapabilityDescriptor::acp_full();
+        let agent = nexus_contracts::local::acp::NexusAgentCapabilities {
+            load_session: true,
+            prompt_capabilities: nexus_contracts::local::acp::NexusPromptCapabilities {
+                image: true,
+                embedded_context: true,
+                ..Default::default()
+            },
+            mcp_capabilities: nexus_contracts::local::acp::NexusMcpCapabilities {
+                http: true,
+                ..Default::default()
+            },
+        };
+        let response = NexusInitializeResponse {
+            protocol_version: nexus_contracts::local::acp::NexusProtocolVersion::v1(),
+            agent_capabilities: agent,
+            agent_info: None,
+            auth_methods: vec![],
+        };
+        let runtime_caps = runtime_capabilities_from_initialize(&static_caps, &response);
+        let merged = merge_provider_capabilities(&static_caps, &runtime_caps);
+
+        assert!(merged.session_restore);
+        assert!(merged.images);
+        assert!(merged.embedded_context);
+        assert!(merged.mcp_http);
+        assert!(!merged.audio);
+        assert!(!merged.mcp_sse);
     }
 
     #[test]

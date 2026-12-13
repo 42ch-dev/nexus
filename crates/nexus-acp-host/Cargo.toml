@@ -24,7 +24,7 @@ workspace = true
 # carries prompt errors on the session stream (`SessionMessage::
 # PromptResponse`). Stable protocol v1 only; `default = []` unchanged;
 # no `unstable_*` feature is enabled.
-agent-client-protocol = "~5.6.1"
+agent-client-protocol = "~5.7.0"
 tokio = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
@@ -35,8 +35,6 @@ anyhow = { workspace = true }
 dirs = { workspace = true }
 chrono = { workspace = true }
 tokio-util = { version = "0.7", features = ["compat"] }
-toml = "1.1"
-toml_edit = "0.25"
 nexus-contracts = { path = "../nexus-contracts" }
 # Unix signal handling for graceful shutdown (only on Unix platforms)
 [target.'cfg(unix)'.dependencies]
@@ -48,7 +46,7 @@ sysinfo = { version = "0.40.1", default-features = false, features = ["system"] 
 
 # v1.193 P2-T13: the `connect-client` feature retired with the Model A
 # `nexus_mcp_stdio_server` factory (deleted in P1-T6). The generic ACP
-# `mcp_servers` descriptors stay feature-free in `src/client.rs`/`skills.rs`.
+# `mcp_servers` descriptors stay feature-free in `src/client.rs`.
 
 [dev-dependencies]
 tokio = { workspace = true }

@@ -15,10 +15,6 @@ import {
 
 export type { ConflictField, ConflictReviewRow };
 
-/** @deprecated Prefer ConflictModalChromeProps — kept for existing wrappers. */
-export type ConflictModalBaseProps<T extends string = string> =
-  ConflictModalChromeProps<T>;
-
 /**
  * i18n-aware conflict modal shell. Supplies canvas-namespace defaults, then
  * delegates markup/a11y to {@link ConflictModalChrome}.
@@ -42,7 +38,7 @@ export function ConflictModalBase<T extends string = string>({
   reapplyLabel,
   keepEditingLabel,
   reviewLabel,
-}: ConflictModalBaseProps<T>) {
+}: ConflictModalChromeProps<T>) {
   const { t } = useTranslation('canvas');
 
   const localIds = new Set(localChanges.map((f) => f.id));

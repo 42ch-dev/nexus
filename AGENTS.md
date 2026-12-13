@@ -76,7 +76,6 @@ See linked AGENTS.md files for per-directory decision rules and invariants:
 | `crates/nexus-creator-memory/` | Memory pipeline, SOUL I/O | [`crates/nexus-creator-memory/AGENTS.md`](crates/nexus-creator-memory/AGENTS.md) |
 | `crates/nexus-knowledge/` | Knowledge entries (World KB + User) + reference sources | [`crates/nexus-knowledge/AGENTS.md`](crates/nexus-knowledge/AGENTS.md) |
 | `crates/nexus-narrative/` | Worlds, forks, timelines, manuscripts | [`crates/nexus-narrative/AGENTS.md`](crates/nexus-narrative/AGENTS.md) |
-| `crates/nexus-cloud-domain/` | User + pairing (cloud sync domain) | [`crates/nexus-cloud-domain/AGENTS.md`](crates/nexus-cloud-domain/AGENTS.md) |
 | `crates/nexus-moment-context-assembly/` | Per-moment context assembly | [`crates/nexus-moment-context-assembly/AGENTS.md`](crates/nexus-moment-context-assembly/AGENTS.md) |
 | `.mstar/` | Harness process directory (gitignored except `AGENTS.md`) | [`.mstar/AGENTS.md`](.mstar/AGENTS.md) |
 | `.agents/` | Code-agent skills + tracked knowledge and ADR results | [`.agents/AGENTS.md`](.agents/AGENTS.md) |

@@ -131,6 +131,33 @@ pub struct NexusAgentInfo {
     pub version: String,
 }
 
+/// Prompt capabilities advertised by the agent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NexusPromptCapabilities {
+    /// Whether the agent supports `image` prompt content.
+    #[serde(default)]
+    pub image: bool,
+    /// Whether the agent supports `audio` prompt content.
+    #[serde(default)]
+    pub audio: bool,
+    /// Whether the agent supports embedded context in prompts.
+    #[serde(default)]
+    pub embedded_context: bool,
+}
+
+/// MCP capabilities advertised by the agent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NexusMcpCapabilities {
+    /// Whether the agent supports HTTP MCP servers.
+    #[serde(default)]
+    pub http: bool,
+    /// Whether the agent supports SSE MCP servers.
+    #[serde(default)]
+    pub sse: bool,
+}
+
 ///
 /// This is a simplified view exposing only the fields Nexus consumers use.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +166,12 @@ pub struct NexusAgentCapabilities {
     /// Whether the agent supports `session/load`.
     #[serde(default)]
     pub load_session: bool,
+    /// Prompt content capabilities advertised by the agent.
+    #[serde(default)]
+    pub prompt_capabilities: NexusPromptCapabilities,
+    /// MCP transport capabilities advertised by the agent.
+    #[serde(default)]
+    pub mcp_capabilities: NexusMcpCapabilities,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -732,7 +765,10 @@ mod tests {
     fn nexus_initialize_response_roundtrip() {
         let resp = NexusInitializeResponse {
             protocol_version: NexusProtocolVersion::v1(),
-            agent_capabilities: NexusAgentCapabilities { load_session: true },
+            agent_capabilities: NexusAgentCapabilities {
+                load_session: true,
+                ..Default::default()
+            },
             agent_info: Some(NexusAgentInfo {
                 name: "claude-code".to_string(),
                 title: None,

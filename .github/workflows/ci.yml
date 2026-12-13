@@ -1069,7 +1069,6 @@ jobs:
               -p nexus-contracts
               -p nexus-home-layout
               -p nexus-local-db
-              -p nexus-cloud-domain
               -p nexus-config-metadata
               -p nexus-memory-conformance
               -p nexus-spoke-adapter

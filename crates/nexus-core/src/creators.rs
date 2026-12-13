@@ -978,10 +978,9 @@ fn update_identity_cache_display_name(
     save_identity_cache_unlocked(cache_path, &cache)
 }
 
-/// Write the identity cache to disk with an atomic temp-file + rename, under
-/// one exclusive lock.
-#[allow(dead_code)] // whole-cache write seam; the mutation path uses the locked RMW helper
-pub fn save_identity_cache(cache_path: &Path, cache: &serde_json::Value) -> CoreResult<()> {
+/// Test-only seed/reset write: production mutations use the locked RMW helper.
+#[cfg(test)]
+fn save_identity_cache(cache_path: &Path, cache: &serde_json::Value) -> CoreResult<()> {
     let _lock = IdentityCacheLock::acquire(cache_path)?;
     save_identity_cache_unlocked(cache_path, cache)
 }

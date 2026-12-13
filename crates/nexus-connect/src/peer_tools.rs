@@ -206,15 +206,6 @@ impl PeerToolRegistry {
         *self.config.lock().unwrap_or_else(PoisonError::into_inner) = config;
     }
 
-    /// Whether a config snapshot is wired.
-    #[must_use]
-    pub fn has_config(&self) -> bool {
-        self.config
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
-    }
-
     /// Admit one authenticated manifest.
     ///
     /// The whole-manifest validation runs FIRST: a failure ingests nothing and

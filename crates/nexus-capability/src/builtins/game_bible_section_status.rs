@@ -33,6 +33,7 @@ use super::novel_scaffold_sanitize::validate_work_ref;
 use super::work_commit::{commit_work_bytes, require_executor, resolve_works_dirs};
 use crate::{Capability, CapabilityError, WorkspaceExecutor};
 use async_trait::async_trait;
+use nexus_local_db::work_chapters::{frontmatter_region, FrontmatterRegion};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -107,27 +108,27 @@ pub fn validate_transition(from: &str, to: &str) -> Result<&'static str, Capabil
 ///
 /// V1.67 P2 (R-V160P1-QC1-W001): shared with `script.section_status.update`.
 pub fn parse_frontmatter(content: &str) -> Result<(Vec<String>, usize, usize), CapabilityError> {
-    let lines: Vec<&str> = content.lines().collect();
-    if lines.is_empty() || lines[0].trim() != "---" {
-        return Err(CapabilityError::InputInvalid(
+    match frontmatter_region(content) {
+        FrontmatterRegion::Absent => Err(CapabilityError::InputInvalid(
             "section file has no YAML frontmatter (missing opening ---)".into(),
-        ));
-    }
-    let mut end_idx = None;
-    for (i, line) in lines.iter().enumerate().skip(1) {
-        if line.trim() == "---" {
-            end_idx = Some(i);
-            break;
+        )),
+        FrontmatterRegion::Unclosed { .. } => Err(CapabilityError::InputInvalid(
+            "section file has unclosed YAML frontmatter (missing closing ---)".into(),
+        )),
+        FrontmatterRegion::Closed { header, region, .. } => {
+            let fm_lines: Vec<String> = region.lines().map(ToString::to_string).collect();
+            let end = header.lines().count() + fm_lines.len();
+            Ok((fm_lines, 0, end))
         }
     }
-    let end = end_idx.ok_or_else(|| {
-        CapabilityError::InputInvalid(
-            "section file has unclosed YAML frontmatter (missing closing ---)".into(),
-        )
-    })?;
+}
 
-    let fm_lines: Vec<String> = lines[1..end].iter().map(ToString::to_string).collect();
-    Ok((fm_lines, 0, end))
+fn line_ending(line: &str) -> &'static str {
+    if line.ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
 }
 
 /// Replace a frontmatter field value in the content.
@@ -141,40 +142,35 @@ pub fn replace_frontmatter_field(
     key: &str,
     new_value: &str,
 ) -> Result<String, CapabilityError> {
-    let mut result = String::with_capacity(content.len());
-    let mut in_frontmatter = false;
-    let mut found_first_delim = false;
+    let FrontmatterRegion::Closed {
+        header,
+        region,
+        closing,
+        body,
+    } = frontmatter_region(content)
+    else {
+        return Err(CapabilityError::InputInvalid(
+            "section file has no closed YAML frontmatter".into(),
+        ));
+    };
+
     let mut key_replaced = false;
-
-    for line in content.lines() {
+    let mut updated_region = String::with_capacity(region.len() + new_value.len());
+    for line in region.split_inclusive('\n') {
         let trimmed = line.trim();
-        if trimmed == "---" {
-            if found_first_delim {
-                in_frontmatter = false;
-            } else {
-                found_first_delim = true;
-                in_frontmatter = true;
-            }
-            result.push_str(line);
-            result.push('\n');
-            continue;
-        }
-
-        if in_frontmatter && trimmed.starts_with(key) {
+        if trimmed.starts_with(key) {
             if let Some(rest) = trimmed.strip_prefix(key) {
                 if rest.starts_with(':') || rest.trim_start().starts_with(':') {
-                    result.push_str(key);
-                    result.push_str(": ");
-                    result.push_str(new_value);
-                    result.push('\n');
+                    updated_region.push_str(key);
+                    updated_region.push_str(": ");
+                    updated_region.push_str(new_value);
+                    updated_region.push_str(line_ending(line));
                     key_replaced = true;
                     continue;
                 }
             }
         }
-
-        result.push_str(line);
-        result.push('\n');
+        updated_region.push_str(line);
     }
 
     if !key_replaced {
@@ -184,45 +180,31 @@ pub fn replace_frontmatter_field(
     }
 
     let now = chrono::Utc::now().to_rfc3339();
-    let mut final_result = String::with_capacity(result.len());
-    let mut in_fm = false;
-    let mut found_first = false;
-    let mut lu_replaced = false;
-
-    for line in result.lines() {
+    let mut final_region = String::with_capacity(updated_region.len() + now.len());
+    for line in updated_region.split_inclusive('\n') {
         let trimmed = line.trim();
-        if trimmed == "---" {
-            if found_first {
-                in_fm = false;
-            } else {
-                found_first = true;
-                in_fm = true;
-            }
-            final_result.push_str(line);
-            final_result.push('\n');
-            continue;
-        }
-        if in_fm && trimmed.starts_with("last_updated") {
+        if trimmed.starts_with("last_updated") {
             if let Some(rest) = trimmed.strip_prefix("last_updated") {
                 if rest.starts_with(':') || rest.trim_start().starts_with(':') {
-                    final_result.push_str("last_updated: ");
-                    final_result.push_str(&now);
-                    final_result.push('\n');
-                    lu_replaced = true;
+                    final_region.push_str("last_updated: ");
+                    final_region.push_str(&now);
+                    final_region.push_str(line_ending(line));
                     continue;
                 }
             }
         }
-        final_result.push_str(line);
-        final_result.push('\n');
+        final_region.push_str(line);
     }
 
     // simplify: `last_updated` is only rewritten when the author already declared it,
     // never inserted, because line-based editing cannot place a new field safely;
     // upgrade: when a full YAML parse layer replaces this line-based pass.
-    let _ = lu_replaced;
-
-    Ok(final_result)
+    let mut result = String::with_capacity(content.len() + new_value.len() + now.len());
+    result.push_str(header);
+    result.push_str(&final_region);
+    result.push_str(closing);
+    result.push_str(body);
+    Ok(result)
 }
 
 /// `game_bible.section_status.update` capability.
@@ -517,6 +499,41 @@ mod tests {
         assert!(updated.contains("section_status: accepted"));
         assert!(updated.contains("section_weight: important"));
         assert!(updated.contains("last_updated: "));
+    }
+
+    #[test]
+    fn block_scalar_delimiter_does_not_close_frontmatter() {
+        let content = "---\nnotes: |\n  ---\n  scene break\nsection_status: draft\nsection_weight: critical\n---\n# Overview\n";
+        assert_eq!(
+            extract_frontmatter_field(content, "section_status").unwrap(),
+            "draft"
+        );
+
+        let updated = replace_frontmatter_field(content, "section_status", "reviewed").unwrap();
+        assert!(updated.contains("section_status: reviewed"), "{updated}");
+        assert!(updated.contains("section_weight: critical"), "{updated}");
+        assert!(
+            updated.contains("  ---"),
+            "block content must survive: {updated}"
+        );
+        assert!(updated.contains("# Overview"), "{updated}");
+        assert_eq!(
+            updated.lines().filter(|line| *line == "---").count(),
+            2,
+            "{updated}"
+        );
+    }
+
+    #[test]
+    fn near_miss_delimiter_does_not_close_frontmatter() {
+        let content = "---\ntitle: T\n---foo\nsection_status: draft\n---\n# Overview\n";
+        assert_eq!(
+            extract_frontmatter_field(content, "section_status").unwrap(),
+            "draft"
+        );
+        let updated = replace_frontmatter_field(content, "section_status", "reviewed").unwrap();
+        assert!(updated.contains("---foo"), "{updated}");
+        assert!(updated.contains("section_status: reviewed"), "{updated}");
     }
 
     #[test]
