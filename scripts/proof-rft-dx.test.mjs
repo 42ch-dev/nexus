@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -298,21 +298,29 @@ test('ensureServiceRunning refuses when a bound port never becomes the service',
 test('scrubBootstrapTokenLine blanks the boot line in place and keeps later appends', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'proof-scrub-'));
   const log = join(dir, 'nexus-service.log');
+  const holder = await open(log, 'w+');
   try {
-    await writeFile(log, 'line-a\n[nexus-service] open: http://127.0.0.1:1/__bootstrap?token=t\nline-b\n');
-    const before = await stat(log);
+    await holder.write('line-a\n[nexus-service] open: http://127.0.0.1:1/__bootstrap?token=t\nline-b\n');
+    const before = await holder.stat();
     assert.equal(await scrubBootstrapTokenLine(log), true);
-    const after = await stat(log);
+    // The holder fd still sees the scrubbed bytes only if the inode survived.
+    const after = await holder.stat();
     assert.equal(after.ino, before.ino);
     assert.equal(after.size, before.size);
-    const text = await readFile(log, 'utf8');
+    const readAll = async length => {
+      const buf = Buffer.alloc(length);
+      await holder.read(buf, 0, length, 0);
+      return buf.toString('utf8');
+    };
+    const text = await readAll(after.size);
     assert.doesNotMatch(text, /token=t/);
     assert.match(text, /line-a/);
     assert.match(text, /line-b/);
-    await appendFile(log, 'line-c\n');
-    assert.match(await readFile(log, 'utf8'), /line-c/);
+    await holder.write('line-c\n', after.size);
+    assert.match(await readAll(after.size + 'line-c\n'.length), /line-c/);
     assert.equal(await scrubBootstrapTokenLine(log), false);
   } finally {
+    await holder.close();
     await rm(dir, { recursive: true, force: true });
   }
 });
