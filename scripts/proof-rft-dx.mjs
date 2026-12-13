@@ -3,7 +3,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { closeSync, openSync } from 'node:fs';
-import { access, chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { cpus, freemem, totalmem, arch, platform, release } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -248,24 +248,33 @@ const SERVICE_ENTRY_RELATIVE = 'apps/nexus-service/dist/main.js';
 const SERVICE_LOG_RELATIVE = '.dev/nexus-service.log';
 
 /**
- * Drop the service boot line: its URL carries a single-use bootstrap token, and
- * no token may outlive that use on disk (auth-session invariant).
+ * Blank the service boot line: its URL carries a single-use bootstrap token, and
+ * no token may outlive that use on disk (auth-session invariant). The line is
+ * overwritten in place at the same length so the service's open fd keeps
+ * appending to this inode.
  */
 export async function scrubBootstrapTokenLine(logPath) {
-  let text;
+  let buf;
   try {
-    text = await readFile(logPath, 'utf8');
+    buf = await readFile(logPath);
   } catch {
     return false;
   }
-  if (!text.includes('[nexus-service] open: ')) return false;
-  const kept = text
-    .split('\n')
-    .filter(line => !line.includes('[nexus-service] open: '))
-    .join('\n');
-  const tmp = `${logPath}.scrub`;
-  await writeFile(tmp, kept, { mode: 0o600 });
-  await rename(tmp, logPath);
+  const needle = Buffer.from('[nexus-service] open: ');
+  let index = buf.indexOf(needle);
+  if (index === -1) return false;
+  while (index !== -1) {
+    const newline = buf.indexOf(0x0a, index);
+    const end = newline === -1 ? buf.length : newline;
+    buf.fill(0x20, index, end);
+    index = buf.indexOf(needle, end);
+  }
+  const handle = await open(logPath, 'r+');
+  try {
+    await handle.write(buf, 0, buf.length, 0);
+  } finally {
+    await handle.close();
+  }
   return true;
 }
 

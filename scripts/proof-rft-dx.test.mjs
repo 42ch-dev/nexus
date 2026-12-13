@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -295,16 +295,22 @@ test('ensureServiceRunning refuses when a bound port never becomes the service',
   );
 });
 
-test('scrubBootstrapTokenLine drops the boot line and keeps the rest', async () => {
+test('scrubBootstrapTokenLine blanks the boot line in place and keeps later appends', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'proof-scrub-'));
   const log = join(dir, 'nexus-service.log');
   try {
     await writeFile(log, 'line-a\n[nexus-service] open: http://127.0.0.1:1/__bootstrap?token=t\nline-b\n');
+    const before = await stat(log);
     assert.equal(await scrubBootstrapTokenLine(log), true);
+    const after = await stat(log);
+    assert.equal(after.ino, before.ino);
+    assert.equal(after.size, before.size);
     const text = await readFile(log, 'utf8');
     assert.doesNotMatch(text, /token=t/);
     assert.match(text, /line-a/);
     assert.match(text, /line-b/);
+    await appendFile(log, 'line-c\n');
+    assert.match(await readFile(log, 'utf8'), /line-c/);
     assert.equal(await scrubBootstrapTokenLine(log), false);
   } finally {
     await rm(dir, { recursive: true, force: true });
