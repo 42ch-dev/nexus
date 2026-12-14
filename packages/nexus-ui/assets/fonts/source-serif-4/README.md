@@ -36,7 +36,7 @@ served at runtime.
 
 1. `npm pack @fontsource/source-serif-4@5.2.9` (or fetch the tarball from the npm registry).
 2. Extract; copy `package/files/source-serif-4-latin-{400,600}-normal.woff2` into this directory.
-3. Copy the same two files into `apps/web/public/fonts/source-serif-4/` and `apps/design-studio/public/fonts/source-serif-4/`.
+3. Copy the same two files into `apps/web/public/fonts/source-serif-4/`.
 4. Verify `shasum -a 256` matches the table above; re-measure the gzip gate.
 5. Bump the pinned version in this README if the acquisition version changes.
 

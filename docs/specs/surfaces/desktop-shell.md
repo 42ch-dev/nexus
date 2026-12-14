@@ -214,7 +214,6 @@ The normative constraints for this surface are stated in §Current state; a chan
 ## Where it lives
 
 - `apps/web`
-- `apps/design-studio`
 - `packages/nexus-ui`
 - `apps/desktop-electron/resources/product.json`
 - `schemas/daemon-api/agent-host/{scan-request,scan-response}.schema.json`

@@ -112,7 +112,7 @@ Apps that consume `@42ch/nexus-ui` should run `pnpm --filter @42ch/nexus-ui run 
 - Shared pipeline: `tooling/design-tokens` — `@nexus/design-tokens` exports `tailwind.preset.ts` + generated `src/tokens.css`; consumer command `pnpm --filter @nexus/design-tokens generate|check`.
 - Brand package: `packages/nexus-ui` — `@42ch/nexus-ui` exports generated `theme.css`, `tokens` (`logoVariants`, `logoSquareVariants`, `logoCompactMarkHeightPx`), generated `brandColors`, logo SVGs, `<NexusLogo>` / `<NexusMark>` / Studio `<NexusLogoVariant>`.
 - Web implementation: `apps/web` consumes `@nexus/design-tokens` + `@42ch/nexus-ui`; shell `NexusLogo` wrapper imports `logo-primary-square.svg` at `logoShellHeightPx`; the deep-ink titlebar uses `logo-white.svg` at `logoCompactMarkHeightPx`.
-- Gallery consumer: `apps/design-studio` — read-only Vite SPA visualizing every token scale + brand VI + primitives (promoted, `@web-*` extracts, transitional `@web-ui/*`) + Voice/Surface fixtures; runs without the daemon; not embedded in `nexus42`.
+- Gallery consumer: formerly `apps/design-studio`, a read-only Vite SPA visualizing every token scale + brand VI + primitives; retired 2026-12-14. Visual review is now against the design contract and prototype handoff (root `AGENTS.md` § UI Component Policy).
 
 ---
 
