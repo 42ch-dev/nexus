@@ -1,17 +1,16 @@
 ---
-module: apps/design-studio
+module: apps/web
 date: 2026-09-10
-last_updated: 2026-10-12
+last_updated: 2026-12-14
 problem_type: test_failure
 category: test-failures
 severity: medium
 symptoms:
-  - "pnpm --filter design-studio test failed 181 App tests with ReferenceError: ResizeObserver is not defined"
+  - "An App test suite failed en masse with ReferenceError: ResizeObserver is not defined"
   - "The failures appeared only in the jsdom environment; the browser behavior was correct"
 root_cause: "A mount effect constructed `new ResizeObserver(...)` unconditionally to keep a measured CSS variable in sync. jsdom implements no ResizeObserver, so every test that rendered the shell threw during commit."
 resolution_type: code_fix
 tags:
-  - design-studio
   - jsdom
   - resizeobserver
   - environment-parity
@@ -21,7 +20,7 @@ tags:
 
 # jsdom regressions: a browser-only API constructed unconditionally
 
-> **Status: fixed** — the construction is guarded (`if (typeof ResizeObserver === 'undefined') return;`) after the initial measurement in `apps/design-studio/src/App.tsx`, so the App suite renders the shell again.
+> **Status: fixed** — the construction is guarded (`if (typeof ResizeObserver === 'undefined') return;`) after the initial measurement, so the App suite renders the shell again.
 
 ## Problem
 
@@ -42,13 +41,13 @@ The sticky-header offset fix (measure `header.offsetHeight`, publish it as a CSS
 Measure first, then guard only the construction:
 
 ```tsx
-const syncStickyHeaderOffset = () => {
+const syncHeaderOffset = () => {
   document.documentElement.style.setProperty(
-    '--studio-sticky-header-offset',
+    '--header-offset',
     `${header.offsetHeight}px`,
   );
 };
-syncStickyHeaderOffset();                       // always: initial value is correct
+syncHeaderOffset();                             // always: initial value is correct
 
 if (typeof ResizeObserver === 'undefined') {    // jsdom / older runtimes
   return;                                       // no observation, no crash
@@ -68,4 +67,3 @@ The measured value is produced by a plain read of `offsetHeight`, which exists e
 - Keep the first measurement outside capability guards; guard only the construction/observation.
 - Do not paper over missing browser APIs with test-environment stubs on shared chrome; fix the component so it degrades honestly.
 - Treat a mass test failure (dozens/hundreds of tests from one effect) as one root cause, not as flakiness.
-- Related: [studio-sticky-header-wrapped-overlap.md](../ui-bugs/studio-sticky-header-wrapped-overlap.md) (the change that introduced the observer).

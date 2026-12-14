@@ -36,4 +36,4 @@ applies_when:
 ## Related
 
 - DESIGN.md / DESIGN.dark.md `components.badge-status-pill`
-- Design Studio `/components` Soft/Solid matrices
+- Visualization `/components` Soft/Solid matrices

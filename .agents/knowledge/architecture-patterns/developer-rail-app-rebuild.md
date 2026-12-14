@@ -13,7 +13,7 @@ Rebuilding an `apps/web` rail app to the post-2026-10-22 generation standard (si
 3. **Registry wiring**: repoint the `AppDef.load` dynamic import in `lib/app-registry.ts`; AppId/route/icon unchanged. Entrance rules (`entrance-registry.ts`) keep the route row; delete modal-era rows.
 4. **Visual review** (repo convention: every new visual surface, both themes, all variants — root `AGENTS.md` § UI Component Policy). Settle tokens and primitive styling against the design contract, and hand off journeys and states through the prototype flow; the fixture gallery that used to serve this step was retired on 2026-12-14, so a presentational extract now renders in the App's tests instead.
 5. **Locale parity**: the `locale-parity.test.ts` already registers all rail namespaces — verify, never modify. Chrome copy is assembled in the page and passed down; fixture copy is literal.
-6. **Fixture tests must pin instance identity**: a chrome mounted N times in a gallery needs per-instance ids — derive ids with React `useId()` inside the chrome (self-consistent `htmlFor`/`id`), and assert pairwise-distinct ids with a negative check (reverting to the hardcoded id must turn the test red). Lesson: PR #444 Greptile round (validate-preset) and v1.221 QC (caps filter) both caught hardcoded ids.
+6. **Fixture tests must pin instance identity**: a chrome mounted N times in a fixture grid or test needs per-instance ids — derive ids with React `useId()` inside the chrome (self-consistent `htmlFor`/`id`), and assert pairwise-distinct ids with a negative check (reverting to the hardcoded id must turn the test red). Lesson: PR #444 Greptile round (validate-preset) and v1.221 QC (caps filter) both caught hardcoded ids.
 
 ## Traps learned
 

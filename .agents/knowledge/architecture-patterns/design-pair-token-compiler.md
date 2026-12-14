@@ -6,9 +6,8 @@ category: architecture-patterns
 severity: high
 applies_when:
   - "Changing the DESIGN.md / DESIGN.dark.md projection pipeline (token compile, generated CSS, brand snapshot)"
-  - "Adding, renaming, or retiring a token family that must reach tokens.css, the Tailwind preset, or the Studio dev server"
-  - "Reviewing a dev-server integration that compiles repo-root design sources in memory"
-  - "Diagnosing an edit that does not show up in the Studio gallery or in the shipped CSS"
+  - "Adding, renaming, or retiring a token family that must reach tokens.css or the Tailwind preset"
+  - "Diagnosing an edit that does not show up in the shipped CSS"
 tags:
   - design-tokens
   - design-md
@@ -66,17 +65,6 @@ Malformed input surfaces as a Vite error overlay in dev and a non-zero exit from
 - References embedded in longer strings resolve in place — e.g. `color-mix(in srgb, {colors.green-700} 16%, transparent)` becomes a concrete `color-mix(…)` string.
 - Compound recipes of the form `'{typography.X} @ {colors.Y}'` project **the color member** to their existing `--color-*` property; neither the object nor the literal `@` text may reach CSS.
 - `{fontSizeOf}`-style extraction rules read one member of a referenced role (e.g. a wizard label token projects only the referenced role's `fontSize`).
-
-### Historical: the same compiler inside the retired Studio Vite plugin
-
-The Studio app and its `plugins/design-tokens.ts` were retired on 2026-12-14; nothing in the tree serves compiled CSS through a Vite plugin today, and `apps/web/vite.config.ts` uses `react()` only. The record stays because the mechanics apply to any dev server that must serve the DESIGN pair without a build step:
-
-- `resolveId` maps `@nexus/design-tokens/tokens.css` and `@42ch/nexus-ui/theme.css` to virtual ids; `load`/`transform` return freshly compiled CSS and rewrite the literal `@import` lines in `src/index.css`. No raw YAML reaches the browser and no source file is written during HMR.
-- The compiled pair is memoized so one page load compiles at most once (an uncached compile per load/transform was a review finding).
-- DESIGN files live at the repo root, **outside** Studio's watch root: register them explicitly with `server.watcher.add([...])` and compare normalized absolute paths on `add`/`change`/`unlink`.
-- On invalidation, invalidate **every** CSS module id — both virtual modules and the Studio entry CSS whose cached transform embeds the compiled tokens. Invalidating only the virtual modules leaves the stale entry transform in place.
-- On a document (HTML) request, reset the compile cache and invalidate the CSS graph **without** sending `full-reload` from that request path (that path is already a fresh navigation; sending a reload loops). This is the missed-watch safety net for manual reloads.
-- Malformed DESIGN input throws inside `load`/`transform` → Vite overlay; the plugin never keeps last-good tokens.
 
 ## Why This Matters
 

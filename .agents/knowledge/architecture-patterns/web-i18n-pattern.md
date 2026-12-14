@@ -173,12 +173,3 @@ dual-SSOT page copy under both `shell.json` and a page namespace. When migrating
 remove page-specific keys from `shell.json` and place them in the dedicated
 namespace file. `shell.json` should contain only route/chrome/not-found/daemon/
 profile/health keys.
-
-### Historical: design-studio test setup (V1.113 P2)
-
-The gallery was retired on 2026-12-14, so no live test environment needs this.
-Kept because the pattern recurs in any harness that mounts `apps/web`
-presentational modules outside the App: a test environment that imports
-`@web-setup/*` modules using `useTranslation()` must initialize i18next
-(`@/lib/i18n/config`) and reset the locale to `en` in `beforeEach`; fixture agent
-IDs must match `COMMON_AGENT_PRIORITY` for agent cards to render in a grid.
