@@ -66,7 +66,6 @@ The corpus is organized by subject area under `docs/specs/<class>/`. Every page 
 | [`architecture/schemas-directory-layout.md`](architecture/schemas-directory-layout.md) | `schemas/` Directory Layout (External-Consumer Contracts) |
 | [`architecture/schemas-external-consumer-boundary.md`](architecture/schemas-external-consumer-boundary.md) | Schemas — External-Consumer Boundary |
 | [`architecture/spoke-adapter-architecture.md`](architecture/spoke-adapter-architecture.md) | Spoke Adapter Architecture |
-| [`architecture/spoke-memory-conformance-staging.md`](architecture/spoke-memory-conformance-staging.md) | Spoke Memory Conformance Staging |
 | [`architecture/spoke-memory-provider-binding.md`](architecture/spoke-memory-provider-binding.md) | Spoke Memory Provider Binding |
 | [`architecture/world-kb-runtime-architecture.md`](architecture/world-kb-runtime-architecture.md) | World KB Runtime Architecture |
 

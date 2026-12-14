@@ -63,7 +63,6 @@ See linked AGENTS.md files for per-directory decision rules and invariants:
 | `crates/nexus-execution/` | Port-driven durable run engine — run driver/coordinator, scheduler ownership, run-event rings, workspace session/commit primitives | [`crates/nexus-execution/AGENTS.md`](crates/nexus-execution/AGENTS.md) |
 | `crates/nexus-home-layout/` | `~/.nexus42/` path layout | [`crates/nexus-home-layout/AGENTS.md`](crates/nexus-home-layout/AGENTS.md) |
 | `crates/nexus-local-db/` | Local database layer | [`crates/nexus-local-db/AGENTS.md`](crates/nexus-local-db/AGENTS.md) |
-| `crates/nexus-memory-conformance/` | Independent durable SPOKE memory provider fixture; test-only N3 conformance | [`crates/nexus-memory-conformance/AGENTS.md`](crates/nexus-memory-conformance/AGENTS.md) |
 | `crates/nexus-orchestration/` | Orchestration engine | [`crates/nexus-orchestration/AGENTS.md`](crates/nexus-orchestration/AGENTS.md) |
 | `crates/nexus-preset/` | Pure preset authoring/source-file domain shared by core + orchestration | [`crates/nexus-preset/AGENTS.md`](crates/nexus-preset/AGENTS.md) |
 | `crates/nexus-provider-conformance/` | Provider-neutral normalized `HostEvent` stream conformance; CI/test-only | [`crates/nexus-provider-conformance/AGENTS.md`](crates/nexus-provider-conformance/AGENTS.md) |
