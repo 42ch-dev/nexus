@@ -69,10 +69,6 @@
       "files": [
         "apps/desktop-electron/scripts/compose-app-icon.mjs",
         "apps/desktop-electron/scripts/package.mjs",
-        "apps/desktop-electron/scripts/proof-contract-fixtures.mjs",
-        "apps/desktop-electron/scripts/proof-decision.mjs",
-        "apps/desktop-electron/scripts/proof-maintenance.mjs",
-        "apps/desktop-electron/scripts/proof-runtime.mjs",
         "apps/desktop-electron/scripts/verify-package.mjs",
         "apps/desktop-electron/src/native-smoke.mjs",
         "packages/nexus-native/scripts/build.mjs",

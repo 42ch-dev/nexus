@@ -19,7 +19,7 @@ tags:
   - tsconfig-error
   - build-order
   - evidence-capture
-last_updated: 2026-10-12
+last_updated: 2026-12-14
 ---
 
 # A lint/warning baseline is only a baseline if it was measured in a healthy checkout
@@ -56,7 +56,7 @@ Landed gate (`typescript-checks` job): build workspace type dependencies in depe
 3. **Detect the degraded state before trusting the number.** The tell is *error-severity* or *program-level* failure, not a warning count: type-dependent families firing on files that read fine, plus `tsconfig-error` rows. Recipe per affected project: `tsc -p <tsconfig> --noEmit` (`error TS2688` = missing type library), `tsgolint --tsconfig <tsconfig> --list-files` (`error creating TS program`), `readlink -f` on the package's `node_modules/@types/node` (a dangling link prints nothing / exits non-zero), and md5 of the `tsconfig` across checkouts to rule configuration out.
 4. **Attribute the delta bucket by bucket, and only accept the arithmetic if it closes.** "55 environment-independent + 33 main-only = 88" is the form that turns a suspicious number into a diagnosis. A bucket you cannot name is a bucket you have not explained.
 5. **Classify each row before choosing a disposition.** Environment artifact → no edit, no override, no residual (repair the environment). Build-order artifact → repair the build step. Real finding → repair. Override only when the root cause cannot be repaired, scoped to the smallest item that works, with a tracked residual. Here, the per-file `no-console` list is the existing bounded policy applied to individually evidenced files; the four pre-existing `no-redundant-type-constituents` file exceptions stayed untouched; no `apps/web/**` override was created.
-6. **Keep the gate on the root invocation.** `oxlint .` is what CI runs and what the baseline describes. Narrower scopes are not comparable: on pristine, identical content and configuration, `require-array-sort-compare` fired on `apps/desktop-electron/scripts/proof-contract.mjs:469` under directory-, file-list- and single-file scope but was absent from the root run (`:264` only). The mechanism is type-aware scope: that path lies outside every tsconfig `include`, so the type context differs by invocation shape (which exact program each mode builds is internal to the tool and was not observable). Size work from the root run; treat a file-scoped count as a different measurement.
+6. **Keep the gate on the root invocation.** `oxlint .` is what CI runs and what the baseline describes. Narrower scopes are not comparable: on pristine, identical content and configuration, `require-array-sort-compare` fired on `apps/desktop-electron/scripts/proof-contract.mjs:469` (file retired in v1.277; observation kept as recorded, not re-measured) under directory-, file-list- and single-file scope but was absent from the root run (`:264` only). The mechanism is type-aware scope: that path lies outside every tsconfig `include`, so the type context differs by invocation shape (which exact program each mode builds is internal to the tool and was not observable). Size work from the root run; treat a file-scoped count as a different measurement.
 7. **Do not claim byte-for-byte reproducibility you did not get.** Independent re-runs produced identical diagnostic row *sets* (equal multiset, compared programmatically) with different capture *bytes* — diagnostic row order and the wrapper `start_time` differ. Say "identical diagnostic row sets"; a hash of a capture is provenance, not a reproducibility claim.
 8. **Retain the causal evidence as raw, hash-pinned captures.** Every capture records checkout, `HEAD`, `git status --short`, an environment fingerprint (here: the `@types/node` link targets and the presence of the gitignored workspace `dist` outputs), the verbatim command, its exit code, stdout and stderr; hashes live in the machine-readable inventory. This was not a nicety: the first round's artifact conclusion rested on prose and was raised as a review finding, and after the captures existed, re-review narrowed three prose claims that the captures did not support (e.g. the worktree `tsc` runs are *not* uniformly silent — `nexus-native` exits 0, while `desktop-electron` exits 1 with four `TS2307` rows for unbuilt workspace packages, a different root cause from the dangling types).
 
@@ -101,6 +101,7 @@ ls -l apps/desktop-electron/node_modules/@types/node packages/nexus-native/node_
 ### Invocation-scope control (why the gate is the root run)
 
 ```bash
+# scope-control rows recorded on proof-contract.mjs, retired in v1.277; kept as history, not re-measured
 oxlint --format json .                                             # proof-contract.mjs: :264 only
 oxlint --format json apps/desktop-electron/scripts/                # :264 and :469
 oxlint --format json apps/desktop-electron/scripts/proof-contract.mjs   # :264 and :469
