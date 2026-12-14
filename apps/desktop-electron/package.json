@@ -11,7 +11,7 @@
     "dev:web": "node scripts/dev.mjs --mode web",
     "package": "node scripts/package.mjs",
     "proof:native-smoke": "node src/native-smoke.mjs",
-    "test:lifecycle": "pnpm run build && node --test tests/lifecycle-harness.mjs",
+    "test:lifecycle": "pnpm run build && node --test tests/lifecycle-harness.test.mjs",
     "icons": "node scripts/compose-app-icon.mjs"
   },
   "dependencies": {

@@ -241,4 +241,4 @@ jobs:
           test -s packages/nexus-native-darwin-arm64/native/nexus_core_node.node
 
       - name: Run desktop clean-home tests
-        run: node --test apps/desktop-electron/tests/*.test.mjs
+        run: node --test apps/desktop-electron/tests/*.test.mjs apps/desktop-electron/scripts/*.test.mjs
