@@ -14,7 +14,6 @@ tags:
   - min-w-0
   - local-scroll
   - fixtures
-  - design-studio
   - viewport-acceptance
 ---
 

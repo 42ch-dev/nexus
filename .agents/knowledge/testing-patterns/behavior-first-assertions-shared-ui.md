@@ -13,7 +13,6 @@ tags:
   - assertions
   - implementation-pins
   - nexus-ui
-  - design-studio
   - jsdom
 ---
 

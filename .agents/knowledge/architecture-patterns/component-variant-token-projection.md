@@ -12,7 +12,6 @@ tags:
   - tailwind-preset
   - compound-variants
   - check-tokens
-  - design-studio
 applies_when:
   - "migrating a component library's raw color-mix/opacity utilities into projected semantic tokens"
   - "auditing whether a token family landed through the full pipeline"
