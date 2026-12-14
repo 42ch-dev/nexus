@@ -60,6 +60,7 @@ The corpus is organized by subject area under `docs/specs/<class>/`. Every page 
 | [`architecture/entity-scope-model.md`](architecture/entity-scope-model.md) | Nexus Entity Scope Model |
 | [`architecture/holder-governance.md`](architecture/holder-governance.md) | Actor Holder Governance |
 | [`architecture/local-runtime-boundary.md`](architecture/local-runtime-boundary.md) | Nexus Local Runtime Boundary |
+| [`architecture/memory-retirement.md`](architecture/memory-retirement.md) | Memory Retirement — Surface Inventory and Placeholder Contract |
 | [`architecture/overview.md`](architecture/overview.md) | Nexus Architecture |
 | [`architecture/rust-core-service-boundary.md`](architecture/rust-core-service-boundary.md) | Rust Core Service Boundary |
 | [`architecture/schemas-directory-layout.md`](architecture/schemas-directory-layout.md) | `schemas/` Directory Layout (External-Consumer Contracts) |
