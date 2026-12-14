@@ -21,7 +21,7 @@ The six kinds and their totals: six crates or modules, 39 schema files (38 under
 - **The HTTP layer is the only placeholder seam.** `MEMORY_ROUTES` in `apps/nexus-service/src/memory.ts` answers for every memory read, and the web surface renders what the service answers. A UI-only empty state is not a placeholder: it cannot be told apart from a healthy pipeline with no rows.
 - **DDL stays Nexus-owned.** `crates/nexus-local-db/migrations/` remains the only writer of `state.db` DDL and stays append-only with its writer-registration guards; no stage hands migration authority to another repository.
 - **The MindCore repository is out of bounds.** No stage edits, copies from, or vendors MindCore sources, and no page here assumes its internal model — only that a provider port can be implemented behind the product-facing pipeline.
-- **A table or route leaves only when its consumer count reaches zero.** The counts below are the gate: a row with a live consumer is not removable, and an exit that says otherwise is not an exit.
+- **A table leaves only when the drop gate reads zero.** No table is dropped while any surviving consumer names it, reads it or writes it; the gate in `### 4. Database tables` is the check, and the exit is `names=0 reads=0 writes=0` for every dropped name. A route row leaves only when its consumer count reaches zero.
 - **A destructive drop needs a verified backup.** The migrations are append-only and have no down path, so dropping a table is a separate change with a restore-verified `state.db` backup as its precondition, and the migration test's expected-table list changes in that change and no earlier.
 - **The placeholder status code is open.** Q1 is unanswered; this page records the candidate answers and one recommendation, and no stage may pick a code by implementing first.
 - **Every count on this page comes from the command's output.** The commands are part of the contract, not illustration.
@@ -31,9 +31,9 @@ The six kinds and their totals: six crates or modules, 39 schema files (38 under
 - `crates/nexus-memory-provider/`, `crates/nexus-memory-conformance/`, `crates/nexus-creator-memory/`, `crates/nexus-embedding/`, `crates/nexus-knowledge/` — the crates; `crates/nexus-core/src/memory.rs`, `memory_binding.rs`, `memory_selection.rs` — the core module.
 - `schemas/daemon-api/memory/`, `schemas/daemon-api/characters/{memory,soul,tom}/`, `schemas/domain/memory.schema.json` — the wire and domain schemas.
 - `apps/nexus-service/src/memory.ts` — `MEMORY_ROUTES`; `docs/specs/contracts/daemon-api-consumers.md` — the endpoint-to-consumer map.
-- `crates/nexus-local-db/migrations/` — the memory tables; `crates/nexus-local-db/src/` — their writers; `crates/nexus-local-db/tests/migrations_apply.rs` — the expected-table list.
+- `crates/nexus-local-db/migrations/` — the memory tables; `crates/nexus-local-db/src/` — their local consumers; `crates/nexus-local-db/tests/migrations_apply.rs` — the expected-table list.
 - `apps/web/src/App.tsx`, `apps/web/src/pages/memory-page.tsx`, `apps/web/src/components/memory/`, `apps/web/src/api/queries.ts`, `apps/web/src/lib/nexus/browser-client.ts` — the web surface.
-- `apps/nexus42/src/commands/creator/{memory,character,soul}.rs` — the CLI families; `apps/nexus42/tests/creator_memory_remote.rs` — the pinned-provider CLI cohort.
+- `apps/nexus42/src/commands/creator/{memory,character,soul}.rs` — the CLI families; `apps/nexus42/tests/creator_memory_remote.rs` — the pinned-provider CLI cohort; root `Cargo.toml` — the workspace member list; `.github/workflows/ci.yml` — the package selectors and the memory-remote job.
 - `.agents/adr/proposed/architecture/2026-12-14-memory-retirement-before-mindcore.md` — the direction record; `tooling/check-docs-specs.py` — the corpus guard.
 
 ## Change obligations
@@ -41,7 +41,7 @@ The six kinds and their totals: six crates or modules, 39 schema files (38 under
 - **Surface change.** Adding, moving or removing a memory surface reruns its kind's command and updates the row and the total in the same change. A row for a deleted surface is deleted, never annotated.
 - **Stage lands.** A stage that completes moves its rows out of this page in the same change, because the page describes the present state; the record of the decision stays in the ADR.
 - **Placeholder answer changes.** A change to the answer in `## Placeholder contract` updates [Daemon API Consumers](../contracts/daemon-api-consumers.md) and [Daemon API Surface Conventions](../runtime/daemon-api-surface-conventions.md) in the same change.
-- **Table retires.** Dropping a memory table takes a restore-verified `state.db` backup, an append-only migration, the matching edit to `crates/nexus-local-db/tests/migrations_apply.rs`, and the removal of the row here — one change, and it is not the same change that rewrites the writer.
+- **Table retires.** Dropping a memory table takes the gate at zero for that name, a restore-verified `state.db` backup, an append-only migration, the matching edit to `crates/nexus-local-db/tests/migrations_apply.rs`, and the removal of the row here — one change, and it is not the same change that removes the code that names the table.
 - **Page retires.** When the last stage lands and a spec describes the port, delete this page and move the ADR to `implemented/`; do not keep a history sibling.
 
 ## Surface inventory
@@ -69,10 +69,10 @@ printf 'binding files=%s core-src=%s core-tests=%s conformance-tests=%s\n' \
 
 | Surface | Source lines | Manifest dependents | Stage |
 |---|---|---|---|
-| `crates/nexus-memory-provider` | 16,093 | 3 — `nexus-core` (production), `nexus-memory-conformance` and `nexus42` (test-only) | S5 |
+| `crates/nexus-memory-provider` | 16,093 | 3 — `nexus-core` (production), `nexus-memory-conformance` and `nexus42` (test-only) | S5a |
 | `crates/nexus-memory-conformance` | 24,941 src + 37,167 tests | 1 — `nexus42` (test-only) | S2 |
-| `crates/nexus-creator-memory` | 5,303 | 7 — `nexus-core`, `nexus-capability`, `nexus-core-node`, `nexus-execution`, `nexus-orchestration`, `nexus42`, and the S5 target `nexus-memory-provider` | S4 |
-| `crates/nexus-core/src/memory.rs` | 6,389 | 10 files name `MemoryProviderBinding`: five `nexus-core` sources, one core test, four conformance tests | S5 |
+| `crates/nexus-creator-memory` | 5,303 | 7 — `nexus-core`, `nexus-capability`, `nexus-core-node`, `nexus-execution`, `nexus-orchestration`, `nexus42`, and the S5a target `nexus-memory-provider` | S4 |
+| `crates/nexus-core/src/memory.rs` | 6,389 | 10 files name `MemoryProviderBinding`: five `nexus-core` sources, one core test, four conformance tests | S5a |
 | `crates/nexus-embedding` | 591 | 0 — no manifest names it | S3 (state only) |
 | `crates/nexus-knowledge` | 6,070 | 9 | not staged |
 
@@ -89,6 +89,7 @@ done
 printf '%-38s %s\n' daemon-api-total \
   "$(find schemas/daemon-api/{memory,characters/memory,characters/soul,characters/tom} -name '*.json' | wc -l)"
 printf '%-38s %s\n' domain "$(ls schemas/domain/memory.schema.json | wc -l)"
+printf '%-38s %s\n' total "$(( $(find schemas/daemon-api/{memory,characters/memory,characters/soul,characters/tom} -name '*.json' | wc -l) + 1 ))"
 ```
 
 | Surface | Files | Route rows it backs | Stage |
@@ -119,79 +120,108 @@ grep 'family=memory' docs/specs/contracts/daemon-api-consumers.md \
 
 | Method | Path (normalized) | Map file hits | Disposition | Stage |
 |---|---|---|---|---|
-| POST | `/v1/daemon/characters/{param}/memory/pending-review` | 2 | keep | S3, ended in S4a |
-| GET | `/v1/daemon/characters/{param}/memory/pending-review` | 0 (deferred to POST) | keep | S3, ended in S4a |
-| GET | `/v1/daemon/characters/{param}/memory/pending-review/count` | 2 | keep | S3, ended in S4a |
-| DELETE | `/v1/daemon/characters/{param}/memory/pending-review/{param}` | 2 | keep | S3, ended in S4a |
-| POST | `/v1/daemon/characters/{param}/memory/review` | 2 | keep | S3, ended in S4a |
-| GET | `/v1/daemon/characters/{param}/memory/fragments` | 2 | keep | S3, ended in S4a |
-| POST | `/v1/daemon/characters/{param}/memory/fragments/{param}:promote` | 2 | keep | S3, ended in S4a |
-| POST | `/v1/daemon/characters/{param}/soul/reflect` | 2 | keep | S3, ended in S4a |
-| POST | `/v1/daemon/characters/{param}/tom` | 2 | keep | S3, ended in S4a |
-| GET | `/v1/daemon/characters/{param}/tom` | 0 (deferred to POST) | keep | S3, ended in S4a |
-| POST | `/v1/daemon/memory/pending-review` | 5 | keep | S3, ended in S4a |
-| GET | `/v1/daemon/memory/pending-review` | 0 (deferred to POST) | keep | S3, ended in S4a |
-| GET | `/v1/daemon/memory/pending-review/count` | 5 | keep | S3, ended in S4a |
-| DELETE | `/v1/daemon/memory/pending-review/{param}` | 5 | keep | S3, ended in S4a |
-| POST | `/v1/daemon/memory/review` | 4 | keep | S3, ended in S4a |
-| GET | `/v1/daemon/memory/fragments` | 6 | keep | S3, ended in S4a |
-| POST | `/v1/daemon/memory/soul/reflect` | 5 | keep | S3, ended in S4a |
+| POST | `/v1/daemon/characters/{param}/memory/pending-review` | 2 | keep | S3, ended in S4 |
+| GET | `/v1/daemon/characters/{param}/memory/pending-review` | 0 (deferred to POST) | keep | S3, ended in S4 |
+| GET | `/v1/daemon/characters/{param}/memory/pending-review/count` | 2 | keep | S3, ended in S4 |
+| DELETE | `/v1/daemon/characters/{param}/memory/pending-review/{param}` | 2 | keep | S3, ended in S4 |
+| POST | `/v1/daemon/characters/{param}/memory/review` | 2 | keep | S3, ended in S4 |
+| GET | `/v1/daemon/characters/{param}/memory/fragments` | 2 | keep | S3, ended in S4 |
+| POST | `/v1/daemon/characters/{param}/memory/fragments/{param}:promote` | 2 | keep | S3, ended in S4 |
+| POST | `/v1/daemon/characters/{param}/soul/reflect` | 2 | keep | S3, ended in S4 |
+| POST | `/v1/daemon/characters/{param}/tom` | 2 | keep | S3, ended in S4 |
+| GET | `/v1/daemon/characters/{param}/tom` | 0 (deferred to POST) | keep | S3, ended in S4 |
+| POST | `/v1/daemon/memory/pending-review` | 5 | keep | S3, ended in S4 |
+| GET | `/v1/daemon/memory/pending-review` | 0 (deferred to POST) | keep | S3, ended in S4 |
+| GET | `/v1/daemon/memory/pending-review/count` | 5 | keep | S3, ended in S4 |
+| DELETE | `/v1/daemon/memory/pending-review/{param}` | 5 | keep | S3, ended in S4 |
+| POST | `/v1/daemon/memory/review` | 4 | keep | S3, ended in S4 |
+| GET | `/v1/daemon/memory/fragments` | 6 | keep | S3, ended in S4 |
+| POST | `/v1/daemon/memory/soul/reflect` | 5 | keep | S3, ended in S4 |
 
 The map counts **files that mention a path**, so 14 rows carry a positive count and 3 rows are not their path's first row and defer to it; every row reports `nexus42=0`, because the CLI reaches these operations through the core rather than over `/v1/daemon`. Two rows answer `201` (`POST …/memory/pending-review`); every other row keeps the family default. The three Character `soul/reflect` and `tom` rows print `schema=characters` in the map because its prefix rule matches `/v1/daemon/characters/` first; their files sit in `characters/soul/` and `characters/tom/` per the previous section.
 
 ### 4. Database tables
 
+Two measurements. The first counts the table names and how many have a local `nexus-local-db` reference; the second is the drop gate — per name, every surviving occurrence, every read and every write outside the migrations.
+
 ```bash
-tables=$(grep -rhoE 'CREATE TABLE (IF NOT EXISTS )?[a-z_]+' crates/nexus-local-db/migrations \
+all=$(grep -rhoE 'CREATE TABLE (IF NOT EXISTS )?[a-z_]+' crates/nexus-local-db/migrations \
   | sed -E 's/CREATE TABLE (IF NOT EXISTS )?//' | sort -u | grep -iE 'memory|soul|review')
-printf 'distinct CREATE names=%s\n' "$(printf '%s\n' "$tables" | wc -l)"
-live=$(printf '%s\n' "$tables" | grep -viE '(_new|_tombstone)$')
-printf 'live names=%s\n' "$(printf '%s\n' "$live" | wc -l)"
+live=$(printf '%s\n' "$all" | grep -viE '(_new|_tombstone)$')
+printf 'distinct CREATE names=%s live names=%s\n' \
+  "$(printf '%s\n' "$all" | wc -l)" "$(printf '%s\n' "$live" | wc -l)"
+local=0; none=0
 for t in $live; do
   if git grep -qE "(^|[^a-z_])$t([^a-z_]|$)" -- 'crates/nexus-local-db/src' \
-      ':!crates/nexus-local-db/src/version.rs'; then
-    echo "writer local-db $t"
-  else
-    echo "writer external $t"
-  fi
-done | sort
+      ':!crates/nexus-local-db/src/version.rs'; then local=$((local+1)); else none=$((none+1)); fi
+done
+printf 'local-db references=%s no local-db references=%s\n' "$local" "$none"
+
+WRITE='(INSERT[[:space:]]+INTO|UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+'
+EXCL=(':!crates/nexus-local-db/migrations' ':!crates/nexus-local-db/src/version.rs')
+for t in $live; do
+  n=$(git grep -hE "(^|[^a-z_])$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL[@]}" | wc -l)
+  w=$(git grep -hE "$WRITE$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL[@]}" | wc -l)
+  r=$(git grep -hE "(FROM|JOIN)[[:space:]]+$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL[@]}" \
+        | grep -vE "$WRITE$t" | wc -l)
+  printf '%-34s names=%-3s reads=%-3s writes=%s\n' "$t" "$n" "$r" "$w"
+done
 ```
 
-| Table | Writer | Cohort | Stage |
-|---|---|---|---|
-| `memory_spaces`, `memory_subjects`, `memory_grants`, `memory_receipts`, `memory_profiles`, `memory_provider_meta`, `memory_journal`, `memory_reflections` | none in `crates/nexus-local-db/src` — written by `crates/nexus-memory-provider/src/storage.rs` and `crates/nexus-core/src/memory.rs` under the writer protocol | provider, external writer (8) | S5 |
-| `memory_candidates`, `memory_records` | provider and core, plus remote-binding dependency facts in `actor_world_binding.rs` | provider, shared writer (2) | S5 |
-| `memory_fragments`, `memory_pending_review`, `memory_soul_narratives`, `soul_meta` | `memory_fragment.rs`, `pending_review.rs`, `soul_narrative.rs`, `creators.rs`, `character_soul_meta.rs` | Creator (4) | S4b |
-| `character_memory_fragments`, `character_memory_pending_review`, `character_soul_narratives`, `character_soul_meta` | `character_memory_fragment.rs`, `character_pending_review.rs`, `character_soul_narrative.rs`, `character_soul_meta.rs`, plus `character.rs` and `actor_world_binding.rs` | Character (4) | S4b |
-| `remote_binding_memory_admissions`, `remote_binding_memory_objects` | `actor_world_binding.rs` | binding metadata (2) | S5 |
+The gate's three columns mean: `names` is every line outside the migrations and the schema-version log that mentions the name, including dynamic references a SQL pattern cannot see (the `CREATOR_RETAINED_TABLES` list, a test helper, a comment); `reads` is `FROM`/`JOIN` lines naming it; `writes` is `INSERT INTO`/`UPDATE`/`DELETE FROM` lines naming it. **A drop may land only when all three read zero for that name**, so the gate cannot pass while a surviving SQL path — or a retained-table list, or a test — still names it.
 
-The command prints 22 distinct `CREATE` names and 20 live ones: the two excluded names are rebuild artifacts, not tables — `memory_soul_narratives_new` is the temp table two column-list-copy migrations create and drop, and `memory_receipts_tombstone` is the source table of the receipt rebuild. Its writer loop prints 12 tables with a `nexus-local-db/src` writer and 8 without: the 8 are the provider tables whose only writer is the provider crate, and the 2 shared ones are provider tables that `actor_world_binding.rs` also names when it records which candidate and record a binding depended on. That shared reference is why the two binding-metadata tables retire in S5 and not in S4b: their rows name provider record ids, so they have nothing to point at once the provider tables go.
+| Table | Cohort | Local references | Now (names/reads/writes) | Drops in |
+|---|---|---|---|---|
+| `memory_fragments` | Creator | read+write DAOs, plus provider legacy reads | 70/29/7 | S5b |
+| `memory_pending_review` | Creator | read+write DAOs, plus the core dismissal lookup and provider legacy reads | 52/20/5 | S5b |
+| `memory_soul_narratives` | Creator | read+write DAO, plus provider legacy reads | 29/6/4 | S5b |
+| `soul_meta` | Creator | name only — its DAO is retired and only the retained-table list and tests mention it | 11/0/0 | S5b |
+| `character_memory_fragments` | Character | read+write DAOs, plus provider legacy reads | 63/23/12 | S5b |
+| `character_memory_pending_review` | Character | read+write DAOs, plus provider legacy reads | 66/19/11 | S5b |
+| `character_soul_narratives` | Character | read+write DAO | 33/11/6 | S5b |
+| `character_soul_meta` | Character | read+write DAO | 10/2/3 | S5b |
+| `memory_candidates` | provider, shared | **read-only** — `actor_world_binding.rs` selects them in the removal gate and never writes them | 50/31/8 | S5b |
+| `memory_records` | provider, shared | **read-only** — same, selects only | 55/35/10 | S5b |
+| `memory_spaces` | provider, external writer | none | 13/6/4 | S5b |
+| `memory_subjects` | provider, external writer | none | 15/4/3 | S5b |
+| `memory_grants` | provider, external writer | none | 14/5/4 | S5b |
+| `memory_receipts` | provider, external writer | none | 50/27/10 | S5b |
+| `memory_profiles` | provider, external writer | none | 13/7/3 | S5b |
+| `memory_provider_meta` | provider, external writer | none | 31/8/7 | S5b |
+| `memory_journal` | provider, external writer | none | 46/27/7 | S5b |
+| `memory_reflections` | provider, external writer | none | 4/3/1 | S5b |
+| `remote_binding_memory_admissions` | binding metadata | read+write in `actor_world_binding.rs` | 11/4/5 | S5b |
+| `remote_binding_memory_objects` | binding metadata | read+write in `actor_world_binding.rs` | 14/8/5 | S5b |
 
-No table is dropped in S1–S3. A table's stage is its writer's stage, and the drop itself is a separate change (S4b, S5) whose precondition is a restore-verified `state.db` backup.
+The command prints 22 distinct `CREATE` names and 20 live ones: the two excluded names are rebuild artifacts, not tables — `memory_soul_narratives_new` is the temp table two column-list-copy migrations create and drop, and `memory_receipts_tombstone` is the source table of the receipt rebuild. Its second block prints the reference split as numbers, not labels: 12 tables have a reference inside `crates/nexus-local-db/src` and 8 have none.
+
+The "Local references" column is deliberately not "writer". Two of the twelve local references are **read dependencies only**: `actor_world_binding.rs` selects `memory_candidates` and `memory_records` when it decides whether a binding may be removed, and no `nexus-local-db` statement inserts, updates or deletes either row kind. The binding-metadata tables are the reverse case — they are written locally, which is why their rows outlive the provider until S5b. `soul_meta` is the vestigial case: nothing reads or writes it any more, and it is still named by the Creator-retained-table list, so the gate keeps it alive until that list changes.
+
+No table is dropped before S5b. The eight Creator and Character tables lose their writers in S4 (the port) and their last readers in S5a (the provider's legacy bridge and the core dismissal refusal), and every name reaches `names=0 reads=0 writes=0` only then; the ten provider tables and the two binding tables follow the same gate in S5a.
 
 ### 5. UI routes
 
 ```bash
+comp=$(find apps/web/src/components/memory -name '*.tsx' ! -name '*.test.tsx' | wc -l)
+tst=$(find apps/web/src/components/memory -name '*.test.tsx' | wc -l)
+rd=$(grep -cE '^export function use(PendingReviews|PendingReviewCount|MemoryFragments|SoulNarrative)\(' apps/web/src/api/queries.ts)
+mut=$(grep -cE '^export function use(DeletePendingReview|ReviewMemory|ReflectSoulNarrative)\(' apps/web/src/api/queries.ts)
+ch=$(grep -cE '^ *`/v1/daemon/characters/\$\{encodeURIComponent\(characterId\)\}/(memory/|soul/reflect|tom)' apps/web/src/lib/nexus/browser-client.ts)
+cr=$(grep -cE "('/v1/daemon/memory/|\`/v1/daemon/memory/)" apps/web/src/lib/nexus/browser-client.ts)
 printf 'route=%s page-lines=%s\n' \
   "$(git grep -c 'path="memory"' -- 'apps/web/src/App.tsx' | cut -d: -f2)" \
   "$(wc -l < apps/web/src/pages/memory-page.tsx)"
-printf 'components=%s tests=%s\n' \
-  "$(find apps/web/src/components/memory -name '*.tsx' ! -name '*.test.tsx' | wc -l)" \
-  "$(find apps/web/src/components/memory -name '*.test.tsx' | wc -l)"
-printf 'hooks read=%s mutation=%s\n' \
-  "$(grep -cE '^export function use(PendingReviews|PendingReviewCount|MemoryFragments|SoulNarrative)\(' apps/web/src/api/queries.ts)" \
-  "$(grep -cE '^export function use(DeletePendingReview|ReviewMemory|ReflectSoulNarrative)\(' apps/web/src/api/queries.ts)"
-printf 'client calls character=%s creator=%s\n' \
-  "$(grep -cE '^ *`/v1/daemon/characters/\$\{encodeURIComponent\(characterId\)\}/(memory/|soul/reflect|tom)' apps/web/src/lib/nexus/browser-client.ts)" \
-  "$(grep -cE "('/v1/daemon/memory/|\`/v1/daemon/memory/)" apps/web/src/lib/nexus/browser-client.ts)"
+printf 'components=%s tests=%s components-tests=%s\n' "$comp" "$tst" "$((comp + tst))"
+printf 'hooks read=%s mutation=%s hooks-total=%s\n' "$rd" "$mut" "$((rd + mut))"
+printf 'client calls character=%s creator=%s client-calls-total=%s\n' "$ch" "$cr" "$((ch + cr))"
 ```
 
 | Surface | Count | Reads memory data | Stage |
 |---|---|---|---|
 | Route `memory` in `App.tsx` → `MemoryPage` | 1 route, 70-line page | page-level `useActiveCreatorId` gate only | S3, ended in S4 |
-| `components/memory/` | 5 source components, 2 tests | 3 sections, each with loading / empty / error / populated states | S3, ended in S4 |
-| `api/queries.ts` hooks | 4 reads (`usePendingReviews`, `usePendingReviewCount`, `useMemoryFragments`, `useSoulNarrative`) and 3 mutations (`useReviewMemory`, `useDeletePendingReview`, `useReflectSoulNarrative`) | yes | S3, ended in S4 |
-| `lib/nexus/browser-client.ts` call sites | 16 — 10 Character-scoped (`memory/*`, `soul/reflect`, `tom`) and 6 Creator-scoped | yes | S3, ended in S4 |
+| `components/memory/` | 5 source components, 2 tests, 7 files | 3 sections, each with loading / empty / error / populated states | S3, ended in S4 |
+| `api/queries.ts` hooks | 4 reads (`usePendingReviews`, `usePendingReviewCount`, `useMemoryFragments`, `useSoulNarrative`) and 3 mutations (`useReviewMemory`, `useDeletePendingReview`, `useReflectSoulNarrative`), 7 in all | yes | S3, ended in S4 |
+| `lib/nexus/browser-client.ts` call sites | 10 Character-scoped (`memory/*`, `soul/reflect`, `tom`) and 6 Creator-scoped, 16 in all | yes | S3, ended in S4 |
 
 The 16 client call sites cover 16 of the 17 route rows. The missing one is `POST /v1/daemon/memory/pending-review`: create is producer-only, so the SPA never issues it, and the map's 5 file hits on that row come from the shared path (the GET, count and delete calls live in the same file). The page renders three data sections plus one no-creator empty state; each section's failure mode today is `ErrorState` with a retry and each zero-row mode is `EmptyState`, which is why option 1 below cannot express a retirement.
 
@@ -219,28 +249,28 @@ done
 
 | Family | Subcommands | Stage |
 |---|---|---|
-| `creator memory` | 14 — `list`, `create`, `show`, `edit`, `delete`, `review`, `fragments`, `pending-list`, `pending` (nested `count`), `pending-show`, `pending-dismiss`, `migrate-legacy`, `capture`, `provider` (`show`, `use`) | S4a |
-| `creator character memory` | 7 — `capture`, `pending-list`, `pending-count`, `pending-dismiss`, `review`, `fragments`, `promote` | S4a |
-| `creator soul` | 6 — `init`, `show`, `edit-personality`, `validate`, `push-personality`, `refresh-experience` | S4a |
+| `creator memory` | 14 — `list`, `create`, `show`, `edit`, `delete`, `review`, `fragments`, `pending-list`, `pending` (nested `count`), `pending-show`, `pending-dismiss`, `migrate-legacy`, `capture`, `provider` (`show`, `use`) | S4 |
+| `creator character memory` | 7 — `capture`, `pending-list`, `pending-count`, `pending-dismiss`, `review`, `fragments`, `promote` | S4 |
+| `creator soul` | 6 — `init`, `show`, `edit-personality`, `validate`, `push-personality`, `refresh-experience` | S4 |
 
-The CLI does own memory: 27 subcommands across three enum blocks, plus the one nested `creator memory pending count`, and the three blocks cost two, one and two consumer files inside `apps/nexus42/src` — the family module that dispatches them, plus `creator/mod.rs` for two of the three. `creator/moment_directive.rs` matches the string only in a serialized `memory: None` field and owns no memory command. Every subcommand reaches the core directly and none calls `/v1/daemon`, which is why they share their writer's stage rather than the routes' stage.
+The CLI does own memory: 27 subcommands across three enum blocks, plus the one nested `creator memory pending count`, and the three blocks cost two, one and two consumer files inside `apps/nexus42/src` — the family module that dispatches them, plus `creator/mod.rs` for two of the three. `creator/moment_directive.rs` matches the string only in a serialized `memory: None` field and owns no memory command. Every subcommand reaches the core directly and none calls `/v1/daemon`, which is why they share their writer's stage rather than the routes' stage; `migrate-legacy` goes with the legacy bridge it drives, in S5a.
 
 ## Retirement stages
 
-Five stages, ordered provider-ward first. Each row names its files, an exit another reviewer can run, and the rollback that returns the tree to the previous stage. S4 lands as two changes (`S4a` port, `S4b` drop) because the drop is destructive; the stage table names both.
+Five stages, ordered provider-ward first. S5 lands as two changes — `S5a` removes the code that names the tables, `S5b` drops them — because the drops are the only destructive change and may not share a commit with the code that proves them unnecessary. Each row names its files, an exit another reviewer can run, and the rollback that returns the tree to the previous stage.
 
 | Stage | What moves | Files | Exit | Rollback |
 |---|---|---|---|---|
 | **S1 — record** | No runtime file. The inventory, the stage contract and the direction record land together. | `docs/specs/architecture/memory-retirement.md`, its row in `docs/specs/README.md`, `.agents/adr/proposed/architecture/2026-12-14-memory-retirement-before-mindcore.md` | `python3 tooling/check-docs-specs.py` exits 0; `mstar-harness lint .agents/adr/proposed/architecture/2026-12-14-memory-retirement-before-mindcore.md --type adr --profile mstar` exits 0; `git diff --stat -- '*.rs' '*.ts' '*.tsx' '*.json' '*.yml'` prints nothing; `git status --porcelain` lists exactly those three paths | Delete the two new files and revert the one index row in `docs/specs/README.md`; the README itself stays |
-| **S2 — conformance** | Delete `nexus-memory-conformance` and the only thing that compiles against it: the remote arm of the pinned-provider CLI cohort. The provider stays: `nexus-core` is its production consumer until S5, so its crate, manifest, workspace, lockfile and dev-test cleanup belong to S5. | `crates/nexus-memory-conformance/`, `Cargo.toml` (members), `apps/nexus42/Cargo.toml` (dev-dependency), `apps/nexus42/tests/creator_memory_remote.rs` (the `#[cfg(feature = "memory-remote")] mod remote` arm and its fixture seeding), `.github/workflows/ci.yml` (the conformance step and the target's remote leg) | `cargo metadata --no-deps --format-version 1` no longer lists `nexus-memory-conformance`; `cargo test -p nexus42 --test creator_memory_remote --no-run` and `cargo test -p nexus42 --features memory-remote --test creator_memory_remote --no-run` both pass with the arm gone; `git grep -n 'nexus-memory-conformance' -- '*/Cargo.toml' '.github'` returns nothing; `cargo metadata` still lists `nexus-memory-provider` (S5's job) | Restore the crate and its dev-dependency from the previous commit and the removed test arm with it; no database and no manifest outside `nexus42` moved |
+| **S2 — conformance** | Delete `nexus-memory-conformance`, its workspace membership and the only thing that compiles against it: the remote arm of the pinned-provider CLI cohort. The provider stays: `nexus-core` is its production consumer until S5a. | `crates/nexus-memory-conformance/`, root `Cargo.toml` (the `crates/nexus-memory-conformance` member), `apps/nexus42/Cargo.toml` (the dev-dependency), `apps/nexus42/tests/creator_memory_remote.rs` (the `#[cfg(feature = "memory-remote")] mod remote` arm — the only direct `nexus_memory_provider` and `nexus_memory_conformance` imports in that file are inside it), `.github/workflows/ci.yml` (the `-p nexus-memory-conformance` package selector in the `core` group and the dedicated conformance step, plus the target's remote leg) | `cargo metadata --no-deps --format-version 1` no longer lists `nexus-memory-conformance`; `cargo test -p nexus42 --test creator_memory_remote --no-run` and `cargo test -p nexus42 --features memory-remote --test creator_memory_remote --no-run` both pass; `git grep -n 'nexus-memory-conformance' -- '*/Cargo.toml' '.github'` returns nothing; `cargo metadata` still lists `nexus-memory-provider` | Restore the crate, its root `Cargo.toml` member entry, the `nexus42` dev-dependency, the removed test arm, the CI package selector and the two removed job steps; no database moved |
 | **S3 — placeholder** | Implement the recommended answer in `MEMORY_ROUTES` and mount its state in the web memory surface. The 17 routes keep their tier, auth and paths; only the body and status change. | `apps/nexus-service/src/memory.ts`, `apps/web/src/pages/memory-page.tsx`, `apps/web/src/components/memory/`, `apps/web/src/api/queries.ts`, `docs/specs/contracts/daemon-api-consumers.md`, `docs/specs/runtime/daemon-api-surface-conventions.md` | A `curl` against a running service reproduces the contract's status and body for both a Creator-scoped and a Character-scoped route, and the web surface renders its documented state instead of `EmptyState` | Revert the route handlers and the page state; the route rows in the consumer map return to `keep` with no body change |
-| **S4a — creator memory as a port** | Turn `nexus-creator-memory` into a port whose implementation is the MindCore-backed adapter, migrate its six product dependents, and end the placeholder: the routes answer through the port and the page renders its normal sections again. No table drops. | `crates/nexus-creator-memory/`, the six dependents' call sites, `apps/nexus42/src/commands/creator/`, `apps/nexus-service/src/memory.ts`, `apps/web/src/pages/memory-page.tsx`, `apps/web/src/components/memory/` | `git grep -n 'nexus-creator-memory' -- '*/Cargo.toml'` still lists all seven dependents (the port keeps its import path); each dependent's tests pass; a `curl` gets a real memory body on one Creator-scoped and one Character-scoped route and the page renders its sections; the adapter's writes enter through the caller's guarded transaction | Revert the port, the dependents' call sites and the service/web change together; the tables are untouched, so the previous state is code-only |
-| **S4b — Creator and Character tables** | Drop the eight Creator and Character tables whose writers left in S4a. Precondition: a restore-verified `state.db` backup. | a new append-only migration, `crates/nexus-local-db/src/` (the retired writer modules), `crates/nexus-local-db/tests/migrations_apply.rs` (its expected-table list drops the three Creator names it asserts today — `soul_meta`, `memory_pending_review`, `memory_fragments` — and gains absence assertions for the other five), this page's rows | After `cargo test -p nexus-local-db --test migrations_apply`, the migrated `sqlite_master` contains none of the eight Creator and Character names and still contains the ten provider and two binding tables; `git grep -n -e character_memory_fragments -e memory_pending_review -- 'crates/nexus-local-db/src'` returns nothing | Restore the backup — the append-only migration has no down path — and revert the migration and the assertion change together; S4a's code rollback alone does not return the data |
-| **S5 — core semantics** | Remove provider selection and the adapter from `nexus-core`, delete `nexus-memory-provider` with that edge plus its test-only consumers and this page's remaining rows, and drop the ten provider tables and the two binding-metadata tables that name their ids. Precondition for the drop: a restore-verified `state.db` backup. | `crates/nexus-core/src/memory_selection.rs`, `memory_binding.rs`, `service.rs`, `memory.rs`, `home.rs`, `crates/nexus-core/Cargo.toml`, `crates/nexus-memory-provider/`, `apps/nexus42/Cargo.toml` and `apps/nexus42/tests/creator_memory_remote.rs` (the target's last arm), `Cargo.lock`, `.github/workflows/ci.yml` (the remaining memory-remote steps), a new append-only migration, `crates/nexus-local-db/tests/migrations_apply.rs`, `.agents/adr/` move | `git grep -n 'MemoryProviderSelection' -- 'crates/nexus-core/src'` returns nothing; `git grep -n 'nexus-memory-provider' -- '*/Cargo.toml'` returns nothing; `cargo metadata --no-deps --format-version 1` lists neither deleted crate; the migrated `sqlite_master` contains none of the twelve remaining tables; the ADR is in `implemented/` | Restore the modules, the re-export and the three consumers (`home.rs`, `memory_remote.rs`, `service.rs` — five source files name the type in all) and restore the database from the backup; the drop has no down path |
+| **S4 — creator memory as a port** | Turn `nexus-creator-memory` into a port whose implementation is the MindCore-backed adapter, migrate its six product dependents, retire the Creator-side DAOs the port no longer calls, and end the placeholder: the routes answer through the port and the page renders its normal sections. No table drops. | `crates/nexus-creator-memory/`, the six dependents' call sites, `apps/nexus42/src/commands/creator/`, `crates/nexus-local-db/src/` (the Creator DAOs `memory_fragment.rs`, `pending_review.rs`, `soul_narrative.rs` and their callers), `apps/nexus-service/src/memory.ts`, `apps/web/src/pages/memory-page.tsx`, `apps/web/src/components/memory/` | `git grep -n 'nexus-creator-memory' -- '*/Cargo.toml'` still lists all seven dependents (the port keeps its import path); each dependent's tests pass; a `curl` gets a real memory body on one Creator-scoped and one Character-scoped route and the page renders its sections; the gate still prints nonzero reads for the eight Creator and Character tables, because the provider's legacy bridge and the core dismissal refusal still read them — that is why the drops are not here | Revert the port, the dependents' call sites, the retired DAOs and the service/web change together; the tables are untouched, so the previous state is code-only |
+| **S5a — core semantics** | Remove provider selection and the adapter from `nexus-core`, delete `nexus-memory-provider` with every manifest, workspace, lockfile, test and CI edge it still has, remove the last code that names a memory table (the provider's legacy bridge and the local-db binding-metadata SQL), and close the record. No table drops. | `crates/nexus-core/src/memory_selection.rs`, `memory_binding.rs`, `service.rs`, `memory.rs`, `home.rs`, `crates/nexus-core/Cargo.toml`, `crates/nexus-memory-provider/`, root `Cargo.toml` (the `crates/nexus-memory-provider` member), `apps/nexus42/Cargo.toml` (the dev-dependency and the `memory-remote` wiring), `apps/nexus42/tests/creator_memory_remote.rs` (the remaining local arm: the whole target), `apps/nexus42/src/commands/creator/memory.rs` (`migrate-legacy` and `provider`), `crates/nexus-local-db/src/actor_world_binding.rs` (the binding-metadata SQL) and `creators.rs` (the retired names in `CREATOR_RETAINED_TABLES`), `Cargo.lock`, `.github/workflows/ci.yml` (the `memory-remote` job and its remaining steps), `.agents/adr/` move | `git grep -n 'MemoryProviderSelection' -- 'crates/nexus-core/src'` returns nothing; `git grep -n 'nexus-memory-provider' -- '*/Cargo.toml'` returns nothing; `cargo metadata --no-deps --format-version 1` lists neither deleted crate; the gate prints `names=0 reads=0 writes=0` for all 20 names; `cargo check --workspace` and `cargo test -p nexus-local-db` pass; the ADR is in `implemented/` | Restore the modules and the re-export, the crate and its root `Cargo.toml` membership, the `nexus42` dependency edges, the removed test target and commands, the local-db binding SQL, `Cargo.lock` and the CI selectors and steps; the database is untouched, so the previous state is code-only |
+| **S5b — the drops** | Drop all 20 live tables in one change. Precondition: a restore-verified `state.db` backup and the gate at zero for every name. | a new append-only migration, `crates/nexus-local-db/tests/migrations_apply.rs` (its expected-table list drops the three Creator names it asserts today — `soul_meta`, `memory_pending_review`, `memory_fragments` — and gains absence assertions for the other seventeen), this page's database rows | The gate still prints `names=0 reads=0 writes=0` for all 20 names after the code removal; `cargo test -p nexus-local-db --test migrations_apply` passes with none of the 20 names in the migrated `sqlite_master` | Restore the backup — the append-only migration has no down path — and revert the migration and the assertion change together; S5a's code rollback alone does not return the data |
 
 Stage 1 changes exactly this page, its index row and the ADR. No later stage may claim them, and the numbering is not a schedule.
 
-Two facts fix the order. `nexus-memory-conformance` has one consumer — the remote arm of `creator_memory_remote.rs` — which S2 removes with the crate, so the stage is self-contained. `nexus-memory-provider` is not: `crates/nexus-core` opens `LocalMemoryProvider` from `pin_memory_provider` until the port replaces that adapter, so the crate cannot leave before S4a, and S5 carries its deletion and every manifest, lockfile and dev-test edge with it. A change that deletes a crate while a manifest still names it fails its own exit, which is the point of stating the edges rather than the schedule.
+Three facts fix the order. `nexus-memory-conformance` has one consumer — the remote arm of `creator_memory_remote.rs` — which S2 removes with the crate, so the stage is self-contained. `nexus-memory-provider` is not: `crates/nexus-core` opens `LocalMemoryProvider` from `pin_memory_provider` until the port replaces that adapter, and the provider's own legacy bridge reads the eight Creator and Character tables, so the crate cannot leave before S4 and the drops cannot land before S5a. And the drops follow the code by one change, never the other way around: the gate is the reason, and it is the only thing that decides whether S5b may land.
 
 ## Placeholder contract
 
@@ -256,11 +286,11 @@ While memory semantics live behind the port, the routes must answer something. T
 
 The status code is **Q1, open**. Both candidates are defensible and the owner has not chosen: `501` says the operation is not implemented and matches the service's existing `route_not_migrated` refusal and the `not_supported` class in `errors.ts`; `409` would say the request conflicts with the current state of the surface. This page records both, recommends option 2's shape, and fixes neither code — S3 must not answer Q1 by implementing whichever value was easiest.
 
-**End condition.** The placeholder is an interval, not a state. It ends in S4a: the same change that binds the port to `nexus-creator-memory` restores the real answer in `apps/nexus-service/src/memory.ts` and the normal sections in `apps/web/src/pages/memory-page.tsx`, and the S4a exit checks both route scopes with a `curl` and the page render before the placeholder handlers are deleted. Rolling back S4a returns to S3 exactly — the unavailable handlers and the banner reappear, because S4a's rollback reverts code and no table has moved. After S4a no route answers the placeholder, and a leftover unavailable answer is a defect rather than a state.
+**End condition.** The placeholder is an interval, not a state. It ends in S4: the same change that binds the port to `nexus-creator-memory` restores the real answer in `apps/nexus-service/src/memory.ts` and the normal sections in `apps/web/src/pages/memory-page.tsx`, and the S4 exit checks both route scopes with a `curl` and the page render before the placeholder handlers are deleted. Rolling back S4 returns to S3 exactly — the unavailable handlers and the banner reappear, because S4's rollback reverts code and no table has moved. After S4 no route answers the placeholder, and a leftover unavailable answer is a defect rather than a state.
 
 Four consequences follow from option 2 and are part of the contract:
 
-- **One state, not three.** The page mounts an unavailable banner in `memory-page.tsx` and skips `PendingReviewsSection`, `FragmentsSection` and `SoulSection`; the sections keep their own loading, error and empty states for the interval in which they still render, and S4a restores those states.
+- **One state, not three.** The page mounts an unavailable banner in `memory-page.tsx` and skips `PendingReviewsSection`, `FragmentsSection` and `SoulSection`; the sections keep their own loading, error and empty states for the interval in which they still render, and S4 restores those states.
 - **Auth and tier are unchanged.** Every row stays `tier2` with its principal check, so an unauthenticated caller still gets `401` before the placeholder answers, and no row's disposition leaves `keep` for the whole retirement.
-- **The two binding-metadata tables are not part of the placeholder's end.** `remote_binding_memory_admissions` and `remote_binding_memory_objects` keep answering through S4a and S4b and retire in S5 with the provider records they reference.
+- **The two binding-metadata tables are not part of the placeholder's end.** `remote_binding_memory_admissions` and `remote_binding_memory_objects` keep answering through S4 and retire in S5b, after their SQL and the provider records they reference are gone.
 - **The CLI keeps its refusal path.** The 27 subcommands already render core refusals; the placeholder adds no CLI surface and no new subcommand.
