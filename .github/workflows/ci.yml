@@ -1102,6 +1102,19 @@ jobs:
           # reds that crate's named job. nexus-capability's wasm-gated half
           # needs the feature explicitly: default features compile roughly 22
           # of those tests out, and clippy runs without --all-features.
+          #
+          # These three rows cover crates whose test targets no other row (or
+          # job) named, so their green was local-only: nothing in
+          # `.github/workflows/` referenced them before this change.
+          - group: pattern
+            packages: -p nexus-pattern
+          - group: compute-policy
+            packages: -p nexus-compute-policy
+          # Standalone non-workspace crate (root Cargo.toml excludes it), so it
+          # cannot be named with `-p`; the field carries the whole flag text and
+          # `Run tests` runs `cargo test --manifest-path …` verbatim.
+          - group: module-manifest
+            packages: --manifest-path modules/nexus-module-manifest/Cargo.toml
           - group: capability
             features: --features nexus-capability/wasm
             packages: >-
