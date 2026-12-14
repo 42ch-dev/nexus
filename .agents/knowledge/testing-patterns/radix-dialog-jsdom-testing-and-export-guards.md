@@ -1,5 +1,5 @@
 ---
-module: packages/nexus-ui + apps/design-studio
+module: packages/nexus-ui
 date: 2026-10-22
 last_updated: 2026-10-22
 problem_type: testing_pattern
@@ -52,4 +52,3 @@ source-scanning guard over TypeScript sources in this repo.
 ## Examples
 
 - `packages/nexus-ui/src/components/confirm-dialog.test.tsx` (pending-guarded dismissal paths)
-- `apps/design-studio/src/fixtures/__tests__/fixture-coverage.test.ts` (`unsupportedExportForms`)

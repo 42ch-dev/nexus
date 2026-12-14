@@ -85,6 +85,16 @@ test('retired desktop-web surface is not offered by the runner', () => {
   assert.deepEqual(Object.keys(SURFACE_CONFIG), ['web', 'shared-ui']);
 });
 
+test('an inherited object key is not accepted as a surface', async () => {
+  await assert.rejects(
+    () => runSurfaceLoop({
+      surface: 'constructor', samples: 1, coldSamples: 1, port: 18199,
+      outDir: '/nonexistent-proof-dir', repoRoot: '/nonexistent-proof-root', env: {},
+    }),
+    /unknown surface: constructor/,
+  );
+});
+
 test('a retired surface is rejected before any backend work starts', async () => {
   await assert.rejects(
     () => runSurfaceLoop({

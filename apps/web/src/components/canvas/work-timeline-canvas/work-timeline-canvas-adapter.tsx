@@ -442,7 +442,7 @@ function deriveForeshadowEdges(graph: WorkTimelineGraph): Edge<WorkTimelineEdgeD
  * owns the visible copy; the orchestrator renders the panel).
  *
  * `ctxRef.current.sceneBeatFixture` stays as an EXPLICIT injection mode for
- * Design Studio / component tests: an explicitly supplied payload (populated
+ * component tests: an explicitly supplied payload (populated
  * OR deliberately empty) is projected verbatim and is never an automatic
  * empty-data fallback. Production callers pass no fixture.
  *
@@ -646,7 +646,7 @@ function projectBriefLayer(
  * Narrative layer reads from `WorkOutline.timeline_events[]` (V1.72 wire).
  * Moment layer reads the canonical `WorkOutline.scenes[]` / `.beats[]`
  * carrier (V1.200 DR-26) unless an explicit `fixture` payload is supplied
- * (Design Studio / tests); empty canonical arrays emit honest empty-state
+ * (tests); empty canonical arrays emit honest empty-state
  * (zero nodes).
  * Brief layer (V1.156 P2 T1) reads the bound World's `WorldKbGraphResponse`
  * (`entities[block_type=era]`) passed via `boundWorldGraph`; when absent,

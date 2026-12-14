@@ -1,5 +1,5 @@
 ---
-module: tooling/design-tokens + apps/design-studio + packages/nexus-ui
+module: tooling/design-tokens + packages/nexus-ui
 date: 2026-09-10
 problem_type: architecture_pattern
 category: architecture-patterns
@@ -67,9 +67,9 @@ Malformed input surfaces as a Vite error overlay in dev and a non-zero exit from
 - Compound recipes of the form `'{typography.X} @ {colors.Y}'` project **the color member** to their existing `--color-*` property; neither the object nor the literal `@` text may reach CSS.
 - `{fontSizeOf}`-style extraction rules read one member of a referenced role (e.g. a wizard label token projects only the referenced role's `fontSize`).
 
-### Dev-time: the same compiler inside Vite
+### Historical: the same compiler inside the retired Studio Vite plugin
 
-`apps/design-studio/plugins/design-tokens.ts` imports the same compiler and serves the shared CSS modules transformed in memory during `vite dev`:
+The Studio app and its `plugins/design-tokens.ts` were retired on 2026-12-14; nothing in the tree serves compiled CSS through a Vite plugin today, and `apps/web/vite.config.ts` uses `react()` only. The record stays because the mechanics apply to any dev server that must serve the DESIGN pair without a build step:
 
 - `resolveId` maps `@nexus/design-tokens/tokens.css` and `@42ch/nexus-ui/theme.css` to virtual ids; `load`/`transform` return freshly compiled CSS and rewrite the literal `@import` lines in `src/index.css`. No raw YAML reaches the browser and no source file is written during HMR.
 - The compiled pair is memoized so one page load compiles at most once (an uncached compile per load/transform was a review finding).

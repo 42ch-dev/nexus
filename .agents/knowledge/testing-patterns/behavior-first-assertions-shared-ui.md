@@ -1,5 +1,5 @@
 ---
-module: packages/nexus-ui + apps/design-studio
+module: packages/nexus-ui
 date: 2026-09-10
 problem_type: testing_pattern
 category: testing-patterns

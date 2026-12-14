@@ -780,7 +780,7 @@ function entityToTimelineNodeData(
  * Carrier (V1.200 DR-26): `SceneBeatFixturePayload`, composed by the
  * orchestrator from the bound Works' canonical `WorkOutline.scenes[]` /
  * `.beats[]` (each entry tagged with its owning Work id), or supplied
- * EXPLICITLY by Design Studio / tests through `sceneBeatFixture`. An
+ * EXPLICITLY by tests through `sceneBeatFixture`. An
  * explicitly supplied payload is projected verbatim; omitting it means
  * "project the composed canonical carrier", never an automatic empty-data
  * substitution. An empty payload emits zero nodes (honest empty-state per

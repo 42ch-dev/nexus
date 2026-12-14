@@ -1,5 +1,5 @@
 ---
-module: apps/design-studio
+module: apps/design-studio (retired 2026-12-14)
 date: 2026-09-10
 problem_type: architecture_pattern
 category: architecture-patterns

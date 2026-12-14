@@ -20,7 +20,7 @@
  *
  * v221-modules-rail T2 — the markup moved to
  * `components/developer/presentational/run-studio-chrome.tsx` (pure view, no
- * transport / router / i18n) so the Design Studio fixture can render it with
+ * transport / router / i18n) so tests can render it with
  * static copy. This file keeps every hook, query, mutation, toast and i18n
  * lookup, and mounts the two destructive confirm dialogs as siblings of the
  * chrome. Public props are unchanged.

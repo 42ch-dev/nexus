@@ -17,7 +17,7 @@
  *
  * v221-modules-rail T2 — the markup moved to
  * `components/developer/presentational/modules-page-chrome.tsx` (pure view,
- * no transport / router / i18n) so the Design Studio fixture can render it
+ * no transport / router / i18n) so tests can render it
  * with static copy. This file keeps only app wiring: queries, router reads
  * and the copy assembly.
  */

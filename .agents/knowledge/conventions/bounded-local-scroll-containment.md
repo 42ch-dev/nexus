@@ -1,5 +1,5 @@
 ---
-module: apps/design-studio + packages/nexus-ui
+module: packages/nexus-ui
 date: 2026-09-10
 problem_type: convention
 category: conventions

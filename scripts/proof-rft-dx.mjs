@@ -606,7 +606,8 @@ export async function recordFailureAfterCleanup({ outDir, buildPayload, cleanup 
 
 export async function runSurfaceLoop(options) {
   const { surface, samples, coldSamples, port, outDir, repoRoot, env: baseEnv, injectFail = false } = options;
-  const config = SURFACE_CONFIG[surface];
+  // Own-property check: an inherited key (`constructor`, `toString`) is truthy.
+  const config = Object.hasOwn(SURFACE_CONFIG, surface) ? SURFACE_CONFIG[surface] : null;
   if (!config) {
     throw new Error(`unknown surface: ${String(surface)} (expected: ${Object.keys(SURFACE_CONFIG).join(', ')})`);
   }

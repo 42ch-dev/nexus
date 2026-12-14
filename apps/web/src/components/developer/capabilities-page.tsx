@@ -9,7 +9,7 @@
  *
  * v221-caps-sessions-rail T1 — the markup moved to
  * `components/developer/presentational/capabilities-page-chrome.tsx` (pure
- * view, no transport / router / i18n) so the Design Studio fixture can render
+ * view, no transport / router / i18n) so tests can render
  * it with static copy. This file keeps only app wiring: the query, the router
  * read and the copy assembly.
  */

@@ -66,7 +66,7 @@ export interface OutlineCanvasProps {
   initialSelectedChapterId?: number | null;
   /**
    *
-   * Explicit injection mode for Design Studio / component tests — a populated
+   * Explicit injection mode for component tests — a populated
    * or deliberately empty payload. Production callers omit it: the surface then
    * projects the Work's canonical `WorkOutline.scenes[]` / `.beats[]` carrier
    * (V1.200 DR-26), so authored scenes/beats are visible without a fixture.

@@ -1,5 +1,5 @@
 ---
-module: packages/nexus-ui + apps/web + apps/design-studio + tooling/design-tokens + repo-root DESIGN
+module: packages/nexus-ui + apps/web + tooling/design-tokens + repo-root DESIGN
 date: 2026-07-06
 problem_type: architecture_pattern
 category: architecture-patterns
@@ -29,7 +29,7 @@ last_updated: 2026-10-12
 
 ## Context
 
-The cross-application brand SSOT is the repo-root `DESIGN.md` / `DESIGN.dark.md` pair: it is the **sole** normative token SSOT (brand + app tokens). A publishable `@42ch/nexus-ui` package owns reusable brand artifacts, and a shared `@nexus/design-tokens` workspace package (Tailwind preset + `tokens.css`) is extracted at `tooling/design-tokens/` so every app consumes one pipeline with no per-app duplicate `theme.extend`. A read-only `apps/design-studio` gallery visualizes the contract; no per-app `DESIGN.md` exists.
+The cross-application brand SSOT is the repo-root `DESIGN.md` / `DESIGN.dark.md` pair: it is the **sole** normative token SSOT (brand + app tokens). A publishable `@42ch/nexus-ui` package owns reusable brand artifacts, and a shared `@nexus/design-tokens` workspace package (Tailwind preset + `tokens.css`) is extracted at `tooling/design-tokens/` so every app consumes one pipeline with no per-app duplicate `theme.extend`. No per-app `DESIGN.md` exists; the read-only gallery that used to visualize the contract was retired on 2026-12-14.
 
 The current language is v0.5 "Precision Creative Tool": silver-neutral light planes, graphite dark planes, cobalt interaction, offline system typography. The public token *names* (`brand-deep-blue`, `brand-cyan`, `blue-*`, `brandColors.deepBlue/cyan/white`) are stable API identifiers that carry the v0.5 pigments; the v0.4 warm-paper surfaces, literary serif and cyan glow are not an alternative theme. Exact values live in the DESIGN pair; do not restate them elsewhere.
 
@@ -91,7 +91,7 @@ Apps that consume `@42ch/nexus-ui` should run `pnpm --filter @42ch/nexus-ui run 
 - Adding a new product surface that needs Nexus design tokens/branding → consume `@nexus/design-tokens` + `@42ch/nexus-ui`; do NOT create a per-app DESIGN.md.
 - Extending token scales or brand tokens — update root DESIGN first, regenerate the derived artifacts, then package exports, then app consumers.
 - Publishing `@42ch/nexus-ui` to npm (future) — the export map must remain stable; breaking renames require coordinated semver.
-- Adding a gallery/visualization surface for the design system → follow the `apps/design-studio` read-only-mirror pattern (consume SSOT, do not invent tokens).
+- Adding a visualization surface for the design system → consume the SSOT and do not invent tokens; the retired `apps/design-studio` gallery is the reference implementation in Git history.
 
 ## Do NOT
 

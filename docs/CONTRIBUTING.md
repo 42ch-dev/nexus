@@ -686,7 +686,7 @@ cargo test -p nexus-core --features provider-host,compute \
 ## Code style
 
 - **Rust:** `cargo +nightly-2026-06-26 fmt --all`; `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings`. Fix all clippy warnings. Do not add `#[allow(...)]` without a brief justification comment.
-- **TypeScript:** Strict mode in package tsconfigs. Run `pnpm run typecheck` when you touch TS; run scoped app tests when you change `apps/web` or `apps/design-studio`.
+- **TypeScript:** Strict mode in package tsconfigs. Run `pnpm run typecheck` when you touch TS; run scoped app tests when you change `apps/web`.
 
 ## Testing expectations
 

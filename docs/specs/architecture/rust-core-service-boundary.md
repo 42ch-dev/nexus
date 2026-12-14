@@ -282,7 +282,7 @@ Native targets: Windows x64 MSVC (Windows10/Server2016 ABI floor), macOS arm64/x
 
 Electron is the **shipped** desktop host on the accepted macOS 13+ (Ventura) floor for arm64 and x86_64. Packaging is unsigned; the GUI/x64 rows below stay unverified.
 
-- Reuse `apps/web`, Design Studio, and `packages/nexus-ui`. No visual redesign and no second desktop UI.
+- Reuse `apps/web` and `packages/nexus-ui`. No visual redesign and no second desktop UI.
 - The shipped host's IPC/path/credential contract is owned by [desktop-shell.md](../surfaces/desktop-shell.md). Dual-architecture GUI and installed-deployment rows remain **[UNVERIFIED]** there.
 
 ### 12. Frontend DX (hard product goal)

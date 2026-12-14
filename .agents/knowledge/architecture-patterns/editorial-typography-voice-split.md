@@ -1,5 +1,5 @@
 ---
-module: apps/web + packages/nexus-ui + apps/design-studio
+module: apps/web + packages/nexus-ui
 date: 2026-07-18
 problem_type: architecture_pattern
 category: architecture-patterns

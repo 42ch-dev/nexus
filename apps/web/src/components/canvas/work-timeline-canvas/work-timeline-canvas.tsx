@@ -143,7 +143,7 @@ export function WorkTimelineCanvas({ workId, sceneBeatFixture }: WorkTimelineCan
   // Architect §7.3 UX-risk override: default = 'narrative' UNCONDITIONALLY
   // in V1.123. Unlike the V1.122 World Timeline (which flips Brief↔Narrative
   // based on era data), the Work Timeline default does NOT consult the
-  // scene/beat fixture — even when a fixture is wired (Design Studio / test),
+  // scene/beat fixture — even when a fixture is wired (test),
   // the surface stays Narrative-default so the UX does not flip between
   // real Works (no wire-scene/beat data today) and fixture-driven tests.
   //
@@ -588,7 +588,7 @@ function WorkTimelineLayerSwitcher({
  * Renders when the active layer is Moment but the projection has zero nodes
  * (no V1.108 scene/beat fixture; or fixture is empty). The V1.72 `WorkOutline`
  * wire has no scene/beat data today (architect §3.4), so any Work without a
- * Design Studio / test fixture surfaces this panel when the user clicks the
+ * test fixture surfaces this panel when the user clicks the
  * Moment tab.
  *
  * Surfaces the layer-feel §7 copy + a CTA back to Narrative — the actionable

@@ -231,7 +231,7 @@ pnpm --filter @42ch/nexus-ui run typecheck
 ### Current API (0.2.0)
 
 - **React brand components**: `<NexusLogo variant="..." src="...">` (presentational, explicit variant, `<img>`-based) and `<NexusMark>` (inline mono SVG, `currentColor`). React 19+ peer deps.
-- **UI primitives**: `<Button>`, `<Badge>`, `<Card>`, `<Input>`, `<Label>`, `<Textarea>`, `<Select>`, `<Tabs>`, `<Toast>`, `<TransportErrorBlock>`, compute Run Studio composites (`RunFormFields`, `EntityPickerField`, `ProposalSections`, `RunStatusBadge`, `RunsTable`), and compute Timeline composites (`ComputeResultNodeChrome`, `ComputeInspectorSections`) — pure presentational, token-driven, compatible with both `apps/web` and `apps/design-studio`. Variant helpers stay internal; no deep subpath exports.
+- **UI primitives**: `<Button>`, `<Badge>`, `<Card>`, `<Input>`, `<Label>`, `<Textarea>`, `<Select>`, `<Tabs>`, `<Toast>`, `<TransportErrorBlock>`, compute Run Studio composites (`RunFormFields`, `EntityPickerField`, `ProposalSections`, `RunStatusBadge`, `RunsTable`), and compute Timeline composites (`ComputeResultNodeChrome`, `ComputeInspectorSections`) — pure presentational, token-driven, compatible with `apps/web`. Variant helpers stay internal; no deep subpath exports.
 - **Class composition**: package-local `cn` helper with DESIGN.md token class-group extension via `tailwind-merge` (public `cn` export).
 
 ### Deferred

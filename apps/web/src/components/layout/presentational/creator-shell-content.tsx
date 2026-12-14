@@ -447,8 +447,8 @@ function CreatorShellInlineCreate({
 /**
  * Creator shell content region — Create page vs Controller Panel stub (V1.128 P2).
  *
- * Presentational extract consumed by App hub routes and Design Studio shell
- * fixtures via `@web-layout/creator-shell-content`. Host owns selection
+ * Presentational extract consumed by App hub routes and by shell fixtures
+ * via `@web-layout/creator-shell-content`. Host owns selection
  * context, dialog orchestration, and i18n labels.
  */
 export function CreatorShellContent(props: CreatorShellContentProps) {

@@ -1,7 +1,7 @@
 /**
  *
  * Renders a vertically centered, horizontally scrollable multi-lane timeline
- * for dogfood visual verification in Design Studio and thin App adoption
+ * for dogfood visual verification in thin App adoption
  * (V1.128 P1). Track labels sit in a fixed left column; ruler + clip lanes
  * share one horizontal scroll region for scrub/pan along the time axis.
  *

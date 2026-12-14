@@ -117,7 +117,7 @@ UI work in this repo follows a **design-system and prototype-first** routing rul
 
 - Design contract + tokens: [`DESIGN.md`](DESIGN.md), [`DESIGN.dark.md`](DESIGN.dark.md), [`tooling/design-tokens/AGENTS.md`](tooling/design-tokens/AGENTS.md)
 - Promotion rules + package boundary: [`packages/nexus-ui/AGENTS.md`](packages/nexus-ui/AGENTS.md)
-- Promotion mechanics + classification labels (`promoted primitive` / `web-only wrapper` / `prototype fixture` / `future web product component`): [`.agents/knowledge/architecture-patterns/ui-component-promotion-workflow.md`](.agents/knowledge/architecture-patterns/ui-component-promotion-workflow.md). Surface routing is this policy above; the knowledge entry keeps the placement rules and promotion mechanics.
+- Promotion mechanics + classification labels (`promoted primitive` / `web-only wrapper` / `studio-local fixture` — now rendered by tests and the prototype handoff / `future web product component`): [`.agents/knowledge/architecture-patterns/ui-component-promotion-workflow.md`](.agents/knowledge/architecture-patterns/ui-component-promotion-workflow.md). Surface routing is this policy above; the knowledge entry keeps the placement rules and promotion mechanics.
 
 ## Release Policy (decoupled from development)
 

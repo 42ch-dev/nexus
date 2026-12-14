@@ -174,12 +174,11 @@ remove page-specific keys from `shell.json` and place them in the dedicated
 namespace file. `shell.json` should contain only route/chrome/not-found/daemon/
 profile/health keys.
 
-### Design-studio test setup (V1.113 P2)
+### Historical: design-studio test setup (V1.113 P2)
 
-When `apps/design-studio` imports shared components from `apps/web` (via
-`@web-setup/*` aliases) that use `useTranslation()`, the design-studio test
-environment must initialize i18next. Fix: import `@/lib/i18n/config` in
-`apps/design-studio/src/test/setup.ts` and reset locale to `en` in `beforeEach`.
-Also ensure fixture agent IDs match `COMMON_AGENT_PRIORITY` so agent cards
-render in the visible grid. Do NOT migrate design-studio strings to i18n
-(developer-auxiliary surface).
+The gallery was retired on 2026-12-14, so no live test environment needs this.
+Kept because the pattern recurs in any harness that mounts `apps/web`
+presentational modules outside the App: a test environment that imports
+`@web-setup/*` modules using `useTranslation()` must initialize i18next
+(`@/lib/i18n/config`) and reset the locale to `en` in `beforeEach`; fixture agent
+IDs must match `COMMON_AGENT_PRIORITY` for agent cards to render in a grid.

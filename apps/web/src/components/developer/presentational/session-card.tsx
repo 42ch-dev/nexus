@@ -1,7 +1,7 @@
 /**
  * The product page (`components/developer/sessions-page.tsx`) owns the query,
  * the i18n lookups and the router `Link`; this module owns the card markup so
- * the Design Studio fixture can mount it from static view models with literal
+ * the tests can mount it from static view models with literal
  * copy. The whole card is the link: `renderLink` wraps the frame, so a card has
  * exactly one focus stop and `HubCard`'s `go` slot stays unused (no nested link).
  *

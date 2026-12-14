@@ -1,5 +1,5 @@
 ---
-module: apps/design-studio
+module: apps/design-studio (retired 2026-12-14)
 date: 2026-09-10
 last_updated: 2026-10-12
 problem_type: ui_bug

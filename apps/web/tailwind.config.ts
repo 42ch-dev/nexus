@@ -18,7 +18,7 @@ const config: Config = {
   // (e.g. `appearance-none`, `ps-3`, `pe-8`, `dark:bg-brand-cyan`) are emitted.
   // Without this, only classes that also happen to appear under apps/web/src
   // are generated, so the native Select kept its UA arrow alongside the custom
-  // chevron overlay (V1.120 P1 T2 / AC-P1-3). Mirrors apps/design-studio.
+  // chevron overlay (V1.120 P1 T2 / AC-P1-3). Mirrors the design contract.
   content: [
     './index.html',
     './src/**/*.{ts,tsx}',
@@ -26,9 +26,9 @@ const config: Config = {
   ],
   theme: {
     extend: {
-      // V1.113 P1: app-local Tailwind utility. design-studio's mirrored
-      // gallery does not use the listbox cap; keeping it here avoids widening
-      // the shared preset for a single consumer.
+      // V1.113 P1: app-local Tailwind utility. The retired gallery never used
+      // the listbox cap; keeping it here avoids widening the shared preset for
+      // a single consumer.
       maxHeight: {
         listbox: 'var(--color-listbox-max-height)',
       },

@@ -59,7 +59,7 @@ export interface AgentSessionsChromeProps {
 /**
  * Presentational live-session table + shutdown confirmation.
  * Caller owns i18n copy, query state, and the shutdown mutation; no daemon,
- * contract, or router imports so Design Studio can render the same chrome.
+ * contract, or router imports so tests can render the same chrome.
  */
 export function AgentSessionsChrome({
   status,

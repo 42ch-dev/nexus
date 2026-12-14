@@ -27,7 +27,9 @@ applies_when:
 > two review surfaces are the design contract ([`DESIGN.md`](../../../DESIGN.md) + `tooling/design-tokens`)
 > and the prototype handoff. The promotion mechanics below — placement rules, classification labels,
 > promotion entry — remain in force; wherever this page says "Studio composition" or
-> `apps/design-studio`, read "prototype handoff / design contract".
+> `apps/design-studio`, read "prototype handoff / design contract". The `studio-local
+> fixture` tier keeps its name; such a fixture is now rendered by the App's tests or
+> agreed through the prototype handoff.
 
 
 **Updated 2026-09-10** — V1.187 replaces the two-tier labels with the normative four-tier source classification (promoted / app presentational extract / transitional / studio-local) and exact-root boundary rules; see the V1.187 extension below.
