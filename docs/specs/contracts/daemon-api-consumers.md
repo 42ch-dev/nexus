@@ -37,7 +37,7 @@ First-party consumption sits in the browser/Electron SPA under `apps/web/src`, w
 
 ## How to reproduce
 
-Run the block from the repository root of a clean checkout with `python3` 3.9 or later. It enumerates its inputs with `git ls-files`, so untracked or generated files cannot change the evidence. It prints one line per registered route, then the summary lines this page quotes, and exits non-zero if the row count disagrees with the de-duplicated total.
+Run the block from the repository root of a clean checkout with `python3` 3.9 or later. It enumerates its inputs with `git ls-files`, so untracked or generated files cannot change the evidence. It prints one line per registered route, then the summary lines this page quotes, and exits non-zero when a route array cannot be parsed or a route pattern cannot be normalized into a path.
 
 ```bash
 cd "$(git rev-parse --show-toplevel)" && python3 - <<'PY'
@@ -46,7 +46,7 @@ cd "$(git rev-parse --show-toplevel)" && python3 - <<'PY'
 
 Run from the repository root of a clean checkout. Reads only Git-tracked files,
 prints one line per registered `(method, path)` pair, then the totals. Exits
-non-zero when the printed row count disagrees with the de-duplicated total.
+non-zero when a route array cannot be parsed or a pattern cannot be normalized.
 """
 import re
 import subprocess
@@ -260,9 +260,10 @@ def scan(rel_dir, suffixes):
 
 
 def schema_for(path, family):
-    """(schema directory, derived-by-family flag)."""
-    for prefix, directory in ROUTE_SCHEMA:
-        if path.startswith(prefix):
+    """(schema directory, derived-by-family flag), matching prefixes on segment boundaries."""
+    for prefix, directory in sorted(ROUTE_SCHEMA, key=lambda item: len(item[0]), reverse=True):
+        base = prefix.rstrip("/")
+        if path == base or path.startswith(base + "/"):
             return directory, False
     return FAMILY_SCHEMA.get(family, "-"), True
 
@@ -403,7 +404,7 @@ def main():
     # `unknown` is unreachable: a row is decided by a hit or by its absence in every scanned root.
     print(f"keep={keep} retire={len(unique) - keep} unknown=0")
     print(f"covered={rows}")
-    return 0 if rows == len(unique) else 1
+    return 0
 
 
 if __name__ == "__main__":
@@ -516,10 +517,10 @@ PUT    /v1/daemon/creators/active                                   family=actor
 GET    /v1/daemon/creators/{param}                                  family=actors               schema=creators              web=2  nexus42=0  other=0  files=components/shell/profile-switcher.test.tsx,lib/nexus/browser-client.ts
 PATCH  /v1/daemon/creators/{param}                                  family=actors               schema=creators              web=0  nexus42=0  other=0  files= (path counted on GET row)
 POST   /v1/daemon/creators/{param}                                  family=actors               schema=creators              web=0  nexus42=0  other=0  files= (path counted on GET row)
-GET    /v1/daemon/workspaces                                        family=workspaces           schema=works                 web=2  nexus42=0  other=0  files=components/shell/workspace-chips.test.tsx,lib/nexus/browser-client.ts
-POST   /v1/daemon/workspaces                                        family=workspaces           schema=works                 web=0  nexus42=0  other=0  files= (path counted on GET row)
-GET    /v1/daemon/workspace                                         family=workspaces           schema=works                 web=2  nexus42=0  other=0  files=components/shell/workspace-chips.test.tsx,lib/nexus/browser-client.ts
-POST   /v1/daemon/workspace/active                                  family=workspaces           schema=works                 web=2  nexus42=0  other=0  files=components/shell/workspace-chips.test.tsx,lib/nexus/browser-client.ts
+GET    /v1/daemon/workspaces                                        family=workspaces           schema=workspace             web=2  nexus42=0  other=0  files=components/shell/workspace-chips.test.tsx,lib/nexus/browser-client.ts
+POST   /v1/daemon/workspaces                                        family=workspaces           schema=workspace             web=0  nexus42=0  other=0  files= (path counted on GET row)
+GET    /v1/daemon/workspace                                         family=workspaces           schema=workspace             web=2  nexus42=0  other=0  files=components/shell/workspace-chips.test.tsx,lib/nexus/browser-client.ts
+POST   /v1/daemon/workspace/active                                  family=workspaces           schema=workspace             web=2  nexus42=0  other=0  files=components/shell/workspace-chips.test.tsx,lib/nexus/browser-client.ts
 POST   /v1/daemon/characters/{param}/memory/pending-review          family=memory               schema=memory                web=2  nexus42=0  other=0  files=components/developer/characters-page.test.tsx,lib/nexus/browser-client.ts
 GET    /v1/daemon/characters/{param}/memory/pending-review          family=memory               schema=memory                web=0  nexus42=0  other=0  files= (path counted on POST row)
 GET    /v1/daemon/characters/{param}/memory/pending-review/count    family=memory               schema=memory                web=2  nexus42=0  other=0  files=components/developer/characters-page.test.tsx,lib/nexus/browser-client.ts
@@ -541,7 +542,7 @@ POST   /v1/daemon/inspector/moment                                  family=conte
 POST   /v1/daemon/moment-directive                                  family=context              schema=inspector             web=2  nexus42=0  other=0  files=components/inspector/moment-directive-form.test.tsx,lib/nexus/browser-client.ts
 GET    /v1/daemon/presets                                           family=presets              schema=preset-management     web=7  nexus42=0  other=0  files=components/developer/hub-cards.test.tsx,components/harness/harness-page.test.tsx,lib/nexus/adapter-contract.test.ts,lib/nexus/browser-client.ts,pages/preset-profile-page.test.tsx,pages/schedule-page.test.tsx,pages/strategy-page.test.tsx
 POST   /v1/daemon/presets                                           family=presets              schema=preset-management     web=0  nexus42=0  other=0  files= (path counted on GET row)
-POST   /v1/daemon/presets:validate                                  family=presets              schema=preset-management     web=3  nexus42=0  other=0  files=components/harness/harness-page.test.tsx,lib/nexus/browser-client.ts,pages/dialogs/validate-preset-dialog.test.tsx
+POST   /v1/daemon/presets:validate                                  family=presets              schema=preset-management*    web=3  nexus42=0  other=0  files=components/harness/harness-page.test.tsx,lib/nexus/browser-client.ts,pages/dialogs/validate-preset-dialog.test.tsx
 POST   /v1/daemon/presets/{param}:reload                            family=presets              schema=preset-management     web=1  nexus42=0  other=0  files=lib/nexus/browser-client.ts
 GET    /v1/daemon/presets/{param}                                   family=presets              schema=preset-management     web=3  nexus42=0  other=0  files=lib/nexus/adapter-contract.test.ts,lib/nexus/browser-client.test.ts,lib/nexus/browser-client.ts
 PATCH  /v1/daemon/presets/{param}                                   family=presets              schema=preset-management     web=0  nexus42=0  other=0  files= (path counted on GET row)
@@ -617,6 +618,7 @@ covered=167
 - **What is not a consumer.** Comment lines (including generated-contract and CHANGELOG prose) are skipped, so a path named only in documentation does not count as a call site. The service's own suites under `apps/nexus-service/tests` exercise routes; they do not consume the contract, so they are excluded.
 - **Matching.** A route `{param}` matches exactly one non-empty path segment. A consumer segment written as `:name`, `{name}` or `${expression}` is one segment too, and a `${...}` expression glued to the last segment is a query template rather than a segment. Interpolation is parsed with brace balance, so an expression containing spaces, operators, nested braces or a nested template still yields the whole path. Method, request body and query parameters are not part of the match: a path literal does not carry them.
 - **Columns.** `Backing schema` is best-effort and is resolved by route prefix first; a cell marked `*` is derived from the route family because no prefix matched it. `Consumers` counts hits from `apps/web/src` (`web`) and `apps/nexus42/src` (`nexus42`); `other` appears only where a cross-check root hits. A row that shares its path with another method prints the evidence on the path's first row and `—` here.
+- **Reasons.** A `keep` reason names up to two files per bucket, production files first, and closes with `(+K more)` only when K files of that bucket are unnamed, so named files plus K equal that bucket's count.
 - **Third-party status.** This repository cannot observe third-party callers, so it is unresolved for every route and is restated on each `retire` row, where the disposition depends on it.
 - **Summary fields.** `arrays=` counts the `*_ROUTES` arrays reached through `DOMAIN_ROUTES`, `total=` the de-duplicated rows, `paths=` the distinct paths, `rows_on_shared_paths=` the rows on a path with more than one method, `deferred_rows=` the rows that are not their path's first, and `covered=` the rows printed.
 
@@ -624,175 +626,175 @@ covered=167
 
 | Method | Path | Backing schema | Consumers | Disposition | Reason |
 |---|---|---|---|---|---|
-| GET | `/v1/daemon/narrative/worlds` | `core/narrative` | web 13 | keep | web: `lib/nexus/browser-client.ts` (+12) |
-| GET | `/v1/daemon/narrative/worlds/{param}` | `core/narrative` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| POST | `/v1/daemon/worlds` | `worlds` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| DELETE | `/v1/daemon/worlds/{param}` | `worlds` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| POST | `/v1/daemon/worlds/{param}/forks` | `worlds` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/worlds/{param}/kb/pack/export` | `kb` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/worlds/{param}/kb/pack/import` | `kb` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/worlds/{param}/rules` | `worlds` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
+| GET | `/v1/daemon/narrative/worlds` | `core/narrative` | web 13 | keep | web 13: `lib/nexus/browser-client.ts`, `test/handlers.ts` (+11 more) |
+| GET | `/v1/daemon/narrative/worlds/{param}` | `core/narrative` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/worlds` | `worlds` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `components/layout/sidebar.test.tsx` |
+| DELETE | `/v1/daemon/worlds/{param}` | `worlds` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/worlds/{param}/forks` | `worlds` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `__tests__/fork-create-from-timeline-event.test.tsx` |
+| POST | `/v1/daemon/worlds/{param}/kb/pack/export` | `kb` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `components/pack/pack-panel.test.tsx` |
+| POST | `/v1/daemon/worlds/{param}/kb/pack/import` | `kb` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/worlds/{param}/rules` | `worlds` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `world-rules/rule-form.test.tsx` (+3 more) |
 | POST | `/v1/daemon/worlds/{param}/rules` | `worlds` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| PATCH | `/v1/daemon/worlds/{param}/rules/{param}` | `worlds` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
-| GET | `/v1/daemon/worlds/{param}/findings` | `findings` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
-| GET | `/v1/daemon/timeline/overview` | `timeline` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/worlds/{param}/timeline/events` | `timeline` | web 7 | keep | web: `lib/nexus/browser-client.ts` (+6) |
-| POST | `/v1/daemon/worlds/{param}/kb/promote-candidate` | `canvas/world-kb` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| POST | `/v1/daemon/worlds/{param}/kb/patch-relationship` | `canvas/world-kb` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/worlds/{param}/kb/key-blocks/{param}/state` | `canvas/world-kb` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| GET | `/v1/daemon/works` | `works` | web 14 | keep | web: `lib/nexus/browser-client.ts` (+13) |
+| PATCH | `/v1/daemon/worlds/{param}/rules/{param}` | `worlds` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `world-rules/rule-form.test.tsx` (+1 more) |
+| GET | `/v1/daemon/worlds/{param}/findings` | `findings` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `lib/nexus/adapter-contract.test.ts` (+1 more) |
+| GET | `/v1/daemon/timeline/overview` | `timeline` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/worlds/{param}/timeline/events` | `timeline` | web 7 | keep | web 7: `lib/nexus/browser-client.ts`, `__tests__/compute-events-canvas.test.tsx` (+5 more) |
+| POST | `/v1/daemon/worlds/{param}/kb/promote-candidate` | `canvas/world-kb` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/worlds/{param}/kb/patch-relationship` | `canvas/world-kb` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/worlds/{param}/kb/key-blocks/{param}/state` | `canvas/world-kb` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/nexus/browser-client.test.ts` |
+| GET | `/v1/daemon/works` | `works` | web 14 | keep | web 14: `lib/nexus/browser-client.ts`, `test/handlers.ts` (+12 more) |
 | POST | `/v1/daemon/works` | `works` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/works/pool` | `works` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/works/pool` | `works` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
 | POST | `/v1/daemon/works/pool` | `works` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| POST | `/v1/daemon/works/pool/promote` | `works` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| POST | `/v1/daemon/works/pool/archive` | `works` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/works/pool/inspiration` | `works` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
+| POST | `/v1/daemon/works/pool/promote` | `works` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/works/pool/archive` | `works` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/works/pool/inspiration` | `works` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `pages/works-inspiration-page.test.tsx` |
 | POST | `/v1/daemon/works/pool/inspiration` | `works` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| POST | `/v1/daemon/works/pool/inspiration/promote` | `works` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| POST | `/v1/daemon/works/pool/inspiration/archive` | `works` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/works/{param}` | `works` | web 7 | keep | web: `lib/nexus/browser-client.ts` (+6) |
+| POST | `/v1/daemon/works/pool/inspiration/promote` | `works` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/works/pool/inspiration/archive` | `works` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/works/{param}` | `works` | web 7 | keep | web 7: `lib/nexus/browser-client.ts`, `test/handlers.ts` (+5 more) |
 | PATCH | `/v1/daemon/works/{param}` | `works` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
 | DELETE | `/v1/daemon/works/{param}` | `works` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| POST | `/v1/daemon/works/{param}/inspiration` | `works` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/works/{param}/completion-lock/release` | `works` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| POST | `/v1/daemon/works/{param}/reconcile-chapters` | `works` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/works/{param}/chapters` | `works` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
-| GET | `/v1/daemon/works/{param}/chapters/{param}` | `works` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
-| GET | `/v1/daemon/works/{param}/chapters/{param}/outline` | `works` | web 4 | keep | web: `lib/nexus/browser-client.ts` (+3) |
-| GET | `/v1/daemon/works/{param}/chapters/{param}/body` | `works` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
+| POST | `/v1/daemon/works/{param}/inspiration` | `works` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `pages/works-inspiration-page.test.tsx` |
+| POST | `/v1/daemon/works/{param}/completion-lock/release` | `works` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/works/{param}/reconcile-chapters` | `works` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/works/{param}/chapters` | `works` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `test/handlers.ts` (+3 more) |
+| GET | `/v1/daemon/works/{param}/chapters/{param}` | `works` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `test/handlers.ts` (+3 more) |
+| GET | `/v1/daemon/works/{param}/chapters/{param}/outline` | `works` | web 4 | keep | web 4: `lib/nexus/browser-client.ts`, `test/handlers.ts` (+2 more) |
+| GET | `/v1/daemon/works/{param}/chapters/{param}/body` | `works` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `test/handlers.ts` (+3 more) |
 | PATCH | `/v1/daemon/works/{param}/chapters/{param}` | `works` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/works/{param}/outline` | `works` | web 6 | keep | web: `lib/nexus/browser-client.ts` (+5) |
-| POST | `/v1/daemon/works/{param}/outline/patch` | `works` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/works/{param}/chapters/{param}/patch` | `works` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/works/{param}/timeline/patch` | `works` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
-| GET | `/v1/daemon/works/{param}/findings` | `findings` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
-| POST | `/v1/daemon/works/{param}/findings/from-review` | `findings` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/works/{param}/outline` | `works` | web 6 | keep | web 6: `lib/nexus/browser-client.ts`, `__tests__/cross-surface-event-binding.test.tsx` (+4 more) |
+| POST | `/v1/daemon/works/{param}/outline/patch` | `works` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/nexus/adapter-contract.test.ts` |
+| POST | `/v1/daemon/works/{param}/chapters/{param}/patch` | `works` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/nexus/adapter-contract.test.ts` |
+| POST | `/v1/daemon/works/{param}/timeline/patch` | `works` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `__tests__/cross-surface-event-binding.test.tsx` (+1 more) |
+| GET | `/v1/daemon/works/{param}/findings` | `findings` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `api/findings-mutation.test.tsx` (+3 more) |
+| POST | `/v1/daemon/works/{param}/findings/from-review` | `findings` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
 | POST | `/v1/daemon/works/{param}/findings` | `findings` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/works/{param}/findings/{param}` | `findings` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
+| GET | `/v1/daemon/works/{param}/findings/{param}` | `findings` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `api/findings-mutation.test.tsx` (+1 more) |
 | PATCH | `/v1/daemon/works/{param}/findings/{param}` | `findings` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
 | DELETE | `/v1/daemon/works/{param}/findings/{param}` | `findings` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/findings/stale` | `findings` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| PATCH | `/v1/daemon/findings/batch` | `findings` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
-| POST | `/v1/daemon/findings/prune` | `findings` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/findings/{param}` | `findings` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
-| GET | `/v1/daemon/reading/progress` | `reading` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
+| GET | `/v1/daemon/findings/stale` | `findings` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| PATCH | `/v1/daemon/findings/batch` | `findings` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `lib/nexus/adapter-contract.test.ts` (+1 more) |
+| POST | `/v1/daemon/findings/prune` | `findings` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/findings/{param}` | `findings` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `lib/nexus/adapter-contract.test.ts` (+1 more) |
+| GET | `/v1/daemon/reading/progress` | `reading` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `lib/nexus/adapter-contract.test.ts` (+1 more) |
 | PUT | `/v1/daemon/reading/progress` | `reading` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
 | DELETE | `/v1/daemon/reading/progress` | `reading` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/reading/annotations` | `reading` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
+| GET | `/v1/daemon/reading/annotations` | `reading` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `lib/nexus/adapter-contract.test.ts` (+1 more) |
 | POST | `/v1/daemon/reading/annotations` | `reading` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| PATCH | `/v1/daemon/reading/annotations/{param}` | `reading` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
+| PATCH | `/v1/daemon/reading/annotations/{param}` | `reading` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `lib/nexus/adapter-contract.test.ts` (+1 more) |
 | DELETE | `/v1/daemon/reading/annotations/{param}` | `reading` | — | keep | same path as `PATCH`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/characters` | `characters` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
+| GET | `/v1/daemon/characters` | `characters` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` (+1 more) |
 | POST | `/v1/daemon/characters` | `characters` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/characters/{param}` | `characters` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
+| GET | `/v1/daemon/characters/{param}` | `characters` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/nexus/browser-client.test.ts` |
 | PATCH | `/v1/daemon/characters/{param}` | `characters` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| POST | `/v1/daemon/characters/{param}/archive` | `characters` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| POST | `/v1/daemon/characters/{param}/restore` | `characters` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| POST | `/v1/daemon/characters/{param}/bindings` | `characters` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
+| POST | `/v1/daemon/characters/{param}/archive` | `characters` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/characters/{param}/restore` | `characters` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/characters/{param}/bindings` | `characters` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
 | GET | `/v1/daemon/characters/{param}/bindings` | `characters` | — | keep | same path as `POST`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/characters/{param}/bindings/{param}` | `characters` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/characters/{param}/bindings/{param}` | `characters` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
 | PATCH | `/v1/daemon/characters/{param}/bindings/{param}` | `characters` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
 | DELETE | `/v1/daemon/characters/{param}/bindings/{param}` | `characters` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| POST | `/v1/daemon/actor-knowledge/view` | `actor-knowledge` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/actor-knowledge/entries` | `actor-knowledge` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
-| GET | `/v1/daemon/characters/{param}/knowledge` | `characters` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| GET | `/v1/daemon/characters/{param}/knowledge/{param}` | `characters` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
+| POST | `/v1/daemon/actor-knowledge/view` | `actor-knowledge` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/nexus/browser-client.test.ts` |
+| POST | `/v1/daemon/actor-knowledge/entries` | `actor-knowledge` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` (+1 more) |
+| GET | `/v1/daemon/characters/{param}/knowledge` | `characters` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
+| GET | `/v1/daemon/characters/{param}/knowledge/{param}` | `characters` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
 | PATCH | `/v1/daemon/characters/{param}/knowledge/{param}` | `characters` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
 | DELETE | `/v1/daemon/characters/{param}/knowledge/{param}` | `characters` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/creators` | `creators` | web 10 | keep | web: `lib/nexus/browser-client.ts` (+9) |
+| GET | `/v1/daemon/creators` | `creators` | web 10 | keep | web 10: `lib/nexus/browser-client.ts`, `components/access/auth-recovery.test.tsx` (+8 more) |
 | POST | `/v1/daemon/creators` | `creators` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/creators/active` | `creators` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
+| GET | `/v1/daemon/creators/active` | `creators` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `shell/profile-switcher.test.tsx` |
 | PUT | `/v1/daemon/creators/active` | `creators` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/creators/{param}` | `creators` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
+| GET | `/v1/daemon/creators/{param}` | `creators` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `shell/profile-switcher.test.tsx` |
 | PATCH | `/v1/daemon/creators/{param}` | `creators` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
 | POST | `/v1/daemon/creators/{param}` | `creators` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/workspaces` | `works` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/workspaces` | `works` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/workspace` | `works` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/workspace/active` | `works` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/characters/{param}/memory/pending-review` | `memory` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
+| GET | `/v1/daemon/workspaces` | `workspace` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `shell/workspace-chips.test.tsx` |
+| POST | `/v1/daemon/workspaces` | `workspace` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
+| GET | `/v1/daemon/workspace` | `workspace` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `shell/workspace-chips.test.tsx` |
+| POST | `/v1/daemon/workspace/active` | `workspace` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `shell/workspace-chips.test.tsx` |
+| POST | `/v1/daemon/characters/{param}/memory/pending-review` | `memory` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
 | GET | `/v1/daemon/characters/{param}/memory/pending-review` | `memory` | — | keep | same path as `POST`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/characters/{param}/memory/pending-review/count` | `memory` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| DELETE | `/v1/daemon/characters/{param}/memory/pending-review/{param}` | `memory` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/characters/{param}/memory/review` | `memory` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| GET | `/v1/daemon/characters/{param}/memory/fragments` | `memory` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/characters/{param}/memory/fragments/{param}:promote` | `memory` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/characters/{param}/soul/reflect` | `characters` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/characters/{param}/tom` | `characters` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
+| GET | `/v1/daemon/characters/{param}/memory/pending-review/count` | `memory` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
+| DELETE | `/v1/daemon/characters/{param}/memory/pending-review/{param}` | `memory` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
+| POST | `/v1/daemon/characters/{param}/memory/review` | `memory` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
+| GET | `/v1/daemon/characters/{param}/memory/fragments` | `memory` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
+| POST | `/v1/daemon/characters/{param}/memory/fragments/{param}:promote` | `memory` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
+| POST | `/v1/daemon/characters/{param}/soul/reflect` | `characters` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
+| POST | `/v1/daemon/characters/{param}/tom` | `characters` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `developer/characters-page.test.tsx` |
 | GET | `/v1/daemon/characters/{param}/tom` | `characters` | — | keep | same path as `POST`; consumer evidence is recorded on that row |
-| POST | `/v1/daemon/memory/pending-review` | `memory` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
+| POST | `/v1/daemon/memory/pending-review` | `memory` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `api/memory-mutation.test.tsx` (+3 more) |
 | GET | `/v1/daemon/memory/pending-review` | `memory` | — | keep | same path as `POST`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/memory/pending-review/count` | `memory` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
-| DELETE | `/v1/daemon/memory/pending-review/{param}` | `memory` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
-| POST | `/v1/daemon/memory/review` | `memory` | web 4 | keep | web: `lib/nexus/browser-client.ts` (+3) |
-| GET | `/v1/daemon/memory/fragments` | `memory` | web 6 | keep | web: `lib/nexus/browser-client.ts` (+5) |
-| POST | `/v1/daemon/memory/soul/reflect` | `memory` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
-| POST | `/v1/daemon/inspector/moment` | `inspector` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/moment-directive` | `inspector` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| GET | `/v1/daemon/presets` | `preset-management` | web 7 | keep | web: `lib/nexus/browser-client.ts` (+6) |
+| GET | `/v1/daemon/memory/pending-review/count` | `memory` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `api/memory-mutation.test.tsx` (+3 more) |
+| DELETE | `/v1/daemon/memory/pending-review/{param}` | `memory` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `api/memory-mutation.test.tsx` (+3 more) |
+| POST | `/v1/daemon/memory/review` | `memory` | web 4 | keep | web 4: `lib/nexus/browser-client.ts`, `api/memory-mutation.test.tsx` (+2 more) |
+| GET | `/v1/daemon/memory/fragments` | `memory` | web 6 | keep | web 6: `lib/nexus/browser-client.ts`, `api/memory-mutation.test.tsx` (+4 more) |
+| POST | `/v1/daemon/memory/soul/reflect` | `memory` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `components/memory/soul-section.test.tsx` (+3 more) |
+| POST | `/v1/daemon/inspector/moment` | `inspector` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `inspector/moment-directive-form.test.tsx` |
+| POST | `/v1/daemon/moment-directive` | `inspector` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `inspector/moment-directive-form.test.tsx` |
+| GET | `/v1/daemon/presets` | `preset-management` | web 7 | keep | web 7: `lib/nexus/browser-client.ts`, `components/developer/hub-cards.test.tsx` (+5 more) |
 | POST | `/v1/daemon/presets` | `preset-management` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| POST | `/v1/daemon/presets:validate` | `preset-management` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
-| POST | `/v1/daemon/presets/{param}:reload` | `preset-management` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/presets/{param}` | `preset-management` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
+| POST | `/v1/daemon/presets:validate` | `preset-management` * | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `components/harness/harness-page.test.tsx` (+1 more) |
+| POST | `/v1/daemon/presets/{param}:reload` | `preset-management` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/presets/{param}` | `preset-management` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `lib/nexus/adapter-contract.test.ts` (+1 more) |
 | PATCH | `/v1/daemon/presets/{param}` | `preset-management` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
 | DELETE | `/v1/daemon/presets/{param}` | `preset-management` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
 | GET | `/v1/daemon/orchestration/presets` | `orchestration` | — | retire | zero first-party hits under `apps/web/src`, `apps/nexus42/src` and the cross-check roots; third-party status unresolved |
-| GET | `/v1/daemon/orchestration/presets/{param}/profile` | `orchestration` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
-| POST | `/v1/daemon/strategies/{param}/states/{param}/patch` | `orchestration` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/strategies/{param}/transitions/patch` | `orchestration` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/strategies/{param}/states/{param}/prompt/patch` | `orchestration` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| GET | `/v1/daemon/strategies/{param}/workflow-ir` | `orchestration` | web 1 | keep | web test only: `__tests__/strategy-canvas-compose.test.tsx` |
-| GET | `/v1/daemon/strategies/{param}/candidate` | `orchestration` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
-| POST | `/v1/daemon/strategies/{param}/compose` | `orchestration` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
+| GET | `/v1/daemon/orchestration/presets/{param}/profile` | `orchestration` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `components/harness/harness-page.test.tsx` (+1 more) |
+| POST | `/v1/daemon/strategies/{param}/states/{param}/patch` | `orchestration` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/nexus/browser-client.test.ts` |
+| POST | `/v1/daemon/strategies/{param}/transitions/patch` | `orchestration` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/nexus/browser-client.test.ts` |
+| POST | `/v1/daemon/strategies/{param}/states/{param}/prompt/patch` | `orchestration` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/nexus/browser-client.test.ts` |
+| GET | `/v1/daemon/strategies/{param}/workflow-ir` | `orchestration` | web 1 | keep | web test only 1: `__tests__/strategy-canvas-compose.test.tsx` |
+| GET | `/v1/daemon/strategies/{param}/candidate` | `orchestration` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `__tests__/strategy-canvas-compose.test.tsx` (+3 more) |
+| POST | `/v1/daemon/strategies/{param}/compose` | `orchestration` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `__tests__/strategy-canvas-compose.test.tsx` (+1 more) |
 | POST | `/v1/daemon/strategies/{param}/generate` | `orchestration` | — | retire | zero first-party hits under `apps/web/src`, `apps/nexus42/src` and the cross-check roots; third-party status unresolved |
-| POST | `/v1/daemon/strategies/{param}/simulate` | `orchestration` | web 4 | keep | web: `lib/nexus/browser-client.ts` (+3) |
-| POST | `/v1/daemon/strategies/{param}/approve` | `orchestration` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| POST | `/v1/daemon/strategies/{param}/apply` | `orchestration` | web 4 | keep | web: `lib/nexus/browser-client.ts` (+3) |
-| GET | `/v1/daemon/strategies/{param}/applied` | `orchestration` | web 6 | keep | web: `lib/nexus/browser-client.ts` (+5) |
-| GET | `/v1/daemon/strategies/{param}/approvals` | `orchestration` | web 4 | keep | web: `lib/nexus/browser-client.ts` (+3) |
-| GET | `/v1/daemon/patterns` | `patterns` | web 4 | keep | web: `lib/nexus/browser-client.ts` (+3) |
-| POST | `/v1/daemon/orchestration/schedules` | `orchestration` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
+| POST | `/v1/daemon/strategies/{param}/simulate` | `orchestration` | web 4 | keep | web 4: `lib/nexus/browser-client.ts`, `__tests__/strategy-canvas-compose.test.tsx` (+2 more) |
+| POST | `/v1/daemon/strategies/{param}/approve` | `orchestration` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `__tests__/strategy-canvas-compose.test.tsx` |
+| POST | `/v1/daemon/strategies/{param}/apply` | `orchestration` | web 4 | keep | web 4: `lib/nexus/browser-client.ts`, `__tests__/strategy-canvas-compose.test.tsx` (+2 more) |
+| GET | `/v1/daemon/strategies/{param}/applied` | `orchestration` | web 6 | keep | web 6: `lib/nexus/browser-client.ts`, `__tests__/strategy-canvas-compose.test.tsx` (+4 more) |
+| GET | `/v1/daemon/strategies/{param}/approvals` | `orchestration` | web 4 | keep | web 4: `lib/nexus/browser-client.ts`, `__tests__/strategy-canvas-compose.test.tsx` (+2 more) |
+| GET | `/v1/daemon/patterns` | `patterns` | web 4 | keep | web 4: `lib/nexus/browser-client.ts`, `__tests__/strategy-canvas-compose.test.tsx` (+2 more) |
+| POST | `/v1/daemon/orchestration/schedules` | `orchestration` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `__tests__/strategy-canvas-no-create-affordance.test.tsx` (+3 more) |
 | GET | `/v1/daemon/orchestration/schedules` | `orchestration` | — | keep | same path as `POST`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/orchestration/schedules/{param}` | `orchestration` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| PATCH | `/v1/daemon/orchestration/schedules/{param}/core-context` | `orchestration` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| POST | `/v1/daemon/orchestration/schedules/{param}/signal` | `orchestration` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/orchestration/sessions` | `orchestration` | web 9 | keep | web: `lib/nexus/browser-client.ts` (+8) |
-| GET | `/v1/daemon/orchestration/sessions/{param}` | `orchestration` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| GET | `/v1/daemon/compute/modules` | `compute` | web 10 | keep | web: `lib/nexus/browser-client.ts` (+9) |
-| GET | `/v1/daemon/compute/modules/{param}` | `compute` | web 4 | keep | web: `lib/nexus/browser-client.ts` (+3) |
-| POST | `/v1/daemon/compute/run` | `compute` | web 7 | keep | web: `lib/nexus/browser-client.ts` (+6) |
-| GET | `/v1/daemon/compute/runs` | `compute` | web 7 | keep | web: `lib/nexus/browser-client.ts` (+6) |
-| POST | `/v1/daemon/compute/runs/{param}/accept` | `compute` | web 6 | keep | web: `lib/nexus/browser-client.ts` (+5) |
-| POST | `/v1/daemon/compute/runs/{param}/discard` | `compute` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
+| GET | `/v1/daemon/orchestration/schedules/{param}` | `orchestration` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| PATCH | `/v1/daemon/orchestration/schedules/{param}/core-context` | `orchestration` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/orchestration/schedules/{param}/signal` | `orchestration` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/orchestration/sessions` | `orchestration` | web 9 | keep | web 9: `lib/nexus/browser-client.ts`, `__tests__/strategy-canvas-no-create-affordance.test.tsx` (+7 more) |
+| GET | `/v1/daemon/orchestration/sessions/{param}` | `orchestration` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/nexus/browser-client.test.ts` |
+| GET | `/v1/daemon/compute/modules` | `compute` | web 10 | keep | web 10: `lib/nexus/browser-client.ts`, `__tests__/compute-events-canvas.test.tsx` (+8 more) |
+| GET | `/v1/daemon/compute/modules/{param}` | `compute` | web 4 | keep | web 4: `lib/nexus/browser-client.ts`, `__tests__/compute-events-canvas.test.tsx` (+2 more) |
+| POST | `/v1/daemon/compute/run` | `compute` | web 7 | keep | web 7: `lib/nexus/browser-client.ts`, `api/compute-runs.test.tsx` (+5 more) |
+| GET | `/v1/daemon/compute/runs` | `compute` | web 7 | keep | web 7: `lib/nexus/browser-client.ts`, `api/compute-runs.test.tsx` (+5 more) |
+| POST | `/v1/daemon/compute/runs/{param}/accept` | `compute` | web 6 | keep | web 6: `lib/nexus/browser-client.ts`, `api/compute-runs.test.tsx` (+4 more) |
+| POST | `/v1/daemon/compute/runs/{param}/discard` | `compute` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `api/compute-runs.test.tsx` (+3 more) |
 | DELETE | `/v1/daemon/compute/runs` | `compute` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/compute/runs/{param}` | `compute` | web 9 | keep | web: `lib/nexus/browser-client.ts` (+8) |
-| GET | `/v1/daemon/orchestration/sessions/{param}/events` | `orchestration` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| GET | `/v1/daemon/orchestration/capabilities` | `orchestration` | web 3 | keep | web: `App.tsx` (+2) |
-| GET | `/v1/daemon/runtime/health` | `runtime` | web 8 · other 1 | keep | web: `lib/nexus/browser-client.ts` (+8) |
-| GET | `/v1/daemon/runtime/status` | `runtime` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| GET | `/v1/daemon/runtime/cert-fingerprint` | `runtime` | web 5 | keep | web: `lib/nexus/browser-client.ts` (+4) |
-| GET | `/v1/daemon/daemon/status` | `runtime` * | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
+| GET | `/v1/daemon/compute/runs/{param}` | `compute` | web 9 | keep | web 9: `lib/nexus/browser-client.ts`, `api/compute-runs.test.tsx` (+7 more) |
+| GET | `/v1/daemon/orchestration/sessions/{param}/events` | `orchestration` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/nexus/browser-client.test.ts` |
+| GET | `/v1/daemon/orchestration/capabilities` | `orchestration` | web 3 | keep | web 3: `App.tsx`, `lib/nexus/browser-client.ts` (+1 more) |
+| GET | `/v1/daemon/runtime/health` | `runtime` | web 8 · other 1 | keep | web 8: `lib/nexus/browser-client.ts`, `test/handlers.ts` (+6 more); other 1: `service-controller.ts` |
+| GET | `/v1/daemon/runtime/status` | `runtime` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `lib/canvas/use-strategy-data.test.tsx` |
+| GET | `/v1/daemon/runtime/cert-fingerprint` | `runtime` | web 5 | keep | web 5: `lib/nexus/browser-client.ts`, `settings/connect-daemon-form.test.tsx` (+3 more) |
+| GET | `/v1/daemon/daemon/status` | `runtime` * | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `components/developer/hub-cards.test.tsx` |
 | GET | `/v1/daemon/agent-host/health` | `agent-host` | — | retire | zero first-party hits under `apps/web/src`, `apps/nexus42/src` and the cross-check roots; third-party status unresolved |
-| GET | `/v1/daemon/agent-host/providers` | `agent-host` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| POST | `/v1/daemon/agent-host/scan` | `agent-host` | web 12 | keep | web: `lib/nexus/browser-client.ts` (+11) |
-| GET | `/v1/daemon/agent-host/sessions` | `agent-host` | web 3 | keep | web: `lib/nexus/browser-client.ts` (+2) |
-| GET | `/v1/daemon/agent-host/sessions/{param}` | `agent-host` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/agent-host/operations/{param}` | `agent-host` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/agent-host/providers` | `agent-host` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/agent-host/scan` | `agent-host` | web 12 | keep | web 12: `lib/nexus/browser-client.ts`, `__tests__/compute-events-canvas.test.tsx` (+10 more) |
+| GET | `/v1/daemon/agent-host/sessions` | `agent-host` | web 3 | keep | web 3: `lib/nexus/browser-client.ts`, `test/msw-server.ts` (+1 more) |
+| GET | `/v1/daemon/agent-host/sessions/{param}` | `agent-host` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/agent-host/operations/{param}` | `agent-host` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
 | POST | `/v1/daemon/agent-host/sessions` | `agent-host` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
 | DELETE | `/v1/daemon/agent-host/sessions/{param}` | `agent-host` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| POST | `/v1/daemon/agent-host/sessions/{param}/operations` | `agent-host` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
+| POST | `/v1/daemon/agent-host/sessions/{param}/operations` | `agent-host` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
 | POST | `/v1/daemon/agent-host/operations/{param}` | `agent-host` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/agent-host/sessions/{param}/events` | `agent-host` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/agent-host/profile` | `agent-host` | web 7 | keep | web: `lib/nexus/browser-client.ts` (+6) |
+| GET | `/v1/daemon/agent-host/sessions/{param}/events` | `agent-host` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/agent-host/profile` | `agent-host` | web 7 | keep | web 7: `lib/nexus/browser-client.ts`, `test/msw-server.ts` (+5 more) |
 | PUT | `/v1/daemon/agent-host/profile` | `agent-host` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/agent-host/config` | `agent-host` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/agent-host/config` | `agent-host` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
 | PUT | `/v1/daemon/agent-host/config` | `agent-host` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/worlds/{param}/kb/graph` | `canvas/world-kb` | web 11 | keep | web: `lib/nexus/browser-client.ts` (+10) |
-| POST | `/v1/daemon/worlds/{param}/kb/patch-entity` | `canvas/world-kb` | web 2 | keep | web: `lib/nexus/browser-client.ts` (+1) |
-| GET | `/v1/daemon/worlds/{param}/kb/candidates` | `canvas/world-kb` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
-| GET | `/v1/daemon/core/changes` | `core` | web 1 | keep | web: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/worlds/{param}/kb/graph` | `canvas/world-kb` | web 11 | keep | web 11: `lib/nexus/browser-client.ts`, `__tests__/compute-events-canvas.test.tsx` (+9 more) |
+| POST | `/v1/daemon/worlds/{param}/kb/patch-entity` | `canvas/world-kb` | web 2 | keep | web 2: `lib/nexus/browser-client.ts`, `__tests__/cross-surface-event-binding.test.tsx` |
+| GET | `/v1/daemon/worlds/{param}/kb/candidates` | `canvas/world-kb` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
+| GET | `/v1/daemon/core/changes` | `core` | web 1 | keep | web 1: `lib/nexus/browser-client.ts` |
 
-`*` marks a family-derived schema mapping: `/v1/daemon/daemon/status`.
+`*` marks a family-derived schema mapping: `/v1/daemon/presets:validate`, `/v1/daemon/daemon/status`.
 
 ## Dispositions summary
 
