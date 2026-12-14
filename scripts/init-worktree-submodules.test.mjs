@@ -13,8 +13,10 @@
  * behind: `init.refuse.preflight` (this run changed nothing — it attempted no
  * mutation, or its native command completed none, and `initialized_paths` is
  * `null` in the first case and `[]` in the second) is distinguished from
- * `init.refuse.partial` (native Git had already initialized at least one
- * submodule, nothing is rolled back, and `initialized_paths` lists those paths).
+ * `init.refuse.partial` (at least one submodule is initialized, nothing is
+ * rolled back, and `initialized_paths` lists those paths). The partial note
+ * distinguishes a path this run initialized from a set that was already present
+ * before it, so a pre-existing-only refusal never claims this run initialized one.
  * Nothing here touches the product repository, its
  * `.agents` submodule, a package manager or the network.
  *
@@ -799,5 +801,36 @@ test('a native initialization refusal distinguishes an untouched preflight from 
   assert.deepEqual(JSON.parse(finished.stdout).submodules.map(entry => entry.action), ['initialized', 'initialized']);
   assert.equal(await fixture.head(join(worktreeA, 'sub')), fixture.subPinned);
   assert.equal(await fixture.head(join(worktreeA, 'sub', 'nested')), fixture.nestedPinned);
+});
+
+test('a refusal whose present set was initialized before this run says so', async _t => {
+  const worktreeA = fixture.worktree(FEATURE_A);
+  const nestedAdmin = join(fixture.worktreeGitDir(FEATURE_A), 'modules', 'sub', 'modules', 'nested');
+  const parkedNested = join(fixture.root, 'nested-origin-parked-preexisting');
+  try {
+    // `sub` stays initialized: only the nested child is missing, so the native command has nothing
+    // of its own to complete before it fails on the unreachable nested origin.
+    await rm(join(worktreeA, 'sub', 'nested'), { recursive: true, force: true });
+    await rm(nestedAdmin, { recursive: true, force: true });
+    await rename(fixture.nestedOrigin, parkedNested);
+    const preexisting = await fixture.wrapper(['--worktree', worktreeA]);
+    record('partial-init-nothing-new', `node scripts/init-worktree-submodules.mjs --worktree <A>`, preexisting);
+    assert.equal(preexisting.code, 1, preexisting.stdout);
+    const json = JSON.parse(preexisting.stdout);
+    assert.equal(json.ok, false);
+    assert.deepEqual(json.submodules, []);
+    assert.equal(json.refusal.code, 'init.refuse.partial');
+    assert.deepEqual(json.refusal.initialized_paths, ['sub'], 'the present set is re-observed, not narrowed to what this run created');
+    assert.match(preexisting.stderr, /init\.refuse\.partial: no submodule was initialized by this run; already initialized before this run: sub; nothing is rolled back\./);
+    assert.doesNotMatch(preexisting.stderr, /at least one submodule was initialized by this run/);
+    assert.equal(existsSync(join(worktreeA, 'sub', '.git')), true, 'the present child really is initialized');
+    assert.equal(existsSync(join(worktreeA, 'sub', 'nested', '.git')), false);
+  } finally {
+    if (existsSync(parkedNested)) await rename(parkedNested, fixture.nestedOrigin);
+  }
+
+  const repaired = await fixture.wrapper(['--worktree', worktreeA]);
+  assert.equal(repaired.code, 0, `${repaired.stdout}${repaired.stderr}`);
+  assert.deepEqual(JSON.parse(repaired.stdout).submodules.map(entry => entry.action), ['validated', 'initialized']);
 });
 

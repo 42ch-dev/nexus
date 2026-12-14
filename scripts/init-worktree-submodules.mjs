@@ -9,9 +9,11 @@
  * never shares one index between checkouts.
  *
  * Initialization is native and therefore NOT transactional: when a native command
- * fails after an earlier one succeeded, the initialized subset is reported (refusal
- * code `init.refuse.partial`, naming the paths the failure left in place) and is
- * never rolled back. Every refusal that names no initialized submodule — a refusal
+ * fails while initialized paths are present, they are reported (refusal code
+ * `init.refuse.partial`, naming the paths the failure left in place) and are never
+ * rolled back; the note says whether this run initialized any of them, so a
+ * pre-existing-only set is never described as work of this run. Every refusal that
+ * names no initialized submodule — a refusal
  * raised before any mutation, and an attempted command that completed none — is
  * `init.refuse.preflight`, which promises that nothing is initialized because
  * nothing was changed.
@@ -62,12 +64,13 @@ stdout (operational invocations) is exactly one JSON object:
                              attempted no mutation at all, or its native command
                              completed none, so the checkout is exactly as it was.
                              Nothing is rolled back.
-    "init.refuse.partial"    native Git had already initialized at least one
-                             submodule when the failure happened, and
-                             "initialized_paths" lists those paths (at least one).
-                             Initialization is NOT transactional and nothing is
-                             rolled back: re-run to validate the initialized
-                             subset and finish the rest.
+    "init.refuse.partial"    at least one submodule is initialized when the
+                             failure happened, and "initialized_paths" lists
+                             those paths (at least one). Initialization is NOT
+                             transactional and nothing is rolled back: re-run to
+                             validate the initialized subset and finish the
+                             rest. The note distinguishes a set this run created
+                             from one that was already initialized before it.
     "initialized_paths"      the submodule paths that are initialized in the
                              checkout at the moment of the failure, re-observed
                              read-only — which paths the failure therefore left in
@@ -419,12 +422,15 @@ function writeStdout(value) {
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }
 
-async function refusal(worktree, reason, mutation) {
+async function refusal(worktree, reason, mutation, initializedBefore) {
   const initializedPaths = mutation.attempted ? await initializedPathsAt(worktree) : null;
   const partial = initializedPaths !== null && initializedPaths.length > 0;
   const code = partial ? 'init.refuse.partial' : 'init.refuse.preflight';
-  const note = partial
+  const partialNote = initializedPaths?.some(path => !initializedBefore?.has(path))
     ? `${code}: at least one submodule was initialized by this run and is NOT rolled back; already initialized: ${initializedPaths.join(', ')}. Re-run to validate the initialized subset and finish the rest, or inspect with \`git submodule status --recursive\`.`
+    : `${code}: no submodule was initialized by this run; already initialized before this run: ${initializedPaths?.join(', ')}; nothing is rolled back. Re-run to validate the initialized subset and finish the rest, or inspect with \`git submodule status --recursive\`.`;
+  const note = partial
+    ? partialNote
     : initializedPaths === null && mutation.attempted
       ? `${code}: the checkout could not be re-read, so no initialized path is enumerated (unknown state, never an empty one); nothing is rolled back.`
       : initializedPaths === null
@@ -444,9 +450,10 @@ async function run() {
   const worktree = await canonicalize(options.worktree);
   if (!worktree) return await refusal(options.worktree, `not an existing path: ${options.worktree}`, { attempted: false });
   const mutation = { attempted: false };
+  let initializedBefore = new Map();
   try {
     let state = await inspect(worktree);
-    const initializedBefore = new Map(state.records.filter(record => record.status === 'present').map(record => [record.path, record]));
+    initializedBefore = new Map(state.records.filter(record => record.status === 'present').map(record => [record.path, record]));
     const groups = groupMissing(state.records, worktree);
     if (groups.length > 0) {
       await initializeMissing(groups, mutation);
@@ -481,9 +488,9 @@ async function run() {
     writeStdout({ version: VERSION, worktree, submodules, ok: true });
     return 0;
   } catch (error) {
-    if (error instanceof RefusalError) return await refusal(worktree, error.message, mutation);
+    if (error instanceof RefusalError) return await refusal(worktree, error.message, mutation, initializedBefore);
     process.stderr.write(`init-worktree-submodules: unexpected failure: ${error?.stack ?? error}\n`);
-    return await refusal(worktree, `unexpected operational failure: ${firstLine(error?.stack ?? error)}`, mutation);
+    return await refusal(worktree, `unexpected operational failure: ${firstLine(error?.stack ?? error)}`, mutation, initializedBefore);
   }
 }
 
