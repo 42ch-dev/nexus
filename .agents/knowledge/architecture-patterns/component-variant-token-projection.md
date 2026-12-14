@@ -38,7 +38,7 @@ v1.183 P0 (R-V1121P1QC1-S001) migrated the five soft variants to projected `nexu
 3. **Projection gate** — every member of the family (bg/text/border per variant, not samples) must be declared in the mapping and survive `pnpm --filter @nexus/design-tokens check`, which regenerates in memory and compares the three derived artifacts **byte-for-byte**. A missing or wrong entry now fails the gate by producing different bytes — there is no needle list to keep in sync and no handwritten CSS to drift.
 4. **Consumer + test pins** — migrate the component classes and move the test pins to the semantic names in the same change; a pin left on the old arbitrary class is a stale contract that will "pass" while the token dies.
 
-**Visualization surfaces follow the value type**: colour-valued tokens → colour swatches; alpha scalars / non-colour washes → standalone demo chips bound to the live CSS variable (style binding with theme-flip re-resolution), never a colour swatch (which assumes a colour value).
+**A token preview follows the value type**: colour-valued tokens → colour swatches; alpha scalars / non-colour washes → standalone demo chips bound to the live CSS variable (style binding with theme-flip re-resolution), never a colour swatch (which assumes a colour value).
 
 ## Pitfalls
 

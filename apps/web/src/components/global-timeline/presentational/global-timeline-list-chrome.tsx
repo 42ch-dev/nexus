@@ -2,7 +2,7 @@
  *
  * Props-driven Card + World activity rows. No daemon hooks, no contracts,
  * no router, no `useTranslation`. App `GlobalTimelineView` maps query data →
- * row props; test fixtures import via `@web-global-timeline/*`.
+ * row props; test app imports this module directly.
  *
  * App hosts may pass `renderRow` to wrap each row in a react-router `Link`
  * (SPA navigation). Default row is a button (or plain `<a>` when `href` is set).

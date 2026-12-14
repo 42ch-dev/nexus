@@ -8,7 +8,7 @@
  * Presentational boundary (architect lock, V1.128 P1):
  *   This module MUST NOT import the React Flow package. App RF hosts swap this
  *   chrome into existing Timeline surfaces; Studio fixtures consume it via
- *   `@web-canvas/nle-timeline-chrome`.
+ *   the presentational chrome module directly.
  *
  * Tokens: `canvas-surface`, `canvas-layer-*-accent`, `canvas-node-fill`,
  * `background-100`, `gray-alpha-*` (existing DESIGN palette — no new hues).

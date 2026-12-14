@@ -114,7 +114,7 @@ Changing the active creator/workspace invalidates prior root authority. A render
 
 Window1280×800, minimum960×640, overlay titlebar, traffic lights at12,14; maximize toggle remains main-owned. Keep Dock brand and single-instance focus behavior. Existing SPA menus/shortcuts remain product authority; standard native edit/quit roles support ordinary macOS interaction, not a duplicate native product menu. No auto-updater.
 
-Studio uses the same presentational setup/layout/settings components and shared UI tokens. Do not change markup/design merely to fit the Electron host. Existing DESIGN/Studio contracts remain in force.
+The host uses the same presentational setup/layout/settings components and shared UI tokens as `apps/web`. Do not change markup/design merely to fit the Electron host. The existing design contract remains in force.
 
 ### 11. Unsigned packaging and distribution
 
@@ -192,7 +192,7 @@ Entrance → Agent → Workspace → Done. Entrance chooses Content creator/Deve
 1. Electron main always starts/attaches service on app launch, independent of marker. Wizard does not own the clean-state start.
 2. Outer `DaemonLaunchGate` wraps all routes; inner `SetupGate` routes by marker only. `/setup` is under the outer gate. First and returning launches wait for readiness or bounded error/retry/recovery. Gate subscribes/probes; no duplicate happy-path start.
 3. Re-run Setup clears marker only after confirmation, then gate→Entrance with stored entrance pre-highlighted. No deletion of workspace/profile files. Missing/stale entrance resolves current content-creator default without read-time writes.
-4. Portrait wizard width480px, height720px, viewport cap85vh; TopStepIndicator horizontal. Reuse presentational DaemonReadySplash, shared workspace-path field, layout/settings chrome and shared toast. Studio consumes the same presentational modules; App retains daemon hooks. No host-driven redesign.
+4. Portrait wizard width480px, height720px, viewport cap85vh; TopStepIndicator horizontal. Reuse presentational DaemonReadySplash, shared workspace-path field, layout/settings chrome and shared toast. `apps/web` consumes the same presentational modules; the App retains daemon hooks. No host-driven redesign.
 5. Recovery retry/reset explicitly reaches main controller; reload alone does not rerun main's startup hook. Keep failed-reset error visible and never mark setup complete as a side effect of recovery.
 
 #### 13.11 No-profile boot

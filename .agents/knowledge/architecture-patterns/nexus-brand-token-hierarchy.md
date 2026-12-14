@@ -59,7 +59,7 @@ Token consumption follows these layers, top to bottom:
 - Destructive: white on the light red scale; deep-blue on the dark theme's brighter red scale.
 - Light text links and structural elements: `brand-deep-blue` (the ink pigment), never "the default blue".
 - Semantic status colors (success/running, warning/stale, error, queued, preset, info) keep their meanings and are never replaced by the interaction accent.
-- Design-time AA arithmetic is recorded in DESIGN §Contrast; it is **not** rendered acceptance — Studio (or the consuming app) must still show real rest/hover/active/focus states in both themes.
+- Design-time AA arithmetic is recorded in DESIGN §Contrast; it is **not** rendered acceptance — the App (or the consuming app) must still show real rest/hover/active/focus states in both themes.
 
 ### Interactive fill/label audit
 
@@ -110,7 +110,7 @@ Apps that consume `@42ch/nexus-ui` should run `pnpm --filter @42ch/nexus-ui run 
 
 - Root SSOT: `DESIGN.md`, `DESIGN.dark.md` (sole full-token pair).
 - Shared pipeline: `tooling/design-tokens` — `@nexus/design-tokens` exports `tailwind.preset.ts` + generated `src/tokens.css`; consumer command `pnpm --filter @nexus/design-tokens generate|check`.
-- Brand package: `packages/nexus-ui` — `@42ch/nexus-ui` exports generated `theme.css`, `tokens` (`logoVariants`, `logoSquareVariants`, `logoCompactMarkHeightPx`), generated `brandColors`, logo SVGs, `<NexusLogo>` / `<NexusMark>` / Studio `<NexusLogoVariant>`.
+- Brand package: `packages/nexus-ui` — `@42ch/nexus-ui` exports generated `theme.css`, `tokens` (`logoVariants`, `logoSquareVariants`, `logoCompactMarkHeightPx`), generated `brandColors`, logo SVGs, `<NexusLogo>` / `<NexusMark>` / `<NexusLogoVariant>`.
 - Web implementation: `apps/web` consumes `@nexus/design-tokens` + `@42ch/nexus-ui`; shell `NexusLogo` wrapper imports `logo-primary-square.svg` at `logoShellHeightPx`; the deep-ink titlebar uses `logo-white.svg` at `logoCompactMarkHeightPx`.
 - Gallery consumer: formerly `apps/design-studio`, a read-only Vite SPA visualizing every token scale + brand VI + primitives; retired 2026-12-14. Visual review is now against the design contract and prototype handoff (root `AGENTS.md` § UI Component Policy).
 
@@ -157,7 +157,7 @@ Surfaces that still mean **deep structure** but use the generic interaction scal
 2. **H6:** Bake a **visible squircle plate** in `compose-app-icon.mjs` — opaque plate-colour canvas + ~6% opaque inset + ~22% corner radius clip (margin pixels remain plate colour, not alpha).
 3. **H6 contrast:** Margin/plate **must not share the same hex** — same-colour bakes yield 0 non-plate border pixels (geometry exists but is invisible). Use a contrasting margin and verify with a border-pixel scan before claiming compose success.
 4. **H7:** `pnpm dev:desktop` must run `icons:generate` before the Electron desktop dev launch.
-5. **Done gate:** a live Dock squircle confirm — Studio VI-004 / PNG opacity alone are **not** Dock-done.
+5. **Done gate:** a live Dock squircle confirm — Gallery VI-004 / PNG opacity alone are **not** Dock-done.
 
 **Do not resurrect** `logo-color.svg` / `logoVariants.color` (redundant).
 
@@ -181,7 +181,7 @@ The DESIGN pair is the value authority; the rules below are the durable part.
 
 ### Surfaces and signal
 
-- Light planes are **silver-neutral** (`background-100/200/300`), dark planes are **graphite**; gray 100–300 are neutral fills, 400–500 borders/subdued graphical detail, 600–700 secondary/helper copy (Studio metadata uses gray-700), 800–1000 text emphasis. Do not set active small text in gray-500.
+- Light planes are **silver-neutral** (`background-100/200/300`), dark planes are **graphite**; gray 100–300 are neutral fills, 400–500 borders/subdued graphical detail, 600–700 secondary/helper copy (secondary metadata uses gray-700), 800–1000 text emphasis. Do not set active small text in gray-500.
 - Gray-alpha holds hover washes and decorative separators; a real control boundary uses an opaque gray step, never a low-alpha divider as the only affordance.
 - `scrim` is a backdrop only — text lives on an opaque plane above it.
 - Semantic hues keep their assignments: `red` failed/destructive/conflict, `amber` warning/stale/review, `green` success/healthy/running, `teal` queued/starting, `blue` info/interaction/timeline, `purple` preset/strategy/research, `pink` annotation/relationship. Colour is never the only status cue.
@@ -191,7 +191,7 @@ The DESIGN pair is the value authority; the rules below are the durable part.
 - Interface and content display both use the OS sans stack with named simplified-Chinese fallbacks (`system-ui` → Apple/Segoe UI → PingFang SC / Hiragino Sans GB / Microsoft YaHei UI / Noto Sans CJK SC). No network font request; do not claim identical glyph metrics across operating systems.
 - The display tier (`display-32/24/20`) remains a **larger title hierarchy**, not a different typeface; `font-display`, `display-*` utilities and `CardTitle.voice="content"` stay valid. Mono uses the OS monospace stack with CJK sans fallback.
 - Reading measure 66ch, line-height 1.75, paragraph gap 1.25em in both themes; containers constrain the measure rather than shrinking the type.
-- No self-hosted font-face declarations or Studio preloads are in the active pipeline; the pattern for reintroducing one (and what the generated `tokens.css` requires) is recorded in [self-hosted-ofl-font-wiring.md](self-hosted-ofl-font-wiring.md).
+- No self-hosted font-face declarations or gallery preloads are in the active pipeline; the pattern for reintroducing one (and what the generated `tokens.css` requires) is recorded in [self-hosted-ofl-font-wiring.md](self-hosted-ofl-font-wiring.md).
 
 ### Shape, elevation, motion, focus
 

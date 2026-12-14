@@ -1,5 +1,5 @@
 /**
- * NLE Timeline band overlay — thin App host for `@web-canvas/nle-timeline-chrome`.
+ * NLE Timeline band overlay — thin App host for the presentational nle-timeline chrome.
  *
  * Renders the presentational multi-track band centered over the existing React
  * Flow canvas. Pull-off affordances are intentionally omitted (Studio-only T2).

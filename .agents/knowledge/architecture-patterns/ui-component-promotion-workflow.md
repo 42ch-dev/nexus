@@ -40,9 +40,8 @@ page covers the **component placement** decision and workflow.
    before that review.
 2. **Componentize by default** — extract a reusable presentational piece rather than leaving it inline in
    `apps/web`.
-3. **Classify the placement** — the four tiers are `promoted primitive` (moves to `@42ch/nexus-ui`),
+3. **Classify the placement** — the three tiers are `promoted primitive` (moves to `@42ch/nexus-ui`),
    `app presentational extract` (pure view, stays in `apps/web` because it carries product chrome),
-   `transitional` (an app-local alias that should be retired — no instance remains), and
    `studio-local fixture` (a one-off fixture with no reusable contract; such a fixture now lives in
    the App's tests or in a prototype).
 4. **Promote or keep** — `promote` moves pure presentational, token-driven, reuse-worthy components into
@@ -95,8 +94,8 @@ keep the package presentational: no product copy, no routing, no data access.
 
 - **Mechanical guardrails beat reviewer instructions.** `tooling/check-ui-guardrails.sh` (CI job
   `ui-guardrails`) catches forbidden imports in promoted wrappers (`clsx` / `cva` / `tailwind-merge` /
-  `@/lib/*` / deep `@42ch/nexus-ui/src/*`), missing or invalid transitional annotations, and `cn` SSOT
-  drift. A new primitive enters the guard set on promotion (the wrapper is detected by its re-export).
+  `@/lib/*` / deep `@42ch/nexus-ui/src/*`) and `cn` SSOT drift. A new primitive enters the guard set
+  on promotion (the wrapper is detected by its re-export).
 - **Promotion is not complete until the App adopts the thin re-export.** A near-verbatim copy in
   `apps/web` creates drift and a false "pipeline complete" claim.
 - **Semantics first, not lift-and-shift.** Lock the accessibility and composition contract (label/control

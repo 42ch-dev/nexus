@@ -17,8 +17,8 @@ interface DaemonReadySplashProps {
 /**
  *
  * Self-contained mirror of the primitive's CTA matrix — `daemon-ready-splash`
- * is a Studio-shared presentational extract (`@web-setup/*`) and must not
- * import from `@/lib/nexus/*` (Studio resolves `@/*` to its own `src/`). The
+ * is a shared presentational extract and must not
+ * import from `@/lib/nexus/*` (no app-specific alias resolution is assumed). The
  * secondary CTA is omitted because the launch gate never supplies
  * `onOpenSettings` (it runs before the router mounts), so the secondary
  * button never renders here.

@@ -4,7 +4,7 @@
  * carries `title` and nothing else) and the pool rows with their status-driven
  * actions. No daemon hooks, no contracts, no router, no `useTranslation` —
  * `WorksInspirationPage` maps query data + locale copy to props, and the Design
- * Studio fixtures import this via `@web-works/*`.
+ * App imports this module directly (no package alias).
  *
  * Action contract mirrors the service: Promote only for `idea` rows, Archive
  * for `idea` and `promoted`, `archived` rows are read-only, and an unexpected

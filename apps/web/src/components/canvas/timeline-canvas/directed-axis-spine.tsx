@@ -1,13 +1,13 @@
 /**
  *
  * Extraction decision: kept app-local under apps/web/src/components/canvas/timeline-canvas/
- * (NOT promoted to @web-canvas/directed-axis-spine alias) because the renderer depends on
+ * (not promoted, and no @web-canvas alias exists) because the renderer depends on
  * @xyflow/react NodeProps and React Flow custom-node lifecycle. Per V1.106 extraction rule
- * + V1.115 @web-canvas/node-chrome-shell precedent, RF-coupled chrome stays app-local.
+ * + V1.115 node-chrome-shell precedent, RF-coupled chrome stays app-local.
  *
  * Future extraction trigger: if a non-canvas consumer needs the directed spine primitive
  * (e.g. a future print/export surface), refactor to extract the pure SVG renderer (the
- * <line>, <polygon>, gradient defs) into @web-canvas/directed-axis-spine while keeping
+ * <line>, <polygon>, gradient defs) into a package while keeping
  * the RF NodeProps wrapper app-local.
  */
 import { memo } from 'react';

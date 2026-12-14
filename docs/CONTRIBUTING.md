@@ -526,7 +526,7 @@ python3 tooling/check-docs-specs.py
 
 ### ui-guardrails
 
-The promoted-wrapper forbidden-import and Studio-boundary guard. Run it whenever you touch UI packages or their wrappers:
+The promoted-wrapper forbidden-import and UI-boundary guard. Run it whenever you touch UI packages or their wrappers:
 
 ```bash
 bash tooling/check-ui-guardrails.sh

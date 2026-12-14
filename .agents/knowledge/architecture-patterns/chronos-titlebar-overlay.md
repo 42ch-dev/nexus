@@ -32,7 +32,7 @@ The desktop shell keeps native traffic lights; `decorations: false` is not an ac
 ### 2. Layout ownership
 
 - `RootLayout` owns a **full-width** titlebar **above** the sidebar/content row.
-- Props-driven `ChronosTitlebarChrome` lives under `apps/web/src/components/layout/presentational/**` and is mirrored in Studio via `@web-layout/*`.
+- Props-driven `ChronosTitlebarChrome` lives under `apps/web/src/components/layout/presentational/**` and is mirrored in the fixture via `@web-layout/*`.
 - Routing, Settings open, theme, and desktop detection stay in app wrappers.
 
 ### 3. Maximize / window APIs

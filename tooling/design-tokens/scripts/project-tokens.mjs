@@ -7,7 +7,7 @@
  *   - packages/nexus-ui/theme.css
  *   - packages/nexus-ui/src/generated-brand.ts
  *
- * The same compiler is also consumed by the Studio Vite plugin to transform
+ * The same compiler is also consumable by a Vite plugin to transform
  * the two shared CSS modules in memory during `vite dev`, so build outputs
  * and dev CSS always share one projection and never bundle raw YAML.
  *

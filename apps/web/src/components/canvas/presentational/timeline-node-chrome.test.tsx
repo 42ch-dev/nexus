@@ -4,7 +4,7 @@
  *   the extract MUST NOT import the React Flow package, the wire-contract
  *   package, or the i18n hook. App RF wrappers adapt node props → resolved
  *   props; test fixtures consume the chrome directly via
- *   `@web-canvas/*`.
+ *   a package alias.
  *
  * Rendering pins the V1.123 P4 layer-accent migration completed inside the
  * extract: Brief → brief-accent; Event/Narrative → narrative-accent;

@@ -70,7 +70,7 @@ Malformed input surfaces as a Vite error overlay in dev and a non-zero exit from
 
 - **The pair is the only place values live.** Generated artifacts are reproducible; no reviewer has to diff handwriting against YAML.
 - **The gate has teeth.** A byte-compare gate fails on any drift — including a compiler change that silently alters output — whereas the previous literal-search gate could only catch the cases it was written for.
-- **Dev and build agree by construction.** Studio dev CSS, production tokens.css and the package brand layer come from the same function, so "it looked right in Studio" cannot diverge from the shipped stylesheet.
+- **Dev and build agree by construction.** Production tokens.css and the package brand layer come from the same function, so "it looked right in a preview" cannot diverge from the shipped stylesheet.
 - **Failure is loud.** A null scalar, a parity break, or an unresolved reference aborts the compile instead of shipping an empty variable or a stale value.
 
 ## When to Apply

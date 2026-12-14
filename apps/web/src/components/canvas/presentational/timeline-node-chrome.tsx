@@ -18,8 +18,8 @@
  *   (not `canvas-worldkb-accent`). Brief uses `canvas-layer-brief-accent`;
  *   Moment scene/beat use `canvas-layer-moment-accent`.
  *
- * Studio import: `@web-canvas/timeline-node-chrome` (existing `@web-canvas/*`
- * alias — no new Vite root).
+ * App-local presentational extract (no `@web-canvas/*` alias remains;
+ * the gallery that resolved it was retired).
  */
 import { BookMarked, Flag, Hourglass, Milestone } from 'lucide-react';
 

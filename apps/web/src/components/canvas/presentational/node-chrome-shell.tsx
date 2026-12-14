@@ -14,7 +14,7 @@
  *   or `Position`. App RF node wrappers adapt `NodeProps` → these props (the
  *   RF wrapper stays in `apps/web/src/components/canvas/*-nodes.tsx`); Design
  *   Studio fixtures consume `NodeChromeShell` directly with static props via
- *   the `@web-canvas/*` alias. Enforced by the boundary test alongside this
+ *   a package alias (the gallery alias was retired). Enforced by the boundary test alongside this
  *   module.
  *
  * V1.121 v0.4 (P3 T2):

@@ -463,7 +463,7 @@ Foreground follows the actual fill, not the page name. Light primary uses `blue-
 ## Colors
 
 - `background-100`: document/raised reading plane; `background-200`: quiet groups; `background-300`: stronger panel/selection plane.
-- Gray 100–300: neutral fills; 400–500: borders and subdued graphical detail; 600–700: secondary/helper copy; 800–1000: increasing text emphasis. Do not set active small text in gray-500. Use gray-700 for Studio metadata instead of the old gray-500 convention.
+- Gray 100–300: neutral fills; 400–500: borders and subdued graphical detail; 600–700: secondary/helper copy; 800–1000: increasing text emphasis. Do not set active small text in gray-500. Use gray-700 for secondary metadata instead of the old gray-500 convention.
 - Gray-alpha: hover washes and decorative separators. Input boundaries use opaque gray-500; a low-alpha divider is not a control's only affordance.
 - `scrim`: backdrop only; text lives on an opaque dialog/popover plane above it.
 - `red`: failed/destructive/conflict; `amber`: warning/stale/review; `green`: success/healthy/running/completed; `teal`: queued/starting; `blue`: info/interaction/timeline; `purple`: preset/strategy/research; `pink`: annotation/relationship category. Preserve labels and icon/shape cues.
@@ -484,7 +484,7 @@ WCAG sRGB calculations below are **design-time arithmetic**, not browser verific
 | Primary label / blue-900 | 8.36:1 | 9.54:1 |
 | Destructive label / red-800 | 6.85:1 | 7.59:1 |
 
-These pairs do not certify arbitrary class combinations or app pages. Studio must exercise actual rest/hover/active/focus and both-theme surfaces before acceptance. Focus adjacent to primary fills needs the opaque background gap below.
+These pairs do not certify arbitrary class combinations or app pages. The App (and its tests) must exercise actual rest/hover/active/focus and both-theme surfaces before acceptance. Focus adjacent to primary fills needs the opaque background gap below.
 
 ## Typography
 
@@ -498,15 +498,15 @@ Exact families and metrics live in `typography`. UI/prose/display use the OS san
 - Mono: OS monospace stack with CJK sans fallback. IDs/code remain legible offline; numerical columns use tabular figures.
 - Reading measure 66ch, line-height 1.75, paragraph gap 1.25em in both themes. Main prose is 16px; responsive containers constrain the measure, never shrink the font to fit.
 
-The old Source Serif 4 font-face declarations and Studio-only preloads are removed from the active pipeline. Existing web/desktop files and preloads are outside this change's edit scope; their unused packaged font files do not constitute an active typography authority. No replacement asset is required.
+The old Source Serif 4 font-face declarations and the retired gallery's preloads are removed from the active pipeline. Existing web/desktop files and preloads are outside this change's edit scope; their unused packaged font files do not constitute an active typography authority. No replacement asset is required.
 
 ## Spacing & Layout
 
 Base 4px; retain the nine public space steps. Rhythm: 4–8px inside a control/label group, 12–16px between related controls, 24px between groups, 32–40px between gallery sections. Default card padding 24px, compact 16px, large composition 32px. Do not turn every sample into a nested card.
 
-Use existing Tailwind v3 breakpoints: `sm` 640px, `md` 768px, `lg` 1024px, `xl` 1280px, `2xl` 1536px. The former 401/601/961 breakpoint prose is retired; no screen-key remapping is needed. Studio content cap 1400px; horizontal padding 24px desktop / 16px narrow. A fixed section rail is allowed at lg and above; below lg place it above the content. Top navigation wraps with all five labels visible below md. Header has a 56px minimum height, not a fixed height that clips wrapped content.
+Use existing Tailwind v3 breakpoints: `sm` 640px, `md` 768px, `lg` 1024px, `xl` 1280px, `2xl` 1536px. The former 401/601/961 breakpoint prose is retired; no screen-key remapping is needed. Content cap 1400px; horizontal padding 24px desktop / 16px narrow. A fixed section rail is allowed at lg and above; below lg place it above the content. Top navigation wraps with all five labels visible below md. Header has a 56px minimum height, not a fixed height that clips wrapped content.
 
-Existing control sizes stay tiny 24px / small 32px / default 40px / large 48px. Tiny is for compact pointer/keyboard chrome, not the only touch affordance. Studio chrome uses a 44px minimum hit area at narrow/coarse-pointer layouts without changing public size enums. Tables and canvas fixtures use labeled local overflow regions; never hide document overflow to conceal broken layout.
+Existing control sizes stay tiny 24px / small 32px / default 40px / large 48px. Tiny is for compact pointer/keyboard chrome, not the only touch affordance. Chrome uses a 44px minimum hit area at narrow/coarse-pointer layouts without changing public size enums. Tables and canvas fixtures use labeled local overflow regions; never hide document overflow to conceal broken layout.
 
 ## Elevation
 
@@ -533,7 +533,7 @@ Control 4px; card/popover 8px; fullscreen 12px; pill 9999px. Pills are for compa
 
 ## Focus
 
-Every keyboard target has a visible indicator. `components.focus-ring` encodes a 2px background gap and a 2px outer blue-700 band: `0 0 0 2px var(--color-background-100), 0 0 0 4px var(--color-blue-700)`. Do not suppress outline without providing this ring. Shared primitives provide their own focus-visible treatment so external consumers do not rely on Studio global CSS. Forced-colors mode preserves an outline. Active controls never use the disabled opacity wash.
+Every keyboard target has a visible indicator. `components.focus-ring` encodes a 2px background gap and a 2px outer blue-700 band: `0 0 0 2px var(--color-background-100), 0 0 0 4px var(--color-blue-700)`. Do not suppress outline without providing this ring. Shared primitives provide their own focus-visible treatment so external consumers do not rely on any app's global CSS. Forced-colors mode preserves an outline. Active controls never use the disabled opacity wash.
 
 ## Logo Usage
 
@@ -550,7 +550,7 @@ Five-node wide timeline axis: ring, ring, solid center, ring, ring. Preserve SVG
 
 Frozen asset pigments may differ from live cobalt tokens. This is a deliberate **asset boundary**, not a second active theme: Brand separates installed asset references from live token-driven mark and CSS swatches. Do not claim frozen cyan pixels equal `brandColors.cyan`. Never recolor the assets with CSS filters to simulate a new logo, nor regenerate desktop icons. Existing wordmark image inversion used for contrasting placement may remain; it is not token recoloring.
 
-General mark height 24px, compact titlebar mark 14px, square shell plate 20px, clear space ≥25% of rendered height. Wide marks use height + width auto; do not squeeze them into a square. Identity text uses the existing logo-text asset rather than newly typeset imitation. Ordinary page titles may say Nexus Design Studio. Images use `alt="Nexus"`; inline marks retain unique accessible title/description IDs.
+General mark height 24px, compact titlebar mark 14px, square shell plate 20px, clear space ≥25% of rendered height. Wide marks use height + width auto; do not squeeze them into a square. Identity text uses the existing logo-text asset rather than newly typeset imitation. Images use `alt="Nexus"`; inline marks retain unique accessible title/description IDs.
 
 ## Voice & Content
 
@@ -603,4 +603,4 @@ All existing CSS names and Tailwind utility keys are retained, including histori
 
 ## Arbitrary-Value Exceptions
 
-Retain existing `min-h-[180px]` StrategyGroupNode floor and `border-l-[3px]` NodeChromeShell spine as structural exceptions. They are not color tokens. Studio-local comparison viewport dimensions and labeled overflow constraints are composition, not global token families. Do not invent new visual pigments or typography outside the DESIGN pair.
+Retain existing `min-h-[180px]` StrategyGroupNode floor and `border-l-[3px]` NodeChromeShell spine as structural exceptions. They are not color tokens. Comparison-viewport dimensions and labeled overflow constraints are composition, not global token families. Do not invent new visual pigments or typography outside the DESIGN pair.

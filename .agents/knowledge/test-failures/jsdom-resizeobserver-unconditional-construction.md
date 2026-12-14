@@ -24,7 +24,6 @@ tags:
 
 ## Problem
 
-The sticky-header offset fix (measure `header.offsetHeight`, publish it as a CSS variable, observe resizes) added `new ResizeObserver(...)` in a React effect. The browser behavior was correct, but the same code runs in the Studio test environment, where `ResizeObserver` does not exist — 181 `App.test.tsx` tests failed at once.
 
 ## Symptoms
 
