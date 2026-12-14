@@ -81,7 +81,7 @@ test('requireOutDir rejects missing --out for all modes', () => {
 
 test('retired desktop-web surface is not offered by the runner', () => {
   assert.equal(SURFACE_CONFIG['desktop-web'], undefined);
-  assert.deepEqual(Object.keys(SURFACE_CONFIG), ['web', 'studio', 'shared-ui']);
+  assert.deepEqual(Object.keys(SURFACE_CONFIG), ['web', 'shared-ui']);
 });
 
 test('shared-ui DX-1 roots include watcher and vite child', () => {

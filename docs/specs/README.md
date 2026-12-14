@@ -147,6 +147,5 @@ The corpus is organized by subject area under `docs/specs/<class>/`. Every page 
 | Document | Title |
 | --- | --- |
 | [`surfaces/canvas-strategy-surface.md`](surfaces/canvas-strategy-surface.md) | Canvas Strategy Surface — Specification |
-| [`surfaces/design-studio.md`](surfaces/design-studio.md) | Design Studio — Specification |
 | [`surfaces/desktop-shell.md`](surfaces/desktop-shell.md) | Desktop Shell — Product and Host Contract |
 | [`surfaces/web-rebuild-access.md`](surfaces/web-rebuild-access.md) | Web Access Model — Shipped |
