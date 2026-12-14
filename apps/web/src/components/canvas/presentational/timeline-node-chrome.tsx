@@ -6,11 +6,11 @@
  * only (icon + title + badge row + optional summary/meta). RF wrappers stay
  * App-local (handles, selected/dragging, i18n resolution, wire labels).
  *
- * Presentational boundary (architect contract; fixture family in
- * `docs/specs/surfaces/design-studio.md` §7.5):
+ * Presentational boundary (architect contract; the fixture family formerly
+ * lived in the retired Studio spec §7.5):
  *   No React Flow package, no wire-contract package, no i18n hook, no
  *   react-router, no NexusClient, no app providers. Props are resolved strings
- *   (and plain numbers) only — Studio fixtures pass static English product
+ *   (and plain numbers) only — fixtures pass static English product
  *   vocabulary; App RF wrappers resolve `t()` before calling.
  *
  * Layer-accent migration (V1.123 P4 completion inside the shared extract):

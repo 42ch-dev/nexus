@@ -20,7 +20,7 @@ tags:
 
 # Same-origin iframe pair view with forced frame-local theme
 
-**Track**: Knowledge (distilled from the v1.187 Studio pair view; normative detail in [docs/specs/surfaces/design-studio.md](../../../docs/specs/surfaces/design-studio.md) §5.3).
+**Track**: Knowledge (distilled from the v1.187 Studio pair view — the Studio app was retired on 2026-12-14, the isolation technique remains available to any same-origin preview frame).
 
 ## Context
 

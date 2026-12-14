@@ -20,7 +20,7 @@ tags:
 
 # Studio catalog + mount-then-focus navigation contract
 
-**Track**: Knowledge (distilled from the v1.187 Studio workspace; normative detail in [docs/specs/surfaces/design-studio.md](../../../docs/specs/surfaces/design-studio.md) §5.4).
+**Track**: Knowledge (distilled from the v1.187 Studio workspace — the Studio app was retired on 2026-12-14, the navigation contract remains available to any catalog surface).
 
 ## Context
 
