@@ -110,8 +110,10 @@ test('the allowlist is exactly the desktop origin plus loopback/Vite origins', a
   process.env.NEXUS_DAEMON_ALLOWED_ORIGINS = 'https://studio.example, not-a-url';
   try {
     const extended = resolveAllowedOrigins(8420, '127.0.0.1');
-    assert.equal(extended.includes('https://studio.example'), true);
-    assert.equal(extended.includes('not-a-url'), false);
+    assert.deepEqual(
+      [...extended].sort((a, b) => (a > b ? 1 : a < b ? -1 : 0)),
+      [...origins, 'https://studio.example'].sort((a, b) => (a > b ? 1 : a < b ? -1 : 0)),
+    );
   } finally {
     if (previous === undefined) delete process.env.NEXUS_DAEMON_ALLOWED_ORIGINS;
     else process.env.NEXUS_DAEMON_ALLOWED_ORIGINS = previous;
