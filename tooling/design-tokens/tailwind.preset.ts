@@ -1,7 +1,7 @@
 /**
  * @nexus/design-tokens — Shared Tailwind preset.
  * Extracted from apps/web/tailwind.config.ts theme.extend for all Nexus
- * product surfaces (apps/web, apps/design-studio). Single source of truth
+ * product surfaces (apps/web). Single source of truth
  * for theme-dependent token mappings; no per-app `theme.extend` duplication.
  *
  * Consumers:

@@ -7,7 +7,7 @@
  *   - packages/nexus-ui/theme.css
  *   - packages/nexus-ui/src/generated-brand.ts
  *
- * The same compiler is also consumed by the Studio Vite plugin to transform
+ * The same compiler is also consumable by a Vite plugin to transform
  * the two shared CSS modules in memory during `vite dev`, so build outputs
  * and dev CSS always share one projection and never bundle raw YAML.
  *
@@ -18,7 +18,7 @@
  *   type DesignPair      = { light: Record<string, unknown>; dark: Record<string, unknown> }
  *   type TokenProjection = { css: string; brandCss: string; brandTokens: string }
  *
- * Projection semantics follow docs/specs/surfaces/design-studio.md §3.5:
+ * Projection semantics follow the contract in tooling/design-tokens/AGENTS.md:
  *   - Reject duplicate YAML keys, light/dark leaf-path mismatches, unresolved
  *     {path} references, and reference cycles.
  *   - Resolve references recursively, including refs embedded in color-mix

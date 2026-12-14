@@ -1,5 +1,5 @@
 /**
- * App-local glue (not `@web-canvas/*`): reads RF node positions/types from the
+ * App-local glue (not a package alias): reads RF node positions/types from the
  * existing timeline adapters without changing projection or wire contracts.
  * The directed-axis spine decoration node is excluded — the NLE band replaces
  * its visual role in the canvas host.

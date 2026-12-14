@@ -13,7 +13,7 @@ Parent rules: root [`AGENTS.md`](../../AGENTS.md) ("New crate policy").
 
 - **DESIGN.md / DESIGN.dark.md are the SSOT.** This package's `tokens.css` and preset are GENERATED/derived from them. If a token is missing, report it — do not handcraft a value inline.
 - **Do not invent tokens here.** New token needs must originate in the root DESIGN pair, then flow through this package as CSS variables.
-- **Both consumer apps** (`apps/web`, `apps/design-studio`) import `@nexus/design-tokens/tokens.css` and use the Tailwind preset — no per-app duplicate `theme.extend`.
+- **The consumer app** (`apps/web`) imports `@nexus/design-tokens/tokens.css` and uses the Tailwind preset — no per-app duplicate `theme.extend`.
 - **No per-app token overrides.** Theme variants (light/dark) are expressed via the `.dark` class block in `tokens.css` only.
 
 ## Dependencies & Relationships
@@ -25,7 +25,6 @@ Parent rules: root [`AGENTS.md`](../../AGENTS.md) ("New crate policy").
 | Consumer | How |
 |---------|-----|
 | `apps/web` | Imports `@nexus/design-tokens/tokens.css`; uses `@nexus/design-tokens/tailwind.preset` in `tailwind.config.ts` |
-| `apps/design-studio` | Same as above — no separate token layer |
 
 ## Tooling Placement
 

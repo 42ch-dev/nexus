@@ -2,7 +2,7 @@
  *
  * Domain wrappers (Strategy / Outline / World KB) keep importing this module
  * for translated defaults. The visual shell lives in
- * `presentational/conflict-modal-chrome.tsx` (Studio: `@web-canvas/conflict-modal-chrome`).
+ * `presentational/conflict-modal-chrome.tsx` (presentational extract; app imports directly).
  */
 import { useTranslation } from 'react-i18next';
 

@@ -11,7 +11,7 @@
  *   - All labels arrive as resolved strings (App host calls `t()`; Studio
  *     fixtures pass static English product vocabulary).
  *
- * Studio alias: `@web-canvas/layer-breadcrumb`.
+ * Presentational extract; no package alias.
  */
 export interface LayerBreadcrumbSegment<L extends string> {
   layer: L;

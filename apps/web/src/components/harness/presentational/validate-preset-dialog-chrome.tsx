@@ -1,7 +1,7 @@
 /**
  *
  * The product dialog owns the mutation, the path state and i18n; this module
- * owns the markup so the Design Studio fixture can render the same tree with
+ * owns the markup so tests can render the same tree with
  * static copy in every state (pending, success, success with warnings, errors).
  *
  * Boundary: no transport, no i18n, no QueryClient — every string arrives as a

@@ -53,7 +53,7 @@ export const logoCompactMarkHeightPx = Math.round(logoShellHeightPx * 0.7);
 /** Recommended clear space around the mark (multiple of logo height) */
 export const logoClearSpaceRatio = 0.25;
 
-/** Studio-only theme specimen ids (not a runtime theme switcher) */
+/** Theme specimen ids for <NexusLogoVariant> (retained; no live surface renders it) */
 export type LogoVariantTheme = 'elegant' | 'nature' | 'parchment' | 'scifi';
 
 /** Left→right gradient stops for theme specimen marks */

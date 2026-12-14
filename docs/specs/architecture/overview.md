@@ -132,9 +132,8 @@ Forbidden on the local service host: sync proxies, platform registration passthr
 
 - **DESIGN.md / DESIGN.dark.md** at repo root are the brand/token SSOT. Surfaces consume shared projection (`@nexus/design-tokens`); they do not invent parallel tokens.
 - **`@42ch/nexus-ui`** holds publishable brand and promoted presentational primitives. Product screens, routing, and local-service wiring stay in `apps/web`.
-- **Design Studio** (`apps/design-studio`) is a contributor gallery — not shipped to authors and not coupled to the local service host.
 
-Studio-first and promotion rules live under design-studio / UI specs and guardrail scripts; follow those when moving primitives across packages.
+Design and promotion rules live in root [`AGENTS.md`](../../../AGENTS.md) § UI Component Policy (**Design System and Prototype first**) and in the promotion knowledge entry; follow those when moving primitives across packages.
 
 ---
 
@@ -189,7 +188,6 @@ The normative constraints for this surface are stated in §Current state; a chan
 - `apps/web`
 - `apps/desktop-electron`
 - `crates/nexus-contracts`
-- `apps/design-studio`
 
 ## Change obligations
 

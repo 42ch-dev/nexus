@@ -112,8 +112,8 @@ and consumed by the screens. Remaining gaps the UI adapts around:
 - **Caller-owned copy:** pass `t()` strings into `@42ch/nexus-ui` and shared
   primitives; do not bake product copy into packages.
 - **User-facing-only catalogs:** only author-visible product chrome enters the
-  locale catalogs. Exclude developer-auxiliary surfaces (`apps/design-studio`),
-  test fixtures, and manuscript body text.
+  locale catalogs. Exclude developer-auxiliary surfaces (the retired
+  `apps/design-studio` gallery), test fixtures, and manuscript body text.
 - **Normative spec:**
   the V1.112 frontend i18n amendments (shipped); the distilled pattern note lives at
   [`.agents/knowledge/architecture-patterns/web-i18n-pattern.md`](../../.agents/knowledge/architecture-patterns/web-i18n-pattern.md).

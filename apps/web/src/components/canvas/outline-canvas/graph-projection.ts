@@ -61,7 +61,7 @@ export const STATUS_VARIANT: Record<
 // sample data.
 //
 // The `sceneBeatFixture` props remain as an EXPLICIT injection mode for
-// Design Studio / component tests (a populated or deliberately empty fixture
+// component tests (a populated or deliberately empty fixture
 // supplied by the caller), never as an automatic empty-data fallback:
 // production callers pass no fixture.
 

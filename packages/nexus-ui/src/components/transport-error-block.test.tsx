@@ -253,7 +253,7 @@ describe('TransportErrorBlock', () => {
       expect(screen.getByTestId('transport-error-secondary')).toHaveTextContent('Abrir ajustes');
     });
 
-    it('falls back to package defaults when overrides are omitted (Studio case)', () => {
+    it('falls back to package defaults when overrides are omitted', () => {
       render(<TransportErrorBlock kind="daemon_down" onRetry={() => {}} />);
       expect(
         screen.getByText('Start it with `nexus42 daemon start`, then try again.'),

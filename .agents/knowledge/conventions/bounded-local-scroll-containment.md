@@ -1,5 +1,5 @@
 ---
-module: apps/design-studio + packages/nexus-ui
+module: packages/nexus-ui
 date: 2026-09-10
 problem_type: convention
 category: conventions
@@ -14,17 +14,16 @@ tags:
   - min-w-0
   - local-scroll
   - fixtures
-  - design-studio
   - viewport-acceptance
 ---
 
 # Bounded local scrolling as the responsive containment pattern
 
-**Track**: Knowledge (distilled from the v1.187 Studio workspace acceptance; rule stated in [DESIGN.md](../../../DESIGN.md) §Spacing & Layout and [docs/specs/surfaces/design-studio.md](../../../docs/specs/surfaces/design-studio.md) §6).
+**Track**: Knowledge (distilled from a v1.187 workspace acceptance; rule stated in [DESIGN.md](../../../DESIGN.md) §Spacing & Layout).
 
 ## Context
 
-Studio fixtures intentionally contain intrinsically wide content: long run-correlation ids in tables, canvas node graphs, code chips, badge rows. At narrow viewports two failure modes appear:
+Fixture surfaces intentionally contain intrinsically wide content: long run-correlation ids in tables, canvas node graphs, code chips, badge rows. At narrow viewports two failure modes appear:
 
 1. **Document-wide horizontal overflow** — one wide child widens the page, so every other section shifts and the mobile layout breaks (observed as `/components` document `scrollWidth` 872 vs `clientWidth` 390).
 2. **Content deletion or transform scaling** — the tempting "fix" that silently drops information or shrinks type below readability.
@@ -41,7 +40,7 @@ The accepted pattern is neither: keep the document within its viewport and let t
 - Wide fixture bodies use the shared utility:
 
   ```css
-  .studio-fixture-boundary { max-width: 100%; min-width: 0; overflow-x: auto; }
+  .fixture-boundary { max-width: 100%; min-width: 0; overflow-x: auto; }
   ```
 
 - Keep-web tables keep their existing overflow wrapper (`clientWidth` 356 / `scrollWidth` 922 locally at 390px) — containment is local, not global.

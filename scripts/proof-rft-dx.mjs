@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** RFT DX proof runner — cold/warm/no-Cargo evidence for web/studio/shared-ui. */
+/** RFT DX proof runner — cold/warm/no-Cargo evidence for web/shared-ui. */
 import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { closeSync, openSync } from 'node:fs';
@@ -50,11 +50,6 @@ export const SURFACE_CONFIG = {
     label: 'web', vitePort: 5173, needsDaemon: true, needsUiWatcher: false,
     markerRelative: 'apps/web/src/proof-rft-dx-marker.ts', markerUrlPath: '/src/proof-rft-dx-marker.ts',
     servedProbePath: '/', devCommand: ['pnpm', '--filter', 'web', 'dev'],
-  },
-  studio: {
-    label: 'studio', vitePort: 5174, needsDaemon: false, needsUiWatcher: false,
-    markerRelative: 'apps/design-studio/src/proof-rft-dx-marker.ts', markerUrlPath: '/src/proof-rft-dx-marker.ts',
-    servedProbePath: '/', devCommand: ['pnpm', '--filter', 'design-studio', 'dev'],
   },
   'shared-ui': {
     label: 'shared-ui', vitePort: 5173, needsDaemon: true, needsUiWatcher: true,
@@ -611,7 +606,11 @@ export async function recordFailureAfterCleanup({ outDir, buildPayload, cleanup 
 
 export async function runSurfaceLoop(options) {
   const { surface, samples, coldSamples, port, outDir, repoRoot, env: baseEnv, injectFail = false } = options;
-  const config = SURFACE_CONFIG[surface];
+  // Own-property check: an inherited key (`constructor`, `toString`) is truthy.
+  const config = Object.hasOwn(SURFACE_CONFIG, surface) ? SURFACE_CONFIG[surface] : null;
+  if (!config) {
+    throw new Error(`unknown surface: ${String(surface)} (expected: ${Object.keys(SURFACE_CONFIG).join(', ')})`);
+  }
   const startedAt = new Date().toISOString();
   const command = process.argv.join(' ');
   let runError = null;
@@ -977,7 +976,7 @@ export async function runRefreshReproof({ outDir, repoRoot }) {
 }
 
 function printHelp() {
-  console.log(`Usage:\n  node scripts/proof-rft-dx.mjs --surface <web|studio|shared-ui> --samples 30 --cold-samples 10 --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --negative <missing-artifact|mismatched-contract|wrong-digest|incompatible-service> --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --boundary-demo --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --refresh-reproof --out <dir>\n  node scripts/proof-rft-dx.mjs --surface web --inject-fail --samples 0 --cold-samples 0 --port 18420 --out <dir>`);
+  console.log(`Usage:\n  node scripts/proof-rft-dx.mjs --surface <web|shared-ui> --samples 30 --cold-samples 10 --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --negative <missing-artifact|mismatched-contract|wrong-digest|incompatible-service> --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --boundary-demo --port 18420 --out <dir>\n  node scripts/proof-rft-dx.mjs --refresh-reproof --out <dir>\n  node scripts/proof-rft-dx.mjs --surface web --inject-fail --samples 0 --cold-samples 0 --port 18420 --out <dir>`);
 }
 
 async function main() {

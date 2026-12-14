@@ -53,7 +53,6 @@ See linked AGENTS.md files for per-directory decision rules and invariants:
 | `apps/nexus-service/` | Standalone Node HTTP service over `@42ch/nexus-native` | [`apps/nexus-service/AGENTS.md`](apps/nexus-service/AGENTS.md) |
 | `apps/web/` | Web SPA — Control Room + canvas (React; served by the Electron/TS host) | [`apps/web/AGENTS.md`](apps/web/AGENTS.md) |
 | `apps/desktop-electron/` | Electron desktop host (unsigned macOS arm64 + x64) wrapping `apps/web` | [`apps/desktop-electron/AGENTS.md`](apps/desktop-electron/AGENTS.md) |
-| `apps/design-studio/` | Design-system gallery (daemon-independent Vite SPA) | [`apps/design-studio/AGENTS.md`](apps/design-studio/AGENTS.md) |
 | `crates/nexus-acp-host/` | ACP client adapter | [`crates/nexus-acp-host/AGENTS.md`](crates/nexus-acp-host/AGENTS.md) |
 | `crates/nexus-agent-host/` | Agent host adapter | [`crates/nexus-agent-host/AGENTS.md`](crates/nexus-agent-host/AGENTS.md) |
 | `crates/nexus-connect/` | Peer Connect protocol — WS transport, accept loop, sessions, MCP bridge, peer tool registry | [`crates/nexus-connect/AGENTS.md`](crates/nexus-connect/AGENTS.md) |
@@ -87,39 +86,38 @@ See linked AGENTS.md files for per-directory decision rules and invariants:
 
 **New crate policy:** when adding a new package or crate to the monorepo, create an `AGENTS.md` in that directory — even if minimal — documenting its purpose, key rules, and dependencies.
 
-## UI Component Policy (Studio-first)
+## UI Component Policy (Design System and Prototype first)
 
-UI work in this repo follows a **studio-first** routing rule. The visual proving ground is `apps/design-studio` (daemon-free Vite gallery); reusable presentational primitives live in `packages/nexus-ui`. Agents must **not** land a new visual system directly in `apps/web` and call it done — Timeline visuals must not end up with tokens in `@nexus/design-tokens` and implementations in `apps/web` without a Studio gallery and an `@42ch/nexus-ui` representation. Visuals are tuned in Studio first; componentize so promotion stays cheap.
+UI work in this repo follows a **design-system and prototype-first** routing rule. The two review surfaces are the design contract — [`DESIGN.md`](DESIGN.md) / [`DESIGN.dark.md`](DESIGN.dark.md) compiled by `tooling/design-tokens` — and the prototype handoff for interaction journeys and states. Reusable presentational primitives live in `packages/nexus-ui`. Agents must **not** land a new visual system or a token system directly in `apps/web` and call it done — Timeline visuals must not end up with tokens in `@nexus/design-tokens` and implementations in `apps/web` without review against the design contract and an `@42ch/nexus-ui` representation. Visuals are reviewed before App wiring; componentize so promotion stays cheap.
 
 ### Decision rule
 
 | If the UI work… | Land it in… | Then |
 |-----------------|-------------|------|
-| Has any visual surface to review (new node, surface, layer, state, or token in use) | **`apps/design-studio`** — presentational fixture under `src/fixtures/` or `src/pages/surfaces.tsx`, light + dark, all variants | Visual acceptance here, before App wiring |
-| Is reusable across `apps/web` + Studio (or future external consumers) **and** pure presentational (no daemon / routing / product state) | **`packages/nexus-ui`** | Promote **after** Studio acceptance; record in plan/spec promotion list |
-| Is coupled to daemon / product state / app routing | **`apps/web/src/components/**`** | Mirror in Studio via a `@web-*` presentational extract alias when visual review is needed |
+| Has any visual surface to review (new node, surface, layer, state, or token in use) | **Design contract** (`DESIGN.md` + `tooling/design-tokens` for tokens and primitive styling) and **prototype handoff** for journeys and states, light + dark, all variants | Visual acceptance against the contract and prototype, before App wiring |
+| Is reusable across `apps/web` (or future external consumers) **and** pure presentational (no daemon / routing / product state) | **`packages/nexus-ui`** | Promote **after** visual acceptance; record in plan/spec promotion list |
+| Is coupled to daemon / product state / app routing | **`apps/web/src/components/**`** | Review against the design contract or prototype handoff when visual review is needed |
 
 ### Workflow
 
-1. **Studio fixture first** — for any new UI surface, visual variant, or token-consuming component, add (or extend) a fixture in `apps/design-studio` that renders it in both themes with all variants visible. No App wiring claim before the fixture exists.
+1. **Design contract first; prototype for interaction** — for any new UI surface, visual variant, or token-consuming component, settle tokens and primitive styling in the design contract, and hand off journeys and states through the prototype flow that already exists for iterations (both themes, all variants visible). No App wiring claim before that review.
 2. **Componentize by default** — extract reusable presentational pieces into `@42ch/nexus-ui` rather than leaving them inline. "App-only for now" drifts; promotion is cheap, refactor-out is not. When in doubt, extract.
-3. **Tokens need a gallery** — new `--color-*` tokens landed in `tooling/design-tokens/src/tokens.css` must also appear in Studio's Tokens gallery in the same iteration. A token that exists in CSS but is not visible in Studio is a defect — file a residual.
+3. **No token system in the app** — tokens belong in the repo-root `DESIGN.md` / `DESIGN.dark.md` pair and are regenerated through `tooling/design-tokens`; never land a token system directly in `apps/web`. The design-tokens check remains the gate.
 4. **Promotion requires a plan entry** — every primitive promotion into `@42ch/nexus-ui` is recorded in the active plan/spec's promotion list (see [`packages/nexus-ui/AGENTS.md`](packages/nexus-ui/AGENTS.md)). Do not silently promote.
-5. **App integration last** — once Studio visuals are accepted, wire real data/behavior in `apps/web` via a thin re-export wrapper (promoted primitive) or the `@web-*` alias (kept app-local).
+5. **App integration last** — once the visual decision is accepted against the contract and prototype, wire real data/behavior in `apps/web` via a thin re-export wrapper (promoted primitive) or an app-local presentational extract (kept app-local).
 
 ### Anti-patterns
 
-- Landing a new visual system (Timeline, Layer switcher, Story beats, Canvas surfaces, World/Work/Global Timeline, etc.) directly in `apps/web` with no Studio fixture.
-- Adding a token to `tokens.css` without showing it in Studio's Tokens gallery.
-- Promoting a primitive to `@42ch/nexus-ui` without a plan/spec entry, or before Studio visual acceptance.
-- Treating "App needs it now" as a reason to skip Studio — Studio fixtures are cheap; visual rework against wired App data is not.
+- Landing a new visual system (Timeline, Layer switcher, Story beats, Canvas surfaces, World/Work/Global Timeline, etc.) directly in `apps/web` with no review against the design contract or prototype handoff.
+- Landing a token system directly in `apps/web` instead of `DESIGN.md` / `DESIGN.dark.md` via `tooling/design-tokens`.
+- Promoting a primitive to `@42ch/nexus-ui` without a plan/spec entry, or before visual acceptance.
+- Treating "App needs it now" as a reason to skip visual review — contract and prototype review are cheap; visual rework against wired App data is not.
 
 ### Authority
 
-- Studio boundaries + `@web-*` aliases: [`apps/design-studio/AGENTS.md`](apps/design-studio/AGENTS.md)
+- Design contract + tokens: [`DESIGN.md`](DESIGN.md), [`DESIGN.dark.md`](DESIGN.dark.md), [`tooling/design-tokens/AGENTS.md`](tooling/design-tokens/AGENTS.md)
 - Promotion rules + package boundary: [`packages/nexus-ui/AGENTS.md`](packages/nexus-ui/AGENTS.md)
-- Canonical workflow + classification labels (`promoted primitive` / `studio-local fixture` / `web-only wrapper` / `future web product component`): [`.agents/knowledge/architecture-patterns/ui-component-promotion-workflow.md`](.agents/knowledge/architecture-patterns/ui-component-promotion-workflow.md)
-- Studio spec: [`docs/specs/surfaces/design-studio.md`](docs/specs/surfaces/design-studio.md)
+- Promotion mechanics + classification labels (`promoted primitive` / `web-only wrapper` / `studio-local fixture` — now rendered by tests and the prototype handoff / `future web product component`): [`.agents/knowledge/architecture-patterns/ui-component-promotion-workflow.md`](.agents/knowledge/architecture-patterns/ui-component-promotion-workflow.md). Surface routing is this policy above; the knowledge entry keeps the placement rules and promotion mechanics.
 
 ## Release Policy (decoupled from development)
 

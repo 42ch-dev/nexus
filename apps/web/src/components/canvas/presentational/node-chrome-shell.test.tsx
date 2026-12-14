@@ -2,13 +2,13 @@
  *
  * Boundary test (architect invariant, R-V1108P1QC1-S002): the extract module
  * MUST NOT import `@xyflow/react`. App RF node wrappers adapt `NodeProps` →
- * `NodeChromeShell` props; Design Studio fixtures consume it directly. This
+ * `NodeChromeShell` props; test fixtures consume it directly. This
  * keeps the presentational chrome free of React Flow so RF upgrades cannot
  * pull the chrome (or the Studio gallery) into the RF dependency graph.
  *
  * Rendering tests pin the structural chrome contract shared by every canvas
  * node kind: selection border, status ring, accent stripe, and the fill/border
- * token classes consumed by both the App graph and the Design Studio fixtures.
+ * token classes consumed by both the App graph and the test fixtures.
  */
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';

@@ -633,7 +633,7 @@ export function TimelineCanvas({ worldId, sceneBeatFixture }: TimelineCanvasProp
   // (`fixture`) so a fixture identity change recreates the adapter and
   // re-projects the Moment layer without a layer swap. V1.200 DR-26 — the
   // captured value is the EXPLICIT `sceneBeatFixture` prop when supplied
-  // (Design Studio / tests) and the composed canonical bound-Work payload
+  // (tests) and the composed canonical bound-Work payload
   // otherwise; production passes no prop. The module-level
   // `EMPTY_SCENE_BEAT_FIXTURE` keeps the identity stable while nothing is
   // projectable, so real Worlds never churn the memo.

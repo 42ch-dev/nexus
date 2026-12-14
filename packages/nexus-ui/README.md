@@ -1,6 +1,6 @@
 # @42ch/nexus-ui
 
-Nexus brand assets, design tokens, theme helpers, **React brand components** (`<NexusLogo>`, `<NexusMark>`), and **presentational UI primitives** (`<Button>`, `<Badge>`, `<Card>`, `<Input>`, `<Label>`, `<Textarea>`, `<Select>`, `<Tabs>`). Ships as a workspace package consumed by `apps/web` and `apps/design-studio`.
+Nexus brand assets, design tokens, theme helpers, **React brand components** (`<NexusLogo>`, `<NexusMark>`), and **presentational UI primitives** (`<Button>`, `<Badge>`, `<Card>`, `<Input>`, `<Label>`, `<Textarea>`, `<Select>`, `<Tabs>`). Ships as a workspace package consumed by `apps/web`.
 
 ## Install (workspace)
 
@@ -29,7 +29,7 @@ pnpm add @42ch/nexus-ui --workspace
 |-----------|--------|----------|-------|
 | `NexusLogo` | `import { NexusLogo } from '@42ch/nexus-ui'` | `variant`, `src`, `size?`, `label?`, `className?`, `draggable?` | Bundler-agnostic `<img>`; plate lockups + wide marks + wordmark; set `draggable={false}` in titlebar chrome to avoid native image ghost-drag |
 | `NexusMark` | `import { NexusMark } from '@42ch/nexus-ui'` | `size`, `label`, `className` | Inline timeline mark; `currentColor`; height-driven / `w-auto` |
-| `NexusLogoVariant` | `import { NexusLogoVariant } from '@42ch/nexus-ui'` | `theme` (`elegant`, `nature`, `parchment`, `scifi`) + optional `palette` | Studio-only specimens; no assets; not a product theme switcher |
+| `NexusLogoVariant` | `import { NexusLogoVariant } from '@42ch/nexus-ui'` | `theme` (`elegant`, `nature`, `parchment`, `scifi`) + optional `palette` | Retained specimens (no live surface renders them); no assets; not a product theme switcher |
 | `Button` | `import { Button } from '@42ch/nexus-ui'` | `variant` (`primary`, `secondary`, `tertiary`, `destructive`) + `size` (`tiny`, `small`, `default`, `large`) + `asChild` | Presentational only; primary uses blue-700/800/900 with theme-split label contrast |
 | `Badge` | `import { Badge } from '@42ch/nexus-ui'` | `variant` (`neutral`, `running`, `queued`, `warning`, `error`, `preset`) + `tone` (`soft`, `solid`; default `soft`) | 24px status pill; soft = tinted fill + strengthened border; solid = semantic fill + high-contrast text (opt-in) |
 | `Card` | `import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@42ch/nexus-ui'` | Five related sub-primitives; no variant axis | `Card` wraps content with border + shadow; `CardHeader`/`CardContent` layout helpers |
@@ -50,9 +50,9 @@ pnpm add @42ch/nexus-ui --workspace
 
 All primitives are named root exports — no deep subpath imports. Variant helpers (`buttonVariants`, `badgeVariants`) are internal implementation details; do not import them from the package.
 
-### Transitional policy for unpromoted primitives
+### Unpromoted components
 
-Components that have NOT been promoted to `@42ch/nexus-ui` remain in `apps/web/src/components/ui/` and can be imported through the project-local `@/components/ui` alias or the `@web-ui/*` barrel. Components classified `keep-web` (`Dialog`, `Table`, `States`) stay app-owned until a future promotion plan locks their contract.
+Components that have NOT been promoted to `@42ch/nexus-ui` remain in `apps/web/src/components/ui/` and can be imported through the project-local `@/components/ui` alias.
 
 PNG provenance (`logo-primary.png`, `logo-white-bg.png`, `logo-mono.png`, `logo-text.png`, `logo-variants-*.png`) lives under `assets/logos/` (Git LFS). **Consumers should use SVG variants**, not PNGs, in product UI.
 
@@ -74,7 +74,7 @@ Plate lockups (`logoSquareVariants`) are **square**. Plain marks (`logoVariants`
 | Static grayscale lockup | Plain mono | `logo-mono.svg` | Baked gradient |
 | Inline UI (buttons, badges, list rows) | Tintable | `<NexusMark>` | Set `color` on parent; inherits via `currentColor` |
 | Wordmark lockup | Text | `logo-text.svg` | Lowercase `nexus`; `currentColor` |
-| Studio theme specimens only | — | `<NexusLogoVariant>` | Palette props; not a product theme switcher |
+| Retained theme specimens | — | `<NexusLogoVariant>` | Palette props; not a product theme switcher |
 | Desktop app icon compose | Square primary | `logo-primary-square.svg` | Opaque squircle plate on 1024×1024 canvas (6% inset, 22% radius); no transparent inset |
 
 ### Accessibility
@@ -195,7 +195,7 @@ function Badge() {
   );
 }
 
-// Studio Brand specimens only (palette props; not a product theme switcher):
+// Retained brand specimens (palette props; not a product theme switcher):
 function Specimen() {
   return <NexusLogoVariant theme="elegant" size={32} />;
 }
@@ -231,7 +231,7 @@ pnpm --filter @42ch/nexus-ui run typecheck
 ### Current API (0.2.0)
 
 - **React brand components**: `<NexusLogo variant="..." src="...">` (presentational, explicit variant, `<img>`-based) and `<NexusMark>` (inline mono SVG, `currentColor`). React 19+ peer deps.
-- **UI primitives**: `<Button>`, `<Badge>`, `<Card>`, `<Input>`, `<Label>`, `<Textarea>`, `<Select>`, `<Tabs>`, `<Toast>`, `<TransportErrorBlock>`, compute Run Studio composites (`RunFormFields`, `EntityPickerField`, `ProposalSections`, `RunStatusBadge`, `RunsTable`), and compute Timeline composites (`ComputeResultNodeChrome`, `ComputeInspectorSections`) — pure presentational, token-driven, compatible with both `apps/web` and `apps/design-studio`. Variant helpers stay internal; no deep subpath exports.
+- **UI primitives**: `<Button>`, `<Badge>`, `<Card>`, `<Input>`, `<Label>`, `<Textarea>`, `<Select>`, `<Tabs>`, `<Toast>`, `<TransportErrorBlock>`, compute Run Studio composites (`RunFormFields`, `EntityPickerField`, `ProposalSections`, `RunStatusBadge`, `RunsTable`), and compute Timeline composites (`ComputeResultNodeChrome`, `ComputeInspectorSections`) — pure presentational, token-driven, compatible with `apps/web`. Variant helpers stay internal; no deep subpath exports.
 - **Class composition**: package-local `cn` helper with DESIGN.md token class-group extension via `tailwind-merge` (public `cn` export).
 
 ### Deferred

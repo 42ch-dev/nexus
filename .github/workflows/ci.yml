@@ -52,7 +52,6 @@ jobs:
               - 'schemas/**'
               - 'packages/nexus-ui/assets/**'
               - 'apps/web/**'
-              - 'apps/design-studio/**'
               - 'apps/desktop-electron/**'
               - 'apps/nexus-service/**'
               - 'packages/**'
@@ -633,8 +632,6 @@ jobs:
         run: node --test scripts/workspace-build.test.mjs
       - name: Test web
         run: pnpm --filter web test
-      - name: Test design studio
-        run: pnpm --filter design-studio test
       # Remaining script guards. The two hermetic fixture suites
       # (worktree-sweep, init-worktree-submodules) run in the dedicated
       # `scripts-hermetic` job, which owns their isolated environment.

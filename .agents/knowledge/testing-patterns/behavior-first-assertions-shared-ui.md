@@ -1,5 +1,5 @@
 ---
-module: packages/nexus-ui + apps/design-studio
+module: packages/nexus-ui
 date: 2026-09-10
 problem_type: testing_pattern
 category: testing-patterns
@@ -13,7 +13,6 @@ tags:
   - assertions
   - implementation-pins
   - nexus-ui
-  - design-studio
   - jsdom
 ---
 
@@ -23,7 +22,7 @@ tags:
 
 ## Context
 
-The v1.187 overhaul restyled shared primitives and the Studio galleries. Tests that had been written against the previous visual contract broke in bulk — not because behavior regressed, but because they asserted *how the UI was encoded* rather than *what a consumer observes*. The recurring classes:
+The v1.187 overhaul restyled shared primitives. Tests that had been written against the previous visual contract broke in bulk — not because behavior regressed, but because they asserted *how the UI was encoded* rather than *what a consumer observes*. The recurring classes:
 
 - **Exact copy assertions** (`getByText('2 sections')` vs the component announcing `2 sections.`; a page-wide `/Read-only/` matcher that also matched new Home copy) — the test then forces the product copy to freeze, and any copy edit becomes a "failure".
 - **Implementation class pins** on shared components (rounded/colour class strings, exact DOM wrappers) — a legitimate restyle strands the pin, and because the pin is usually updated in the *changing* package only, sibling packages' fixtures/tests fail elsewhere (cross-package pin drift).

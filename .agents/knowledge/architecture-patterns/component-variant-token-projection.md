@@ -1,5 +1,5 @@
 ---
-module: tooling/design-tokens + packages/nexus-ui + apps/design-studio
+module: tooling/design-tokens + packages/nexus-ui
 date: 2026-09-04
 problem_type: architecture_pattern
 category: architecture-patterns
@@ -12,7 +12,6 @@ tags:
   - tailwind-preset
   - compound-variants
   - check-tokens
-  - design-studio
 applies_when:
   - "migrating a component library's raw color-mix/opacity utilities into projected semantic tokens"
   - "auditing whether a token family landed through the full pipeline"
@@ -38,11 +37,11 @@ v1.183 P0 (R-V1121P1QC1-S001) migrated the five soft variants to projected `nexu
 3. **Projection gate** — every member of the family (bg/text/border per variant, not samples) must be declared in the mapping and survive `pnpm --filter @nexus/design-tokens check`, which regenerates in memory and compares the three derived artifacts **byte-for-byte**. A missing or wrong entry now fails the gate by producing different bytes — there is no needle list to keep in sync and no handwritten CSS to drift.
 4. **Consumer + test pins** — migrate the component classes and move the test pins to the semantic names in the same change; a pin left on the old arbitrary class is a stale contract that will "pass" while the token dies.
 
-**Design Studio surfaces follow the value type**: colour-valued tokens → colour swatches; alpha scalars / non-colour washes → standalone demo chips bound to the live CSS variable (style binding with theme-flip re-resolution), never a colour swatch (which assumes a colour value).
+**A token preview follows the value type**: colour-valued tokens → colour swatches; alpha scalars / non-colour washes → standalone demo chips bound to the live CSS variable (style binding with theme-flip re-resolution), never a colour swatch (which assumes a colour value).
 
 ## Pitfalls
 
-- **Cross-package pin drift**: when a shared component's class changes (e.g. solid fill `-700` → `-800` for AA), every *other* package's fixture/test that pins the old class fails at its own suite run — not in the changing package's CI leg. v1.183 P1 had to follow through `apps/design-studio/src/App.test.tsx` after the badge AA fix. Audit `grep -rn "<old-class>"` across all packages before merging a shared-component visual change.
+- **Cross-package pin drift**: when a shared component's class changes (e.g. solid fill `-700` → `-800` for AA), every *other* package's fixture/test that pins the old class fails at its own suite run — not in the changing package's CI leg. v1.183 P1 had to follow through a downstream fixture suite after the badge AA fix. Audit `grep -rn "<old-class>"` across all packages before merging a shared-component visual change.
 - **Promotion without a consumers check**: verify existing consumers still resolve after moving a mapping from app-local config to the shared preset — the same Tailwind key must emit the same class.
 - **Twin recipes**: when a fix targets one member of a recipe family (badge solids), grep for recipe-identical siblings (teal twin) and fix them together — a half-family fix is the same SSOT drift this pattern exists to prevent.
 - **Hand-editing generated CSS**: the v1.187 compiler overwrites `tokens.css`, `theme.css` and the brand snapshot; a manual "quick fix" there is reverted on the next generate and fails the byte-compare gate in the meantime.

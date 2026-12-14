@@ -1,7 +1,7 @@
 /**
  * The product page (`components/developer/capabilities-page.tsx`) owns the
  * query, the router read and the i18n lookups; this module owns the markup so
- * the Design Studio fixture can render the same tree from static view models
+ * tests can render the same tree from static view models
  * with literal copy.
  *
  * Boundary: no transport, no router, no i18n, no QueryClient. Copy arrives in

@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# UI guardrails — wrapper drift & Design Studio boundary checks.
+# UI guardrails — wrapper drift & cn-parity checks.
 # Mirrors `.github/workflows/ci.yml` job `ui-guardrails`.
 # Usage (from repository root): bash tooling/check-ui-guardrails.sh
 #
 # Implements the V1.100 UI-guardrails CN SSOT checklist (local record):
 #   § Guardrail implementation
 #   § Promoted-wrapper forbidden imports
-#   § Design Studio forbidden imports + transitional @web-ui/* annotation policy
 #   § cn-parity test (R-V199QC1-S001): behavioral SSOT check (one authority for extendTailwindMerge; web re-exports)
 #
 # Precedent: tooling/check-schema-drift.sh (set -euo pipefail + grep + exit 1)
@@ -19,7 +18,7 @@ cd "$ROOT"
 VIOLATIONS=0
 
 # Single SSOT for promoted UI primitives (R-V1100P1QC1-W002).
-# Drives both wrapper-candidate paths and Studio @web-ui/* bans.
+# Drives wrapper-candidate paths.
 # When promoting a new primitive: append here only — do not duplicate lists below.
 PROMOTED_PRIMITIVES=(button badge card input label textarea select tabs)
 
@@ -34,42 +33,6 @@ forbid() {
   if [ -n "$matches" ]; then
     echo "❌ ${label}"
     echo "$matches"
-    VIOLATIONS=$((VIOLATIONS + 1))
-  fi
-}
-
-# ── helper: check that every @web-ui/* import in a file carries a transitional annotation ──
-# Convention (per apps/design-studio/AGENTS.md): annotation must be on the line containing the quoted module path.
-# "transitional" keyword is the canonical signal; both // @web-ui/<name> — transitional … and // transitional — … are accepted.
-# Detection is anchored on the quoted module path (e.g. '@web-ui/button') because it is a single lexical token that cannot be split across lines, so the check is fully robust against multiline import formatting.
-check_webui_annotations() {
-  local file="$1"
-  local webui_lines
-  webui_lines=$(grep -nE "['\"]@web-ui/[^'\"]+['\"]" "$file" 2>/dev/null || true)
-  if [ -z "$webui_lines" ]; then
-    return 0
-  fi
-
-  local any_unannotated=0
-  while IFS= read -r line; do
-    # line format: "<num>:<content>"
-    # Accept both:
-    #   // @web-ui/<name> — transitional …   (canonical per spec)
-    #   // transitional — …                  (existing format, pre-T1)
-    if ! echo "$line" | grep -qE 'transitional'; then
-      echo "  ❌ ${line}"
-      any_unannotated=1
-    fi
-  done <<< "$webui_lines"
-
-  if [ "$any_unannotated" -eq 1 ]; then
-    echo "❌ Studio: @web-ui/* imports missing transitional annotation in $file"
-    # Print the offending lines again for clarity
-    while IFS= read -r line; do
-      if ! echo "$line" | grep -qE 'transitional'; then
-        echo "  → $line"
-      fi
-    done <<< "$webui_lines"
     VIOLATIONS=$((VIOLATIONS + 1))
   fi
 }
@@ -108,83 +71,6 @@ else
     "import\s+.*from\s+['\"][^'\"]*\.\.\/lib/" \
     "import\s+.*from\s+['\"]@42ch/nexus-ui/src/"; do
     forbid "Wrapper imports forbidden dependency" "$pattern" "${WRAPPER_EXISTING[@]}"
-  done
-fi
-
-echo ""
-echo "==> Checking Design Studio forbidden imports..."
-
-STUDIO_SRC="apps/design-studio/src"
-STUDIO_FILES=()
-while IFS= read -r -d '' f; do
-  STUDIO_FILES+=("$f")
-done < <(find "$STUDIO_SRC" \( -name '*.ts' -o -name '*.tsx' \) -print0 2>/dev/null || true)
-
-if [ ${#STUDIO_FILES[@]} -eq 0 ]; then
-  echo "⚠️  No Studio source files found at $STUDIO_SRC — check is vacuously passing."
-else
-  echo "   Scanning ${#STUDIO_FILES[@]} Studio source file(s)"
-
-  # ── Forbidden import patterns in Design Studio ──
-
-  # Web product pages (relative path from studio into web)
-  forbid "Studio: imports web product pages" \
-    "import\s+.*from\s+['\"][^'\"]*web\/src\/pages\/" \
-    "${STUDIO_FILES[@]}"
-
-  # Web layout shells
-  forbid "Studio: imports web layout shells" \
-    "import\s+.*from\s+['\"][^'\"]*web\/src\/components\/layout\/" \
-    "${STUDIO_FILES[@]}"
-
-  # Web settings modules (allowed only via @web-settings/*)
-  forbid "Studio: imports web settings modules" \
-    "import\s+.*from\s+['\"][^'\"]*web\/src\/components\/settings\/" \
-    "${STUDIO_FILES[@]}"
-
-  # Web daemon transport / client
-  forbid "Studio: imports daemon client/transport" \
-    "import\s+.*from\s+['\"][^'\"]*web\/src\/lib\/nexus\/" \
-    "${STUDIO_FILES[@]}"
-
-  # Web product hooks
-  forbid "Studio: imports web product hooks" \
-    "import\s+.*from\s+['\"][^'\"]*web\/src\/hooks\/" \
-    "${STUDIO_FILES[@]}"
-
-  # Web app providers / contexts
-  forbid "Studio: imports web providers/contexts" \
-    "import\s+.*from\s+['\"][^'\"]*web\/src\/(providers|contexts)\/" \
-    "${STUDIO_FILES[@]}"
-
-  # Wire contracts (studio is not an ACP consumer)
-  forbid "Studio: imports @42ch/nexus-contracts" \
-    "import\s+.*from\s+['\"]@42ch\/nexus-contracts['\"]" \
-    "${STUDIO_FILES[@]}"
-
-  # Deep import into @42ch/nexus-ui internals (must use public API)
-  forbid "Studio: deep-imports @42ch/nexus-ui/src/*" \
-    "import\s+.*from\s+['\"]@42ch\/nexus-ui\/src\/" \
-    "${STUDIO_FILES[@]}"
-
-  # ── @web-ui/* annotation enforcement ──
-  echo ""
-  echo "   Checking @web-ui/* transitional annotations..."
-  for f in "${STUDIO_FILES[@]}"; do
-    check_webui_annotations "$f"
-  done
-
-  # ── @web-ui/* for already-promoted primitives (from PROMOTED_PRIMITIVES) ──
-  # These must be imported from @42ch/nexus-ui, not @web-ui/*
-  echo ""
-  echo "   Checking @web-ui/* for already-promoted primitives..."
-  for promoted in "${PROMOTED_PRIMITIVES[@]}"; do
-    matches=$(grep -nE "['\"]@web-ui/$promoted['\"]" "${STUDIO_FILES[@]}" 2>/dev/null || true)
-    if [ -n "$matches" ]; then
-      echo "❌ Studio: imports already-promoted primitive @web-ui/$promoted (use @42ch/nexus-ui)"
-      echo "$matches"
-      VIOLATIONS=$((VIOLATIONS + 1))
-    fi
   done
 fi
 

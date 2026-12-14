@@ -10,7 +10,7 @@
  * v1.201 P1 (compass D7): each card opens the read-only run view
  * (`/sessions/:sessionId`), the plan's acceptance-bearing observation surface.
  * The markup lives in `components/developer/presentational/session-card.tsx`
- * (fixtured in the Design Studio gallery); this file is app wiring only.
+ * (fixtured in tests); this file is app wiring only.
  */
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';

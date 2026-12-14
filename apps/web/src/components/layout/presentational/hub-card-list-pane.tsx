@@ -89,8 +89,8 @@ function HubEmptyState({
 /**
  * Creator Hub right card list pane — single-kind list + empty state (V1.134 P3).
  *
- * Presentational extract consumed by App hub routes and Design Studio
- * fixtures via `@web-layout/hub-card-list-pane`. Host owns queries and i18n.
+ * Presentational extract consumed by App hub routes and test fixtures
+ * directly (no package alias). Host owns queries and i18n.
  */
 export function HubCardListPane({
   activeTab,

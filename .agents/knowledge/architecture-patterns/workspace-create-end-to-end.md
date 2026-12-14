@@ -72,10 +72,10 @@ variant.
 ## Process lesson: dead-code audits need cross-package eyes
 
 The iteration's repository-wide dead-code audit deleted modules whose only
-importers lived in another app (`apps/design-studio` consuming `apps/web` via
-`@web-layout/*` / `@web-settings/*` / `@web-setup/*` / `@web-shell/*` aliases);
+importers lived in another app (it consumed `apps/web` presentational modules
+through its own path aliases);
 `apps/web` typecheck stayed green and the breakage only surfaced in
-`pnpm --filter design-studio typecheck`. The audit method now requires: alias
+that other app's typecheck. The audit method now requires: alias
 grep across consuming packages, basename grep outside the owning tree, and a
 typecheck of every consumer app before any deletion. Reusable record:
 `.mstar/iterations/v1.220-developer-shell/guides/dead-code-audit.md`.

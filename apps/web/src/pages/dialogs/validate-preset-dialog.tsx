@@ -18,7 +18,7 @@ import { useValidatePreset } from '@/api/queries';
  * structured errors/warnings inline so the author can act on them.
  *
  * The body is the presentational `ValidatePresetDialogChrome` (also rendered by
- * the Design Studio fixture); this component owns the path state, the mutation
+ * tests); this component owns the path state, the mutation
  * and the copy.
  */
 export function ValidatePresetDialog({

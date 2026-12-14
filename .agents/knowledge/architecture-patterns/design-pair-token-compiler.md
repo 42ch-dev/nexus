@@ -1,14 +1,13 @@
 ---
-module: tooling/design-tokens + apps/design-studio + packages/nexus-ui
+module: tooling/design-tokens + packages/nexus-ui
 date: 2026-09-10
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
 applies_when:
   - "Changing the DESIGN.md / DESIGN.dark.md projection pipeline (token compile, generated CSS, brand snapshot)"
-  - "Adding, renaming, or retiring a token family that must reach tokens.css, the Tailwind preset, or the Studio dev server"
-  - "Reviewing a dev-server integration that compiles repo-root design sources in memory"
-  - "Diagnosing an edit that does not show up in the Studio gallery or in the shipped CSS"
+  - "Adding, renaming, or retiring a token family that must reach tokens.css or the Tailwind preset"
+  - "Diagnosing an edit that does not show up in the shipped CSS"
 tags:
   - design-tokens
   - design-md
@@ -28,7 +27,7 @@ tags:
 
 Before v1.187, `tooling/design-tokens` shipped a hand-maintained `tokens.css` plus a `check-tokens.mjs` gate that searched strings in handwritten CSS and preset files. That gate could only find literals it was told to search: a DESIGN edit that changed a value without a matching handwritten update either shipped stale CSS or was invisible to the check entirely. The design-language overhaul (full palette, type stack, radius, motion and elevation change in one revision) made the gap unacceptable — every changed token had to flow from the DESIGN pair with no second transcription.
 
-The replacement is a single build-time compiler, `tooling/design-tokens/scripts/project-tokens.mjs`, that owns the entire projection from the repo-root DESIGN pair to every derived artifact. The normative contract is [docs/specs/surfaces/design-studio.md](../../../docs/specs/surfaces/design-studio.md) §3.5.
+The replacement is a single build-time compiler, `tooling/design-tokens/scripts/project-tokens.mjs`, that owns the entire projection from the repo-root DESIGN pair to every derived artifact. The normative contract is [tooling/design-tokens/AGENTS.md](../../../tooling/design-tokens/AGENTS.md), with the projection rules stated below.
 
 ## Guidance
 
@@ -67,22 +66,11 @@ Malformed input surfaces as a Vite error overlay in dev and a non-zero exit from
 - Compound recipes of the form `'{typography.X} @ {colors.Y}'` project **the color member** to their existing `--color-*` property; neither the object nor the literal `@` text may reach CSS.
 - `{fontSizeOf}`-style extraction rules read one member of a referenced role (e.g. a wizard label token projects only the referenced role's `fontSize`).
 
-### Dev-time: the same compiler inside Vite
-
-`apps/design-studio/plugins/design-tokens.ts` imports the same compiler and serves the shared CSS modules transformed in memory during `vite dev`:
-
-- `resolveId` maps `@nexus/design-tokens/tokens.css` and `@42ch/nexus-ui/theme.css` to virtual ids; `load`/`transform` return freshly compiled CSS and rewrite the literal `@import` lines in `src/index.css`. No raw YAML reaches the browser and no source file is written during HMR.
-- The compiled pair is memoized so one page load compiles at most once (an uncached compile per load/transform was a review finding).
-- DESIGN files live at the repo root, **outside** Studio's watch root: register them explicitly with `server.watcher.add([...])` and compare normalized absolute paths on `add`/`change`/`unlink`.
-- On invalidation, invalidate **every** CSS module id — both virtual modules and the Studio entry CSS whose cached transform embeds the compiled tokens. Invalidating only the virtual modules leaves the stale entry transform in place.
-- On a document (HTML) request, reset the compile cache and invalidate the CSS graph **without** sending `full-reload` from that request path (that path is already a fresh navigation; sending a reload loops). This is the missed-watch safety net for manual reloads.
-- Malformed DESIGN input throws inside `load`/`transform` → Vite overlay; the plugin never keeps last-good tokens.
-
 ## Why This Matters
 
 - **The pair is the only place values live.** Generated artifacts are reproducible; no reviewer has to diff handwriting against YAML.
 - **The gate has teeth.** A byte-compare gate fails on any drift — including a compiler change that silently alters output — whereas the previous literal-search gate could only catch the cases it was written for.
-- **Dev and build agree by construction.** Studio dev CSS, production tokens.css and the package brand layer come from the same function, so "it looked right in Studio" cannot diverge from the shipped stylesheet.
+- **Dev and build agree by construction.** Production tokens.css and the package brand layer come from the same function, so "it looked right in a preview" cannot diverge from the shipped stylesheet.
 - **Failure is loud.** A null scalar, a parity break, or an unresolved reference aborts the compile instead of shipping an empty variable or a stale value.
 
 ## When to Apply

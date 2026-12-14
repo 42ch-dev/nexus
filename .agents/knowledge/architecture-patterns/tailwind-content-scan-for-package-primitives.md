@@ -23,7 +23,7 @@ Tailwind JIT emits only the utilities it **sees** in scanned files. When shared 
 
 ## Guidance
 
-- Every app consuming `@42ch/nexus-ui` components must include `../../packages/nexus-ui/src/**/*.{ts,tsx}` in `content` (relative depth per app location). `apps/design-studio` already had it; `apps/web` was missing it until V1.120 P1.
+- Every app consuming `@42ch/nexus-ui` components must include `../../packages/nexus-ui/src/**/*.{ts,tsx}` in `content` (relative depth per app location). `apps/web` was missing it until V1.120 P1.
 - When a shared-primitive style "disappears", suspect content-scan coverage **before** touching component CSS — verify by grepping the built stylesheet for the utility (`.appearance-none{` present?).
 - Sibling failure mode (theme-key routing): see `architecture-patterns/tailwind-theme-key-routing-for-sizing-tokens.md` — both are "Tailwind silently emits nothing" but with different root causes (scan coverage vs theme key placement).
 

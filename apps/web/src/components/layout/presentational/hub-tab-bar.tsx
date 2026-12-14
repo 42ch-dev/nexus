@@ -29,8 +29,8 @@ function tabIndex(activeTab: HubTab, tab: HubTab): number {
 /**
  * Shared World / Work tab bar for Creator Hub dual-pane IA (V1.134 P3).
  *
- * Presentational extract consumed by App hub routes and Design Studio
- * fixtures via `@web-layout/hub-tab-bar`. Host owns tab SSOT and i18n labels.
+ * Presentational extract consumed by App hub routes and test fixtures
+ * directly (no package alias). Host owns tab SSOT and i18n labels.
  */
 export function HubTabBar({
   activeTab,

@@ -269,7 +269,7 @@ Preserve current cohorts. Selected candidate pins distinguish tooling, standalon
 | --- | --- | --- |
 | Desktop GUI | macOS arm64 and x86_64 (Electron host) | Electron evidence covers these macOS architectures with the accepted macOS 13+ floor; dual-architecture GUI and installed-deployment rows remain **[UNVERIFIED]** ([desktop-shell.md](../surfaces/desktop-shell.md) §12). Windows/Linux GUI is not current desktop support. |
 | Headless `nexus-runtime` | Windows x64 MSVC, macOS arm64, Linux x64 GNU | Keep this matrix. Runtime is not a desktop UI artifact. |
-| Browser / Studio | Current ESNext / system webview; Studio daemon-free on 5174 | No new browser matrix. No visual redesign. |
+| Browser | Current ESNext / system webview | No new browser matrix. No visual redesign. |
 | Node / native API | Root tooling remains `node >=22.22`, `pnpm >=11` | Standalone service floor Node22.22.0; proof Node22.22.0 and24.20.0 independently. Node-API8; napi3.12.4/derive3.6.5/build2.4.2, CLI3.9.1, Rust1.98.1. napi's MSRV1.88 is not a workspace support claim. |
 
 No new ARM Linux, musl, or Windows ARM support promise. Missing signing credentials are named Execute blockers for a **signed** release, not unsigned success and not a silent support shrink. Ordinary unsigned `.app`/`.dmg` packaging must succeed with no Apple credentials present; fail-closed applies to unsupported signed/release requests, never to that unsigned path.
@@ -282,16 +282,16 @@ Native targets: Windows x64 MSVC (Windows10/Server2016 ABI floor), macOS arm64/x
 
 Electron is the **shipped** desktop host on the accepted macOS 13+ (Ventura) floor for arm64 and x86_64. Packaging is unsigned; the GUI/x64 rows below stay unverified.
 
-- Reuse `apps/web`, Design Studio, and `packages/nexus-ui`. No visual redesign and no second desktop UI.
+- Reuse `apps/web` and `packages/nexus-ui`. No visual redesign and no second desktop UI.
 - The shipped host's IPC/path/credential contract is owned by [desktop-shell.md](../surfaces/desktop-shell.md). Dual-architecture GUI and installed-deployment rows remain **[UNVERIFIED]** there.
 
 ### 12. Frontend DX (hard product goal)
 
-Stable-interface **browser / Studio / shared-UI** edits and **TS route/provider** edits with an unchanged native/schema contract MUST invoke **zero Cargo**.
+Stable-interface **browser / shared-UI** edits and **TS route/provider** edits with an unchanged native/schema contract MUST invoke **zero Cargo**.
 
 This is early loop restoration, not a rewrite of desktop packaging:
 
-- Keep direct `dev:web` / `dev:design-studio`.
+- Keep direct `dev:web`.
 - Separate explicit backend refresh from ordinary frontend start.
 - Reject incompatible schema/native artifacts instead of starting against them.
 - Keep dist-load desktop (`dev:desktop`) distinct from HMR. Canonicalize the advertised vs actual HMR command (documented `dev:desktop:web` vs `pnpm --filter desktop dev`) without adding a new backend builder.

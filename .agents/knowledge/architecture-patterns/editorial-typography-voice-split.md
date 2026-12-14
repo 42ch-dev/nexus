@@ -1,5 +1,5 @@
 ---
-module: apps/web + packages/nexus-ui + apps/design-studio
+module: apps/web + packages/nexus-ui
 date: 2026-07-18
 problem_type: architecture_pattern
 category: architecture-patterns
@@ -52,7 +52,7 @@ Two registers, same family, different tier:
 
 1. **Greppable both directions**: `font-display` or a `display-*` utility in a component → must be a content-voice position. A creative-entity title rendered with `heading-*`/`copy-*` → must be fixed. Keep it visible in code review.
 2. **Token-pinned, not font-pinned**: the contract is the *tier* (display vs heading vs copy metrics), so tests assert the token/class the component is meant to emit — not a font family or a computed serif style. Stale typeface pins are themselves defects (the projection gate rejects the retired serif markers).
-3. **Studio gallery documents the rule**: the Typography gallery shows the display tier labeled "Content voice" and the sans tiers labeled "Interface voice", so the split stays inspectable.
+3. **The design contract documents the rule**: `DESIGN.md` §Typography carries the display tier labeled "Content voice" and the sans tiers labeled "Interface voice", so the split stays inspectable.
 4. **No exception for "just this one button"**: the display tier on buttons, badges, table cells, tabs, or helper text is a review blocker. Density surfaces keep their interface tier.
 
 ## Why This Matters

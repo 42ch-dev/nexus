@@ -59,9 +59,8 @@ The dev shortcut talks to the **standalone TypeScript service** (`apps/nexus-ser
 
 | Command | What it does |
 |---------|----------------|
-| `pnpm run build` | Build all TS workspaces (web, design-studio, contracts, ui, codegen, desktop host — no packaging) |
+| `pnpm run build` | Build all TS workspaces (web, contracts, ui, codegen, desktop host — no packaging) |
 | `pnpm run build:web` | Production build of `apps/web` → `dist/` |
-| `pnpm run build:design-studio` | Production build of `apps/design-studio` |
 | `pnpm run build:desktop` | Unsigned macOS `.app` / `.dmg` for arm64/x64 (`-- --arch <arch>`; Electron packaging, no signing) |
 | `pnpm run build:cli` | Debug build of `nexus42` |
 | `pnpm run build:cli:release` | Release build of `nexus42` |
@@ -79,7 +78,6 @@ pnpm -F @42ch/nexus-ui build
 |---------|----------------|
 | `pnpm run test` | Run tests in every workspace that defines a `test` script |
 | `pnpm run test:web` | Web UI Vitest suite |
-| `pnpm run test:design-studio` | Design Studio Vitest suite |
 | `pnpm run typecheck` | TypeScript `--noEmit` across workspaces that define `typecheck` |
 
 ### Schemas & codegen

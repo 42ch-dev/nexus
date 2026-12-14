@@ -5,7 +5,7 @@
  * daemon). Domain wrappers (Strategy / Outline / World KB) stay product
  * adapters and supply translated copy.
  *
- * Studio alias: `@web-canvas/conflict-modal-chrome`.
+ * Presentational extract; no package alias.
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, Shield, Split } from 'lucide-react';

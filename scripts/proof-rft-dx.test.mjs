@@ -27,6 +27,7 @@ import {
   assertEndpointOwnedByForest,
   ensureServiceRunning,
   scrubBootstrapTokenLine,
+  runSurfaceLoop,
 } from './proof-rft-dx.mjs';
 import { RunningDaemonCompatibilityError } from './dev-backend-manifest.mjs';
 
@@ -81,7 +82,27 @@ test('requireOutDir rejects missing --out for all modes', () => {
 
 test('retired desktop-web surface is not offered by the runner', () => {
   assert.equal(SURFACE_CONFIG['desktop-web'], undefined);
-  assert.deepEqual(Object.keys(SURFACE_CONFIG), ['web', 'studio', 'shared-ui']);
+  assert.deepEqual(Object.keys(SURFACE_CONFIG), ['web', 'shared-ui']);
+});
+
+test('an inherited object key is not accepted as a surface', async () => {
+  await assert.rejects(
+    () => runSurfaceLoop({
+      surface: 'constructor', samples: 1, coldSamples: 1, port: 18199,
+      outDir: '/nonexistent-proof-dir', repoRoot: '/nonexistent-proof-root', env: {},
+    }),
+    /unknown surface: constructor/,
+  );
+});
+
+test('a retired surface is rejected before any backend work starts', async () => {
+  await assert.rejects(
+    () => runSurfaceLoop({
+      surface: 'studio', samples: 1, coldSamples: 1, port: 18199,
+      outDir: '/nonexistent-proof-dir', repoRoot: '/nonexistent-proof-root', env: {},
+    }),
+    /unknown surface: studio \(expected: web, shared-ui\)/,
+  );
 });
 
 test('shared-ui DX-1 roots include watcher and vite child', () => {

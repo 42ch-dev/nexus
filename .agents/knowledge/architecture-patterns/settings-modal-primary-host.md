@@ -1,5 +1,5 @@
 ---
-module: apps/web + apps/design-studio
+module: apps/web
 date: 2026-07-22
 problem_type: architecture_pattern
 category: architecture-patterns
@@ -55,9 +55,9 @@ V1.130 left Settings as a full-page shell with a half-wired `SettingsModalHost`.
 
 **Upgrade path:** when forms register dirty via `registerDirtySource` and the app moves to a data router, prefer `useBlocker` for pre-navigation block. Do not archive “route-leave dirty” as Done until the chosen strategy is tested (see V1.131 QC F-001 regression).
 
-### 4. Studio-first chrome fixtures
+### 4. Chrome review before App wiring
 
-Settings chrome (five-section nav, modal size) must appear in Design Studio fixtures (light + dark) before claiming App wiring. Section product bodies may stay app-local; chrome is shared.
+Settings chrome (five-section nav, modal size) is reviewed against the design contract (light + dark) and, where interaction matters, through the prototype handoff before claiming App wiring — the Studio fixture that used to carry this step was retired on 2026-12-14. Section product bodies may stay app-local; chrome is shared.
 
 ## What did not work
 

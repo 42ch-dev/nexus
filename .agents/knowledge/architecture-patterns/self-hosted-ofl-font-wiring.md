@@ -1,5 +1,5 @@
 ---
-module: packages/nexus-ui + apps/web + apps/design-studio + tooling/design-tokens
+module: packages/nexus-ui + apps/web + tooling/design-tokens
 date: 2026-07-18
 problem_type: architecture_pattern
 category: architecture-patterns

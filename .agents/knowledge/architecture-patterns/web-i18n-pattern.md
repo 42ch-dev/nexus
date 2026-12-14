@@ -173,13 +173,3 @@ dual-SSOT page copy under both `shell.json` and a page namespace. When migrating
 remove page-specific keys from `shell.json` and place them in the dedicated
 namespace file. `shell.json` should contain only route/chrome/not-found/daemon/
 profile/health keys.
-
-### Design-studio test setup (V1.113 P2)
-
-When `apps/design-studio` imports shared components from `apps/web` (via
-`@web-setup/*` aliases) that use `useTranslation()`, the design-studio test
-environment must initialize i18next. Fix: import `@/lib/i18n/config` in
-`apps/design-studio/src/test/setup.ts` and reset locale to `en` in `beforeEach`.
-Also ensure fixture agent IDs match `COMMON_AGENT_PRIORITY` so agent cards
-render in the visible grid. Do NOT migrate design-studio strings to i18n
-(developer-auxiliary surface).
