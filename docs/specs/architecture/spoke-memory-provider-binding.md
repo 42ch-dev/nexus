@@ -9,7 +9,7 @@ Nexus memory-provider selection, open-scoped authority binding, secure remote Co
 > **Status:** Active architecture contract.
 > **Document class:** Master
 > **Scope:** Nexus memory-provider selection, open-scoped authority binding, secure remote Connect admission, local/remote behavior separation, and conservative remote-binding removal protection.
-> **Related:** [Spoke Adapter Architecture](spoke-adapter-architecture.md) and [Spoke Memory Conformance Staging](spoke-memory-conformance-staging.md).
+> **Related:** [Spoke Adapter Architecture](spoke-adapter-architecture.md).
 
 ### 1. Architecture and ownership
 
@@ -159,7 +159,7 @@ The remote implementation reuses `WsTransport`, the product envelope-size config
 
 The adapter ignores the client-side `Principal` argument as authority. The provider's `MemoryAdmission` maps the authenticated `peer_id` to its stable principal; payload creator/principal fields do not grant identity. Reopening with the same identity seed presents the same public peer id and therefore reaches the same server-side principal and deduplication namespace.
 
-There is no automatic in-place reconnect. A failed session closes. A later close/open creates a fresh binding and reads the then-current authority generation. Old-authority and stale-generation cutover writes remain N4-T C-089 work specified in [Spoke Memory Conformance Staging](spoke-memory-conformance-staging.md#4-durable-n4-roadmap).
+There is no automatic in-place reconnect. A failed session closes. A later close/open creates a fresh binding and reads the then-current authority generation. Old-authority and stale-generation cutover writes remain N4-T work, not part of this binding.
 
 #### 4.2 Internal binding surface
 

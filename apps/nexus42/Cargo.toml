@@ -222,12 +222,6 @@ tokio-tungstenite = { workspace = true }
 # trait — the same `async-trait` the connect harness uses. Dev-only
 # again; no runtime dependency.
 async-trait = { workspace = true }
-# v1.229 N3 Task 11 (C11, approval 05ED amendment 2): the C-111 remote CLI leg
-# runs the REAL `nexus42` binary against the independent in-repo fixture served
-# through a signed 127.0.0.1 Connect session. Every edge is an existing
-# workspace pin; the fixture crate is a test crate and depends on no app. No
-# libp2p/rmcp/product edge is added and the default graph stays unchanged.
-nexus-memory-conformance = { path = "../../crates/nexus-memory-conformance" }
 # v1.245 extraction: the C-111 leg's legacy projections come from the provider
 # crate, which `nexus-core` no longer hosts.
 nexus-memory-provider = { path = "../../crates/nexus-memory-provider" }

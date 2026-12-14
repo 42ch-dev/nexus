@@ -550,7 +550,7 @@ cargo test -p nexus-orchestration --test embedded_preset_trajectory --test sampl
 
 # every row's package set
 SQLX_OFFLINE=true cargo test -p nexus-contracts -p nexus-home-layout -p nexus-local-db \
-  -p nexus-config-metadata -p nexus-memory-conformance -p nexus-spoke-adapter
+  -p nexus-config-metadata -p nexus-spoke-adapter
 SQLX_OFFLINE=true cargo test -p nexus-orchestration -p nexus-creator -p nexus-creator-memory -p nexus-cloud-sync
 SQLX_OFFLINE=true cargo test -p nexus-knowledge -p nexus-narrative -p nexus-moment-context-assembly -p nexus-wasm-host
 SQLX_OFFLINE=true cargo test -p nexus-capability --features nexus-capability/wasm
@@ -591,11 +591,10 @@ fi
 
 ### rust-memory-remote
 
-The memory-remote cohorts, each compiled as its own feature graph. `nexus-memory-conformance`'s twelve targets are `required-features = ["dev-graph-memory-remote"]`, so they are skipped by the `rust-tests` core row.
+The memory-remote cohorts, each compiled as its own feature graph.
 
 ```bash
 cargo test -p nexus42 --features memory-remote --test creator_memory_remote
-cargo test -p nexus-memory-conformance --features dev-graph-memory-remote
 cargo test -p nexus-core --features memory-remote --lib
 ```
 

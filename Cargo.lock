@@ -3971,35 +3971,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nexus-memory-conformance"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "chrono",
- "ed25519-dalek 2.2.0",
- "futures-util",
- "nexus-agent-host",
- "nexus-connect",
- "nexus-contracts",
- "nexus-core",
- "nexus-home-layout",
- "nexus-memory-provider",
- "nexus-provider-ports",
- "serde",
- "serde_jcs 0.4.0",
- "serde_json",
- "spoke-connect",
- "spoke-operations",
- "sqlx",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "uuid",
-]
-
-[[package]]
 name = "nexus-memory-provider"
 version = "0.1.0"
 dependencies = [
@@ -4272,7 +4243,6 @@ dependencies = [
  "nexus-home-layout",
  "nexus-knowledge",
  "nexus-local-db",
- "nexus-memory-conformance",
  "nexus-memory-provider",
  "nexus-module-manifest",
  "nexus-moment-context-assembly",
@@ -5563,15 +5533,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde-transcode"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "655b0cffa180a1a71ed523dc0a9aa9a2711f5d172c2f066393e76f386e9bba3c"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "serde_core"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5610,18 +5571,6 @@ checksum = "6ca3f887a59db14b827b39ef0a56e37ac1dc98616de7482c9d245d314fa1b48b"
 dependencies = [
  "ryu-js",
  "serde",
- "serde_json",
-]
-
-[[package]]
-name = "serde_jcs"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4966857b5b2e83ae3cee6ce41480b800b3bf7a74597cf4a1ee47c5d4d63ed002"
-dependencies = [
- "ryu-js",
- "serde",
- "serde-transcode",
  "serde_json",
 ]
 
@@ -5908,7 +5857,7 @@ dependencies = [
  "getrandom 0.4.4",
  "libp2p",
  "serde",
- "serde_jcs 0.3.0",
+ "serde_jcs",
  "serde_json",
  "sha2 0.11.3",
  "spoke-operations",
@@ -5928,7 +5877,7 @@ dependencies = [
  "chrono",
  "regress",
  "serde",
- "serde_jcs 0.3.0",
+ "serde_jcs",
  "serde_json",
  "sha2 0.11.3",
  "spoke-schemas",
