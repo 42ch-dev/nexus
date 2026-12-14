@@ -52,7 +52,7 @@ All primitives are named root exports — no deep subpath imports. Variant helpe
 
 ### Transitional policy for unpromoted primitives
 
-Components that have NOT been promoted to `@42ch/nexus-ui` remain in `apps/web/src/components/ui/` and can be imported through the project-local `@/components/ui` alias or the `@web-ui/*` barrel. Components classified `keep-web` (`Dialog`, `Table`, `States`) stay app-owned until a future promotion plan locks their contract.
+Components that have NOT been promoted to `@42ch/nexus-ui` remain in `apps/web/src/components/ui/` and can be imported through the project-local `@/components/ui` alias. Components classified `keep-web` (`Dialog`, `Table`, `States`) stay app-owned until a future promotion plan locks their contract.
 
 PNG provenance (`logo-primary.png`, `logo-white-bg.png`, `logo-mono.png`, `logo-text.png`, `logo-variants-*.png`) lives under `assets/logos/` (Git LFS). **Consumers should use SVG variants**, not PNGs, in product UI.
 

@@ -1,7 +1,7 @@
 /**
  *
  * Extraction decision: kept app-local under apps/web/src/components/canvas/timeline-canvas/
- * (not promoted, and no @web-canvas alias exists) because the renderer depends on
+ * (not promoted, and no package alias exists) because the renderer depends on
  * @xyflow/react NodeProps and React Flow custom-node lifecycle. Per V1.106 extraction rule
  * + V1.115 node-chrome-shell precedent, RF-coupled chrome stays app-local.
  *

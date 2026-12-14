@@ -40,7 +40,7 @@ Token consumption follows these layers, top to bottom:
 1. **Root token SSOT** — repo-root `DESIGN.md` / `DESIGN.dark.md` own canonical token names, the live palette, logo usage rules, all color/typography/spacing/rounded/elevation/motion scales, and accessibility intent. Normative for **all** shared design semantics (brand + app tokens).
 2. **`@nexus/design-tokens` shared pipeline** — `tooling/design-tokens` exports a Tailwind **preset** (`tailwind.preset.ts`) plus generated **`tokens.css`**; both `tokens.css`, `packages/nexus-ui/theme.css` and the numeric brand snapshot are produced by one compiler from the DESIGN pair. **No app defines its own `theme.extend` token block** the preset already owns, and no handwriting exists between the pair and the CSS.
 3. **`@42ch/nexus-ui` package** — owns reusable **brand** artifacts derived from the root contract: Git LFS–tracked PNG provenance, canonical SVG logo variants (regular-git text), the brand slice of CSS (`theme.css`, imported by `tokens.css`), the generated `brandColors` snapshot, and React brand components (`<NexusLogo>`, `<NexusMark>`).
-4. **App implementation** — shells/base primitives consume `@nexus/design-tokens` (preset + tokens.css), public `@42ch/nexus-ui` brand exports, and (transitionally) the `@web-ui/*` alias to `apps/web/src/components/ui/*`. No deep imports into `packages/nexus-ui/src/**`; use declared `package.json` `exports` only.
+4. **App implementation** — shells/base primitives consume `@nexus/design-tokens` (preset + tokens.css), and public `@42ch/nexus-ui` brand exports. No deep imports into `packages/nexus-ui/src/**`; use declared `package.json` `exports` only.
 
 ### Asset policy
 

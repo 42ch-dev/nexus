@@ -18,8 +18,8 @@
  *   (not `canvas-worldkb-accent`). Brief uses `canvas-layer-brief-accent`;
  *   Moment scene/beat use `canvas-layer-moment-accent`.
  *
- * App-local presentational extract (no `@web-canvas/*` alias remains;
- * the gallery that resolved it was retired).
+ * App-local presentational extract, imported by path (the gallery that
+ * served it as an alias was retired).
  */
 import { BookMarked, Flag, Hourglass, Milestone } from 'lucide-react';
 

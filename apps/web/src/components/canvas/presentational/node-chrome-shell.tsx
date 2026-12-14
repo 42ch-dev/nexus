@@ -12,10 +12,9 @@
  * Presentational boundary (architect invariant, R-V1108P1QC1-S002):
  *   This module MUST NOT import `@xyflow/react` — no `NodeProps`, `Handle`,
  *   or `Position`. App RF node wrappers adapt `NodeProps` → these props (the
- *   RF wrapper stays in `apps/web/src/components/canvas/*-nodes.tsx`); Design
- *   Studio fixtures consume `NodeChromeShell` directly with static props via
- *   a package alias (the gallery alias was retired). Enforced by the boundary test alongside this
- *   module.
+ *   RF wrapper stays in `apps/web/src/components/canvas/*-nodes.tsx`); Test
+ *   fixtures consume `NodeChromeShell` directly with static props, importing the
+ *   module by path. Enforced by the boundary test alongside this module.
  *
  * V1.121 v0.4 (P3 T2):
  *   - Elevation recipe — rest `shadow-card` (alias for `--shadow-elevation-1`)
