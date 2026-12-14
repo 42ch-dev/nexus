@@ -821,8 +821,7 @@ test('a refusal whose present set was initialized before this run says so', asyn
     assert.deepEqual(json.submodules, []);
     assert.equal(json.refusal.code, 'init.refuse.partial');
     assert.deepEqual(json.refusal.initialized_paths, ['sub'], 'the present set is re-observed, not narrowed to what this run created');
-    assert.match(preexisting.stderr, /init\.refuse\.partial: this run initialized none of the listed submodules/);
-    assert.match(preexisting.stderr, /already initialized before this run: sub/);
+    assert.match(preexisting.stderr, /init\.refuse\.partial: no submodule was initialized by this run; already initialized before this run: sub; nothing is rolled back\./);
     assert.doesNotMatch(preexisting.stderr, /at least one submodule was initialized by this run/);
     assert.equal(existsSync(join(worktreeA, 'sub', '.git')), true, 'the present child really is initialized');
     assert.equal(existsSync(join(worktreeA, 'sub', 'nested', '.git')), false);

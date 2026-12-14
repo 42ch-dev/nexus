@@ -428,7 +428,7 @@ async function refusal(worktree, reason, mutation, initializedBefore) {
   const code = partial ? 'init.refuse.partial' : 'init.refuse.preflight';
   const partialNote = initializedPaths?.some(path => !initializedBefore?.has(path))
     ? `${code}: at least one submodule was initialized by this run and is NOT rolled back; already initialized: ${initializedPaths.join(', ')}. Re-run to validate the initialized subset and finish the rest, or inspect with \`git submodule status --recursive\`.`
-    : `${code}: this run initialized none of the listed submodules, so nothing was rolled back; already initialized before this run: ${initializedPaths?.join(', ')}. Re-run to validate them and finish the rest, or inspect with \`git submodule status --recursive\`.`;
+    : `${code}: no submodule was initialized by this run; already initialized before this run: ${initializedPaths?.join(', ')}; nothing is rolled back. Re-run to validate the initialized subset and finish the rest, or inspect with \`git submodule status --recursive\`.`;
   const note = partial
     ? partialNote
     : initializedPaths === null && mutation.attempted
