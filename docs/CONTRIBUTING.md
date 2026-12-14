@@ -83,10 +83,10 @@ Root [`package.json`](../package.json) exposes shortcuts for common tasks. Run f
 | CLI + web dev (one command) | `pnpm run dev` → validates the prepared `nexus42` artifact, starts or attaches the standalone TS service on 127.0.0.1:8420 (detached when it is not already running), then runs the Vite dev server in the foreground (`scripts/dev-cli-web.sh`). It never runs Cargo |
 | Desktop dev | `pnpm run dev:desktop` (Electron host over the built web dist) · `pnpm run dev:desktop:web` (Vite HMR + host) |
 | TS workspaces build | `pnpm run build` (all TS workspaces; desktop packaging is a separate command) |
-| Web / Studio build | `pnpm run build:web`, `pnpm run build:design-studio` |
+| Web build | `pnpm run build:web` |
 | Desktop bundle | `pnpm run build:desktop -- --arch <arch>` (unsigned Electron packaging; see below) |
 | CLI build | `pnpm run build:cli` or `pnpm run build:cli:release` |
-| TS tests | `pnpm run test`, or `pnpm run test:web` / `pnpm run test:design-studio` |
+| TS tests | `pnpm run test`, or `pnpm run test:web` |
 | TS typecheck | `pnpm run typecheck` |
 | Schema validate + codegen | `pnpm run validate-schemas`, `pnpm run codegen` |
 
@@ -382,7 +382,6 @@ node --test packages/nexus-native/tests/config-publication.test.mjs
 pnpm run build:web
 node --test scripts/workspace-build.test.mjs
 pnpm --filter web test
-pnpm --filter design-studio test
 node --test \
   scripts/public-first-workflow.test.mjs \
   scripts/public-first-workflow-request-guard.test.mjs \
@@ -692,7 +691,7 @@ cargo test -p nexus-core --features provider-host,compute \
 ## Testing expectations
 
 - **Rust:** unit and integration tests for non-trivial behavior; `cargo test -p <crate>` while iterating, `cargo test --all` before PR.
-- **TypeScript:** Vitest in `apps/web`, `apps/design-studio`, and `@42ch/nexus-ui`; `pnpm run test` or scoped `pnpm run test:web` / `pnpm run test:design-studio`.
+- **TypeScript:** Vitest in `apps/web` and `@42ch/nexus-ui`; `pnpm run test` or scoped `pnpm run test:web`.
 - Prefer extending existing test patterns over adding trivial assertions.
 
 ## Branching and PRs

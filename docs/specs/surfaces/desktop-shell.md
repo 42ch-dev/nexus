@@ -12,7 +12,7 @@ Architecture authority: [rust-core-service-boundary.md](../architecture/rust-cor
 
 ### 1. Product and cohort
 
-Nexus desktop reuses `apps/web`, `apps/design-studio` and `packages/nexus-ui`; no visual redesign, duplicate UI or new design system. Supported desktop cohort is macOS13+ on arm64 and x86_64. Windows/Linux GUI, auto-update, native product-menu expansion and global shortcut systems are not added.
+Nexus desktop reuses `apps/web` and `packages/nexus-ui`; no visual redesign, duplicate UI or new design system. Supported desktop cohort is macOS13+ on arm64 and x86_64. Windows/Linux GUI, auto-update, native product-menu expansion and global shortcut systems are not added.
 
 Bundle id `io.nexus42.desktop`; product/app name `Nexus`. Product version comes from root `package.json.version`, not an iteration label or independent staging literal. `apps/desktop-electron/resources/product.json` owns id/name. Existing brand icon composition is retained in Electron resources.
 

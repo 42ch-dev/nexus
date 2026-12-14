@@ -48,7 +48,6 @@ pnpm install
 |------|------|
 | `pnpm run dev` | CLI + web 本地开发 — 在 manifest/hash/protocol 匹配时复用兼容的 `nexus42` 产物，确保独立 TS service 运行在所选 loopback 端点（默认 127.0.0.1:8420；未运行时以 detached 方式启动），校验 service 健康与身份，然后在前台运行 Vite（`scripts/dev-cli-web.sh`）。没有 daemon 回退；产物缺失或不兼容会以 `pnpm dev:backend:refresh` 快速失败 |
 | `pnpm run dev:backend:refresh` | 显式后端刷新 — 唯一会在 Rust/contract 变更后运行 Cargo build/codegen 的常规 DX 路径（`scripts/refresh-dev-backend.mjs`） |
-| `pnpm run dev:design-studio` | Design Studio 画廊 — [http://localhost:5174](http://localhost:5174)；无需 TS service |
 | `pnpm run dev:web` | Web UI — [http://localhost:5173](http://localhost:5173)；需要先运行独立 TS service（用 `pnpm run dev` 启动，或手动 `node apps/nexus-service/dist/main.js --home <home> --host 127.0.0.1 --port <port>`） |
 | `pnpm run dev:desktop` | Electron 桌面端开发 — 宿主加载构建后的 `apps/web` dist（驱动自行构建 TS 依赖闭包与宿主；需已准备的 native payload） |
 | `pnpm run dev:desktop:web` | 桌面端 Vite HMR 开发 — Electron 宿主直连 Vite dev origin，不加载构建产物 |
@@ -59,9 +58,8 @@ pnpm install
 
 | 命令 | 作用 |
 |------|------|
-| `pnpm run build` | 构建全部 TS workspace（web、design-studio、contracts、ui、codegen、desktop 宿主；不含打包） |
+| `pnpm run build` | 构建全部 TS workspace（web、contracts、ui、codegen、desktop 宿主；不含打包） |
 | `pnpm run build:web` | `apps/web` 生产构建 → `dist/` |
-| `pnpm run build:design-studio` | `apps/design-studio` 生产构建 |
 | `pnpm run build:desktop` | 未签名 macOS `.app` / `.dmg`（arm64/x64，`-- --arch <arch>`；Electron 打包，不含签名） |
 | `pnpm run build:cli` | `nexus42` Debug 构建 |
 | `pnpm run build:cli:release` | `nexus42` Release 构建 |
@@ -79,7 +77,6 @@ pnpm -F @42ch/nexus-ui build
 |------|------|
 | `pnpm run test` | 运行所有定义了 `test` 脚本的 workspace 测试 |
 | `pnpm run test:web` | Web UI Vitest |
-| `pnpm run test:design-studio` | Design Studio Vitest |
 | `pnpm run typecheck` | 对定义了 `typecheck` 的 workspace 执行 TypeScript `--noEmit` |
 
 ### Schema 与代码生成

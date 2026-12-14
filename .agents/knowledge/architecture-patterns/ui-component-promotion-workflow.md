@@ -20,13 +20,21 @@ applies_when:
   - "labeling or classifying a Studio import source tier (promoted / extract / transitional / studio-local)"
 ---
 
-# UI Component Promotion Workflow
+# UI component promotion workflow
+
+> **Update (2026-12-14):** `apps/design-studio` was retired. Surface routing now lives in root
+> [`AGENTS.md`](../../../AGENTS.md) § UI Component Policy ("Design System and Prototype first"): the
+> two review surfaces are the design contract ([`DESIGN.md`](../../../DESIGN.md) + `tooling/design-tokens`)
+> and the prototype handoff. The promotion mechanics below — placement rules, classification labels,
+> promotion entry — remain in force; wherever this page says "Studio composition" or
+> `apps/design-studio`, read "prototype handoff / design contract".
+
 
 **Updated 2026-09-10** — V1.187 replaces the two-tier labels with the normative four-tier source classification (promoted / app presentational extract / transitional / studio-local) and exact-root boundary rules; see the V1.187 extension below.
 
 ## Context
 
-Nexus has three surfaces for UI work: `apps/design-studio` (daemon-independent Vite gallery), `packages/nexus-ui` (publishable presentational React package), and `apps/web` (daemon-served SPA). V1.99 established and validated a **studio-first promotion workflow** that moves reusable visual primitives through these surfaces in a controlled way.
+Nexus has two surfaces for UI work: `packages/nexus-ui` (publishable presentational React package) and `apps/web` (daemon-served SPA), with visual decisions reviewed against the design contract and prototype handoff (the former third surface, the `apps/design-studio` gallery, was retired on 2026-12-14). V1.99 established a **promotion workflow** that moves reusable visual primitives through these surfaces in a controlled way.
 
 Related: [`nexus-brand-token-hierarchy.md`](nexus-brand-token-hierarchy.md) covers the token flow; this doc covers the **component placement** decision and workflow.
 

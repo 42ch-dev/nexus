@@ -291,7 +291,7 @@ Stable-interface **browser / Studio / shared-UI** edits and **TS route/provider*
 
 This is early loop restoration, not a rewrite of desktop packaging:
 
-- Keep direct `dev:web` / `dev:design-studio`.
+- Keep direct `dev:web`.
 - Separate explicit backend refresh from ordinary frontend start.
 - Reject incompatible schema/native artifacts instead of starting against them.
 - Keep dist-load desktop (`dev:desktop`) distinct from HMR. Canonicalize the advertised vs actual HMR command (documented `dev:desktop:web` vs `pnpm --filter desktop dev`) without adding a new backend builder.

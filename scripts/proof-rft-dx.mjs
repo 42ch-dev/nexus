@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** RFT DX proof runner — cold/warm/no-Cargo evidence for web/studio/shared-ui. */
+/** RFT DX proof runner — cold/warm/no-Cargo evidence for web/shared-ui. */
 import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { closeSync, openSync } from 'node:fs';
@@ -607,6 +607,9 @@ export async function recordFailureAfterCleanup({ outDir, buildPayload, cleanup 
 export async function runSurfaceLoop(options) {
   const { surface, samples, coldSamples, port, outDir, repoRoot, env: baseEnv, injectFail = false } = options;
   const config = SURFACE_CONFIG[surface];
+  if (!config) {
+    throw new Error(`unknown surface: ${String(surface)} (expected: ${Object.keys(SURFACE_CONFIG).join(', ')})`);
+  }
   const startedAt = new Date().toISOString();
   const command = process.argv.join(' ');
   let runError = null;

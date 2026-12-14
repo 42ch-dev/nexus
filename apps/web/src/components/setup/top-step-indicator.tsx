@@ -24,7 +24,7 @@ function stepStatus(currentStep: WizardStep, index: number): StepStatus {
 
 /**
  * Top horizontal Steps (V1.105 N1) — replaces the left step rail.
- * Visual SSOT: apps/design-studio setup-wizard-chrome-fixtures TopStepIndicator.
+ * Visual SSOT: DESIGN.md setup-wizard recipe (the Studio fixture that demonstrated it was retired 2026-12-14).
  */
 export function TopStepIndicator({ currentStep }: { currentStep: WizardStep }) {
   const { t } = useTranslation('setup');
