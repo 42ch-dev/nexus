@@ -84,6 +84,10 @@ Options:
 /// Active since Plans 2-4 completed the CLI restructuring. v1.193 P1-T6
 /// removed the hidden top-level `sync` alias and v1.193 P2-T2 removed the
 /// `daemon` group with the legacy daemon composition.
+///
+/// Command-surface lock (`docs/specs/cli/cli-spec.md` §6): hidden retained
+/// groups are `preset`, `compute`, `capability`, `ops`, `desktop`. Hiding is
+/// `--help`/completion only; the groups stay callable.
 #[test]
 fn v2_canonical_visible_command_groups() {
     let output = Command::cargo_bin("nexus42")
@@ -106,6 +110,31 @@ fn v2_canonical_visible_command_groups() {
         );
     }
 
+    let mut top_level = cli_help::help_command_names_checked(&help_text);
+    top_level.retain(|name| name != "help");
+    let mut expected_top_level = v2_groups.to_vec();
+    #[cfg(feature = "connect-host")]
+    expected_top_level.push("connect");
+    expected_top_level.sort_unstable();
+    top_level.sort_unstable();
+    assert_eq!(
+        top_level, expected_top_level,
+        "command-surface lock: root --help must advertise only creator/acp/platform/system (+ feature-gated connect)"
+    );
+
+    let hidden_retained_groups = ["preset", "compute", "capability", "ops", "desktop"];
+    for group in &hidden_retained_groups {
+        assert!(
+            !cli_help::advertises(&help_text, group),
+            "command-surface lock: hidden retained group '{group}' must not appear in root --help"
+        );
+        Command::cargo_bin("nexus42")
+            .unwrap()
+            .args([*group, "--help"])
+            .assert()
+            .success();
+    }
+
     // These should all be moved under the V2 groups or removed.
     let legacy_commands = [
         "auth",
@@ -121,7 +150,6 @@ fn v2_canonical_visible_command_groups() {
         "memory",
         "permission",
         "policy",
-        "preset",
         "runtime-mode",
         "schedule",
         "session",

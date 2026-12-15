@@ -126,6 +126,7 @@ pub enum Commands {
     /// `build`, `validate`, and `install` are daemon-free (the author loop
     /// needs no runtime). The group carries no `connect-host` feature
     /// dependency — the default graph stays libp2p-free.
+    #[command(hide = true)]
     Compute {
         #[command(subcommand)]
         command: ComputeCommand,
@@ -150,6 +151,14 @@ pub enum Commands {
     },
 
     /// Manage the Electron desktop bundle (unsigned macOS packaging)
+    ///
+    /// Hidden from `--help` for the current release: the V1.35 command-surface
+    /// lock (`docs/specs/cli/cli-spec.md` §6 Command-surface lock) fixes the
+    /// visible top-level groups to `creator|acp|platform|system` (plus
+    /// feature-gated `connect`) and names `preset`, `compute`, `capability`,
+    /// `ops` and `desktop` as hidden retained groups — same posture as
+    /// `preset`/`capability`/`ops`.
+    #[command(hide = true)]
     Desktop {
         #[command(subcommand)]
         command: DesktopCommand,
