@@ -419,7 +419,7 @@ describe('ConnectDaemonForm', () => {
       screen.getByText(/The full HTTPS address of the daemon, including port/i),
     ).toBeInTheDocument();
     expect(screen.getByText(/The API key from the daemon machine/i)).toBeInTheDocument();
-    expect(screen.getByText('nexus42 daemon api-key')).toBeInTheDocument();
-    expect(screen.getByText('nexus42 daemon api-key')).toHaveClass('text-copy-13');
+    expect(screen.getByText('NEXUS42_DAEMON_API_KEY')).toBeInTheDocument();
+    expect(screen.getByText('NEXUS42_DAEMON_API_KEY')).toHaveClass('text-copy-13');
   });
 });

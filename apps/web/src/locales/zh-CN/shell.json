@@ -114,7 +114,7 @@
       "regionAria": "创建配置文件错误",
       "daemon_down": {
         "headline": "本地守护进程未运行",
-        "body": "请使用 `nexus42 daemon start` 启动后再重试。"
+        "body": "请确认桌面应用或开发快捷命令已启动本地服务，然后重试。"
       },
       "network": {
         "headline": "无法连接到该地址的守护进程",

@@ -712,7 +712,7 @@ describe('BrowserClient transport classification (V1.129 P0)', () => {
     expect(err).toBeInstanceOf(NexusClientError);
     expect(err.code).toBe('transport_unreachable');
     expect(err.kind).toBe('daemon_down');
-    expect(err.message).toContain('nexus42 daemon start');
+    expect(err.message).toContain('desktop app or dev shortcut');
   });
 
   it('classifies `daemon_down` for a TypeError against a loopback baseUrl (desktop local)', async () => {
@@ -723,7 +723,7 @@ describe('BrowserClient transport classification (V1.129 P0)', () => {
     const err = await client.listWorks().catch((e) => e);
     expect(err.kind).toBe('daemon_down');
     expect(err.code).toBe('transport_unreachable');
-    expect(err.message).toContain('nexus42 daemon start');
+    expect(err.message).toContain('desktop app or dev shortcut');
     expect(err.message).not.toContain('self-signed certificate');
   });
 

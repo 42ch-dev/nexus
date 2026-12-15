@@ -1640,7 +1640,7 @@ export class BrowserClient implements NexusClient {
     // empty baseUrl (Vite `:5173` same-origin proxy). Treat both as local so
     // failures do not render the remote multi-cause blob.
     if (!baseUrl || BrowserClient.isLoopbackBaseUrl(baseUrl)) {
-      return 'Cannot reach the local daemon. Is `nexus42 daemon start` running?';
+      return 'Cannot reach the local daemon. Make sure the desktop app or dev shortcut has started the local service.';
     }
     return 'Cannot reach the daemon at this address. This usually means the URL or port is wrong, the daemon is not running, or the browser blocked a self-signed certificate. For remote daemons using self-signed certificates, use the Nexus desktop app — it can trust the certificate and store it in the OS keychain.';
   }

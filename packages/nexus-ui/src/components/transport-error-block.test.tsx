@@ -256,7 +256,9 @@ describe('TransportErrorBlock', () => {
     it('falls back to package defaults when overrides are omitted', () => {
       render(<TransportErrorBlock kind="daemon_down" onRetry={() => {}} />);
       expect(
-        screen.getByText('Start it with `nexus42 daemon start`, then try again.'),
+        screen.getByText(
+          'Make sure the desktop app or dev shortcut has started the local service, then try again.',
+        ),
       ).toBeInTheDocument();
       expect(screen.getByTestId('transport-error-primary')).toHaveTextContent('Retry');
     });
