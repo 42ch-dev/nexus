@@ -1,6 +1,6 @@
 # nexus-agent-host — Agent Host Core
 
-Hybrid managed-only host core for local agent execution in the Nexus daemon runtime.
+Hybrid managed-only host core for local agent execution, hosted by the `nexus-core` + `nexus-core-node` composition (served by `apps/nexus-service`).
 
 ## Purpose
 

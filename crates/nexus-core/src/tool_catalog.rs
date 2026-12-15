@@ -543,7 +543,7 @@ static HOST_TOOL_CATALOG: LazyLock<[HostToolMetadata; 29]> = LazyLock::new(|| {
             access: Access::Read,
             admission: ADMISSION_READ_CONTEXT,
             catalog: CatalogDescriptor {
-                description: "Return daemon runtime health: uptime, lifecycle context, registry size and ids, pool health.",
+                description: "Return local service health: uptime, lifecycle context, registry size and ids, pool health.",
                 input_schema: r#"{"type":"object","properties":{}}"#,
                 output_schema: Some(
                     r#"{"type":"object","properties":{"uptime_seconds":{"type":"integer"},"started_at":{"type":"string"},"runtime_mode":{"type":"string"},"lifecycle_state":{"type":"string"},"registry_size":{"type":"integer"},"registry_ids":{"type":"array","items":{"type":"string"}},"pool_healthy":{"type":"boolean"}},"required":["uptime_seconds","started_at","runtime_mode","lifecycle_state","registry_size","registry_ids","pool_healthy"]}"#,

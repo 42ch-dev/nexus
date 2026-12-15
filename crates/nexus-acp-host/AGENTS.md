@@ -1,6 +1,6 @@
 # nexus-acp-host — ACP Client Adapter
 
-Provides the ACP client adapter used by `nexus42` CLI and its integrated daemon runtime.
+Provides the ACP client adapter used by `nexus42` CLI and the `nexus-agent-host` / `nexus-core` provider-host composition.
 
 ## Protocol Rules
 
@@ -14,4 +14,4 @@ Public — no API key required: `https://cdn.agentclientprotocol.com/registry/v1
 
 ## Integration
 
-Both `nexus42` CLI and the daemon runtime depend on this crate. Contract types come from `crates/nexus-contracts` (generated from `schemas/`).
+Both `nexus42` CLI and the `nexus-agent-host` / `nexus-core` provider-host composition depend on this crate. Contract types come from `crates/nexus-contracts` (generated from `schemas/`).

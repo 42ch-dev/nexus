@@ -1,6 +1,6 @@
 //! Shared operational path layout (`ADR-014`) under the user home directory.
 //!
-//! Used by `nexus42` CLI and the daemon runtime so `SQLite` and workspace dirs resolve identically.
+//! Used by `nexus42` CLI, the `nexus-core`/`nexus-core-node` host stack, and local persistence/execution crates so `SQLite` and workspace dirs resolve identically.
 
 use std::path::{Path, PathBuf};
 
