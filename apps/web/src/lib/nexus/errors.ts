@@ -4,9 +4,9 @@
  * This is an **app-side** error abstraction — NOT a wire DTO duplicate. The
  * shared Daemon API `ErrorResponse` schema (landed by Track B / plan P0 in
  * V1.64, residual F-E1) models the daemon's **inner** error detail as
- * `{ code, message, details? }`. The daemon runtime **wraps** that detail in
- * an envelope `{ success: false, error: ErrorResponse }` (see
- * `ApiErrorResponse` in `crates/nexus-daemon-runtime/src/api/errors.rs`).
+ * `{ code, message, details? }`. The local HTTP service (`apps/nexus-service`)
+ * **wraps** that detail in an envelope `{ success: false, error: ErrorResponse }`
+ * (see `ApiErrorBody` / `toErrorBody` in `apps/nexus-service/src/errors.ts`).
  * `BrowserClient.fromBody` unwraps `body.error` defensively so the stable
  * `code` + actionable `message` reach the UI instead of a generic
  * `http_<status>` fallback.
@@ -90,8 +90,8 @@ export class NexusClientError extends Error {
 
   static fromBody(status: number, body: unknown): NexusClientError {
     //   { success: false, error: { code, message, details?, request_id? } }
-    // (see `ApiErrorResponse` in
-    // crates/nexus-daemon-runtime/src/api/errors.rs). Some orchestration
+    // (see `toErrorBody` in
+    // apps/nexus-service/src/errors.ts). Some orchestration
     // handlers still emit ad-hoc (StatusCode, String) bodies
     // (R-V164-FE1-ORCH deferral); the top-level fallback keeps those working.
     const parsed = (body ?? {}) as Partial<NexusErrorBody>;

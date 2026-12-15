@@ -45,8 +45,8 @@ function matchCurrent(
  * Resolve the prev/next chapters for navigation within a Work. Reads the
  * chapter list and locates the current chapter's neighbors.
  *
- * The daemon clamps the chapter-list `limit` to `[1, 100]`
- * (`crates/nexus-daemon-runtime/src/api/handlers/chapters.rs`), so a broad
+ * The core clamps the chapter-list `limit` to `[1, 100]`
+ * (`crates/nexus-core/src/content.rs` `list_chapters`), so a broad
  * request is silently served as a 100-row page. When the server signals more
  * pages (`has_more`), this hook cursor-walks the full list so neighbor
  * resolution sees the complete ordered set — without it, chapters past the

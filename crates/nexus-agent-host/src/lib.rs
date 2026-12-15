@@ -7,10 +7,8 @@
 //! # Architecture
 //!
 //! ```text
-//! nexus42 CLI
-//!   └─ nexus-daemon-runtime
-//!        ├─ lifecycle subsystem: AgentHostSubsystem
-//!        ├─ Axum routes: /v1/daemon/agent-host/*
+//! apps/nexus-service (TS host — serves /v1/daemon/agent-host/* over core)
+//!   └─ nexus-core (`provider-host` feature) / nexus-core-node
 //!        └─ Arc<dyn HostFacade>
 //!             └─ nexus-agent-host (this crate)
 //!                  ├─ core: HostManager, SessionRegistry, OpRegistry

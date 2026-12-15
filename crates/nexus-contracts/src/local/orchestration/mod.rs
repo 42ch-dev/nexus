@@ -205,8 +205,8 @@ pub struct WorkArtifactCommitOutput {
 /// Input for `registry.refresh` — refresh ACP registry cache.
 ///
 /// V1.58 P0 fix-wave (QC2 M-1): the `force` field was removed — it was a
-/// documented no-op (no cache layer exists in the daemon runtime: the
-/// synthetic snapshot is always fresh and the CDN path always fetches) but
+/// documented no-op (no cache layer exists: the synthetic snapshot is always
+/// fresh and the CDN path always fetches) but
 /// the capability's help text advertised it as bypassing cache freshness,
 /// which was misleading. Historical callers that still send `{"force": ...}`
 /// are tolerated because serde ignores unknown fields by default.

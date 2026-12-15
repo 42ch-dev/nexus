@@ -9614,8 +9614,8 @@ mod tests {
     /// RESERVED before any drive spawn. A run that cannot reserve is refused
     /// with the TYPED capacity error, no drive owner is registered, and the
     /// durable existing work is untouched. The ring registry itself is the
-    /// transport's; its own quota/handoff tests live in
-    /// `nexus-daemon-runtime`'s `run_events` module.
+    /// transport's; its own quota/handoff tests live in `nexus-execution`'s
+    /// `run_events` module.
     #[tokio::test]
     #[allow(clippy::too_many_lines)] // One capacity boundary with durable-state observations.
     async fn ensure_driving_refuses_capacity_without_touching_durable_work() {

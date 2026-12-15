@@ -5,8 +5,8 @@
 //!
 //! These tests verify the CLI subcommand surface, help text, and argument
 //! validation for `creator works use` and `creator works completion-lock`
-//! without requiring a running daemon. Daemon handler tests for pool and
-//! completion-lock behavior are in `nexus-daemon-runtime/tests/works_api.rs`.
+//! without requiring a running service. Core works service tests for pool and
+//! completion-lock behavior are in `crates/nexus-core/tests/work_services.rs`.
 //!
 //! Run with: cargo test -p nexus42 --test `creator_works`
 

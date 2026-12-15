@@ -153,7 +153,8 @@ fn load_template(name: &str) -> Option<String> {
 
 ///
 /// This capability is stateless; it receives all context via input and operates
-/// on the filesystem + DB pool provided by the daemon runtime.
+/// on the filesystem + DB pool injected via `CapabilityRuntimeDeps` and the
+/// attached `WorkspaceExecutor`.
 ///
 /// # Concurrency note (V1.36, pre-1.0 single-user)
 ///

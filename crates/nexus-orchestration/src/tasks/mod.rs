@@ -3171,9 +3171,9 @@ fn insert_nested(
 ///
 /// Production wiring for DF-47: the schedule executor can invoke read-only
 /// (or mutating) `nexus.*` tools on a configured stage in-process. The call
-/// goes directly through [`nexus_capability::DaemonToolDispatch`] which is
-/// implemented in `nexus-daemon-runtime` by `DaemonToolDispatchAdapter`
-/// (`HostToolExecutor::dispatch_for_schedule`).
+/// goes directly through [`nexus_capability::DaemonToolDispatch`], supplied
+/// through `RunnerDeps::daemon_tool_dispatch` (core tool execution is owned by
+/// `nexus-core`'s `CapabilityRegistry::dispatch`).
 ///
 /// Design: `agent-nexus-tool-bridge.md` §7.4, V1.42 P3.
 pub struct HostToolCallTask {
