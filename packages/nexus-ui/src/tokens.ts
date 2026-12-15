@@ -52,23 +52,3 @@ export const logoCompactMarkHeightPx = Math.round(logoShellHeightPx * 0.7);
 
 /** Recommended clear space around the mark (multiple of logo height) */
 export const logoClearSpaceRatio = 0.25;
-
-/** Theme specimen ids for <NexusLogoVariant> (retained; no live surface renders it) */
-export type LogoVariantTheme = 'elegant' | 'nature' | 'parchment' | 'scifi';
-
-/** Left→right gradient stops for theme specimen marks */
-export interface LogoVariantPalette {
-  start: string;
-  end: string;
-}
-
-/**
- * Default palettes for `<NexusLogoVariant>` — mood-derived from provenance
- * `logo-variants-*.png`. Override via `palette` prop; no asset import.
- */
-export const logoVariantPalettes: Record<LogoVariantTheme, LogoVariantPalette> = {
-  elegant: { start: '#8B7355', end: '#E8C36A' },
-  nature: { start: '#1B4332', end: '#52B788' },
-  parchment: { start: '#5C4033', end: '#D4B896' },
-  scifi: { start: '#3B1F6E', end: '#25D1E0' },
-};

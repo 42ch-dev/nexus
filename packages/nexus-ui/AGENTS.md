@@ -1,6 +1,6 @@
 # @42ch/nexus-ui — AGENTS.md
 
-Publishable npm workspace package for Nexus brand assets, design tokens, theme CSS, **React brand components** (`<NexusLogo>`, `<NexusMark>`, retained specimen `<NexusLogoVariant>`), and V1.99-approved pure presentational primitives. V1.83 shipped the assets/tokens/theme foundation; V1.87 promoted the package to a React component library (adds `react` / `react-dom` as peer deps); V1.99 may promote a small UI primitive batch under the component-promotion boundary.
+Publishable npm workspace package for Nexus brand assets, design tokens, theme CSS, **React brand components** (`<NexusLogo>`, `<NexusMark>`), and V1.99-approved pure presentational primitives. V1.83 shipped the assets/tokens/theme foundation; V1.87 promoted the package to a React component library (adds `react` / `react-dom` as peer deps); V1.99 may promote a small UI primitive batch under the component-promotion boundary.
 
 ## Promotion list (per-plan audit trail)
 
@@ -8,7 +8,6 @@ Every primitive promoted into this package is recorded here with: component name
 
 | Component | Plan / Spec | Date | Notes |
 |-----------|-------------|------|-------|
-| `<NexusLogoVariant>` | `2026-07-22-vi-logo-upgrade` T2 | 2026-07-22 | Timeline specimens (`elegant` \| `nature` \| `parchment` \| `scifi`), retained after the gallery that rendered them was retired; no live surface uses them. Palette props / `logoVariantPalettes` defaults; no SVG assets; not a runtime theme switcher. |
 | `<Button>`, `<Badge>`, `<Card>` (+ sub-primitives) | V1.99 P0 | 2025-04 | First presentational batch. CVA + token-driven. |
 | `<Input>`, `<Label>`, `<Textarea>` | V1.100 P2 | 2025-04 | Form-field presentational slice. |
 | `<Select>` | V1.101 P2 | 2025-05 | Native Select presentational. |
@@ -30,7 +29,7 @@ A promotion entry alone is not sufficient — the workflow in root `AGENTS.md` (
 - Canonical SVG logo variants and PNG source provenance (LFS)
 - Machine-consumable brand token constants (`src/tokens.ts`)
 - Optional CSS custom properties (`theme.css`)
-- React brand primitive components (`<NexusLogo>`, `<NexusMark>`, retained specimen `<NexusLogoVariant>`) — presentational only, no theme context / atmosphere switcher
+- React brand primitive components (`<NexusLogo>`, `<NexusMark>`) — presentational only, no theme context / atmosphere switcher
 - Approved React UI primitives that are pure presentational, token-driven, and reusable across `apps/web`
 
 ## Boundaries
@@ -84,7 +83,6 @@ Documented in `package.json` `exports` and `README.md`. Do not rely on undocumen
 
 - **`<NexusLogo>`**: bundler-agnostic — accepts `src` prop (consumer resolves SVG URL through their bundler, e.g. Vite). Does not import `.svg` files. Variants: `primary` \| `whiteBg` \| `white` \| `mono` \| `text`. **Asset split:** plain marks (`logoVariants`) vs square plates (`logoSquareVariants` / `*-square.svg`). Sidebar plate → `logo-primary-square.svg`; ink titlebar → plain `logo-white.svg` at `logoCompactMarkHeightPx`. **Wordmark rule:** when the UI needs Nexus logo text, always use `variant="text"` + `logo-text.svg` (apps/web: `NexusTextLogo`) — never UI-font typesetting as a brand substitute.
 - **`<NexusMark>`**: hand-authored wide timeline SVG JSX (no asset import) — inherits color via `currentColor`; height-driven / `w-auto` friendly.
-- **`<NexusLogoVariant>`**: hand-authored timeline specimens with palette props, retained after the gallery that rendered them was retired. No asset import; not wired as a product theme preference.
 
 ## Pre-release
 
