@@ -546,7 +546,6 @@ Five-node wide timeline axis: ring, ring, solid center, ring, ring. Preserve SVG
 | logo-white.svg / logo-mono.svg | Frozen monochrome/gradient assets on the appropriate contrasting plate |
 | logo-text.svg | Existing asset wordmark; SVG loaded as an image does not inherit a parent CSS currentColor; retain the existing tested image treatment |
 | NexusMark | Inline currentColor timeline mark; live theme pigment from shared tokens |
-| NexusLogoVariant | Four existing elegant/nature/parchment/scifi palette specimens retained as explicitly labeled **historical geometry/pigment references**, not active application themes |
 
 Frozen asset pigments may differ from live cobalt tokens. This is a deliberate **asset boundary**, not a second active theme: Brand separates installed asset references from live token-driven mark and CSS swatches. Do not claim frozen cyan pixels equal `brandColors.cyan`. Never recolor the assets with CSS filters to simulate a new logo, nor regenerate desktop icons. Existing wordmark image inversion used for contrasting placement may remain; it is not token recoloring.
 

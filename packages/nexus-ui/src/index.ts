@@ -10,21 +10,14 @@ export {
   logoMinSizePx,
   logoShellHeightPx,
   logoSquareVariants,
-  logoVariantPalettes,
   logoVariants,
   type BrandColorName,
   type LogoSquareVariantName,
   type LogoVariantName,
-  type LogoVariantPalette,
-  type LogoVariantTheme,
 } from './tokens';
 
 export { NexusLogo, VARIANT_FILENAMES, type Variant, type NexusLogoProps } from './components/nexus-logo';
 export { NexusMark, type NexusMarkProps } from './components/nexus-mark';
-export {
-  NexusLogoVariant,
-  type NexusLogoVariantProps,
-} from './components/nexus-logo-variant';
 
 export { Button, type ButtonProps } from './components/button';
 export { Badge, type BadgeProps } from './components/badge';
