@@ -22,18 +22,26 @@ pnpm --filter web preview    # serve the production build
 
 ## Dev workflow
 
-The SPA runs on the Vite dev server, which proxies Daemon API requests to the
-running daemon:
+From the repository root, the dev shortcut ensures the standalone TypeScript
+service (`apps/nexus-service`) is running on the selected loopback endpoint
+(default `127.0.0.1:8420`; starts it detached when idle), validates service
+health and identity, then runs the Vite dev server in the foreground:
 
 ```sh
-# 1. Start the daemon (default HTTP transport on 127.0.0.1:8420)
-nexus42 daemon start
+pnpm run dev
+```
 
-# 2. Run the UI against it
+The Vite dev server proxies Daemon API requests to that local service. Its
+lifecycle belongs to the dev shortcut and the desktop host; no CLI command
+starts, stops, statuses, or proxies it.
+
+To run only the Vite dev server against an already running local service:
+
+```sh
 pnpm --filter web dev
 ```
 
-Override the daemon target (e.g. a non-default port) with `VITE_DAEMON_URL`:
+Override the local service target (e.g. a non-default port) with `VITE_DAEMON_URL`:
 
 ```sh
 VITE_DAEMON_URL=http://127.0.0.1:9000 pnpm --filter web dev

@@ -114,7 +114,7 @@
       "regionAria": "Create profile error",
       "daemon_down": {
         "headline": "Local daemon is not running",
-        "body": "Start it with `nexus42 daemon start`, then try again."
+        "body": "Make sure the desktop app or dev shortcut has started the local service, then try again."
       },
       "network": {
         "headline": "Could not connect to the daemon at this address",

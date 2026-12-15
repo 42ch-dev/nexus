@@ -256,7 +256,7 @@ describe('useErrorToast classified transport body (V1.129 P1)', () => {
   }
 
   it.each([
-    ['daemon_down', 'Start it with `nexus42 daemon start`, then try again.'] as [TransportErrorKind, string],
+    ['daemon_down', 'Make sure the desktop app or dev shortcut has started the local service, then try again.'] as [TransportErrorKind, string],
     ['network', 'Check the URL and port in Connection settings, or confirm the network can reach that host.'] as [TransportErrorKind, string],
     ['timeout', 'The connection stalled or the daemon is busy. Retry in a moment.'] as [TransportErrorKind, string],
   ])(

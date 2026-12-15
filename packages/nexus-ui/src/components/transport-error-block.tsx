@@ -57,7 +57,8 @@ const HEADLINE_COPY: Record<TransportErrorKind, string> = {
 };
 
 const BODY_COPY: Record<TransportErrorKind, string> = {
-  daemon_down: 'Start it with `nexus42 daemon start`, then try again.',
+  daemon_down:
+    'Make sure the desktop app or dev shortcut has started the local service, then try again.',
   network:
     'Check the URL and port in Connection settings, or confirm the network can reach that host.',
   tls:
