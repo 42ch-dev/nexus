@@ -805,7 +805,6 @@ The serving host reaches the agent host through `HostFacade` only. `apps/nexus-s
 
 | Method | Route | Purpose |
 |---|---|---|
-| `GET` | `/v1/daemon/agent-host/health` | report agent-host health |
 | `GET` | `/v1/daemon/agent-host/providers` | list the route-facing provider catalog |
 | `POST` | `/v1/daemon/agent-host/scan` | scan registry-known and native providers on local `PATH` |
 | `POST` | `/v1/daemon/agent-host/sessions` | create managed session |

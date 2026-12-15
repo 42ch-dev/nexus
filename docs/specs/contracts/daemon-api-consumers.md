@@ -6,9 +6,9 @@ This page maps every route the standalone TypeScript service in `apps/nexus-serv
 
 ## Current state
 
-The service registers 167 route entries across 19 exported `*_ROUTES` arrays, composed by `DOMAIN_ROUTES` in `apps/nexus-service/src/routes.ts`. That composition includes the inline `RUNTIME_ROUTES`, `HOST_ROUTES` and `WORLD_KB_ROUTES` arrays, and `HOST_ROUTES` itself spreads `AGENT_PROFILE_ROUTES` and `AGENT_HOST_CONFIG_ROUTES`. De-duplicating by `(method, normalized path)` leaves 167 rows over 128 distinct paths.
+The service registers 164 route entries across 19 exported `*_ROUTES` arrays, composed by `DOMAIN_ROUTES` in `apps/nexus-service/src/routes.ts`. That composition includes the inline `RUNTIME_ROUTES`, `HOST_ROUTES` and `WORLD_KB_ROUTES` arrays, and `HOST_ROUTES` itself spreads `AGENT_PROFILE_ROUTES` and `AGENT_HOST_CONFIG_ROUTES`. De-duplicating by `(method, normalized path)` leaves 164 rows over 125 distinct paths.
 
-32 paths carry more than one method (25 with two, 7 with three), which places 71 rows on a shared path. Of those rows, 39 are not the path's first row and defer their consumer evidence to it. 164 rows are `keep`, 3 are `retire`, 0 are `unknown`.
+32 paths carry more than one method (25 with two, 7 with three), which places 71 rows on a shared path. Of those rows, 39 are not the path's first row and defer their consumer evidence to it. 164 rows are `keep`, 0 are `retire`, 0 are `unknown`.
 
 First-party consumption sits in the browser/Electron SPA under `apps/web/src`, which reaches the surface through `lib/nexus/browser-client.ts` plus the query keys in `api/queries.ts`. `apps/nexus42/src` carries no live call site: every `/v1/daemon` occurrence there is a doc comment. One desktop probe in `apps/desktop-electron/src/service-controller.ts` calls `/v1/daemon/runtime/health` directly.
 
@@ -424,14 +424,14 @@ array=ACTOR_ROUTES                   entries=24
 array=WORKSPACE_ROUTES               entries=4
 array=MEMORY_ROUTES                  entries=17
 array=CONTEXT_ROUTES                 entries=2
-array=PRESET_ROUTES                  entries=21
+array=PRESET_ROUTES                  entries=19
 array=PATTERN_ROUTES                 entries=1
 array=EXECUTION_ROUTES               entries=7
 array=COMPUTE_ROUTES                 entries=8
 array=WORKFLOW_OBSERVATION_ROUTES    entries=1
 array=CAPABILITY_ROUTES              entries=1
 array=RUNTIME_ROUTES                 entries=4
-array=HOST_ROUTES                    entries=11
+array=HOST_ROUTES                    entries=10
 array=AGENT_PROFILE_ROUTES           entries=2
 array=AGENT_HOST_CONFIG_ROUTES       entries=2
 array=WORLD_KB_ROUTES                entries=4
@@ -548,7 +548,6 @@ POST   /v1/daemon/presets/{param}:reload                            family=prese
 GET    /v1/daemon/presets/{param}                                   family=presets              schema=preset-management     web=3  nexus42=0  other=0  files=apps/web/src/lib/nexus/adapter-contract.test.ts,apps/web/src/lib/nexus/browser-client.test.ts,apps/web/src/lib/nexus/browser-client.ts
 PATCH  /v1/daemon/presets/{param}                                   family=presets              schema=preset-management     web=0  nexus42=0  other=0  files= (path counted on GET row)
 DELETE /v1/daemon/presets/{param}                                   family=presets              schema=preset-management     web=0  nexus42=0  other=0  files= (path counted on GET row)
-GET    /v1/daemon/orchestration/presets                             family=presets              schema=orchestration         web=0  nexus42=0  other=0  files=
 GET    /v1/daemon/orchestration/presets/{param}/profile             family=presets              schema=orchestration         web=3  nexus42=0  other=0  files=apps/web/src/components/harness/harness-page.test.tsx,apps/web/src/lib/nexus/browser-client.ts,apps/web/src/pages/preset-profile-page.test.tsx
 POST   /v1/daemon/strategies/{param}/states/{param}/patch           family=presets              schema=orchestration         web=2  nexus42=0  other=0  files=apps/web/src/lib/nexus/browser-client.test.ts,apps/web/src/lib/nexus/browser-client.ts
 POST   /v1/daemon/strategies/{param}/transitions/patch              family=presets              schema=orchestration         web=2  nexus42=0  other=0  files=apps/web/src/lib/nexus/browser-client.test.ts,apps/web/src/lib/nexus/browser-client.ts
@@ -556,7 +555,6 @@ POST   /v1/daemon/strategies/{param}/states/{param}/prompt/patch    family=prese
 GET    /v1/daemon/strategies/{param}/workflow-ir                    family=presets              schema=orchestration         web=1  nexus42=0  other=0  files=apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx
 GET    /v1/daemon/strategies/{param}/candidate                      family=presets              schema=orchestration         web=5  nexus42=0  other=0  files=apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx,apps/web/src/components/canvas/__tests__/strategy-canvas-no-create-affordance.test.tsx,apps/web/src/components/canvas/strategy-canvas/applied-states.test.tsx,apps/web/src/components/canvas/strategy-canvas/hooks/use-strategy-compose.test.tsx,apps/web/src/lib/nexus/browser-client.ts
 POST   /v1/daemon/strategies/{param}/compose                        family=presets              schema=orchestration         web=3  nexus42=0  other=0  files=apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx,apps/web/src/components/canvas/strategy-canvas/hooks/use-strategy-compose.test.tsx,apps/web/src/lib/nexus/browser-client.ts
-POST   /v1/daemon/strategies/{param}/generate                       family=presets              schema=orchestration         web=0  nexus42=0  other=0  files=
 POST   /v1/daemon/strategies/{param}/simulate                       family=presets              schema=orchestration         web=4  nexus42=0  other=0  files=apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx,apps/web/src/components/canvas/__tests__/strategy-canvas-simulate.test.tsx,apps/web/src/lib/canvas/use-simulation-trajectory.test.tsx,apps/web/src/lib/nexus/browser-client.ts
 POST   /v1/daemon/strategies/{param}/approve                        family=presets              schema=orchestration         web=2  nexus42=0  other=0  files=apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx,apps/web/src/lib/nexus/browser-client.ts
 POST   /v1/daemon/strategies/{param}/apply                          family=presets              schema=orchestration         web=4  nexus42=0  other=0  files=apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx,apps/web/src/components/canvas/strategy-canvas/applied-states.test.tsx,apps/web/src/lib/nexus/browser-client.test.ts,apps/web/src/lib/nexus/browser-client.ts
@@ -584,7 +582,6 @@ GET    /v1/daemon/runtime/health                                    family=runti
 GET    /v1/daemon/runtime/status                                    family=runtime              schema=runtime               web=2  nexus42=0  other=0  files=apps/web/src/lib/canvas/use-strategy-data.test.tsx,apps/web/src/lib/nexus/browser-client.ts
 GET    /v1/daemon/runtime/cert-fingerprint                          family=runtime              schema=runtime               web=5  nexus42=0  other=0  files=apps/web/src/components/settings/connect-daemon-form.test.tsx,apps/web/src/lib/client-context.test.tsx,apps/web/src/lib/nexus/browser-client.test.ts,apps/web/src/lib/nexus/browser-client.ts,apps/web/src/pages/settings/settings-connection-section.test.tsx
 GET    /v1/daemon/daemon/status                                     family=runtime              schema=runtime*              web=2  nexus42=0  other=0  files=apps/web/src/components/developer/hub-cards.test.tsx,apps/web/src/lib/nexus/browser-client.ts
-GET    /v1/daemon/agent-host/health                                 family=host                 schema=agent-host            web=0  nexus42=0  other=0  files=
 GET    /v1/daemon/agent-host/providers                              family=host                 schema=agent-host            web=1  nexus42=0  other=0  files=apps/web/src/lib/nexus/browser-client.ts
 POST   /v1/daemon/agent-host/scan                                   family=host                 schema=agent-host            web=12 nexus42=0  other=0  files=apps/web/src/components/canvas/timeline-canvas/__tests__/compute-events-canvas.test.tsx,apps/web/src/components/canvas/timeline-canvas/__tests__/fork-create-from-timeline-event.test.tsx,apps/web/src/components/canvas/timeline-canvas/__tests__/fork-lineage-badge.test.tsx,apps/web/src/components/developer/hub-cards.test.tsx,apps/web/src/components/harness/profile-bar.test.tsx,apps/web/src/components/layout/daemon-status-bar.test.tsx,apps/web/src/components/shell/app-shell.test.tsx,apps/web/src/components/shell/profile-switcher.test.tsx,apps/web/src/lib/nexus/browser-client.ts,apps/web/src/pages/creator-hub-page.test.tsx,apps/web/src/pages/settings/settings-agent-section.test.tsx,apps/web/src/pages/settings/settings-shell.test.tsx
 GET    /v1/daemon/agent-host/sessions                               family=host                 schema=agent-host            web=3  nexus42=0  other=0  files=apps/web/src/components/settings/agent-sessions-panel.test.tsx,apps/web/src/lib/nexus/browser-client.ts,apps/web/src/test/msw-server.ts
@@ -605,11 +602,11 @@ GET    /v1/daemon/worlds/{param}/kb/candidates                      family=world
 GET    /v1/daemon/core/changes                                      family=world_kb             schema=core                  web=1  nexus42=0  other=0  files=apps/web/src/lib/nexus/browser-client.ts
 
 arrays=19
-raw=167 total=167
-paths=128 shared_paths=32 two_method_paths=25 three_method_paths=7 rows_on_shared_paths=71 deferred_rows=39
+raw=164 total=164
+paths=125 shared_paths=32 two_method_paths=25 three_method_paths=7 rows_on_shared_paths=71 deferred_rows=39
 web=412 nexus42=0 other=1
-keep=164 retire=3 unknown=0
-covered=167
+keep=164 retire=0 unknown=0
+covered=164
 ```
 
 ## Consumers
@@ -739,7 +736,6 @@ covered=167
 | GET | `/v1/daemon/presets/{param}` | `preset-management` | web 3 | keep | web 3: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/lib/nexus/adapter-contract.test.ts` (+1 more) |
 | PATCH | `/v1/daemon/presets/{param}` | `preset-management` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
 | DELETE | `/v1/daemon/presets/{param}` | `preset-management` | — | keep | same path as `GET`; consumer evidence is recorded on that row |
-| GET | `/v1/daemon/orchestration/presets` | `orchestration` | — | retire | zero first-party hits under `apps/web/src`, `apps/nexus42/src` and the cross-check roots; third-party status unresolved |
 | GET | `/v1/daemon/orchestration/presets/{param}/profile` | `orchestration` | web 3 | keep | web 3: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/components/harness/harness-page.test.tsx` (+1 more) |
 | POST | `/v1/daemon/strategies/{param}/states/{param}/patch` | `orchestration` | web 2 | keep | web 2: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/lib/nexus/browser-client.test.ts` |
 | POST | `/v1/daemon/strategies/{param}/transitions/patch` | `orchestration` | web 2 | keep | web 2: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/lib/nexus/browser-client.test.ts` |
@@ -747,7 +743,6 @@ covered=167
 | GET | `/v1/daemon/strategies/{param}/workflow-ir` | `orchestration` | web 1 | keep | web test only 1: `apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx` |
 | GET | `/v1/daemon/strategies/{param}/candidate` | `orchestration` | web 5 | keep | web 5: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx` (+3 more) |
 | POST | `/v1/daemon/strategies/{param}/compose` | `orchestration` | web 3 | keep | web 3: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx` (+1 more) |
-| POST | `/v1/daemon/strategies/{param}/generate` | `orchestration` | — | retire | zero first-party hits under `apps/web/src`, `apps/nexus42/src` and the cross-check roots; third-party status unresolved |
 | POST | `/v1/daemon/strategies/{param}/simulate` | `orchestration` | web 4 | keep | web 4: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx` (+2 more) |
 | POST | `/v1/daemon/strategies/{param}/approve` | `orchestration` | web 2 | keep | web 2: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx` |
 | POST | `/v1/daemon/strategies/{param}/apply` | `orchestration` | web 4 | keep | web 4: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/components/canvas/__tests__/strategy-canvas-compose.test.tsx` (+2 more) |
@@ -775,7 +770,6 @@ covered=167
 | GET | `/v1/daemon/runtime/status` | `runtime` | web 2 | keep | web 2: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/lib/canvas/use-strategy-data.test.tsx` |
 | GET | `/v1/daemon/runtime/cert-fingerprint` | `runtime` | web 5 | keep | web 5: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/components/settings/connect-daemon-form.test.tsx` (+3 more) |
 | GET | `/v1/daemon/daemon/status` | `runtime` * | web 2 | keep | web 2: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/components/developer/hub-cards.test.tsx` |
-| GET | `/v1/daemon/agent-host/health` | `agent-host` | — | retire | zero first-party hits under `apps/web/src`, `apps/nexus42/src` and the cross-check roots; third-party status unresolved |
 | GET | `/v1/daemon/agent-host/providers` | `agent-host` | web 1 | keep | web 1: `apps/web/src/lib/nexus/browser-client.ts` |
 | POST | `/v1/daemon/agent-host/scan` | `agent-host` | web 12 | keep | web 12: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/components/canvas/timeline-canvas/__tests__/compute-events-canvas.test.tsx` (+10 more) |
 | GET | `/v1/daemon/agent-host/sessions` | `agent-host` | web 3 | keep | web 3: `apps/web/src/lib/nexus/browser-client.ts`, `apps/web/src/test/msw-server.ts` (+1 more) |
@@ -800,15 +794,11 @@ covered=167
 ## Dispositions summary
 
 - `keep` — 164 rows
-- `retire` — 3 rows
+- `retire` — 0 rows
 - `unknown` — 0 rows
-- total — 167 rows
+- total — 164 rows
 
-`retire` requires zero first-party hits and an unresolved third-party status; each row below meets the first condition and restates the second:
-
-- `GET /v1/daemon/orchestration/presets` — no first-party hit in `apps/web/src` or `apps/nexus42/src`, and none under the cross-check roots.
-- `POST /v1/daemon/strategies/{param}/generate` — no first-party hit in `apps/web/src` or `apps/nexus42/src`, and none under the cross-check roots.
-- `GET /v1/daemon/agent-host/health` — no first-party hit in `apps/web/src` or `apps/nexus42/src`, and none under the cross-check roots.
+`retire` requires zero first-party hits and an unresolved third-party status; there are no `retire` rows today.
 
 `unknown` has no rows: a row is decided by a hit or by its absence in all scanned roots. A `keep` row marked `web test only` quotes only test files, so no production module names that path today.
 

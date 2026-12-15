@@ -45,11 +45,6 @@ function shellService(workspaceInitialized) {
 const SCAN = { method: 'POST', path: '/v1/daemon/agent-host/scan' };
 
 const TIER1 = [
-  {
-    method: 'GET',
-    path: '/v1/daemon/agent-host/health',
-    degraded: { running: false, active_sessions: 0, active_operations: 0 },
-  },
   { method: 'GET', path: '/v1/daemon/agent-host/providers', degraded: { providers: [] } },
   { ...SCAN, degraded: { agents: [] } },
 ];

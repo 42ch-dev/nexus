@@ -303,16 +303,6 @@ export const RUNTIME_ROUTES: readonly DomainRoute[] = [
 export const HOST_ROUTES: readonly DomainRoute[] = [
   {
     method: 'GET',
-    pattern: /^\/v1\/daemon\/agent-host\/health$/,
-    tier: 'tier1',
-    family: 'host',
-    handle: async (service) => {
-      const response = await tryHostQuery(service, { query: 'health' });
-      return { body: response?.health ?? { running: false, active_sessions: 0, active_operations: 0 } };
-    },
-  },
-  {
-    method: 'GET',
     pattern: /^\/v1\/daemon\/agent-host\/providers$/,
     tier: 'tier1',
     family: 'host',

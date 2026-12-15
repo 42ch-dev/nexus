@@ -489,7 +489,7 @@ describe('web static serve (20261019-web-static-serve)', () => {
       const unguarded = await rawRequest(KEYED_PORT, '/v1/daemon/daemon/status');
       assert.equal(unguarded.status, 200);
 
-      const guarded = await rawRequest(KEYED_PORT, '/v1/daemon/agent-host/health');
+      const guarded = await rawRequest(KEYED_PORT, '/v1/daemon/agent-host/providers');
       assert.equal(guarded.status, 401);
       assert.equal(errorCode(guarded), 'auth_required');
     });
