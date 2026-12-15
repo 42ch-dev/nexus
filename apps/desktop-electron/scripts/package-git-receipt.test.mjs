@@ -4,8 +4,10 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { gitReceipt } from './package.mjs';
 
 const runGit = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+const headRevision = (cwd) => runGit(cwd, ['rev-parse', 'HEAD']).trim();
 
 function createFixtureRepo() {
   const root = mkdtempSync(join(tmpdir(), 'nexus-package-git-receipt-'));
@@ -23,9 +25,20 @@ function createFixtureRepo() {
   return root;
 }
 
-function receiptDirty(root) {
-  return runGit(root, ['status', '--porcelain']).trim().length > 0;
-}
+test('clean fixture repo reports its HEAD revision and a clean receipt', (t) => {
+  const root = createFixtureRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const first = headRevision(root);
+  assert.deepEqual(gitReceipt({ cwd: root }), { revision: first, dirty: false });
+
+  writeFileSync(join(root, 'tracked.txt'), 'second commit\n');
+  runGit(root, ['add', 'tracked.txt']);
+  runGit(root, ['commit', '-qm', 'fixture second']);
+  const second = headRevision(root);
+  assert.notEqual(second, first);
+  assert.deepEqual(gitReceipt({ cwd: root }), { revision: second, dirty: false });
+});
 
 test('artifacts-only staging noise leaves the receipt clean', (t) => {
   const root = createFixtureRepo();
@@ -35,18 +48,23 @@ test('artifacts-only staging noise leaves the receipt clean', (t) => {
   writeFileSync(join(root, 'artifacts', 'desktop', '.staging-arm64-test', 'output'), 'build output');
 
   assert.equal(runGit(root, ['status', '--porcelain']).trim(), '');
-  assert.equal(receiptDirty(root), false);
+  assert.equal(gitReceipt({ cwd: root }).dirty, false);
 });
 
-test('tracked modifications and untracked source files remain dirty', (t) => {
+test('tracked modifications make the receipt dirty', (t) => {
   const root = createFixtureRepo();
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
   writeFileSync(join(root, 'tracked.txt'), 'modified\n');
+
+  assert.equal(gitReceipt({ cwd: root }).dirty, true);
+});
+
+test('untracked source files make the receipt dirty', (t) => {
+  const root = createFixtureRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
   writeFileSync(join(root, 'new-source.txt'), 'untracked source\n');
 
-  const status = runGit(root, ['status', '--porcelain']);
-  assert.match(status, /tracked\.txt/);
-  assert.match(status, /new-source\.txt/);
-  assert.equal(receiptDirty(root), true);
+  assert.equal(gitReceipt({ cwd: root }).dirty, true);
 });
