@@ -45,7 +45,7 @@ The accepted pattern is neither: keep the document within its viewport and let t
 
 - Keep-web tables keep their existing overflow wrapper (`clientWidth` 356 / `scrollWidth` 922 locally at 390px) — containment is local, not global.
 - **Multi-column shells degrade by stacking, not squeezing**: the Surfaces rail is `w-full` below `md` and `md:w-44` above it; the pair view stacks below 1024px.
-- **Chrome that can wrap must be allowed to grow**: the sticky header uses a minimum height plus wrapping rows instead of a fixed height that clips wrapped content (and publishes its measured height for scroll offsets — see [studio-catalog-mount-then-focus.md](../architecture-patterns/studio-catalog-mount-then-focus.md)).
+- **Chrome that can wrap must be allowed to grow**: the sticky header uses a minimum height plus wrapping rows instead of a fixed height that clips wrapped content (and publishes its measured height for scroll offsets).
 - **Inline pills/badges wrap inside themselves**: `max-w-full flex-wrap whitespace-normal` on the pill plus `break-all` on the mono path keeps the full label visible without forcing a wider column.
 
 **Prove it with measurements, not with one screenshot.** The v1.187 acceptance captured 13 routes × 3 viewports and asserted `scrollWidth === clientWidth` on every capture, then additionally verified that wide content is still reachable by scrolling inside its region (and counted the local scroll regions per route: shell 17, canvas 4, components 3 at 390px).

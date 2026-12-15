@@ -13,7 +13,7 @@ Source: migrated from the retired tracked specs corpus
 
 The decision is to adopt the published upstream `spoke-memory` protocol as the memory family, at the 0.16.0 lockstep, rather than define a Nexus-specific wire contract or extend `KnowledgeEntry` / `modules.memory` to carry memory.
 
-Nexus's current consumption is described in [`spoke-memory-provider-binding.md`](../../../../docs/specs/architecture/spoke-memory-provider-binding.md) and [`spoke-memory-conformance-staging.md`](../../../../docs/specs/architecture/spoke-memory-conformance-staging.md): the local provider is the default, remote binding is an opt-in Connect client, the base operations plus reflection are wired through `MemoryPort`, and transfer/import-export remain explicitly unsupported as N4-T. Operation names, wire fields, and `MEM-R###` invariants are owned by the published upstream protocol and are referenced, not restated here. Section numbers cited as `§N` throughout this record are that publication's numbering, not headings of this file.
+Nexus's current consumption is described in [`spoke-memory-provider-binding.md`](../../../../docs/specs/architecture/spoke-memory-provider-binding.md): the local provider is the default, remote binding is an opt-in Connect client, the base operations plus reflection are wired through `MemoryPort`, and transfer/import-export remain explicitly unsupported as N4-T. Operation names, wire fields, and `MEM-R###` invariants are owned by the published upstream protocol and are referenced, not restated here. Section numbers cited as `§N` throughout this record are that publication's numbering, not headings of this file.
 
 ## Alternatives considered
 
