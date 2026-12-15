@@ -25,7 +25,7 @@
 //! - **Managed-only**: every session is host-owned, observable, and cancellable.
 //! - **ACP-first**: ACP providers are preferred; native CLIs report honest limited capabilities.
 //! - **Reuse `nexus-acp-host`**: no duplicate ACP JSON-RPC implementation.
-//! - **Narrow facade**: daemon runtime depends only on `HostFacade` trait.
+//! - **Narrow facade**: the core/service host depends only on the `HostFacade` trait.
 
 #![deny(clippy::unwrap_used)]
 #![cfg_attr(
@@ -110,9 +110,9 @@ pub trait ProviderAdapter: Send + Sync {
     fn capabilities(&self) -> CapabilityDescriptor;
 }
 
-/// Host facade — the narrow interface consumed by the daemon runtime.
+/// Host facade — the narrow interface consumed by the core/service host.
 ///
-/// The daemon runtime stores `Arc<dyn HostFacade>` and calls methods
+/// The core/service host stores `Arc<dyn HostFacade>` and calls methods
 /// through this trait only. Provider modules are never imported directly.
 #[async_trait]
 pub trait HostFacade: Send + Sync {

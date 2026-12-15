@@ -35,7 +35,7 @@ const EVENT_BROADCAST_CAPACITY: usize = 1024;
 
 /// The host manager facade.
 ///
-/// Implements [`HostFacade`] — the narrow interface consumed by the daemon runtime.
+/// Implements [`HostFacade`] — the narrow interface consumed by the core/service host.
 /// Owns the session registry, routes operations to provider adapters, and
 /// enforces policy gates.
 pub struct HostManager {
