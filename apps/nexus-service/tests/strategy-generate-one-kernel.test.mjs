@@ -1,18 +1,16 @@
 /**
  *
- * `CoreService::generate_strategy_candidate` has three transports: `nexus42 preset generate`, the
- * `POST /v1/daemon/strategies/{strategy_id}/generate` route, and the `nexus.strategy.generate`
- * agent tool. This test drives all three against ONE home and asserts each leg's committed
- * candidate — revision 1, the requested document id, and `provenance.source == "generate"`, which
- * only the kernel writes. Rewiring any surface to another entry point (an import, a compose, a
- * second generator) breaks the revision or the provenance, so the guard fails rather than passing
- * three unrelated smoke checks.
+ * `CoreService::generate_strategy_candidate` has two transports: `nexus42 preset generate` and the
+ * `nexus.strategy.generate` agent tool. This test drives both against ONE home and asserts each
+ * leg's committed candidate — revision 1, the requested document id, and
+ * `provenance.source == "generate"`, which only the kernel writes. Rewiring any surface to another
+ * entry point (an import, a compose, a second generator) breaks the revision or the provenance, so
+ * the guard fails rather than passing two unrelated smoke checks.
  *
- * It also pins the exhaustion rendering on the HTTP surface: lint exhaustion must arrive as the
- * D20 payload under the daemon's `invalid_input` details — `code: lint_exhausted`,
- * `rounds_attempted`, `persisted: false`, and a violation whose `correction` names the change. The
- * domain-only profile is the leg that proves it, because that profile attaches no prompt executor:
- * round 1 is the exhaustion, never a corrector call.
+ * It also pins the exhaustion rendering on the CLI: lint exhaustion must arrive as the D20 payload
+ * emitted by `--json` — `code: lint_exhausted`, `rounds_attempted`, `persisted: false`, and a
+ * violation whose `correction` names the change. The CLI attaches no prompt executor, so round 1
+ * is the exhaustion, never a corrector call.
  *
  * Prerequisites, both already used by `execution-http.test.mjs`:
  *   - the staged native addon (`node packages/nexus-native/scripts/build.mjs`; CI stages it before
@@ -26,7 +24,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { before, after, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
@@ -35,14 +33,12 @@ const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(serviceRoot, '..', '..');
 const acpFixture = resolve(repoRoot, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
 
-/** One strategy per surface, so three revisions of one id can never be confused for one kernel. */
+/** One strategy per surface, so two revisions of one id can never be confused for one kernel. */
 const CLI_STRATEGY = 'gen-cli-fixture';
-const ROUTE_STRATEGY = 'gen-route-fixture';
 const TOOL_STRATEGY = 'gen-tool-fixture';
 const EXHAUST_STRATEGY = 'gen-exhaust-fixture';
 
 const TOOL = 'nexus.strategy.generate';
-const generatePath = (strategyId) => `/v1/daemon/strategies/${strategyId}/generate`;
 
 function node(id, kind) {
   return { id, kind, effect_class: 'pure' };
@@ -107,7 +103,7 @@ function seedHome() {
   );
 
   const nexusHome = join(home, '.nexus42');
-  for (const id of [CLI_STRATEGY, ROUTE_STRATEGY, TOOL_STRATEGY, EXHAUST_STRATEGY]) {
+  for (const id of [CLI_STRATEGY, TOOL_STRATEGY, EXHAUST_STRATEGY]) {
     writePreset(nexusHome, id);
   }
 
@@ -168,22 +164,12 @@ describe('generate one-kernel drift guard (P6-T10)', { timeout: 600_000 }, () =>
     if (home) rmSync(home, { recursive: true, force: true });
   });
 
-  async function startService(domainOnly) {
+  async function startService() {
     const { startService: start } = await import(join(serviceRoot, 'dist', 'index.js'));
-    return start({ home, host: '127.0.0.1', port: 0, allowRemote: false, domainOnly });
+    return start({ home, host: '127.0.0.1', port: 0, allowRemote: false, domainOnly: false });
   }
 
-  async function post(target, path, body) {
-    const response = await fetch(`${target.url}${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const text = await response.text();
-    return { status: response.status, payload: text.length > 0 ? JSON.parse(text) : null };
-  }
-
-  test('the CLI, the route and the agent tool reach one generate kernel', async () => {
+  test('the CLI and the agent tool reach one generate kernel', async () => {
     const requestPath = join(home, 'legal-request.json');
     writeFileSync(requestPath, JSON.stringify(legalRequest(), null, 2));
     const cliEnv = {
@@ -215,20 +201,31 @@ describe('generate one-kernel drift guard (P6-T10)', { timeout: 600_000 }, () =>
     );
     assertCandidate(JSON.parse(cli.stdout), CLI_STRATEGY, 'nexus42 preset generate');
 
-    service = await startService(true);
-    const exhausted = await post(service, generatePath(EXHAUST_STRATEGY), {
-      base_revision: 0,
-      request: danglingRequest(),
-    });
-    assert.equal(
-      exhausted.status,
-      422,
-      `lint exhaustion is the 422 invalid_input envelope: ${JSON.stringify(exhausted.payload)}`,
+    const danglingPath = join(home, 'dangling-request.json');
+    writeFileSync(danglingPath, JSON.stringify(danglingRequest(), null, 2));
+    const exhausted = spawnSync(
+      'cargo',
+      [
+        'run',
+        '-q',
+        '-p',
+        'nexus42',
+        '--bin',
+        'nexus42',
+        '--',
+        'preset',
+        'generate',
+        EXHAUST_STRATEGY,
+        '--request',
+        danglingPath,
+        '--json',
+      ],
+      { env: cliEnv, encoding: 'utf8' },
     );
-    assert.equal(exhausted.payload.error.code, 'invalid_input');
-    const details = exhausted.payload.error.details;
-    assert.equal(details?.code, 'lint_exhausted');
-    assert.equal(details.rounds_attempted, 1, 'no corrector was attached, so round 1 is the ceiling');
+    assert.notEqual(exhausted.status, 0, 'lint exhaustion is a non-zero exit');
+    const details = JSON.parse(exhausted.stdout);
+    assert.equal(details.code, 'lint_exhausted');
+    assert.equal(details.rounds_attempted, 1, 'the CLI attaches no corrector, so round 1 is the ceiling');
     assert.equal(details.persisted, false);
     const violation = details.violations[0];
     assert.equal(violation.kind, 'dangling_dependency');
@@ -243,21 +240,8 @@ describe('generate one-kernel drift guard (P6-T10)', { timeout: 600_000 }, () =>
       `the correction names what to change: ${JSON.stringify(violation)}`,
     );
     assert.match(details.message, /fresh generate request/);
-    await service.close();
-    service = null;
 
-    service = await startService(false);
-    const routed = await post(service, generatePath(ROUTE_STRATEGY), {
-      base_revision: 0,
-      request: legalRequest(),
-    });
-    assert.equal(
-      routed.status,
-      200,
-      `the route must commit: ${JSON.stringify(routed.payload).slice(0, 600)}`,
-    );
-    assertCandidate(routed.payload, ROUTE_STRATEGY, 'POST …/generate');
-
+    service = await startService();
     const principal = await service.service.core.activePrincipal();
     assert.notEqual(
       service.service.engineEpoch,

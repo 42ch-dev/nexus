@@ -249,8 +249,9 @@ describe('execution-http (P5-T3)', () => {
     assert.equal(list.status, 200, list.text);
     assert.ok(Array.isArray(list.payload.embedded), list.text);
 
-    const orchestration = await jsonFetch(`${baseUrl}/v1/daemon/orchestration/presets`);
+    const orchestration = await jsonFetch(`${baseUrl}/v1/daemon/orchestration/capabilities`);
     assert.equal(orchestration.status, 200, orchestration.text);
+    assert.ok(Array.isArray(orchestration.payload.items), orchestration.text);
 
     const missingPreset = await jsonFetch(`${baseUrl}/v1/daemon/presets/preset_missing`);
     assert.equal(missingPreset.status, 404, missingPreset.text);

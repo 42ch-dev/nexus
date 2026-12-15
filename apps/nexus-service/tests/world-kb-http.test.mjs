@@ -393,9 +393,9 @@ describe('world-kb-http provider readiness (P4-T1)', () => {
     assert.equal(daemon.payload.subsystems.engine.status, 'down');
     assert.ok(daemon.payload.degraded.subsystems.includes('engine'));
 
-    const health = await jsonFetch(`${service.url}/v1/daemon/agent-host/health`);
-    assert.equal(health.status, 200);
-    assert.equal(health.payload.running, true);
+    const providers = await jsonFetch(`${service.url}/v1/daemon/agent-host/providers`);
+    assert.equal(providers.status, 200);
+    assert.ok(Array.isArray(providers.payload.providers));
   });
 
   test('close confirms provider-enabled cleanup', async () => {
@@ -458,9 +458,9 @@ describe('world-kb-http uninitialized profile (P4-T1)', () => {
     assert.equal(patch.status, 409);
     assert.equal(patch.payload.error.code, 'uninitialized');
 
-    const host = await jsonFetch(`${service.url}/v1/daemon/agent-host/health`);
+    const host = await jsonFetch(`${service.url}/v1/daemon/agent-host/providers`);
     assert.equal(host.status, 200);
-    assert.equal(host.payload.running, false);
+    assert.deepEqual(host.payload, { providers: [] });
 
     const sessions = await jsonFetch(`${service.url}/v1/daemon/agent-host/sessions`);
     assert.equal(sessions.status, 409);
@@ -492,9 +492,9 @@ describe('world-kb-http uninitialized profile (P4-T1)', () => {
       assert.equal(daemon.payload.subsystems.engine.status, 'down');
       assert.deepEqual(daemon.payload.degraded.subsystems, ['db', 'engine']);
 
-      const host = await jsonFetch(`${local.url}/v1/daemon/agent-host/health`);
+      const host = await jsonFetch(`${local.url}/v1/daemon/agent-host/providers`);
       assert.equal(host.status, 200);
-      assert.equal(host.payload.running, false);
+      assert.deepEqual(host.payload, { providers: [] });
     } finally {
       const report = await local.close();
       assert.equal(report.state, 'closed');

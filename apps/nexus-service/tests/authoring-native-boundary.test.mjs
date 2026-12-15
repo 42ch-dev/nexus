@@ -1,15 +1,16 @@
 /**
  *
  * The real TS/native service, the repository's Rust seed and its local protocol fixture
- * carry the whole public authoring chain: generate → simulate → approve. Every observation
- * below is the persisted store's, read back through the product routes — a committed
- * revision, the hash the approval froze, and the rows a refused approval leaves untouched.
+ * carry the whole public authoring chain: generate → simulate → approve. The Generate leg
+ * runs through the `nexus.strategy.generate` agent tool; its candidate then walks the HTTP
+ * simulate/approve routes. Every observation below is the persisted store's, read back
+ * through the product routes — a committed revision, the hash the approval froze, and the
+ * rows a refused approval leaves untouched.
  *
- * Not claimed here: any model or provider turn. The Generate leg runs with no executor
- * attached (the domain-only shape a deterministic request needs), and the selected native
- * provider is never prompted, so the fixture is a boot-time selection only and no call
- * leaves loopback. The wire behaviour of the existing mock-route suites is unchanged and
- * this target does not restate it.
+ * Not claimed here: any model or provider turn. The Generate request passes lint in round 1,
+ * so no corrector call is made, and the selected native provider is never prompted — the
+ * fixture is a boot-time selection only and no call leaves loopback. The wire behaviour of
+ * the existing mock-route suites is unchanged and this target does not restate it.
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,7 +36,6 @@ const CREATOR = 'ctr_testcreator';
 const SLUG = 'default';
 const STRATEGY = 'native-authoring-fixture';
 
-const generatePath = `/v1/daemon/strategies/${STRATEGY}/generate`;
 const simulatePath = `/v1/daemon/strategies/${STRATEGY}/simulate`;
 const approvePath = `/v1/daemon/strategies/${STRATEGY}/approve`;
 const candidatePath = `/v1/daemon/strategies/${STRATEGY}/candidate`;
@@ -180,18 +180,24 @@ describe('native authoring boundary', () => {
       `the native addon must report an established execution owner, got ${service.service.engineEpoch}`,
     );
 
-    const generated = await call('POST', generatePath, {
-      base_revision: 0,
-      request: legalRequest(),
+    const principal = await service.service.core.activePrincipal();
+    const tool = await service.service.core.executeTool(principal, {
+      tool_name: 'nexus.strategy.generate',
+      parameters: {
+        strategy_id: STRATEGY,
+        base_revision: 0,
+        request: legalRequest(),
+      },
     });
-    assert.equal(generated.status, 200, `generate must commit: ${generated.text.slice(0, 600)}`);
-    assert.equal(generated.payload.new_revision, 1, generated.text.slice(0, 600));
-    const document = generated.payload.document;
-    assert.equal(document.id, STRATEGY, generated.text.slice(0, 600));
-    assert.equal(document.revision, 1, generated.text.slice(0, 600));
-    assert.equal(document.state, 'candidate', generated.text.slice(0, 600));
+    assert.equal(tool.success, true, `generate must commit: ${JSON.stringify(tool).slice(0, 600)}`);
+    const generated = tool.result;
+    assert.equal(generated.new_revision, 1, JSON.stringify(generated).slice(0, 600));
+    const document = generated.document;
+    assert.equal(document.id, STRATEGY, JSON.stringify(generated).slice(0, 600));
+    assert.equal(document.revision, 1, JSON.stringify(generated).slice(0, 600));
+    assert.equal(document.state, 'candidate', JSON.stringify(generated).slice(0, 600));
     assert.equal(document.provenance.source, 'generate', 'only the Generate kernel writes this');
-    assert.ok(Array.isArray(generated.payload.warnings), 'warnings ride the committed candidate');
+    assert.ok(Array.isArray(generated.warnings), 'warnings ride the committed candidate');
 
     const simulated = await call('POST', simulatePath, { document });
     assert.equal(simulated.status, 200, `simulate must walk: ${simulated.text.slice(0, 600)}`);

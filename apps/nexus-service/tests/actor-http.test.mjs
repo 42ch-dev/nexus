@@ -1128,9 +1128,6 @@ describe('actor-http Agent-Host Actor journey (P0-T6)', { concurrency: 1 }, () =
     core.hostQuery = absence;
     core.hostCharacterOperation = absence;
     try {
-      const health = await jsonFetch('/v1/daemon/agent-host/health');
-      assert.equal(health.status, 200, health.text);
-      assert.deepEqual(health.payload, { running: false, active_sessions: 0, active_operations: 0 });
       const providers = await jsonFetch('/v1/daemon/agent-host/providers');
       assert.equal(providers.status, 200, providers.text);
       assert.deepEqual(providers.payload, { providers: [] });
@@ -1163,7 +1160,7 @@ describe('actor-http Agent-Host Actor journey (P0-T6)', { concurrency: 1 }, () =
       http_status: 400,
     });
     try {
-      const unrelated = await jsonFetch('/v1/daemon/agent-host/health');
+      const unrelated = await jsonFetch('/v1/daemon/agent-host/providers');
       assert.equal(unrelated.status, 400, unrelated.text);
       assert.equal(unrelated.payload.error.code, 'invalid_input');
       assert.equal(unrelated.payload.error.message, 'session_id must be a UUID');
@@ -1177,7 +1174,7 @@ describe('actor-http Agent-Host Actor journey (P0-T6)', { concurrency: 1 }, () =
       http_status: 500,
     });
     try {
-      const fault = await jsonFetch('/v1/daemon/agent-host/health');
+      const fault = await jsonFetch('/v1/daemon/agent-host/providers');
       assert.equal(fault.status, 500, fault.text);
       assert.equal(fault.payload.error.code, 'internal');
       assert.equal(fault.payload.error.message, 'Internal server error');
