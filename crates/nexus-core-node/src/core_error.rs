@@ -525,12 +525,9 @@ pub fn wire_core_error_from_domain(err: DomainError) -> CoreError {
 
 /// Map a preset/strategy authoring failure to wire JSON.
 ///
-/// Mirrors `From<PresetError> for NexusApiError` in the daemon adapter
-/// (`crates/nexus-daemon-runtime/src/api/errors.rs`) variant for variant, so a
-/// preset error reads identically whether it reached the caller over HTTP or
-/// through this native surface. The mapped `http_status` is the daemon's own
-/// status for the same variant — the wire envelope carries it so the TS layer
-/// does not re-derive it.
+/// The mapped `http_status` is the status the local HTTP service reports for
+/// the same variant — the wire envelope carries it so the TS layer
+/// (`apps/nexus-service/src/errors.ts`) does not re-derive it.
 fn wire_core_error_from_preset(error: nexus_core::PresetError) -> CoreError {
     use nexus_core::PresetError;
     match error {

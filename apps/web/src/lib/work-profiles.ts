@@ -2,9 +2,9 @@
  *
  * The canonical set of work profiles the Create-Work dialog admits. The
  * `value` is the wire identifier sent to the daemon and MUST match the
- * backend canonical set — the daemon HTTP handler stores `work_profile`
- * verbatim (no normalization; see
- * `crates/nexus-daemon-runtime/src/api/handlers/works.rs` create_work). The
+ * backend canonical set — the service's `createWork` passes `work_profile`
+ * verbatim to the core (`apps/nexus-service/src/works.ts`; `nexus-core`
+ * `crates/nexus-core/src/works.rs` `create_work`, no normalization). The
  * authoritative set is the DB CHECK constraint in
  * `crates/nexus-local-db/migrations/202606230001_work_profile_script.sql`
  * and the Rust helpers in `crates/nexus-local-db/src/works.rs` —

@@ -436,8 +436,8 @@ fn insert_opt_string(nexus: &mut Map<String, Value>, key: &str, value: Option<&s
 /// Only **two** production call sites may set this carrier:
 /// - the **MCA read path** (`SpokeBackedKbStore` →
 ///   [`NexusAdapter::list_knowledge_entries_scoped`]), and
-/// - the **persist path** (`build_spoke_upsert_request` in `nexus-daemon-runtime`,
-///   so the orchestrator's `put_update` recovers the body).
+/// - the **persist path** (`build_spoke_entry` in `nexus-core`'s `world_kb`,
+///   so `put_knowledge_entry_in_tx` recovers the body).
 ///
 /// The **spoke orchestrator read path** (`KnowledgeQueryPort::list_knowledge_entries`)
 /// must NEVER carry this carrier: it returns spoke entries straight to the

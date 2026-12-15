@@ -220,11 +220,11 @@ pub trait PromptExecutor: Send + Sync {
 
 /// Provider trait for daemon-side `nexus.*` tool dispatch (DF-47 production wiring).
 ///
-/// Implemented by `nexus-daemon-runtime`'s `DaemonToolDispatchAdapter`, which
-/// dispatches through `HostToolExecutor::dispatch_for_schedule` (the Schedule
-/// caller lane with `ToolsApiCallerKind::Schedule` audit differentiation).
-/// Injected into `HostToolCallTask` so the orchestration engine can invoke
-/// `nexus.*` tools on a schedule tick in-process.
+/// A host composition supplies an implementation through
+/// `RunnerDeps::daemon_tool_dispatch` / `CapabilityRuntimeDeps::daemon_tool_dispatch`;
+/// the core tool execution owner is `CapabilityRegistry::dispatch` in
+/// `nexus-core`. Injected into `HostToolCallTask` so the orchestration engine
+/// can invoke `nexus.*` tools on a schedule tick in-process.
 ///
 /// Design: `agent-nexus-tool-bridge.md` §7.4, V1.42 P3.
 #[async_trait]

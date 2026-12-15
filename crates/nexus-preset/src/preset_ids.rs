@@ -79,8 +79,8 @@ pub const NOVEL_REVIEW_MASTER_PRESET_ID: &str = "novel-review-master";
 ///
 /// Single source of truth for cron-role membership (AR-21): consumed by
 /// [`crate::schedule::cron_supervisor::role_preset`] (via the individual
-/// constants) and by the daemon profile lane classifier (`profile_lanes` in
-/// `nexus-daemon-runtime`). Adding a new cron-role preset here automatically
+/// constants) and by the core preset profile-lane classifier (`profile_lanes`
+/// in `nexus-core`). Adding a new cron-role preset here automatically
 /// updates both consumers — never maintain a second membership list
 /// (W-001/F-004).
 pub const CRON_ROLE_PRESET_IDS: [&str; 3] = [
