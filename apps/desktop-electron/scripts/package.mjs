@@ -295,9 +295,9 @@ function readdirSyncSafe(path) {
 }
 function statSafe(path) { return statSync(path).size; }
 
-function gitReceipt() {
-  const revision = command('git', ['rev-parse', 'HEAD']).trim();
-  const dirty = command('git', ['status', '--porcelain']).trim().length > 0;
+export function gitReceipt({ cwd = repoRoot } = {}) {
+  const revision = command('git', ['rev-parse', 'HEAD'], { cwd }).trim();
+  const dirty = command('git', ['status', '--porcelain'], { cwd }).trim().length > 0;
   return { revision, dirty };
 }
 
@@ -521,7 +521,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
+}
