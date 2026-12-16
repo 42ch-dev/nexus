@@ -14,7 +14,7 @@ Multi-writer concurrency control for the local-first daemon + CLI model — advi
 
 - [novel-writing/multi-work-lifecycle.md](../novel-writing/multi-work-lifecycle.md) — §4-§5 DB-level `runtime_lock_holder`
 - [novel-writing/workflow-profile.md](../novel-writing/workflow-profile.md) — completion locking; §11 cron staggering
-- [cli-spec.md](../cli/cli-spec.md) — `creator works cron set`, `creator run`, `creator world kb adopt`
+- [cli-spec.md](../cli/cli-spec.md) — `creator works cron set`, `creator world kb adopt`
 - [daemon-runtime.md](../../../.agents/adr/archived/architecture/2026-09-21-daemon-runtime.md) (historical record) — daemon tick / cron supervisor
 
 ---
@@ -150,8 +150,7 @@ The following CLI paths must acquire the file lock before mutating any `works` o
 | Command | Crate path | Holder name |
 |---------|------------|-------------|
 | `creator works cron set` | `nexus42::commands::creator::works::cron::handle_set` | `cli:cron-set` |
-| `creator run` (all subcommands that mutate) | `nexus42::commands::creator::run::handle_run` | `cli:run` |
-| `creator world kb adopt` | `nexus42::commands::creator::world::handle_adopt` | `cli:kb-adopt` |
+| `creator world kb adopt` | `nexus42::commands::creator::world::kb::kb_adopt` | `cli:kb-adopt` |
 
 #### 4.2 Contention and I/O Error Behavior
 

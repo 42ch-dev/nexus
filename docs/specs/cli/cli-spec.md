@@ -207,7 +207,7 @@ V2 命令面按以下顶层执行（pre-release 允许破坏性调整）。
 - `nexus42 creator`：**Creator 身份 hub** — Work（`works` 子命令组）、workspace、SOUL、memory、world（含 canonical World KB 作者面；默认用户创意入口）。无 `creator run` / `creator bootstrap` 执行入口；Work/World/Character 的直连 core 读写保留
 - `nexus42 daemon`：不存在（无 daemon 命令组，无 launcher / status / ui 别名 — §6.3）
 - `nexus42 acp`：独立 ACP 能力面（探测、协商、调用、诊断）
-- `nexus42 platform`：User 会话 — auth、**sync**、explore、context、publish（cloud 边界；local-only 时可跳过）
+- `nexus42 platform`：User 会话 — auth、**sync**、context（cloud 边界；local-only 时可跳过）；`explore` 与 `publish` 无 CLI 入口（deferred / platform-only，能力所有者不受影响 — [`rust-core-service-boundary.md`](../architecture/rust-core-service-boundary.md) §6.4）
 - `nexus42 system`：本机配置、诊断、completion、identity（无 `system preset` 子命令；preset 面为隐藏顶层 `preset` 组 — 见 §6.3A）
 
 **Sync surface**：
@@ -390,7 +390,7 @@ KB / knowledge 相关 CLI 路由目标固定为：
 | Manage narrative knowledge inside a World | `nexus42 creator world kb ... --world-id <world_id>` (canonical — §6.2G) | active `creator_id`, `workspace_slug`, explicit/resolved `world_id` | `nexus-narrative` + `nexus-knowledge` | Route to World-scoped narrative KB graph. Must preserve KnowledgeEntry / SourceAnchor provenance and narrative ownership. No fallback to a local work index (none exists). |
 | Create / browse World narrative state | `nexus42 creator world create\|list\|show ...` | active `creator_id`, workspace_slug; `create` requires `--title`; narrative kind is implicit | `nexus-narrative` + `nexus-knowledge` | `create` returns `world_id` and persists World row. `list`/`show` are read-only. No local fork (PD-01: fork is platform-only). |
 | Seed demo data | `nexus42 creator demo-seed ...` | active `creator_id`, workspace_slug | `nexus-creator` + `nexus-narrative` + `nexus-knowledge` | Populate demo world + KB entries for testing. |
-| Assemble direct platform cloud context | `nexus42 platform context assemble` | `--world-id`; optional workspace/creator and include/limit flags | Future direct platform context assembly path | **Deferred.** Platform cloud assembly is not yet available; CLI exits with clear guidance to use `assemble-moment`. |
+| Assemble direct platform cloud context | **deferred / platform-only** — no CLI entrance | — | Future direct platform context assembly path | **Deferred.** Platform cloud assembly is not yet available; there is no `platform context assemble` CLI leaf (capability owner unaffected — [`rust-core-service-boundary.md`](../architecture/rust-core-service-boundary.md) §6.4). Use `platform context assemble-moment` for local assembly. |
 | **Assemble local three-domain narrative Moment snapshot (single SSOT)** | `nexus42 platform context assemble-moment` | optional `--world-id`, `--work-id`, `--branch-id`, `--event-id`; **frozen flags:** `--max-tokens`, `--no-fragments`, `--hint`, `--kb-limit`, `--kb-search`, `--kb-type` | `assemble_moment` in `nexus-moment-context-assembly` reading Stage-0 context plus local narrative and World KB slices | **Shipped (local).** Single assembly SSOT. Runs in-process and calls `assemble_moment`; narrative and World KB are read through persistent local stores. No User Knowledge slot (retired V1.231), no platform cloud assembly and no daemon context-assemble route. |
 
 
@@ -1030,17 +1030,17 @@ Implementation authorities: `apps/nexus42/src/commands/ops.rs`,
 
 #### 6.6 `nexus42 platform`（平台能力命令组）
 
-- `nexus42 platform auth login|logout|status|profiles`
+- `nexus42 platform auth login|logout|status`（隐藏叶子 `token` 保留用于开发/测试；无 `profiles` 叶子）
 - `nexus42 platform sync pull|push|status|resolve`（**canonical sync surface** — §6.5）
-- `nexus42 platform context assemble` (**Deferred** — future direct platform cloud assembly)
+- 无 `nexus42 platform context assemble` CLI 入口（**Deferred** / platform-only — future direct platform cloud assembly；能力所有者不受影响 — [`rust-core-service-boundary.md`](../architecture/rust-core-service-boundary.md) §6.4）
 - `nexus42 platform context assemble-moment` (local three-domain Moment assembly SSOT; frozen flags: `--max-tokens`, `--no-fragments`, `--hint`, `--kb-limit`, `--kb-search`, `--kb-type`)
 
 > There is no `platform context assemble-local` command; `assemble-moment` is the single local context assembly command.
 
 说明：
 
-- `platform context assemble` is **Deferred**. Direct platform cloud assembly is not yet available; the command returns clear guidance to use `assemble-moment` instead.
-- `platform context assemble-moment` is the **single local assembly SSOT**. It is a three-domain Moment assembly command that calls `assemble_moment` in-process. Narrative and World KB slices read from persistent local stores; Creator memory is the Stage-0 input. The former User Knowledge fourth domain is retired (V1.231, ADR K1): there is no `## User Knowledge` slot, no `--user-id` and no `--knowledge-limit`. It is distinct from the deferred platform cloud `assemble` path.
+- `platform context assemble` has no CLI entrance (deferred / platform-only). Direct platform cloud assembly is not yet available; the capability owner is unaffected; use `platform context assemble-moment` for local assembly (see [`rust-core-service-boundary.md`](../architecture/rust-core-service-boundary.md) §6.4).
+- `platform context assemble-moment` is the **single local assembly SSOT**. It is a three-domain Moment assembly command that calls `assemble_moment` in-process. Narrative and World KB slices read from persistent local stores; Creator memory is the Stage-0 input. The former User Knowledge fourth domain is retired (V1.231, ADR K1): there is no `## User Knowledge` slot, no `--user-id` and no `--knowledge-limit`. It is distinct from the deferred platform cloud assembly path (no CLI entrance).
 - `publish.*` 表示内容跨平台边界动作，不与 `platform sync push` 混用。
 - `manuscript.*` / `publish.*` 作为 ACP 或 preset contract 保留，不再作为独立顶层命令组。`research.*` 随 `nexus.research.query` 一并退役（V1.231, ADR K1），不是可用的 ACP capability。
 
@@ -1051,10 +1051,10 @@ Implementation authorities: `apps/nexus42/src/commands/ops.rs`,
 | Structured state sync | `nexus42 platform sync ...`（canonical — §6.5） | `sync.*` + bundle/delta contracts |
 | Runtime orchestration control | 无 CLI 组 | No CLI orchestration-control surface exists; session control lives in the TS service's orchestration schedules control plane (`current_session_id` + supervisor signal cascade). The retained scheduling surface is `creator works cron` declaration editing |
 | ACP capability negotiation | `nexus42 acp ...` | registry/probe capability negotiation |
-| Context assembly snapshot | `nexus42 platform context assemble` (**Deferred platform cloud**); `nexus42 platform context assemble-moment` (local three-domain Moment — single SSOT) | shipped path is CLI in-process; `assemble-moment` calls local `assemble_moment` with persistent narrative / World KB stores. Frozen flags: `--max-tokens`, `--no-fragments`, `--hint`, `--kb-limit`, `--kb-search`, `--kb-type`. No User Knowledge slot (retired V1.231). No daemon context-assemble route (KCA-002 B2); no `assemble-local` command. |
+| Context assembly snapshot | 无 `platform context assemble` CLI 入口（Deferred platform cloud — §6.4）；`nexus42 platform context assemble-moment` (local three-domain Moment — single SSOT) | shipped path is CLI in-process; `assemble-moment` calls local `assemble_moment` with persistent narrative / World KB stores. Frozen flags: `--max-tokens`, `--no-fragments`, `--hint`, `--kb-limit`, `--kb-search`, `--kb-type`. No User Knowledge slot (retired V1.231). No daemon context-assemble route (KCA-002 B2); no `assemble-local` command. |
 | Manuscript read/write | 无顶层独立命令组 | `manuscript.*` ACP capabilities + preset roots |
 | Research run artifacts | 无顶层独立命令组 | preset orchestration; run output stays under the workspace `.nexus42/references/<run-id>/` artifact dir. No `research.*` ACP capability (retired V1.231). |
-| Content publication | `nexus42 platform publish ...`（或 preset 显式动作） | `publish.*` + confirmation policy |
+| Content publication | 无顶层独立命令组（`platform publish` 无 CLI 入口，能力所有者不受影响 — §6.4；由 preset 显式动作发起） | `publish.*` + confirmation policy |
 
 ---
 
@@ -1352,7 +1352,7 @@ game-bible 布局（`works_profile: game_bible`）：`Works/<work_ref>/Design/`�
 - **`SOUL.md`**（单文件 Markdown）：推荐路径 **`$HOME/.nexus42/creators/<creator_id>/SOUL.md`**，**必须**包含二级标题 **`## Personality`**（人格轨，人改、为锚）与 **`## Experience`**（经验轨，由长期记忆聚合生成）。  
 - **规范性警告**：在 **`## Experience`** 标题下至下一个同级 `##` 或 EOF 的范围内，**用户手改会在下一次经验聚合时被覆盖**；持久内容应写入 **`## Personality`** 或 **`creators/<creator_id>/memory/long-term/*.md`**（路径与 frontmatter 见该规格 §3–§5）。  
 - **CLI / 长期运行服务（Electron/TS 持有）**：负责 Session 收尾写入 **待回顾队列**、**定时回顾**、**经验段聚合**、以及 **发起新 ACP Session 前的 Context 终局合并**（与 `context-assembly` 平台响应组合）。  
-- **与 §6.6**：`nexus42 platform context assemble` 是 **Deferred** 的未来平台云上下文入口；当前已发货路径是 `assemble-moment`（local three-domain，single SSOT）。这些命令**不**替代 SOUL + 本地长期记忆的合并职责。
+- **与 §6.6**：`nexus42 platform context assemble` 无 CLI 入口（**Deferred** 的平台云上下文能力，能力所有者不受影响 — §6.4）；当前已发货路径是 `assemble-moment`（local three-domain，single SSOT）。这些命令**不**替代 SOUL + 本地长期记忆的合并职责。
 
 #### 12.1A 服务端沙箱（平台托管 Creator）
 
