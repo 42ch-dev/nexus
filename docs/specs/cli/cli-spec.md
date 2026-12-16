@@ -1093,7 +1093,7 @@ Web UI 是 Electron 应用；不要引导用户运行 `nexus42 daemon` 或 `daem
 - 错误提示优先给行动建议，而不是只给报错文本
 - 如果检测到可用 ACP Registry agent，应优先引导用户选择默认 agent
 
-> CLI copy enforces the §7.1 UX principles: `preset_gates_failed`, missing scaffold, work-completed, and open-findings errors all produce actionable one-line next steps citing `docs/novel-writing-quickstart.md` §1–§6 per `novel-writing/author-experience.md` §3 remediation table. Help-text for `creator works` uses quickstart vocabulary per §7.1.
+> CLI copy enforces the §7.1 UX principles: `preset_gates_failed`, missing scaffold, work-completed, and open-findings errors all produce actionable one-line next steps citing `novel-author-experience` §3 / §4 per `novel-writing/author-experience.md` §5 remediation SSOT. Help-text for `creator works` cites `novel-author-experience` §3 per §7.1.
 
 ---
 

@@ -126,7 +126,7 @@ The runtime/preset contracts remain authoritative for the retained crates above.
 | Crate                                             | New? | Links ACP SDK? | Purpose                                                                                    |
 | ------------------------------------------------- | ---- | -------------- | ------------------------------------------------------------------------------------------ |
 | `crates/nexus-acp-host`                           | New  | Yes            | ACP transport and owned-process lifecycle behind the Host ACP provider                       |
-| `crates/nexus-orchestration`                      | New  | No             | graph-flow adapter, capability trait, preset loader, SQLite `SessionStorage`                  |
+| `crates/nexus-orchestration`                      | New  | No             | graph-flow adapter, SQLite `SessionStorage`; capability trait/registry in `crates/nexus-capability`, preset loader in `crates/nexus-preset` |
 | `crates/nexus-daemon-runtime`                     | —    | No             | **Deleted** — former orchestration engine host, lifecycle HSM, `HostFacade` prompt executor, HTTP trigger/query. Current owners: engine/supervisor in `crates/nexus-orchestration`, host composition in `crates/nexus-core`, HTTP family in `apps/nexus-service` |
 | `apps/nexus42`                                    | Ext. | Yes (via host) | Interactive `acp run`; no schedule command groups (retained scheduling CLI surface: `creator works cron` declaration editing) |
 | `crates/nexus-contracts`, `nexus-creator`, `nexus-capability`, … | Ext. | No | Application crates — current boundaries: [rust-core-service-boundary.md](../architecture/rust-core-service-boundary.md) §4.1–§4.2; legacy monolith `nexus-domain` retired after V1.21 (historical inventory: [local-cloud-crate-architecture.md](../../../.agents/adr/archived/architecture/2026-09-21-local-cloud-crate-architecture.md)) |
@@ -413,7 +413,7 @@ Locations searched (in order):
 
 1. `$XDG_CONFIG_HOME/nexus42/presets/<id>/` (user-installed)
 2. `$HOME/.nexus42/presets/<id>/`             (legacy / dev)
-3. Preset shipped in the binary (via `include_dir!`) under `nexus-orchestration/embedded-presets/<id>/` (currently `essay-writing`, `_system.maintenance`, `novel-writing`, `novel-chapter-review`, `memory-augmented`)
+3. Preset shipped in the binary (via `include_dir!`) under `nexus-preset/embedded-presets/<id>/` (currently `essay-writing`, `_system.maintenance`, `novel-writing`, `novel-chapter-review`, `memory-augmented`)
 
 #### 7.2 `preset.yaml` schema (v1)
 
@@ -644,11 +644,11 @@ The validation facade checks capability references against the registry:
 
 ##### 7.6.3 Embedded presets and normative semantics
 
-Embedded presets under `crates/nexus-orchestration/embedded-presets/` are **runtime assets compiled into the binary**; they are validated through the same shared facade at build/test time. They are **not** normative examples — the normative preset semantics remain in this spec (§7–§8). Preset authors should refer to this spec, not to embedded presets, as the authoritative contract.
+Embedded presets under `crates/nexus-preset/embedded-presets/` are **runtime assets compiled into the binary**; they are validated through the same shared facade at build/test time. They are **not** normative examples — the normative preset semantics remain in this spec (§7–§8). Preset authors should refer to this spec, not to embedded presets, as the authoritative contract.
 
 #### 7.7 Embedded preset index
 
-The binary includes embedded presets under `crates/nexus-orchestration/embedded-presets/`:
+The binary includes embedded presets under `crates/nexus-preset/embedded-presets/`:
 
 | Preset ID | Pattern / role | State flow (summary) | Primary capabilities |
 | --- | --- | --- | --- |
@@ -772,7 +772,7 @@ Full gate set for `novel-writing` is documented in [novel-writing/workflow-profi
 The loader consumes YAML bundles and produces `LoadedPreset` structs ready for graph-flow execution. Bundle intake applies the existing 1 MiB byte bound before any YAML parse, parses a `serde_yaml::Value`, and rejects nesting deeper than 10 before typed `PresetManifest` deserialization. Typed acceptance requires both the strict `Value` conversion and the source-text conversion to succeed; strict scalar typing is preserved, source-level constructs such as an explicit `null` sequence remain rejected, and A3 path/asset/directory-ID diagnostics retain precedence over strict-only schema errors. A strict-only schema failure returns the original span-less `YamlParse`; source-text failures retain their source location. The raw-string loader keeps its existing strict `Value` conversion behavior. The loader runs the shared semantic validation facade (§7.6.1–§7.6.2) as a mandatory pre-step before graph construction. The CLI/API `validate` endpoint calls the same facade independently, ensuring loader and diagnostic parity.
 
 ```rust
-// crates/nexus-orchestration/src/loader.rs
+// crates/nexus-preset/src/loader.rs
 pub struct LoadedPreset {
     pub id: String,
     pub version: u32,
@@ -791,7 +791,7 @@ pub fn load_preset(
 The validation facade is exposed separately for diagnostic use:
 
 ```rust
-// crates/nexus-orchestration/src/validation.rs
+// crates/nexus-preset/src/validation.rs
 pub fn validate_preset_semantic(bundle: &PresetBundle) -> Vec<ValidationProblem> { … }
 pub fn validate_assets_in_bundle(bundle_root: &Path, bundle: &PresetBundle) -> Vec<ValidationProblem> { … }
 pub fn validate_path_safety(bundle_root: &Path, bundle: &PresetBundle) -> Vec<ValidationProblem> { … }
@@ -986,7 +986,7 @@ load_world → compute → apply_delta → advance_timeline → done
 
 **Registration:** `combat-engine` is registered in `preset_version_for_id` and
 included in the preset sync test suite. The preset is filesystem-loaded from
-`crates/nexus-orchestration/embedded-presets/combat-engine/`; it is not
+`crates/nexus-preset/embedded-presets/combat-engine/`; it is not
 compiled into the binary.
 
 **Related:** [compute-module-abi.md](../compute/compute-module-abi.md) §7.4 (basic-combat
