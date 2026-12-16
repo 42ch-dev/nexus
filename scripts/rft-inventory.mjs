@@ -598,10 +598,9 @@ export async function collectInventory({ baseline, inventoriesDir }) {
     }));
   }
   add(row('callable', 'apps/nexus42/src/bin/nexus-runtime.rs', 'nexus-runtime', { feature_condition: 'connect-host', callers: ['headless-integrators'], support_state: 'feature-gated', parity_scenario: 'Preserve --listen/--allow-peer/--home, stdout readiness and Connect-only SIGINT shutdown; no HTTP/SPA/Host' }));
-  add(row('feature', 'apps/nexus42/src/commands/creator/run.rs', 'creator run <preset_id>: runtime-resolved preset manifest', { destination_rft: 'RFT-07', support_state: 'dynamic-registry', retirement_gate: 'Keep embedded/user/system manifest resolution and dynamic args; never invent a finite preset allowlist' }));
   note('creator-identity-count', 'Scout labels six but lists eight identity actions; declarations retain register/use/list/status/pair/unpair/credentials rotate/logout. demo-seed is a separate maintenance leaf.');
   note('schedule-count', `The 13-leaf schedule prose described the retired nexus42 daemon group; that group and its declarations were deleted in v1.193 P2 (current declarations: ${declarations.filter(item => item.leaf && item.path.slice(0, 3).join(' ') === 'nexus42 daemon schedule').length}). Exact paths, not 252/247 totals, determine coverage.`);
-  note('wrappers-and-presets', 'Args wrappers and unregistered KbDaemonCommand do not add public paths; cfg(test) parser wrappers are excluded. creator run is one dynamic manifest entry, not a hardcoded preset tree.');
+  note('wrappers-and-presets', 'Args wrappers and unregistered KbDaemonCommand do not add public paths; cfg(test) parser wrappers are excluded. creator run has no CLI entry since v1.193 P2-T1 (archived creator-run ADR); the preset/execution libraries remain core/TS execution capability.');
   note('historical-destinations', 'Scouts assign contradictory historical RFT keys. All current rows use rust-core-service-boundary §7.5; Works list/status/use remain RFT-08 basic reads.');
 
   note('daemon-surface-retired', 'Rust daemon route/handler/middleware/capability/boot rows were removed with the nexus-daemon-runtime crate in v1.193 P2; the executable clap cohorts and the retained schema declarations are the current boundary SSOT.');
@@ -659,7 +658,7 @@ export async function collectInventory({ baseline, inventoriesDir }) {
   note('migration-rebuild-tables', `Historical rebuild names are not persistent final tables: ${[...historical.keys()].filter(name => !tables.has(name)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(', ')}. Applied CREATE/DROP/RENAME order, not a CREATE count.`);
   note('writer-guard-status', 'guarded is the required P1 admission classification, NOT a claim guards already exist. open_pool and DbPool::new are raw today; read-only constructors stay read-only. No production writer may be exempted on P1 activation.');
 
-  const builtinPath = 'crates/nexus-orchestration/src/capability/mod.rs';
+  const builtinPath = 'crates/nexus-capability/src/lib.rs';
   const builtinSource = functions(sources.get(builtinPath)).find(fn => fn.name === 'with_builtins')?.body;
   if (!builtinSource) throw new Error('Missing with_builtins');
   for (const name of sorted([...builtinSource.matchAll(/Box::new\(builtins::(\w+)/g)].map(match => match[1]))) add(row('builtin', builtinPath, name, { callers: ['with_builtins', 'build_with_narrative_compute'], support_state: 'retained-pool-bound-or-explicit-unavailable', effect_owner: 'single orchestration coordinator', retirement_gate: 'Preserve pool/runtime dependency injection; pool-less validation is not execution success' }));

@@ -251,7 +251,7 @@ const PLACEMENT_OUTPUT_CAP_BYTES = 1_048_576;
 const TERMINAL_SCHEDULE_STATUSES = new Set(['cancelled', 'completed', 'failed']);
 
 const GATE_PARK_RECOVERY_CLASS = 'converge_merge';
-/** Committed revision identifier shape (`crates/nexus-core/src/execution/session_commit.rs`). */
+/** Committed revision identifier shape (`crates/nexus-execution/src/session_commit.rs`). */
 const COMMIT_REVISION_PATTERN = /^rev_[A-Za-z0-9-]+$/;
 
 /**
@@ -1706,7 +1706,7 @@ async function boundedObservation(promise, deadlineMs, onDeadline) {
 
 /**
  * The routed W4 HTTP detail does not carry the A7 `execution` projection on this
- * baseline (`crates/nexus-core/src/execution/handle_ops.rs::inspect_schedule`
+ * baseline (`crates/nexus-core/src/owner/handle_ops.rs::inspect_schedule`
  * builds `execution: None`), so placement comes from the daemon-free operator
  * surface that DOES compute it — the same classifier the boot re-drive uses
  * (`crates/nexus-orchestration/src/resume_rules.rs`, `apps/nexus42/src/commands/ops.rs`).
@@ -3165,13 +3165,13 @@ function assertHistoryLossExplicit({ runId, cursor, read }) {
 
 /**
  * Empty **by measurement, not as a placeholder**. `RunEventRegistry`
- * (`crates/nexus-core/src/execution/run_events.rs`) publishes exactly three
+ * (`crates/nexus-execution/src/run_events.rs`) publishes exactly three
  * frame identities — `run_state`, `host_event` and `gap` — plus the
  * `history_unavailable` subscription refusal; `HostEvent`
  * (`crates/nexus-agent-host/src/capability/model.rs`) has no
  * commit/capability-output variant; and the `workspace.commit` capability's
  * `CoreWorkspaceCommitResponse` is returned in-process
- * (`crates/nexus-core/src/execution/workspace.rs`). No producer routes that
+ * (`crates/nexus-core/src/owner/workspace.rs`). No producer routes that
  * response onto a run ring, so no frame of the current vocabulary is evidence
  * of a commit. Wiring that producer (P3-T2) adds its identity here; loosening
  * the matcher below is never the fix.
