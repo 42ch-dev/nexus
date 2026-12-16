@@ -31,8 +31,8 @@ The desktop shell keeps native traffic lights; `decorations: false` is not an ac
 
 ### 2. Layout ownership
 
-- `RootLayout` owns a **full-width** titlebar **above** the sidebar/content row.
-- Props-driven `ChronosTitlebarChrome` lives under `apps/web/src/components/layout/presentational/**` and a fixture imports the same module directly.
+- The historical `RootLayout` owned a **full-width** titlebar **above** the sidebar/content row; it was deleted in the 2026-10-23 dead-code cleanup, and the app shell is now `apps/web/src/components/shell/app-shell.tsx` (topnav + app rail).
+- The props-driven presentational chronos titlebar module lived under `apps/web/src/components/layout/presentational/**` and a design-studio fixture imported the same module directly; both were deleted with the design-studio retirement on 2026-12-15.
 - Routing, Settings open, theme, and desktop detection stay in app wrappers.
 
 ### 3. Maximize / window APIs

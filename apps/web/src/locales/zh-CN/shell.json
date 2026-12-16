@@ -138,19 +138,6 @@
       }
     }
   },
-  "health": {
-    "checking": "正在检查守护进程…",
-    "daemon": "守护进程",
-    "remoteDaemon": "远程守护进程",
-    "daemonVersion": "守护进程 v{{version}}",
-    "daemonOffline": "守护进程离线",
-    "remoteDaemonOffline": "远程守护进程离线",
-    "cannotReachLocalDaemon": "无法连接到本地守护进程",
-    "aria": {
-      "online": "守护进程健康状态",
-      "offline": "守护进程离线 — 前往连接设置"
-    }
-  },
   "settings": {
     "title": "设置"
   },
