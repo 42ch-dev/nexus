@@ -32,22 +32,37 @@ schemas/
 ├── AGENTS.md              # codegen + drift rules (mandatory read)
 ├── README.md              # index (this layout + file counts)
 ├── common/                # shared identifiers, enums, value objects ($ref'd by wire + daemon-api)
+├── core/                  # dual-language Core slice contracts (84 files incl. findings/, narrative/, orchestration-presets/, works/; Rust generated::core + TS generated/core incl. CoreSliceClient.ts)
+│   ├── findings/          # findings prune response
+│   ├── narrative/         # narrative world state/read DTOs
+│   ├── orchestration-presets/ # preset profile + preset list DTOs
+│   └── works/             # work pool/inspiration + reconcile DTOs
 ├── domain/                # wire domain entities (Creator, World, TimelineEvent, …)
 ├── platform/              # platform consumer-only
 │   ├── http-bff/          # platform HTTP request/response bodies (BFF contracts)
 │   └── sync/              # CLI ↔ platform sync protocol (bundle, delta, pull, conflict)
 └── daemon-api/            # external Daemon API clients (Web UI, desktop shell, WASM modules)
+    ├── actor-knowledge/    # actor/character knowledge entry contracts
     ├── agent-host/         # provider scan and agent-host contracts
     ├── canvas/             # canvas/editor contracts
+    │   ├── outline/        # outline patch and validation contracts
+    │   ├── strategy/       # strategy patch contracts
+    │   └── world-kb/       # world KB graph/candidate/promotion contracts
+    ├── characters/         # character identity + ActorWorldBinding DTOs
+    │   ├── memory/         # character memory fragment/review contracts
+    │   ├── soul/           # character soul narrative contracts
+    │   └── tom/            # character TOM contracts
     ├── check/              # check-run contracts
     ├── common/             # shared Daemon API envelopes
-    ├── compute/            # compute module ABI envelopes
+    ├── compute/            # compute module ABI, discovery, and run/review envelopes
     ├── creators/           # creator management contracts
     ├── findings/           # quality finding contracts
     ├── inspector/          # inspector packet contracts
     ├── kb/                 # work-scope KB entry contracts
     ├── memory/             # memory contracts
-    ├── orchestration/      # orchestration session and capability contracts
+    ├── orchestration/      # orchestration strategy/workflow contracts
+    │   ├── capabilities/
+    │   └── sessions/
     ├── patterns/           # pattern package manifest + registry listing contracts
     ├── preset-management/  # preset management contracts
     ├── reading/            # reading-surface contracts
@@ -80,6 +95,7 @@ schemas/
 | **`platform/sync/`** | Cloud enhancement (bundle / pull / conflict) | `nexus-platform` | `nexus-cloud-sync` (`legacy-sync`) | **Yes** |
 | **`domain/`** | Wire entities embedded in bundles & platform bodies | `nexus-platform` (transitive via `$ref`) | All cloud-line crates + generated imports | **Yes** |
 | **`common/`** | Shared wire value objects | `nexus-platform` (when `$ref`'d) | Generated | **Yes** |
+| **`core/`** | Core slice — cross-language generated contracts (dual-language Rust + TS codegen) | Bundled Web UI (`apps/web`) via generated `CoreSliceClient` types; generated cross-language clients | `crates/nexus-contracts` `generated::core` (35 strict drift entries in `schema_drift_detection.rs`) + `packages/nexus-contracts` `generated/core` (`CoreSliceClient.ts`) | **Yes** |
 | **`daemon-api/compute/`** | Daemon API — compute module ABI | External WASM modules + Web UI | `nexus-wasm-host` (re-exports), compute modules; routes served by `apps/nexus-service` `compute.ts` | **Yes** |
 | **`daemon-api/common/`** | Daemon API — shared contract detail | Bundled Web UI + external Daemon API clients | `apps/nexus-service` route families via generated contracts (shared envelope in `src/errors.ts`) | **Yes** |
 | **`daemon-api/works/`** | Daemon API — works CRUD | Web UI / desktop shell | `apps/nexus-service` `works.ts` family over `nexus-core` | **Yes** |
@@ -89,15 +105,20 @@ schemas/
 | **`daemon-api/schedule/`** | Daemon API — schedule + core-context CRUD | Web UI / desktop shell | `apps/nexus-service` `execution.ts` schedule family | **Yes** |
 | **`daemon-api/workspace/`** | Daemon API — workspace management CRUD | Web UI / desktop shell | `nexus-core` workspace/home services (`src/home.rs` consumes the generated types); no dedicated TS route family today | **Yes** |
 | **`daemon-api/creators/`** | Daemon API — creator management CRUD | Web UI / desktop shell | `apps/nexus-service` `actors.ts` creators routes | **Yes** |
+| **`daemon-api/characters/`** | Daemon API — character identity, bindings, memory, soul, TOM | Web UI / desktop shell | `apps/nexus-service` `actors.ts` (identity/bindings/actor-knowledge) and `memory.ts` (memory/soul/TOM) | **Yes** |
+| **`daemon-api/actor-knowledge/`** | Daemon API — actor-scoped knowledge entries | Web UI / desktop shell | `apps/nexus-service` `actors.ts` actor-knowledge routes | **Yes** |
 | **`daemon-api/orchestration/`** | Daemon API — orchestration engine READ | Web UI / desktop shell | `apps/nexus-service` `execution.ts` + `workflow-observation.ts` families | **Yes** |
 | **`daemon-api/patterns/`** | Daemon API — pattern package registry READ | Web UI / desktop shell | `apps/nexus-service` pattern route over the `nexus-core` package reader | **Yes** |
 | **`daemon-api/preset-management/`** | Daemon API — preset management full surface | Web UI / desktop shell | `apps/nexus-service` `presets.ts` family | **Yes** |
 | **`daemon-api/agent-host/`** | Daemon API — provider discovery and sessions | Web UI / desktop shell | `apps/nexus-service` agent-host routes (`routes.ts` + `provider.ts`/`discovery.ts`) over `nexus-core` `provider-host` | **Yes** |
-| **`daemon-api/{canvas,check,inspector,reading}/`** | Daemon API — authoring and diagnostics | Web UI / desktop shell | `apps/nexus-service` `content.ts` / `context.ts` / `knowledge.ts` families | **Yes** |
+| **`daemon-api/canvas/`** | Daemon API — canvas contracts (outline, strategy, world KB) | Web UI / desktop shell | `apps/nexus-service` `content.ts` (outline) and `world-kb.ts` (world KB); strategy patch types generated for clients | **Yes** |
+| **`daemon-api/{check,inspector,reading}/`** | Daemon API — authoring and diagnostics | Web UI / desktop shell | `apps/nexus-service` `content.ts` / `context.ts` / `knowledge.ts` families | **Yes** |
 | **`daemon-api/{memory,timeline,worlds}/`** | Daemon API — narrative resources | Web UI / desktop shell | `apps/nexus-service` `memory.ts` / `worlds.ts` families | **Yes** |
 | **`daemon-api/{runtime,tools}/`** | Daemon API — runtime and tool bridge | Web UI / desktop shell | runtime: inline `apps/nexus-service` runtime routes; tools: no HTTP execute route — tool dispatch is the in-process `nexus-core` `execute_tool` surface | **Yes** |
 
 > **Ownership note:** `daemon-api/` is a retained **wire-family** name only — it does not imply runtime ownership. Serving ownership sits with the `apps/nexus-service` route families above, over `nexus-core` / `nexus-core-node`.
+
+> **Core slice note:** `core/` contains 84 schemas (54 top-level plus `findings/` 1, `narrative/` 3, `orchestration-presets/` 11, `works/` 15) and generates into both languages — Rust `crates/nexus-contracts/src/generated/core/` (`generated::core`) and TypeScript `packages/nexus-contracts/src/generated/core/` (including `CoreSliceClient.ts`). `apps/web` consumes the generated Core types, and `crates/nexus-contracts/tests/schema_drift_detection.rs` registers 35 `schemas/core/` entries.
 
 **Local product line** (daemon, orchestration, agent-host internal DTOs) MUST NOT add new subtrees under `schemas/` unless an **external** client (separate process or language boundary) consumes them. Add internal types under `crates/nexus-contracts/src/local/`. The `daemon-api/` tree is reserved for cross-language Daemon API contracts.
 
@@ -149,8 +170,11 @@ Wire entities aligned with platform `data-model-v1` §5–§10. Current inventor
 
 #### 3.5 `daemon-api/compute/`
 
-- Compute module ABI envelopes consumed by **external** WASM compute modules and generated clients: `compute-input.schema.json`, `compute-output.schema.json`.
-- These are cross-language contracts (Rust host ↔ wasm32 module), so they live under `schemas/` and run through codegen, not as hand-written local types.
+- Compute contracts consumed by **external** WASM compute modules and generated clients fall into three groups (16 files total):
+  - **Module ABI** — immutable input snapshot and four-part proposal output: `compute-input.schema.json`, `compute-output.schema.json`.
+  - **Module discovery** — installed module listing and invocation schema: `module-summary`, `module-detail`, `list-modules-response`.
+  - **Run and review** — invocation, detail/history, accept/discard and world-scoped terminal clear: `run-request`, `run-response`, `run-detail`, `run-summary`, `run-list-response`, `list-runs-query`, `run-accept-request`, `run-accept-response`, `discard-run-response`, `clear-runs-query`, `clear-runs-response`.
+- These are cross-language contracts (Rust host ↔ wasm32 module and native service/Web client), so they live under `schemas/` and run through codegen, not as hand-written local types.
 - Per-module shape declarations do **not** live here — they live in each module's `manifest.json` `schemas` block. See [modules/README.md](../../../modules/README.md).
 - `$id` / `$ref` URIs use `https://nexus42.invalid/schemas/daemon-api/compute/...`.
 - Maintain [`daemon-api/compute/README.md`](../../../schemas/daemon-api/compute/README.md). Compute ABI normative detail: [compute-module-abi.md](../compute/compute-module-abi.md). Host-side runtime detail: [wasm-host.md](../compute/wasm-host.md).
@@ -214,17 +238,20 @@ hand-maintained aggregate count. `schemas/README.md` and
 | Directory | Files | Notes |
 | --- | --- | --- |
 | `common/` | 3 | `common`, `source-anchor`, `version-ref` |
+| `core/` | Current disk inventory | Dual-language Core slice contracts (see §2 Core slice note) |
 | `domain/` | 9 | Wire entities (see §3.3 table) |
 | `platform/http-bff/` | Current disk inventory | Platform HTTP bodies (flat; prefix grouping in [http-bff/README.md](../../../schemas/platform/http-bff/README.md)) |
 | `platform/sync/` | Current disk inventory | Bundle, pull, delta, command, and conflict contracts |
 | `daemon-api/common/` | Current disk inventory | Shared error/envelope contracts |
-| `daemon-api/compute/` | Current disk inventory | Compute input/output ABI |
+| `daemon-api/compute/` | Current disk inventory | Compute module ABI, discovery, and run/review contracts |
 | `daemon-api/works/` | Current disk inventory | CRUD plus chapter subtree and later works surfaces |
 | `daemon-api/kb/` | Current disk inventory | Work-scope KB entry contracts |
 | `daemon-api/findings/` | Current disk inventory | Quality findings contracts |
 | `daemon-api/schedule/` | Current disk inventory | Schedule + core-context contracts |
 | `daemon-api/workspace/` | Current disk inventory | Workspace management contracts |
 | `daemon-api/creators/` | Current disk inventory | Creator management contracts |
+| `daemon-api/characters/` | Current disk inventory | Character identity, bindings, memory, soul, and TOM contracts |
+| `daemon-api/actor-knowledge/` | Current disk inventory | Actor-scoped knowledge entry contracts |
 | `daemon-api/orchestration/` | Current disk inventory | Sessions and capability contracts |
 | `daemon-api/patterns/` | Current disk inventory | Pattern package manifest and registry listing contracts |
 | `daemon-api/preset-management/` | Current disk inventory | Preset management contracts |
