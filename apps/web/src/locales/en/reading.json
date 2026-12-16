@@ -71,11 +71,6 @@
     "highlightSelection": "Highlight selection",
     "highlight": "Highlight"
   },
-  "contextMenu": {
-    "copyPath": "Copy Path",
-    "openWith": "Open With…",
-    "revealInFinder": "Reveal in Finder"
-  },
   "chrome": {
     "definitionLabel": "Definition:",
     "sceneSeparator": "* * *"

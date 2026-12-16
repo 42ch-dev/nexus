@@ -7,23 +7,12 @@
   "loading": "Loading worlds…",
   "emptyTitle": "No worlds yet",
   "emptyDescription": "Worlds will appear here once a Work creates one.",
-  "emptyCreateWorkTitle": "Create",
-  "emptyCreateWorkDescription": "Create a Work to get started — Worlds are created from your Works.",
-  "emptyCreateWorldTitle": "Create",
-  "emptyCreateWorldDescription": "Start a new World in the local runtime.",
   "create": {
     "desktop-only": "Open in the desktop app to create a World"
   },
   "listTitle": "All worlds",
-  "openKb": "Open knowledge base",
-  "openTimeline": "Open timeline",
   "listAriaLabel": "Worlds",
-  "timelineActivity": "Timeline activity",
-  "timelineActivityLastEdited": "Timeline · last edited {{when}}",
-  "timelineActivityOverview": "{{era}} eras · {{event}} events · {{when}}",
-  "timelineActivityFallback": "Timeline · no activity yet",
   "loadMore": "Load more",
-  "loadMoreActivity": "Load more activity",
   "loadingMore": "Loading…",
   "overview": {
     "failed": "Couldn't load recent activity"

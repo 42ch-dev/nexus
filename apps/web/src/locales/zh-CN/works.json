@@ -10,8 +10,6 @@
   "loading": "正在加载作品…",
   "emptyTitle": "暂无作品",
   "emptyDescription": "创建作品以启动本地循环。",
-  "emptyCreateTitle": "创建",
-  "emptyCreateDescription": "在本地运行时中启动一个新的创作作品。",
   "untitled": "（未命名）",
   "columns": {
     "title": "标题",
@@ -21,8 +19,6 @@
     "updated": "更新时间",
     "timeline": "时间线"
   },
-  "viewTimeline": "查看时间线",
-  "viewTimelineAria": "查看 {{workId}} 的时间线",
   "inspiration": {
     "railLink": "灵感池",
     "title": "灵感池",
