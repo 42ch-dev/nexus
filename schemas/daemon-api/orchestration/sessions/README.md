@@ -10,8 +10,10 @@ V1.63 P3 — promoted from handler DTOs in `crates/nexus-contracts/src/local/orc
 
 | Endpoint | Schema files |
 |----------|-------------|
-| `GET /v1/daemon/orchestration/sessions` | `list-sessions-query.schema.json`, `list-sessions-response.schema.json`, `session-summary.schema.json` |
-| `GET /v1/daemon/orchestration/sessions/{id}` | `session-detail-response.schema.json`, `session-summary.schema.json` |
+| `GET /v1/daemon/orchestration/sessions` | `list-sessions-query.schema.json`, `list-sessions-response.schema.json`, `session-summary.schema.json`, `execution-projection.schema.json` |
+| `GET /v1/daemon/orchestration/sessions/{id}` | `session-detail-response.schema.json`, `session-summary.schema.json`, `execution-projection.schema.json` |
+
+`execution-projection.schema.json` is the shared durable execution projection (recovery class, current human wait, stable reason code, legal operator actions) carried by `session-summary.schema.json` and `schedule/schedule-summary.schema.json`.
 
 ## Related
 

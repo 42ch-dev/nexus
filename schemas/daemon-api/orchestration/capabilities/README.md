@@ -10,7 +10,7 @@ V1.63 P3 — promoted from handler DTOs in `crates/nexus-contracts/src/local/orc
 
 | Endpoint | Schema files |
 |----------|-------------|
-| `GET /v1/daemon/orchestration/capabilities` | `capability-info.schema.json`, `list-capabilities-response.schema.json` |
+| `GET /v1/daemon/orchestration/capabilities` | `list-capabilities-query.schema.json`, `capability-info.schema.json`, `list-capabilities-response.schema.json` |
 
 ## Related
 

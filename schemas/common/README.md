@@ -2,6 +2,14 @@
 
 Reusable type definitions imported by domain schemas. All enums aligned with data-model-v1.md §7.
 
+## Files (3)
+
+| File | Title | Role |
+| --- | --- | --- |
+| `common.schema.json` | `Nexus Common Types` | Shared identifiers, enums and timestamp definitions (`data-model-v1.md` §7). |
+| `source-anchor.schema.json` | `Nexus SourceAnchor` | Value object for referencing platform Story summary entities without uploading full text (§6.1). |
+| `version-ref.schema.json` | `Nexus VersionRef` | Value object describing the baseline version of a bundle/entity/world (§6.2). |
+
 ## Definitions
 
 ### Identifiers
