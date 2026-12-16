@@ -38,14 +38,14 @@ const EVENTS_CURSOR_PREFIX: &str = "ev1:";
 const ROOT_BRANCH_FALLBACK: &str = "fbk_root";
 
 /// Bounded timeline-overview page query. The Core-prefixed wrapper schema is
-/// owned by the P5-T0 `schemas/core/timeline-api.schema.json` Create entry.
+/// owned by the P5-T0 `schemas/core/core-timeline-overview-query.schema.json` Create entry.
 #[derive(Debug, Clone, Default)]
 pub struct CoreTimelineOverviewQuery {
     pub cursor: Option<String>,
 }
 
 /// Bounded per-World timeline-events page query. The Core-prefixed wrapper
-/// schema is owned by the P5-T0 `schemas/core/timeline_events-api.schema.json`
+/// schema is owned by the P5-T0 `schemas/core/core-timeline-events-query.schema.json`
 /// Create entry.
 #[derive(Debug, Clone, Default)]
 pub struct CoreTimelineEventsQuery {

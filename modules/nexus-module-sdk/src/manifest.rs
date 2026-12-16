@@ -9,22 +9,22 @@
 //!
 //! The sandbox default constants are the single public source so manifest
 //! generators and validators agree with the host by construction (mirroring
-//! `crates/nexus-wasm-host/src/sandbox.rs` L22–28; the manifest JSON carries
-//! milliseconds, hence `_MS`).
+//! `crates/nexus-compute-policy/src/lib.rs` `DEFAULT_FUEL` / `DEFAULT_MEMORY_MIB` /
+//! `DEFAULT_WALL_TIME`; the manifest JSON carries milliseconds, hence `_MS`).
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 /// Default fuel budget: 10 million instructions. Mirrors
-/// `crates/nexus-wasm-host/src/sandbox.rs` `DEFAULT_FUEL`.
+/// `crates/nexus-compute-policy/src/lib.rs` `DEFAULT_FUEL`.
 pub const DEFAULT_FUEL: u64 = 10_000_000;
 
-/// Default memory cap: 64 MiB. Mirrors `sandbox.rs` `DEFAULT_MEMORY_MIB`.
+/// Default memory cap: 64 MiB. Mirrors `crates/nexus-compute-policy/src/lib.rs` `DEFAULT_MEMORY_MIB`.
 pub const DEFAULT_MEMORY_MIB: u32 = 64;
 
 /// Default wall-time limit: 30 seconds (the manifest JSON carries
-/// milliseconds). Mirrors `sandbox.rs` `DEFAULT_WALL_TIME`.
+/// milliseconds). Mirrors `crates/nexus-compute-policy/src/lib.rs` `DEFAULT_WALL_TIME`.
 pub const DEFAULT_WALL_TIME_MS: u64 = 30_000;
 
 /// Whitelisted host functions a module may import.
