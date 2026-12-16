@@ -16,5 +16,5 @@ V1.63 P3 — promoted from handler DTOs in `crates/nexus-contracts/src/local/orc
 ## Related
 
 - **Consumer:** `@42ch/nexus-contracts` (npm) — generated TypeScript types
-- **Handler:** `crates/nexus-daemon-runtime/src/api/handlers/orchestration/sessions.rs`
+- **Handler:** `apps/nexus-service/src/execution.ts`
 - **Compass:** v1.63 §1.1 Track C T11 (local record)
