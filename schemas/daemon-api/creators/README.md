@@ -2,7 +2,7 @@
 
 JSON Schemas for the **Creator management** daemon endpoints under `/v1/daemon/creators`. These are cross-language contracts consumed by future WebApp/Web-UI clients.
 
-V1.63 P1 — promoted from inline handler DTOs in `crates/nexus-daemon-runtime/src/api/handlers/creators.rs`.
+V1.63 P1 — promoted from inline handler DTOs in `apps/nexus-service/src/actors.ts`.
 
 ## Endpoints
 

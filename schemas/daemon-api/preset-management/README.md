@@ -2,7 +2,7 @@
 
 JSON Schemas for the **Preset Management** daemon endpoints under `/v1/daemon/presets`. These are cross-language contracts consumed by future WebApp/Web-UI clients.
 
-V1.63 P3 — promoted from inline handler DTOs in `crates/nexus-daemon-runtime/src/api/handlers/preset_management.rs`.
+V1.63 P3 — promoted from inline handler DTOs in `apps/nexus-service/src/presets.ts`.
 
 **Scope:** Full CRUD surface (list, scaffold, validate, reload). The handler does not currently implement show/update/delete endpoints — those are deferred.
 
@@ -18,5 +18,5 @@ V1.63 P3 — promoted from inline handler DTOs in `crates/nexus-daemon-runtime/s
 ## Related
 
 - **Consumer:** `@42ch/nexus-contracts` (npm) — generated TypeScript types
-- **Handler:** `crates/nexus-daemon-runtime/src/api/handlers/preset_management.rs`
+- **Handler:** `apps/nexus-service/src/presets.ts`
 - **Compass:** v1.63 §1.1 Track C T13 (local record)
