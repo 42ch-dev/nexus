@@ -9,8 +9,8 @@ V1.62 (2026-06-23) moved these from `schemas/compute/` into `schemas/daemon-api/
 | Group | Files | Role |
 | --- | --- | --- |
 | Module ABI | `compute-input.schema.json`, `compute-output.schema.json` | Immutable input snapshot and four-part proposal output |
-| Module discovery | `module-summary`, `module-detail`, `list-modules-response` | Installed module listing and invocation schema |
-| Run and review | `run-*`, `list-runs-query`, `clear-runs-*`, `discard-run-response` | Invocation, detail/history, accept/discard and world-scoped terminal clear |
+| Module discovery | `module-summary.schema.json`, `module-detail.schema.json`, `list-modules-response.schema.json` | Installed module listing and invocation schema |
+| Run and review | `run-request.schema.json`, `run-response.schema.json`, `run-detail.schema.json`, `run-summary.schema.json`, `run-list-response.schema.json`, `list-runs-query.schema.json`, `run-accept-request.schema.json`, `run-accept-response.schema.json`, `discard-run-response.schema.json`, `clear-runs-query.schema.json`, `clear-runs-response.schema.json` | Invocation, detail/history, accept/discard and world-scoped terminal clear |
 
 File names in the latter two groups carry the `.schema.json` suffix. The ABI is specified independently of the HTTP run lifecycle.
 

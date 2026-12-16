@@ -10,10 +10,9 @@
 
 **Layout:** [schemas-directory-layout.md](../../docs/specs/architecture/schemas-directory-layout.md) §3.3.
 
-## Schemas
+Sync protocol payloads (`Bundle`, `Delta`, `SyncCommand`) live in [`platform/sync/`](../platform/sync/README.md), not in this directory.
 
-### DeltaBundle (`bundle.schema.json`)
-Envelope for delta operations (world_sync, memory_sync, publish_metadata). 13+ required fields per bundle-envelope-schema-v1.md §5.
+## Schemas
 
 ### Creator (`creator.schema.json`)
 First-class creative agent (user-owned or agent-registered) with style profile and experience tracking. §5.2
@@ -51,8 +50,8 @@ Platform manifest for story chapters/arcs with summary and manuscript storage in
 ### ForkBranch (`fork-branch.schema.json`)
 World branch fork metadata (`parent_branch_id`, `forked_from_event_id`). §5.7 — referenced by `platform/world-fork-response`.
 
-### SyncCommand (`sync-command.schema.json`)
-Business action command with audit attribution and origin tracking. §5.10
+### User (`user.schema.json`)
+End-user account for authentication and platform identity. Aligned with data-model-v1.md §5.1.
 
 ### OutboxEntry (local Rust only)
 
