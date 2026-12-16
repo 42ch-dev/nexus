@@ -277,7 +277,7 @@ export interface ListTimelineEventsQuery {
  *
  * App-side wrapper (v1.201 P1): the generated contracts export the nested host
  * event (`ProviderHostEvent`) but not this route's envelope, which mirrors the
- * core's `HostEventWire` (`crates/nexus-core/src/execution/run_events.rs`).
+ * core's `HostEventWire` (`crates/nexus-execution/src/run_events.rs`).
  */
 export interface WorkflowHostEventPayload {
   /** Root run id the frame belongs to. */

@@ -6,7 +6,7 @@
  * `inputSchema` / `outputSchema` (local DTO `#[serde(rename_all = "camelCase")]`);
  * the generated `@42ch/nexus-contracts` types are schema-facing (snake_case
  * `input_schema`/`output_schema`), not the served shape (same seam as
- * `apps/nexus42/src/api/models.rs` `CapabilityRow`).
+ * `apps/nexus-service/src/capabilities.ts` `CapabilityRow`).
  *
  * `origin` is always populated by the server (AR-40); the `builtin` default
  * tolerates a pre-AR-40 daemon (page checks `origin === 'user'`, so an absent
