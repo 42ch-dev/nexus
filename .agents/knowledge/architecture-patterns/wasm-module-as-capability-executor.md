@@ -56,7 +56,7 @@ failure.
 ### 2. Admission order is fail-closed (never brick, never half-register)
 
 Per candidate, in this exact order
-(`crates/nexus-orchestration/src/capability/admission.rs`):
+(`crates/nexus-capability/src/admission.rs`):
 
 1. **Collision** — name equals a builtin → skip (`NameCollision`). Builtin
    wins; no reserved prefix. Collision must be decided **before** append +
