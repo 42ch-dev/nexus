@@ -117,7 +117,7 @@ pub fn user_skills_dir(home: &Path) -> PathBuf {
 /// `$HOME/.nexus42/presets/` — base directory for user-installed presets.
 ///
 /// Each subdirectory under this path is expected to contain a `preset.yaml`.
-/// See `crates/nexus-orchestration/src/user_preset_dir.rs` for scanning logic.
+/// See `crates/nexus-preset/src/user_preset_dir.rs` for scanning logic.
 /// Directories starting with `_` or `.` are reserved and skipped by the scanner.
 #[must_use]
 pub fn user_preset_base_dir(home: &Path) -> PathBuf {
