@@ -31,7 +31,6 @@
     }
   },
   "progress": {
-    "label": "设置向导进度",
     "entrance": "入口",
     "agent": "智能体",
     "workspace": "工作区",

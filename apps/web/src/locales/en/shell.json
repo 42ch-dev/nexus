@@ -138,19 +138,6 @@
       }
     }
   },
-  "health": {
-    "checking": "Checking daemon…",
-    "daemon": "Daemon",
-    "remoteDaemon": "Remote daemon",
-    "daemonVersion": "Daemon v{{version}}",
-    "daemonOffline": "Daemon offline",
-    "remoteDaemonOffline": "Remote daemon offline",
-    "cannotReachLocalDaemon": "Cannot reach local daemon",
-    "aria": {
-      "online": "Daemon health",
-      "offline": "Daemon offline — go to connection settings"
-    }
-  },
   "settings": {
     "title": "Settings"
   },

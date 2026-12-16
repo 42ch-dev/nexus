@@ -31,7 +31,6 @@
     }
   },
   "progress": {
-    "label": "Setup progress",
     "entrance": "Entrance",
     "agent": "Agent",
     "workspace": "Workspace",
