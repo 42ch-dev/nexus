@@ -115,12 +115,12 @@ hot (`hot_rebuild_equals_boot_constructor_for_identical_dir`).
 
 ## Examples
 
-- V1.176 P1 (RN-2): `crates/nexus-orchestration/src/capability/watch.rs`
+- V1.176 P1 (RN-2): `crates/nexus-capability/src/watch.rs`
   (`DigestPoll`, `watch_loop_inner(initial_digest)`, `WatcherGuard`
   abort-on-drop), `scan.rs` (`ScanOutcome.transient`, admission-time
   `admitted_stats`), `user_capability.rs` (interner), `boot.rs` (boot
   digest seeding, holder wiring),
-  `connect/table.rs` (`live_reserved_tool_ids`).
+  `crates/nexus-connect/src/table.rs` (`live_reserved_tool_ids`).
 - QC findings that shaped it: transient-wipe (I-1), boot-to-first-poll absorb
   (F-001/W-1), per-admission leak (F-002/W-2), reserved-set boot snapshot
   (W-1/F-003) — all fixed in wave `4db562da`; boot-equivalence + journey

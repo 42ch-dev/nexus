@@ -86,7 +86,7 @@ fix exposes a `truncated: boolean` derived from the last loaded page's
 `pagination.has_more`; `CountBadge` renders `"${count}+"` when truncated.
 
 The first fix-wave brief assumed `pagination.total` existed; the implementer
-verified the contract (`packages/nexus-contracts/src/generated/daemon-api/kb/PaginationInfo.ts`
+verified the contract (`packages/nexus-contracts/src/generated/daemon-api/kb/pagination-info.ts`
 → `{ limit, next_cursor?, has_more }`, no `total`) and implemented the
 `has_more` lower-bound label instead (qc3's option b). This avoided both the
 undercount AND a wire-contract drift.
