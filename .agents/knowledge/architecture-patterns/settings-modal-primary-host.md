@@ -9,7 +9,7 @@ tags:
   - shell-ia
   - react-router
   - dirty-guard
-  - studio-first
+  - design-system-prototype-first
 applies_when:
   - "Settings is the primary configuration surface (modal, not full-page), with deep links, section registry, and dirty-aware close"
 ---

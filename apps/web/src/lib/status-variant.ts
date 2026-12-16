@@ -1,8 +1,7 @@
 /**
  *
- * Kept as a pure, import-free module so the i18n-free, contract-free Design
- * Studio chrome extracts can share it; `components/status-badge.tsx`
- * re-exports it for App call sites.
+ * Kept as a pure, import-free module so presentational chrome extracts can
+ * share it; `components/status-badge.tsx` re-exports it for App call sites.
  *
  * Daemon API statuses are free-strings (no enum contract), so we match on
  * known substrings with sensible fallbacks. DESIGN.md semantic mapping:

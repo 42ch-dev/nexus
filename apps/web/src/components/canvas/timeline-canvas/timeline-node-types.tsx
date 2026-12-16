@@ -19,8 +19,7 @@
  * V1.124 P0 T2 — RF wrappers are thin App-local shells:
  *   `NodeChromeShell` + `Handle`s + presentational body extract + RF
  *   `selected`/`dragging`. Body chrome lives in
- *   `../presentational/timeline-node-chrome` (Studio-reachable as
- *   the presentational timeline-node-chrome module). i18n + `BLOCK_TYPE_LABELS` stay here.
+ *   `../presentational/timeline-node-chrome`. i18n + `BLOCK_TYPE_LABELS` stay here.
  *
  * Chrome tokens: reuses V1.121 `canvas-node-fill` / `canvas-node-border`
  * via `NodeChromeShell`. Surface spine stays `accent="worldkb"`. Layer

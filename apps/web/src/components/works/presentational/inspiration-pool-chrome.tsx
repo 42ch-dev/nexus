@@ -32,7 +32,7 @@ import {
 
 export type InspirationPoolChromeState = 'ready' | 'empty' | 'loading' | 'error';
 
-/** Caller-owned copy (App i18n / Studio literal English). */
+/** Caller-owned copy (App i18n). */
 export interface InspirationPoolCopy {
   title: string;
   description: string;

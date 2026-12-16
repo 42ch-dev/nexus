@@ -4,7 +4,7 @@
  * MUST NOT import `@xyflow/react`. App RF node wrappers adapt `NodeProps` →
  * `NodeChromeShell` props; test fixtures consume it directly. This
  * keeps the presentational chrome free of React Flow so RF upgrades cannot
- * pull the chrome (or the Studio gallery) into the RF dependency graph.
+ * pull the chrome into the RF dependency graph.
  *
  * Rendering tests pin the structural chrome contract shared by every canvas
  * node kind: selection border, status ring, accent stripe, and the fill/border

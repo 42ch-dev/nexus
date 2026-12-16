@@ -1052,7 +1052,7 @@ jobs:
         run: python3 tooling/check-docs-specs.py
 
   ui-guardrails:
-    name: UI guardrails — wrapper drift & Studio boundaries
+    name: UI guardrails — wrapper drift & cn-parity checks
     runs-on: ubuntu-latest
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.typescript == 'true'
@@ -1060,7 +1060,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           filter: blob:none
-      - name: Check promoted-wrapper forbidden imports & Studio boundaries
+      - name: Check promoted-wrapper forbidden imports & cn-parity checks
         run: bash tooling/check-ui-guardrails.sh
 
   # Heavy Rust jobs: free-disk before toolchain/cache restore, CARGO_INCREMENTAL=0,

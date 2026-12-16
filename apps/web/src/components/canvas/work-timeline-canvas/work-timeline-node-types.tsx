@@ -11,8 +11,7 @@
  * V1.124 P0 T2 — RF wrappers are thin App-local shells:
  *   `NodeChromeShell` + `Handle`s + presentational body extract + RF
  *   `selected`/`dragging`. Body chrome lives in
- *   `../presentational/timeline-node-chrome` (Studio-reachable as
- *   the presentational timeline-node-chrome module). i18n stays here.
+ *   `../presentational/timeline-node-chrome`. i18n stays here.
  *
  * Surface spines: Narrative uses `accent="worldkb"` (Timeline-family
  * continuity); Moment uses `accent="outline"` (outline-derived). Layer

@@ -51,7 +51,7 @@ Prerequisites and the full pre-PR checklist: [`docs/CONTRIBUTING.md`](docs/CONTR
 | `pnpm run dev:desktop:web` | Desktop dev with Vite HMR — the Electron host runs against the Vite dev origin instead of the built web dist. |
 | `pnpm run dev:desktop` | Electron desktop dev — the host serves the built `apps/web` dist; the driver builds the TS closure and host itself (prepared native payload required). |
 
-Warm Vite HMR for web/Studio/shared UI predates the stable-artifact path; P0 records it as baseline rather than a new speedup claim.
+Warm Vite HMR for web/shared UI predates the stable-artifact path; P0 records it as baseline rather than a new speedup claim.
 
 The dev shortcut talks to the **standalone TypeScript service** (`apps/nexus-service/dist/main.js`, normally started with `--home <home> --host 127.0.0.1 --port <port>`). The retired `nexus42 daemon` composition is gone, so no CLI command starts, stops, statuses or proxies the service — that lifecycle belongs to the dev shortcut and to the desktop host. `pnpm run dev:backend:refresh` is the only ordinary DX path that runs Cargo or codegen, and only after Rust or contract edits. The end-to-end first-workflow driver (real `dsh` runtime, prepared-artifact prerequisites) is [`scripts/public-first-workflow.mjs`](scripts/public-first-workflow.mjs) — a developer example, not an end-user flow.
 

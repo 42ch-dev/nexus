@@ -108,7 +108,7 @@ export function ShellSidebarChrome({
   const [submenuAnchor, setSubmenuAnchor] = useState<HTMLElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const { pathname } = useLocation();
-  // Instance-unique: several sidebar chromes render on one page in the Studio.
+  // Instance-unique: several sidebar chromes may render on one page.
   const modeTabIdBase = `${useId()}-shell-mode-tab`;
 
   const closeSubmenu = useCallback(() => {

@@ -561,7 +561,7 @@ function CustomLaunchField({
 }) {
   const { t } = useTranslation('setup');
   const canVerify = value.trim().length > 0 && verifyStatus !== 'loading';
-  // Instance-unique: the Studio mounts several pickers on one page.
+  // Instance-unique: several pickers may render on one page.
   const inputId = `${useId()}-agent-picker-custom-launch`;
 
   return (
