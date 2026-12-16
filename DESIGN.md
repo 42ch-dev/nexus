@@ -592,7 +592,7 @@ Keep all existing canvas/outline/worldkb/timeline/layer/SOUL/annotation tokens a
 
 ## Product-surface Recipes
 
-Existing editor, data-table, context-menu, desktop-window-chrome, app-menu, native-dialog, daemon indicator, connection/setup, finding, memory, reading, SOUL, footer-profile, and wizard frontmatter remain named contracts, not permission to edit those product surfaces. Their values flow through shared CSS where projected. Profile-specific reading title/blockquote/script rules and annotation semantics remain; the active title family is now sans. Setup remains a 480px portrait card capped at min(720px,85vh), horizontal steps, scrollable body, anchored actions. Retained step-panel tokens serve existing consumers but do not authorize restoring a retired vertical wizard.
+Existing editor, data-table, context-menu, desktop-window-chrome, app-menu, native-dialog, daemon indicator, connection/setup, finding, memory, reading, SOUL, footer-profile, and wizard frontmatter remain named contracts, not permission to edit those product surfaces. Their values flow through shared CSS where projected. Profile-specific reading title/blockquote/script rules and annotation semantics remain; the active title family is now sans. The onboarding wizard uses 480px-wide step columns (the First World template grid is 720px wide), with no fixed 720px/85vh portrait-card cap, horizontal step strip, or anchored footer. Retained `setup-wizard-step` and `setup-wizard-surface` token definitions are historical and have no App consumer; they do not authorize restoring a retired wizard.
 
 ## Implementation Mapping
 

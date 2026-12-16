@@ -151,17 +151,18 @@ const SHELL_ENTRANCE_KEYS: readonly string[] = [
 ];
 
 const SETUP_ENTRANCE_KEYS: readonly string[] = [
-  'step.entrance.title',
-  'step.entrance.description',
-  'step.entrance.optionsLabel',
-  'step.entrance.option.contentCreator.title',
-  'step.entrance.option.contentCreator.description',
-  'step.entrance.option.developer.title',
-  'step.entrance.option.developer.description',
-  'progress.entrance',
-  'progress.agent',
-  'progress.workspace',
-  'progress.done',
+  'wizard.identity.eyebrow',
+  'wizard.identity.title',
+  'wizard.identity.description',
+  'wizard.identity.optionsLabel',
+  'wizard.identity.recommended',
+  'wizard.identity.option.contentCreator.title',
+  'wizard.identity.option.contentCreator.description',
+  'wizard.identity.option.developer.title',
+  'wizard.identity.option.developer.description',
+  'wizard.agent.stepLabel',
+  'wizard.developer.stepLabel',
+  'wizard.firstWorld.stepLabel',
 ];
 
 describe('locale key parity (en ↔ zh-CN)', () => {
@@ -203,7 +204,7 @@ describe('locale key parity (en ↔ zh-CN)', () => {
     expect(zhValues).not.toMatch(/next run|next fire|fires? every|cadence/i);
   });
 
-  it('ships every entrance key in its OWNING namespace, en and zh-CN (AR-21 + EL §2/§4/§5)', () => {
+  it('ships every entrance key in its OWNING namespace, en and zh-CN (AR-21 + ADR §2.1)', () => {
     const enShellKeys = new Set(flattenKeys(enShell));
     const zhShellKeys = new Set(flattenKeys(zhShell));
     const enSetupKeys = new Set(flattenKeys(enSetup));

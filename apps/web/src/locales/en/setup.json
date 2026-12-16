@@ -1,41 +1,4 @@
 {
-  "step": {
-    "entrance": {
-      "title": "How do you use Nexus?",
-      "description": "This chooses your workspace layout. It is not your writing identity — Creator profiles stay as they are.",
-      "optionsLabel": "Workspace layout",
-      "option": {
-        "contentCreator": {
-          "title": "Content creator",
-          "description": "Write and worldbuild. Agents help you. You do not install modules or edit presets."
-        },
-        "developer": {
-          "title": "Developer",
-          "description": "Build on Nexus. Modules, presets, capabilities, Connect, and the full Control Room."
-        }
-      }
-    },
-    "agent": {
-      "title": "Choose an agent",
-      "description": "Nexus uses an agent to run strategies. Select a discovered agent to continue.",
-      "emptyTitle": "No agents found on PATH.",
-      "emptyDescription": "Install an agent to continue."
-    },
-    "workspace": {
-      "title": "Name your Profile",
-      "description": "Nexus creates your first Profile. Choose a display name and a workspace folder for your creative projects. We will create the folder if it does not exist."
-    },
-    "done": {
-      "title": "You're ready 🎉",
-      "description": "Open Nexus to start writing. You can change settings anytime."
-    }
-  },
-  "progress": {
-    "entrance": "Entrance",
-    "agent": "Agent",
-    "workspace": "Workspace",
-    "done": "Done"
-  },
   "action": {
     "openNexus": "Open",
     "finishing": "Finishing…",
