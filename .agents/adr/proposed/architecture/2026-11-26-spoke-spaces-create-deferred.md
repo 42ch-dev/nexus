@@ -9,7 +9,7 @@ Scope: The disposition of the `memory.spaces.create` operation introduced as a r
 SPOKE 0.19.1 makes `memory.spaces.create` a required method of `spoke_operations::MemoryPort`, gated by the `spoke-memory` capability family. Nexus's only production implementation, `LocalMemoryProvider`, advertises that family (`crates/nexus-memory-provider/src/policy.rs:CAPABILITIES` — `["spoke-memory", "spoke-memory-reflection"]`), so after the 0.19 upgrade (PR #686) the pairing is:
 
 - the capability is advertised, and
-- the operation answers `CAPABILITY_PORT_MISSING` with `retry_class: terminal` (`crates/nexus-memory-provider/src/lib.rs:impl MemoryPort for LocalMemoryProvider, fn create_space`; the conformance fixture does the same at `crates/nexus-memory-conformance/src/server.rs:impl MemoryPort for FixtureMemoryProvider, fn create_space`).
+- the operation answers `CAPABILITY_PORT_MISSING` with `retry_class: terminal` (`crates/nexus-memory-provider/src/lib.rs:impl MemoryPort for LocalMemoryProvider, fn create_space`; the conformance fixture was deleted with `nexus-memory-conformance` in S2).
 
 That refusal shape is the repository's existing answer for families a build does not serve, and it is honest about the code path — but its name reads as an implementation gap rather than a product decision. Before 0.19.1 the operation did not exist, so advertising the family carried no such expectation; at the 0.17 pin the same request answered `op_unsupported` from the payload decoder, which is why older conformance runs show that shape.
 
@@ -23,7 +23,7 @@ Separately, this repository has already recorded that Nexus's memory layer will 
 
 Keep the terminal refusal for the 0.19 cycle and do not implement client-named space creation in Nexus:
 
-1. `memory.spaces.create` continues to answer `CAPABILITY_PORT_MISSING` / `retry_class: terminal` in both the production provider and the conformance fixture.
+1. `memory.spaces.create` continues to answer `CAPABILITY_PORT_MISSING` / `retry_class: terminal` in the production provider (the conformance fixture was deleted in S2).
 2. The advertised `spoke-memory` family is not narrowed: dropping it would also drop reflection, records, receipts, and the rest of the family, which Nexus does serve.
 3. Documentation states the product decision plainly (spaces are operator-provisioned; Nexus does not offer client-named creation), so a peer reading `capability_port_missing` understands it as "this product does not offer the operation", not "this build forgot a port".
 4. Implementation is deferred to the MindCore adoption, which supplies the operation rather than Nexus emulating it.
@@ -38,7 +38,7 @@ Keep the terminal refusal for the 0.19 cycle and do not implement client-named s
 ## Acceptance criteria
 
 1. The five pins and both lockfiles resolve the 0.19 line with no patch pin; `bash tooling/check-wire-drift.sh` reports the lockstep pin as `0.19`.
-2. `impl MemoryPort for LocalMemoryProvider` and `impl MemoryPort for FixtureMemoryProvider` both answer `memory.spaces.create` with `CAPABILITY_PORT_MISSING` and `retry_class: terminal`, and the conformance suite (`crates/nexus-memory-conformance/tests/c_grants_errors.rs`, C-096) asserts that shape for a well-formed payload.
+2. `impl MemoryPort for LocalMemoryProvider` answers `memory.spaces.create` with `CAPABILITY_PORT_MISSING` and `retry_class: terminal`; the former conformance-suite assertion (`c_grants_errors`, C-096) was deleted with `nexus-memory-conformance` in S2.
 3. The product wording in the spec material says spaces are operator-provisioned and Nexus does not offer client-named creation, so the refusal is documented behaviour rather than an unexplained code.
 4. Reopening is decided by the triggers below, not by an unstated expectation that any serve face already covers the operation.
 

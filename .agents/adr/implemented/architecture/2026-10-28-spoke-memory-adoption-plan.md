@@ -631,7 +631,7 @@ NXM-16 touches the same family surface as NXM-5 but lands after it).
 |---|---|---|---|
 | NXM-9: `CoreOpenOptions.memory` selection, binding pin, credential resolution + redaction (§4.2/§4.3) | fullstack-dev | NXM-2 | `PROPOSED: cargo test -p nexus-core memory_provider_selection` — pin stability, config re-read between opens, no secret in any persisted receipt/log fixture |
 | NXM-10: Connect client wiring to `RemoteMemoryService`; capability admission (`spoke-memory` + sub-capabilities); no cloud-sync dependency | fullstack-dev | NXM-9 | `PROPOSED: cargo test -p nexus-core memory_remote_loopback` — loopback Connect responder served by an independent provider with its own private temp storage and its **own policy implementation** (the unpublished fixture engine is an optional offline conformance reference, never a dependency — not an echo mock); architecture guard: `cargo tree -p nexus42 --no-default-features --features connect-host` (the `nexus-runtime` bin's graph) shows no cloud-sync/cloud-domain edge |
-| NXM-11: Conformance runner integration: the 04 matrix executes against the local provider AND an **independent real durable service provider** (own persistent store, restart-surviving, served via `RemoteMemoryService` on loopback — an engine-internal mock is NOT accepted as the second provider). Standard libtest named-test filters (`cargo test -p nexus-memory-conformance c_020`); no custom `--scenario` harness and no local `--all` requirement | qa-engineer | NXM-10, 04 matrix | All 04 scenarios marked `both` pass against both providers; evidence status in 04 §7 |
+| NXM-11: Conformance runner integration: the 04 matrix executes against the local provider AND an **independent real durable service provider** (own persistent store, restart-surviving, served via `RemoteMemoryService` on loopback — an engine-internal mock is NOT accepted as the second provider). Standard libtest named-test filters (`cargo test -p nexus-memory-conformance c_020`; historical — the crate was deleted in S2); no custom `--scenario` harness and no local `--all` requirement | qa-engineer | NXM-10, 04 matrix | All 04 scenarios marked `both` pass against both providers; evidence status in 04 §7 |
 
 #### Stage N4 — Lifecycle and transfer tooling
 
@@ -712,10 +712,10 @@ with quoted command evidence live in that audit guide (control-tree
    reviewed code), job "Rust memory-remote cohort" (conclusion `SUCCESS`) ran
    `cargo test -p nexus-memory-conformance --features dev-graph-memory-remote`
    (`Run dev-graph memory-remote conformance cohort` step, `Rust memory-remote cohort` job,
-   `.github/workflows/ci.yml`);
+   `.github/workflows/ci.yml`; historical — the crate was deleted in S2);
    and the staged 95-scenario disposition
-   (`docs/specs/architecture/spoke-memory-conformance-staging.md`) is the
-   standing contract.
+   (`docs/specs/architecture/spoke-memory-conformance-staging.md`; deleted in S2
+   with the conformance crate) was historical, not a standing contract.
 3. Writer-guard triggers, revision CAS, and bearer path validation behave
    byte-identically for local operation — `c_local_legacy` is observed green
    in run 42990561936; `-p nexus-creator-memory` and
