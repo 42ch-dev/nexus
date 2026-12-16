@@ -2,7 +2,7 @@
  * NLE Timeline band overlay — thin App host for the presentational nle-timeline chrome.
  *
  * Renders the presentational multi-track band centered over the existing React
- * Flow canvas. Pull-off affordances are intentionally omitted (Studio-only T2).
+ * Flow canvas. Pull-off affordances are intentionally omitted.
  * No new RF node types or DnD handlers — entity nodes remain selectable below.
  */
 import { useMemo } from 'react';
@@ -64,7 +64,7 @@ export function NleTimelineBandOverlay({
       data-testid="nle-timeline-band-overlay"
     >
       {/* Display-only in App: keep pointer-events-none so RF pan/zoom/select
-          reach nodes under the centered band. Horizontal scrub stays Studio. */}
+          reach nodes under the centered band. Horizontal scrub is not wired in App. */}
       <div className="pointer-events-none mx-auto max-w-full">
         <NleTimelineChrome
           tracks={tracks}

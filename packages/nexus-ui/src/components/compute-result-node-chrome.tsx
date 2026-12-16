@@ -19,7 +19,7 @@ import { cn } from '../lib/cn';
  *
  * Presentational boundary: no `@xyflow/react`, no wire-contract package, no
  * i18n hook, no router. Props are resolved strings (and optional run id)
- * only — App RF wrappers resolve `t()` before calling; Studio fixtures pass
+ * only — App RF wrappers resolve `t()` before calling; test fixtures pass
  * literal English product vocabulary.
  */
 export interface ComputeResultNodeChromeProps {

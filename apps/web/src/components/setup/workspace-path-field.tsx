@@ -21,7 +21,7 @@ export interface WorkspacePathFieldProps {
   loading?: boolean;
   /** Optional — disables the change action CTA. */
   changeDisabled?: boolean;
-  /** Optional — omit in Studio fixtures. */
+  /** Optional — omit when no change affordance is needed. */
   onChangeClick?: () => void;
   /** Layout variant. Default `settings-row`. */
   layout?: 'settings-row' | 'wizard-stack';

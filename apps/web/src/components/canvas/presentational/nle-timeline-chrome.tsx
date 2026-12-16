@@ -7,7 +7,7 @@
  *
  * Presentational boundary (architect lock, V1.128 P1):
  *   This module MUST NOT import the React Flow package. App RF hosts swap this
- *   chrome into existing Timeline surfaces; Studio fixtures consume it via
+ *   chrome into existing Timeline surfaces; App tests consume it via
  *   the presentational chrome module directly.
  *
  * Tokens: `canvas-surface`, `canvas-layer-*-accent`, `canvas-node-fill`,
@@ -313,7 +313,7 @@ export function NleTimelineChrome({
   );
 }
 
-/** Static demo tracks for Studio fixtures and smoke tests. */
+/** Static demo tracks for App tests and smoke tests. */
 export const NLE_TIMELINE_DEMO_TRACKS: NleTimelineTrack[] = [
   {
     id: 'brief',

@@ -58,4 +58,4 @@ Expose one API `setCompleted(next: boolean)` with **asymmetric** semantics:
 
 - Iteration specs: `settings-setup-section.md`
 - Broader Settings IA: `settings-shell-ia.md`
-- UI studio-first process: [ui-component-promotion-workflow.md](ui-component-promotion-workflow.md)
+- UI design-system-and-prototype-first process: [ui-component-promotion-workflow.md](ui-component-promotion-workflow.md)

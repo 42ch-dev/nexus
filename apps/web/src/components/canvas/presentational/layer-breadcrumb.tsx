@@ -8,8 +8,8 @@
  *
  * Presentational boundary:
  *   - No `@xyflow/react`, no daemon, no contracts, no `useTranslation`.
- *   - All labels arrive as resolved strings (App host calls `t()`; Studio
- *     fixtures pass static English product vocabulary).
+ *   - All labels arrive as resolved strings (App host calls `t()`; tests
+ *     pass static English product vocabulary).
  *
  * Presentational extract; no package alias.
  */

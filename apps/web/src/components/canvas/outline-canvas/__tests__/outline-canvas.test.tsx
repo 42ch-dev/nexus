@@ -552,7 +552,7 @@ describe('OutlineCanvas — Scene/Beat authoring (V1.200 DR-26 Task 3)', () => {
 //
 //   1. Authored scenes/beats (the Work's canonical arrays) must be visible on
 //      the whole Outline surface — graph, alt view, Scene/Beat inspectors —
-//      without an explicit Studio fixture.
+//      without an explicit fixture.
 //   2. `remove_scene` on a scene that owns beats confirms first and names the
 //      cascaded beats.
 //   4. Draft titles are cleared only after the write SUCCEEDS (a 409 refusal

@@ -24,7 +24,7 @@
  *     `OutlineSceneNodeData` / `OutlineBeatNodeData`. Vertical scene-stack
  *     (TB layout direction per `layer-feel-differentiation.md` §2.4).
  *     Honest empty-state only when the canonical arrays are empty; the
- *     `sceneBeatFixture` slot survives as an explicit Studio/test
+ *     `sceneBeatFixture` slot survives as an explicit test
  *     injection mode, never an automatic empty-data fallback.
  *   - **Brief layer** (V1.156 P2 T1): read-only **projection** of the
  *     bound World's Brief (`WorldKbGraphResponse.entities[block_type=era]`,

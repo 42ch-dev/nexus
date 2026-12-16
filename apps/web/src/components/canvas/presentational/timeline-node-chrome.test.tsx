@@ -1,6 +1,6 @@
 /**
  *
- * Boundary (architect contract studio-timeline-fixture-boundaries.md §5/§7):
+ * Boundary (architect contract):
  *   the extract MUST NOT import the React Flow package, the wire-contract
  *   package, or the i18n hook. App RF wrappers adapt node props → resolved
  *   props; test fixtures consume the chrome directly by importing the

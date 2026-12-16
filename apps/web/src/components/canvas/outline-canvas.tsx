@@ -403,7 +403,7 @@ export function OutlineCanvas({
       />
 
       {/* V1.200 DR-26 (Greptile wave A) — the alt view reads the same canonical
-          carrier as the graph and inspectors (an explicit Studio fixture still
+          carrier as the graph and inspectors (an explicit fixture still
           wins), so authored scenes/beats appear in list view too. With no
           explicit fixture and genuinely empty canonical arrays it stays
           undefined → honest empty chrome (no invented scene structure). */}
