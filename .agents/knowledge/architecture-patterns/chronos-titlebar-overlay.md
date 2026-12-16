@@ -27,12 +27,12 @@ Dogfood after the VI logo upgrade required a **titlebar-first** Chronos chrome: 
 
 ### 1. Desktop-host Overlay — keep decorations
 
-The desktop shell keeps native traffic lights; `decorations: false` is not an accepted delivery path. The **web** titlebar paints the ink plane under the native chrome. Logo/title paint and the empty spacer are plain ink chrome; there is no drag-region attribute (it carries no consumer), and what remains is the macOS safe inset plus the empty-paint double-click callback. Gear, theme, and health controls are explicit interactive islands.
+The desktop shell keeps native traffic lights; `decorations: false` is not an accepted delivery path. Historically, the **web** titlebar painted the ink plane under the native chrome. Logo/title paint and the empty spacer were plain ink chrome; there was no drag-region attribute (it carried no consumer), and the now-deleted web chrome module implemented the macOS safe inset plus the empty-paint double-click callback. The historical chrome exposed gear, theme, and health controls as explicit interactive islands.
 
 ### 2. Layout ownership
 
 - The historical `RootLayout` owned a **full-width** titlebar **above** the sidebar/content row; it was deleted in the 2026-10-23 dead-code cleanup, and the app shell is now `apps/web/src/components/shell/app-shell.tsx` (topnav + app rail).
-- The props-driven presentational chronos titlebar module lived under `apps/web/src/components/layout/presentational/**` and a design-studio fixture imported the same module directly; both were deleted with the design-studio retirement on 2026-12-15.
+- The props-driven presentational chronos titlebar module lived under `apps/web/src/components/layout/presentational/**` and a design-studio fixture imported the same module directly; both were orphaned by the design-studio retirement on 2026-12-14 and removed in the subsequent cleanup.
 - Routing, Settings open, theme, and desktop detection stay in app wrappers.
 
 ### 3. Maximize / window APIs
@@ -40,6 +40,8 @@ The desktop shell keeps native traffic lights; `decorations: false` is not an ac
 Double-click maximize needs explicit host commands (`is_maximized` / `maximize` / `unmaximize`). Missing IPC surfaces fail QC even when Overlay paint is correct.
 
 ### 4. Smoke gates (human vs agent)
+
+These chrome smoke gates are historical: the web titlebar module that owned them was removed after the design-studio retirement (2026-12-14).
 
 | Check | Owner |
 | --- | --- |
