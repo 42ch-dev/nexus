@@ -1,41 +1,4 @@
 {
-  "step": {
-    "entrance": {
-      "title": "你如何使用 Nexus？",
-      "description": "这将选择你的工作区布局。它不是你的写作身份 — 创作者档案保持不变。",
-      "optionsLabel": "工作区布局",
-      "option": {
-        "contentCreator": {
-          "title": "内容创作者",
-          "description": "写作与世界构建。智能体为你提供帮助。你无需安装模块或编辑预设。"
-        },
-        "developer": {
-          "title": "开发者",
-          "description": "在 Nexus 上构建。模块、预设、能力、Connect 以及完整的控制室。"
-        }
-      }
-    },
-    "agent": {
-      "title": "选择智能体",
-      "description": "Nexus 使用智能体来运行策略。选择一个已发现的智能体以继续。",
-      "emptyTitle": "在 PATH 中未找到智能体。",
-      "emptyDescription": "安装一个智能体以继续。"
-    },
-    "workspace": {
-      "title": "为你的个人档案命名",
-      "description": "Nexus 会创建你的第一个个人档案。请设置显示名称和用于存放创意项目的工作区文件夹；如果文件夹不存在，我们会自动创建。"
-    },
-    "done": {
-      "title": "准备就绪 🎉",
-      "description": "打开 Nexus 开始创作。你可以随时在设置中更改这些选项。"
-    }
-  },
-  "progress": {
-    "entrance": "入口",
-    "agent": "智能体",
-    "workspace": "工作区",
-    "done": "完成"
-  },
   "action": {
     "openNexus": "打开",
     "finishing": "正在完成…",

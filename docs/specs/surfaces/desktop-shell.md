@@ -185,14 +185,14 @@ After service readiness, `setup_completed=false`/absent routes to setup; true ro
 
 #### 13.2 Current flow
 
-Entrance → Agent → Workspace → Done. Entrance chooses Content creator/Developer, default content-creator; agent uses shared AgentPicker/custom command; workspace defaults to documents `nexus/default` with Browse/Change Folder; Workspace Continue calls idempotent bootstrap; Done persists agent/profile and entrance **before** setup_completed=true.
+Identity → AI partner → First World for content creators, or Identity → merged agent/workspace step for developers. Identity chooses Content creator/Developer, default content-creator; the creator path selects an agent and creates the first World; the developer path completes agent selection and default workspace setup in one step. Both paths persist the selected entrance during Identity and complete only after the active workspace is initialized; see [web-rebuild-ia.md](../../../.agents/adr/implemented/feature/2026-10-22-web-rebuild-ia.md) §2.1/§2.2.
 
 #### 13.10 First-launch reshape — Entrance-first and app-level daemon gate
 
 1. Electron main always starts/attaches service on app launch, independent of marker. Wizard does not own the clean-state start.
 2. Outer `DaemonLaunchGate` wraps all routes; inner `SetupGate` routes by marker only. `/setup` is under the outer gate. First and returning launches wait for readiness or bounded error/retry/recovery. Gate subscribes/probes; no duplicate happy-path start.
 3. Re-run Setup clears marker only after confirmation, then gate→Entrance with stored entrance pre-highlighted. No deletion of workspace/profile files. Missing/stale entrance resolves current content-creator default without read-time writes.
-4. Portrait wizard width480px, height720px, viewport cap85vh; TopStepIndicator horizontal. Reuse presentational DaemonReadySplash, shared workspace-path field, layout/settings chrome and shared toast. `apps/web` consumes the same presentational modules; the App retains daemon hooks. No host-driven redesign.
+4. Wizard step content uses 480px-wide columns (the First World template grid is 720px wide); there is no fixed 720px/85vh height cap and no horizontal step indicator. Reuse presentational DaemonReadySplash, shared workspace-path field, layout/settings chrome and shared toast. `apps/web` consumes the same presentational modules; the App retains daemon hooks. No host-driven redesign.
 5. Recovery retry/reset explicitly reaches main controller; reload alone does not rerun main's startup hook. Keep failed-reset error visible and never mark setup complete as a side effect of recovery.
 
 #### 13.11 No-profile boot
