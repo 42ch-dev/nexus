@@ -17,8 +17,8 @@ Committed schemas use `https://nexus42.invalid` in `$id`/`$ref` (RFC 6761 reserv
 `schemas/` → `pnpm run codegen` → Rust (`crates/nexus-contracts/src/generated/`) + TypeScript (`packages/nexus-contracts/src/generated/`).
 
 Generated modules are **nested** to mirror the consumer-scope tree:
-- Rust: `generated::{common, domain, platform::{http_bff, sync}, daemon_api::{compute, works, kb, findings, schedule, workspace, creators}}::<module>` (e.g. `generated::daemon_api::works::work_summary::WorkSummary`). The root `generated::mod.rs` also re-exports all leaf types flat, so `generated::WorkSummary` resolves too.
-- TypeScript: mirrors the same folders (hyphenated: `platform/http-bff`, `daemon-api/works`, `daemon-api/kb`, etc.); `index.ts` re-exports flat for the package public API.
+- Rust: `generated::{common, core, domain, platform::{http_bff, sync}, daemon_api::{actor_knowledge, agent_host, canvas, characters, check, common, compute, creators, findings, inspector, kb, memory, orchestration, patterns, preset_management, reading, runtime, schedule, timeline, tools, works, workspace, worlds}}::<module>` (e.g. `generated::daemon_api::works::work_summary::WorkSummary`, `generated::core::core_error::CoreError`). The root `generated::mod.rs` also re-exports all leaf types flat, so `generated::WorkSummary` resolves too.
+- TypeScript: mirrors the same folders (hyphenated: `platform/http-bff`, `core/`, `daemon-api/works`, `daemon-api/agent-host`, `daemon-api/preset-management`, etc., with kebab-case file names); `generated/core/` also contains `CoreSliceClient.ts`, and `index.ts` re-exports flat for the package public API.
 
 The `daemon-api/` subtree runs through the same codegen as wire types — it is a cross-language contract surface. It was originally introduced as `local-api/` (V1.63 P1 added the core CRUD surface under `local-api/{works,kb,findings,schedule,workspace,creators}/`; V1.63 P3 added `local-api/{orchestration,preset-management}/` for orchestration sessions/capabilities and preset management) and was renamed to `daemon-api/` in V1.90 alongside the Local API → Daemon API surface rename. Consumed by future WebApp/Web-UI clients.
 
