@@ -60,7 +60,7 @@ export interface UtilityRequest {
   payload: unknown;
 }
 
-export interface UtilityReply {
+interface UtilityReply {
   generation: number;
   request_id: string;
   ok: boolean;
@@ -244,7 +244,7 @@ export interface DetachedServiceHandoff {
   start(options: { home: string; host: string; port: number }): Promise<void>;
 }
 
-export interface DesktopServiceControllerOptions {
+interface DesktopServiceControllerOptions {
   /** Trusted raw user home — main-owned, never renderer supplied. */
   home: string;
   /** Port resolved from the trusted launch config (`resolveDesktopServicePort`). */

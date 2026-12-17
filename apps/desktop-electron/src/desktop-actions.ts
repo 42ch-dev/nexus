@@ -31,21 +31,21 @@ import {
 import type { DesktopHandlers } from './desktop-ipc.js';
 
 /** Operations P0-T3 owns in the frozen host-contract table. */
-export type DesktopActionOperation =
+type DesktopActionOperation =
   | 'open_with'
   | 'reveal_in_finder'
   | 'open_external_url'
   | 'pick_directory'
   | 'reset_local_database';
 
-export type DesktopActionHandlers = Pick<DesktopHandlers, DesktopActionOperation>;
+type DesktopActionHandlers = Pick<DesktopHandlers, DesktopActionOperation>;
 
 /**
  * Structural view of the Electron `shell` module this module needs. Main
  * passes the real `shell`; tests pass fakes. No other shell surface is
  * reachable from the desktop actions.
  */
-export interface DesktopShellAdapters {
+interface DesktopShellAdapters {
   openPath(path: string): Promise<string>;
   showItemInFolder(path: string): void;
   openExternal(url: string): Promise<void>;
@@ -57,7 +57,7 @@ export interface DesktopShellAdapters {
  * `confirmReset` is the explicit native confirmation gate for the
  * local-state reset (row 19 + D18/D20).
  */
-export interface DesktopDialogAdapters {
+interface DesktopDialogAdapters {
   pickDirectory(options: { defaultPath?: string }): Promise<string | null>;
   confirmReset(): Promise<boolean>;
 }
@@ -69,11 +69,11 @@ export interface DesktopDialogAdapters {
  * `reset-local-state` with the trusted home) and the post-reset
  * readiness/restart — this handler only gates it behind user confirmation.
  */
-export interface DesktopResetController {
+interface DesktopResetController {
   resetLocalState(): Promise<void>;
 }
 
-export interface DesktopActionsOptions {
+interface DesktopActionsOptions {
   /** Re-resolves the active workspace root on every guarded call (P0-T2). */
   resolveWorkspaceRoot(): Promise<string>;
   shell: DesktopShellAdapters;

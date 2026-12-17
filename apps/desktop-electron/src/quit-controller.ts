@@ -65,7 +65,7 @@ export const KEEP_INTERRUPTED_DETAIL =
   'in-flight work was interrupted; the service continues as an independent process';
 
 /** The subset of the P0-T4 controller this gate drives. */
-export interface QuitServiceController {
+interface QuitServiceController {
   /** Authenticated instance/epoch-bound stop; an unconfirmed close rejects. */
   stopExplicit(): Promise<void>;
   /** Confirmed close plus detached handoff; throws when it cannot transfer. */
@@ -74,7 +74,7 @@ export interface QuitServiceController {
   getStatus(): DaemonStatus;
 }
 
-export interface DesktopQuitControllerOptions {
+interface DesktopQuitControllerOptions {
   controller: QuitServiceController;
   chooseQuitChoice(status: DaemonStatus): Promise<QuitChoice | null>;
   /** Main-owned user-visible outcome; see {@link QuitOutcome} for when it is called. */
@@ -160,7 +160,7 @@ export const DETACHED_SERVICE_NODE_VERSION = '22.22.0';
 const NODE_VERSION_RE = /^v?(\d+)\.(\d+)\.(\d+)/;
 const NODE_PROBE_TIMEOUT_MS = 5_000;
 
-export interface DetachedHandoffOptions {
+interface DetachedHandoffOptions {
   /** Absolute packaged standalone service entry (`dist/main.js`), resolved by main. */
   serviceEntry: string;
   /** Trusted standalone Node executable; default: the first `node` on `PATH`. */

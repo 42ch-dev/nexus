@@ -92,7 +92,7 @@ const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 
-export interface ProductIdentity {
+interface ProductIdentity {
   /** Bundle id, e.g. io.nexus42.desktop — also the userData directory name. */
   id: string;
   /** Display name, e.g. Nexus. */
@@ -125,12 +125,12 @@ export function loadProductIdentity(resourcesDir: string): ProductIdentity {
 }
 
 /** Minimal `nativeImage` surface the Dock-icon bootstrap needs (injected). */
-export interface NativeImageLoader {
+interface NativeImageLoader {
   createFromPath(path: string): NativeImage;
 }
 
 /** Minimal app surface identity setup needs; the real `App` satisfies this. */
-export interface IdentityApp {
+interface IdentityApp {
   setName(name: string): void;
   setPath(name: string, value: string): void;
   getPath(name: string): string;
@@ -237,11 +237,11 @@ export function resolveTrustedNodeExecutable(input: {
 
 
 /** Narrowest structural view of Electron's `utilityProcess` module main needs. */
-export interface UtilityProcessFork {
+interface UtilityProcessFork {
   fork(modulePath: string, args?: string[], options?: Record<string, unknown>): UtilityProcess;
 }
 
-export interface DesktopElectronSurfaces {
+interface DesktopElectronSurfaces {
   app: App;
   BrowserWindow: typeof BrowserWindow;
   dialog: Dialog;
@@ -256,7 +256,7 @@ export interface DesktopElectronSurfaces {
   nativeImage: NativeImageLoader;
 }
 
-export interface DesktopHostPaths {
+interface DesktopHostPaths {
   /** Directory holding product.json and icons/ (dev: apps/desktop-electron/resources). */
   resourcesDir: string;
   distRoot: string;
@@ -271,7 +271,7 @@ export interface DesktopHostPaths {
   documentsPath: string;
 }
 
-export interface ComposeDesktopHostOptions {
+interface ComposeDesktopHostOptions {
   electron: DesktopElectronSurfaces;
   product: ProductIdentity;
   paths: DesktopHostPaths;
@@ -297,12 +297,12 @@ export interface ComposeDesktopHostOptions {
   };
 }
 
-export interface DesktopHostIpcBinding {
+interface DesktopHostIpcBinding {
   window: BrowserWindow;
   options: RegisterDesktopIpcOptions;
 }
 
-export interface DesktopHost {
+interface DesktopHost {
   window: BrowserWindow;
   handlers: DesktopHandlers;
   controller: DesktopServiceController;
@@ -343,14 +343,14 @@ const SECURITY_ITEM_NOT_FOUND = 44;
  * other failure is not. The secret is never logged, returned or embedded in
  * an error message.
  */
-export interface LegacyCredentialAdapter {
+interface LegacyCredentialAdapter {
   /** Legacy JSON, or null when no legacy source exists. */
   read(): Promise<string | null>;
   /** Removes both legacy sources; an already-absent source counts as removed. */
   cleanup(): Promise<void>;
 }
 
-export interface LegacyCredentialAdapterDeps {
+interface LegacyCredentialAdapterDeps {
   runSecurity?: (args: string[]) => Promise<{ stdout: string }>;
   /** Filesystem removal primitive (defaults to `rmSync`). */
   removeFile?: (filePath: string) => void;

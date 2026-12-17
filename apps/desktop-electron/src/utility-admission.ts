@@ -10,7 +10,7 @@ import type { UtilityOperation } from './service-controller.js';
 
 export type ServiceOwnerState = 'none' | 'running' | 'closing' | 'closed' | 'unconfirmed';
 
-export type UtilityAdmission = { ok: true } | { ok: false; code: string; message: string };
+type UtilityAdmission = { ok: true } | { ok: false; code: string; message: string };
 
 const RETRY_FIRST = 'the previous close was not confirmed; the retained owner must be released first';
 
