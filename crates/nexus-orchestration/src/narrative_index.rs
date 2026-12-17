@@ -50,11 +50,6 @@ const FORESHADOWING_HEADER: &str = "| ID | Description | Planted | Paid off | St
 /// Canonical separator row for `foreshadowing.md`.
 const FORESHADOWING_SEPARATOR: &str = "| --- | --- | --- | --- | --- |";
 
-/// Canonical header row for `event-index.md` (matches the scaffolded template).
-const EVENT_HEADER: &str = "| ID | Description | Chapter | Impact |";
-/// Canonical separator row for `event-index.md`.
-const EVENT_SEPARATOR: &str = "| --- | --- | --- | --- | --- |";
-
 /// Expected number of columns in a foreshadowing data row.
 const FORESHADOWING_COL_COUNT: usize = 5;
 
@@ -389,28 +384,6 @@ pub fn serialize_foreshadowing_index(rows: &[ForeshadowingRow]) -> String {
             lines.push(format!(
                 "| {} | {} | {} | {} | {}",
                 r.id, r.description, r.planted, r.paid_off, r.status
-            ));
-        }
-    }
-    format!("{}\n", lines.join("\n"))
-}
-
-/// Serialize rows into the canonical `event-index.md` table (P1 writer stub).
-#[must_use]
-pub fn serialize_event_index(rows: &[EventRow]) -> String {
-    let mut lines: Vec<String> = vec![
-        "# Event Index".to_string(),
-        String::new(),
-        EVENT_HEADER.to_string(),
-        EVENT_SEPARATOR.to_string(),
-    ];
-    if rows.is_empty() {
-        lines.push("| | | | |".to_string());
-    } else {
-        for r in rows {
-            lines.push(format!(
-                "| {} | {} | {} | {}",
-                r.id, r.description, r.chapter, r.impact
             ));
         }
     }

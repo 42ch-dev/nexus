@@ -41,9 +41,6 @@ pub const KNOWN_FINDING_KINDS: &[&str] = &[
     "world_inconsistency",
 ];
 
-/// Finding `severity` vocabulary (spec §2.1).
-pub const KNOWN_FINDING_SEVERITIES: &[&str] = &["info", "minor", "major", "blocker"];
-
 /// Finding `target_executor` vocabulary (spec §2.2).
 pub const KNOWN_TARGET_EXECUTORS: &[&str] = &["write", "brainstorm", "none", "master"];
 
