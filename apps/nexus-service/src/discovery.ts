@@ -1,7 +1,8 @@
 import {
   chmodSync,
   closeSync,
-  existsSync,
+  constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -239,6 +240,40 @@ interface DiscoveryRemoval {
   reason: 'no_record' | 'not_owner' | 'removed';
 }
 
+type PublishedDiscoveryRead =
+  | { status: 'missing' }
+  | { status: 'unreadable' }
+  | { status: 'record'; record: CoreServiceDiscovery | null };
+
+/**
+ * Read the published record through one descriptor: open with O_NOFOLLOW,
+ * then fstat/read that same fd, so the file-type check and the read cannot
+ * resolve different inodes and a planted leaf symlink is refused without a
+ * path check-then-use.
+ */
+function readPublishedDiscoveryAttempt(home: string): PublishedDiscoveryRead {
+  const path = discoveryRecordPath(home);
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { status: 'missing' }
+      : { status: 'unreadable' };
+  }
+  try {
+    if (!fstatSync(fd).isFile()) return { status: 'unreadable' };
+    return {
+      status: 'record',
+      record: JSON.parse(readFileSync(fd, 'utf8')) as CoreServiceDiscovery | null,
+    };
+  } catch {
+    return { status: 'unreadable' };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * Remove the published discovery record — only when it still names
  * `instanceId` (compare-instance-before-unlink, evaluated under the start
@@ -251,12 +286,12 @@ export async function removeOwnedDiscovery(instanceId: string): Promise<Discover
   }
   return withServiceStartLock(owned.home, async () => {
     const path = discoveryRecordPath(owned.home);
-    if (!existsSync(path)) {
+    const current = readPublishedDiscoveryAttempt(owned.home);
+    if (current.status === 'missing') {
       published = null;
       return { removed: false, reason: 'no_record' };
     }
-    const current = readPublishedDiscovery(owned.home);
-    if (!current || current.instance_id !== instanceId) {
+    if (current.status !== 'record' || !current.record || current.record.instance_id !== instanceId) {
       return { removed: false, reason: 'not_owner' };
     }
     unlinkSync(path);
@@ -267,19 +302,8 @@ export async function removeOwnedDiscovery(instanceId: string): Promise<Discover
 
 /** Read whatever record is currently published for `home` (null if unreadable). */
 export function readPublishedDiscovery(home: string): CoreServiceDiscovery | null {
-  const path = discoveryRecordPath(home);
-  let stats;
-  try {
-    stats = lstatSync(path);
-  } catch {
-    return null;
-  }
-  if (!stats.isFile()) return null;
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as CoreServiceDiscovery;
-  } catch {
-    return null;
-  }
+  const result = readPublishedDiscoveryAttempt(home);
+  return result.status === 'record' ? result.record : null;
 }
 
 interface DiscoveryRecordInput {

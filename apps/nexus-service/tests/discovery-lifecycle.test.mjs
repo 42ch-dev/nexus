@@ -358,6 +358,26 @@ describe('discovery-lifecycle (P5-T4)', () => {
     }
   });
 
+  test('removeOwnedDiscovery keeps a foreign record and reports no_record once gone', async () => {
+    const { removeOwnedDiscovery } = await import(join(serviceRoot, 'dist', 'discovery.js'));
+    const home = emptyHome();
+    const service = await startServiceAt(home);
+    const recordPath = join(home, '.nexus42', 'run', 'service.json');
+    const instanceId = service.discovery.instance_id;
+    try {
+      const record = readRecord(home);
+      writeFileSync(recordPath, JSON.stringify({ ...record, instance_id: 'inst-foreign-owner' }), { mode: 0o600 });
+      assert.deepEqual(await removeOwnedDiscovery(instanceId), { removed: false, reason: 'not_owner' });
+      assert.equal(readRecord(home).instance_id, 'inst-foreign-owner', 'foreign record is not deleted');
+
+      rmSync(recordPath, { force: true });
+      assert.deepEqual(await removeOwnedDiscovery(instanceId), { removed: false, reason: 'no_record' });
+    } finally {
+      await closeServiceBounded(service);
+    }
+    assert.equal(readRecord(home), null);
+  });
+
   function writeLockFile(path, token, pid) {
     writeFileSync(
       path,
