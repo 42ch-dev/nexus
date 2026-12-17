@@ -6,7 +6,7 @@ which is the local HTTP host for browser and Electron and owns the
 `/v1/daemon/*` surface since the v1.193 P2 retirement of the integrated
 daemon — and loaded inside the Electron desktop host (`apps/desktop-electron`).
 Parent rules: [`../../AGENTS.md`](../../AGENTS.md) (repo),
-[`../../.mstar/AGENTS.md`](../../.mstar/AGENTS.md) (harness).
+[`../../.agents/AGENTS.md`](../../.agents/AGENTS.md) (harness).
 
 ## Identity & placement
 

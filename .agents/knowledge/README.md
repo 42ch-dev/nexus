@@ -9,7 +9,7 @@ Engineering reference for the Nexus OSS harness **knowledge** tree.
 | **[`api-design/`](api-design)** | Distilled reusable API design patterns (compound output) |
 | **This directory (root files)** | Cross-cutting policy, boundaries |
 
-**Rules:** [AGENTS.md](AGENTS.md) · **Harness:** [`.mstar/AGENTS.md`](../../.mstar/AGENTS.md)
+**Rules:** [AGENTS.md](AGENTS.md) · **Harness:** [`.agents/AGENTS.md`](../AGENTS.md)
 
 ---
 

@@ -19,7 +19,7 @@ resolution_type: workflow_improvement
 
 ## Context
 
-In this repo `.gitignore` ignores `.mstar/**` with negations only for `.agents/knowledge/`, `docs/specs/`, and `.mstar/AGENTS.md`. Iteration-close artifacts that must travel on the integration branch (e.g. `iterations/<id>/specs/*.md`) are therefore committed with `git add -f`. Any later check that enumerates via an ignore-aware tool reports the file as missing — v1.217 QA round 1 REJECTED criterion 3 on exactly this false negative.
+In this repo `.gitignore` ignores `.mstar/` as a whole; tracked results live outside it under `.agents/knowledge/`, `.agents/adr/`, and `docs/specs/`. Iteration-close artifacts that must travel on the integration branch (e.g. `iterations/<id>/specs/*.md`) are therefore committed with `git add -f`. Any later check that enumerates via an ignore-aware tool reports the file as missing — v1.217 QA round 1 REJECTED criterion 3 on exactly this false negative.
 
 ## Guidance
 

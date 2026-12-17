@@ -36,7 +36,7 @@ When relying on a prior `lifecycle: resolved` residual as evidence a class is cl
 3. If the resolution addressed a *coverage* gap (tests), confirm the tests actually exist and assert the security/correctness property, not just a status code.
 4. Only then treat the class as closed. If the resolution is insufficient, do the real fix and open a **fresh residual** documenting the regression-of-resolution (do not reopen the historical row — keep the audit trail clean).
 
-This generalizes the `.mstar/AGENTS.md` "Pre-existing claim verification protocol" (which is scoped to test-failure pre-existing claims) to **residual-resolution** claims.
+This generalizes the `.agents/AGENTS.md` "Pre-existing claim verification protocol" (which is scoped to test-failure pre-existing claims) to **residual-resolution** claims.
 
 ## Symmetric case: deferred-but-already-satisfied
 

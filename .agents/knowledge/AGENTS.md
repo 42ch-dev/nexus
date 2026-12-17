@@ -2,7 +2,7 @@
 
 Behavioral rules for the harness **knowledge** tree. **Do not** duplicate file indexes here — discover documents via [`README.md`](README.md) or directory listing.
 
-> Project and crate rules: root [`AGENTS.md`](../../AGENTS.md). Harness layout: [`.mstar/AGENTS.md`](../../.mstar/AGENTS.md).
+> Project and crate rules: root [`AGENTS.md`](../../AGENTS.md). Harness layout: [`.agents/AGENTS.md`](../AGENTS.md).
 
 ---
 
@@ -25,7 +25,7 @@ End-user docs stay in repo-root `docs/`.
 
 ## Specs and ADRs
 
-Current-state specs live in **[`docs/specs/`](../../docs/specs)**, one page per subject at `<class>/<topic>.md`, latest-only. Rules and the navigation index: [`docs/specs/README.md`](../../docs/specs/README.md). The catalog (`mstar catalog list`) is the registry; it is process-local and not clone-shared.
+Current-state specs live in **[`docs/specs/`](../../docs/specs)**, one page per subject at `<class>/<topic>.md`, latest-only. Rules and the navigation index: [`docs/specs/README.md`](../../docs/specs/README.md). Document identity comes from path and frontmatter (`listDocuments` / `getDocument`); README tables are navigation, not registries.
 
 Decisions live in **[`../adr/`](../adr)**. Contract: [`../adr/README.md`](../adr/README.md).
 

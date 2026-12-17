@@ -22,13 +22,13 @@ The corpus is organized by subject area under `docs/specs/<class>/`. Every page 
 - **The index resolves.** Every relative link in the Index below resolves to an existing Markdown page under `docs/specs/`; a link that leaves the corpus or names a non-page file is a violation, while external URLs, mail links, and pure anchors are exempt. Inline links (plain or angle-delimited destinations) and reference links — full, collapsed, or shortcut, when the label has a definition — are resolved and checked; reference labels match case-insensitively with internal whitespace collapsed. The Index is held to the same no-plan-text rule as page bodies; the rule declarations in this section are not.
 - **Architecture maps name current modules.** The fenced crate tree whose first line is `crates/nexus-agent-host/` (with `Cargo.toml` and `└── src/` children) must not list the retired `capability/risk.rs` or `policy/permission.rs`; other code blocks and retirement prose stay valid.
 - **Retired host session persistence is not current state.** No corpus page may name `sessions.json` or `nexus-acp-host::SessionManager`, including inside code fences; this rule declaration in the Index is not scanned. Only the live `apps/web/src/locales/en/sessions.json` and `apps/web/src/locales/zh-CN/sessions.json` paths are exempt. The deleted host session store's history belongs in `.agents/adr/`. This is stricter than the retired-module rule above: those paths may appear in retirement prose, while these retired session-persistence names may not.
-- **The registry is the catalog.** `mstar catalog list` reads a local, gitignored harness store; the table below is navigation, not a registry. Registration is a maintainer-local act and is not clone-shared.
+- **Documents are discovered from Git.** Document identity, path, kind, and lifecycle come from path and frontmatter (`listDocuments` / `getDocument`); the table below is navigation, not a registry, and there is no store catalog.
 
 ## Where it lives
 
 - Bodies: `docs/specs/<class>/<topic>.md` at the repository root.
-- Resolution: `.mstarc` declares `specs_dir=docs/specs`; `mstar path resolve` prints the resolved `specsDir`.
-- Registration: catalog rows carry identity, path, kind, relations, and lifecycle.
+- Resolution: `.mstarc` declares `specs_dir=docs/specs`; `mstar-harness harness paths` prints the resolved `specsDir`.
+- Discovery: document identity, path, kind, relations, and lifecycle come from path and frontmatter (`listDocuments` / `getDocument`); there is no store catalog.
 
 ## Change obligations
 

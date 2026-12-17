@@ -87,7 +87,7 @@ working-tree drift involved: **path resolution**.
 Two facts make it possible:
 
 - `docs/specs/**` and `.agents/knowledge/**` are tracked (`.gitignore` ignores
-  `.mstar/**` and re-includes only those two subtrees plus `.mstar/AGENTS.md`), so
+  `.mstar/` as a whole while tracked results live outside it), so
   **every checkout carries its own copy of the same relative path at its own
   revision**. A branch that amends a spec leaves the control root's `main` copy
   untouched until the PR merges. The rest of `.mstar/**` (plans, sdd, workflows,
