@@ -33,9 +33,9 @@ The corpus is organized by subject area under `docs/specs/<class>/`. Every page 
 ## Change obligations
 
 - **Same-PR update duty.** A change that alters a path, name, default, command, or contract described in this corpus updates the affected spec in the same PR.
-- **Adding a page.** Give it a subject directory, use the five sections in order, add it to the index below, and register it in the local catalog when one is active.
+- **Adding a page.** Give it a subject directory, use the five sections in order, and add it to the index below.
 - **Removing a page.** Delete it instead of keeping a history directory; Git holds the history, and an ADR holds any decision worth outliving it.
-- **Renaming or moving.** Fix every inbound link in the same change and re-register the local catalog row when one is active.
+- **Renaming or moving.** Fix every inbound link in the same change.
 
 ## Index
 

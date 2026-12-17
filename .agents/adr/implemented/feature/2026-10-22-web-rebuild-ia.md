@@ -19,7 +19,7 @@ Nexus is a local-first, AI-driven narrative-orchestration studio. The one-line p
 | **Status** | **Implemented** — app-shell IA, onboarding and landing routes ship in `apps/web` (v1.219–v1.222) |
 | **Document class** | Architecture decision record |
 | **Scope** | The information architecture and onboarding flow for the in-place rebuild of `apps/web`: app-shell layout, module-as-app rail, Creator-profile switcher, workspace switcher placement, first-run onboarding for both entrances |
-| **Prototype** | `.mstar/notes/2026-12-17/projects/web-rebuild/prototypes/onboarding-v3.html` (clickable, verified in-browser; local-only, gitignored) |
+| **Prototype** | Local-only clickable prototype (`onboarding-v3`), verified in-browser; not tracked in Git |
 | **Supersedes** | the retired web-ui spec (retired 2026-10-22; carried-over invariants are listed in §7) |
 | **Coordinates with** | [canvas-strategy-surface.md](../../../../docs/specs/surfaces/canvas-strategy-surface.md) (canvas contracts, unchanged), [desktop-shell.md](../../../../docs/specs/surfaces/desktop-shell.md) (Electron host), design-studio (component gallery, retired 2026-12-14), [actor-product-model.md](../../../../docs/specs/architecture/actor-product-model.md) (Creator/Character model) |
 

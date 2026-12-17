@@ -37,9 +37,9 @@ When implementing runtime behavior, read the cited spec body, then the relevant 
 
 Both tracked layers describe the latest state; neither keeps version history.
 
-**Knowledge:** remove a stale or superseded document from tracked `knowledge/` outright — no archive-pointer stubs and no versioned siblings. Fix tracked inbound links, remove its `README.md` rows, and reconcile its catalog row (`superseded`/`archived`, or remove). A local, gitignored comparison copy may be kept outside the tracked tree; it is not clone SSOT.
+**Knowledge:** remove a stale or superseded document from tracked `knowledge/` outright — no archive-pointer stubs and no versioned siblings. Fix tracked inbound links and remove its `README.md` rows. A local, gitignored comparison copy may be kept outside the tracked tree; it is not clone SSOT.
 
-**Specs:** update in place. When a page no longer describes the current state, delete it or merge it into its successor and record the supersession in that successor's provenance line. Git and ADRs carry history; there is no `archived/` directory in the tracked specs tree. Fix every inbound link and reconcile the catalog row in the same change.
+**Specs:** update in place. When a page no longer describes the current state, delete it or merge it into its successor and record the supersession in that successor's provenance line. Git and ADRs carry history; there is no `archived/` directory in the tracked specs tree. Fix every inbound link in the same change.
 
 Do not retire while a crate `AGENTS.md` or a shipped spec still treats the path as normative authority. Published migration comments are the one exception: their bytes are checksum-frozen, so their references are redirected by the migration table in `crates/nexus-local-db/AGENTS.md` rather than edited in place.
 
