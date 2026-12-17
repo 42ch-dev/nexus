@@ -222,7 +222,7 @@ impl Transport for ObservedTransport {
 /// Semantics verbatim from the daemon boot gate (P4-T3 moved into the core
 /// lane so the refusal lives with the lane that enforces it).
 #[must_use]
-pub fn is_loopback_host(host: &str) -> bool {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
@@ -238,7 +238,7 @@ pub fn is_loopback_host(host: &str) -> bool {
 ///
 /// # Errors
 /// Returns [`ConnectError::Internal`] when the remote-bind gate is closed.
-pub fn ensure_remote_bind_allowed(host: &str) -> ConnectResult<()> {
+pub(crate) fn ensure_remote_bind_allowed(host: &str) -> ConnectResult<()> {
     if is_loopback_host(host) {
         return Ok(());
     }

@@ -214,7 +214,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 /// # Errors
 /// A string error message (for the loop's once-per-error-state warn) when
 /// either file fails its load validation.
-pub fn reload_peer_config(
+pub(crate) fn reload_peer_config(
     home: &Path,
     last_good: &PeerConfigSnapshot,
 ) -> Result<(PeerConfigSnapshot, Vec<&'static str>), String> {

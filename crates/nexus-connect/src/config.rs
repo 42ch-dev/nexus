@@ -42,7 +42,7 @@ use nexus_spoke_adapter::{parse_tool_capability_id, SpokeResult};
 pub const DEFAULT_CONNECT_PORT: u16 = 8425;
 
 /// Default Connect listen host — loopback only (non-loopback reuses the
-/// daemon remote-bind gate posture; see [`crate::accept::ensure_remote_bind_allowed`]).
+/// daemon remote-bind gate posture; see `crate::accept::ensure_remote_bind_allowed`).
 pub const DEFAULT_CONNECT_HOST: &str = "127.0.0.1";
 
 /// Default per-invoke bounded wait (ms) — parity with
@@ -82,7 +82,7 @@ pub const KE_OPERATION_FAMILIES: [&str; 6] = [
 /// own list in `nexus-spoke-adapter` (`manifest::LOCAL_CAPABILITIES`); the
 /// two compositions are deliberately separate single sources.
 #[must_use]
-pub fn tools_only_capabilities(tool_ids: &[String]) -> Vec<String> {
+pub(crate) fn tools_only_capabilities(tool_ids: &[String]) -> Vec<String> {
     let mut capabilities = vec![CAPABILITY_SPOKE_BASELINE.to_owned()];
     capabilities.extend(tool_ids.iter().cloned());
     capabilities

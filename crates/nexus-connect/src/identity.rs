@@ -24,7 +24,7 @@ const DAEMON_IDENTITY_FILE: &str = "daemon_identity.key";
 
 /// Path of the persistent daemon-side Connect identity seed.
 #[must_use]
-pub fn daemon_identity_key_path(home: &Path) -> std::path::PathBuf {
+pub(crate) fn daemon_identity_key_path(home: &Path) -> std::path::PathBuf {
     nexus_home_layout::connect_dir(home).join(DAEMON_IDENTITY_FILE)
 }
 
