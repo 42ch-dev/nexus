@@ -79,7 +79,7 @@ function useErrorToast() {
   };
 }
 
-export interface RunIdeaArgs {
+interface RunIdeaArgs {
   creatorId: string;
   presetId: string;
   idea: string;
@@ -111,7 +111,7 @@ export function useRunStrategy() {
   });
 }
 
-export interface SteerIdeaArgs {
+interface SteerIdeaArgs {
   scheduleId: string;
   idea: string;
 }

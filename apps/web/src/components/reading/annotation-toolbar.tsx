@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { TextSelection } from './use-text-selection';
 
-export interface AnnotationToolbarProps {
+interface AnnotationToolbarProps {
   position: { x: number; y: number } | null;
   selection: TextSelection | null;
   onHighlight: () => void;

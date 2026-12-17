@@ -13,7 +13,7 @@ import type { ReadingChromeProfile } from '@/lib/reading-chrome';
 export type NodeProps<T extends HTMLElement, Extra = object> = React.HTMLAttributes<T> &
   Extra & { node?: unknown };
 
-export type HeadingProps = NodeProps<
+type HeadingProps = NodeProps<
   HTMLHeadingElement,
   { level?: 1 | 2 | 3 | 4 | 5 | 6 }
 >;

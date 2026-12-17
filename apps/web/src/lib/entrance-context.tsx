@@ -31,7 +31,7 @@ interface EntranceContextValue {
 
 const EntranceContext = createContext<EntranceContextValue | null>(null);
 
-export interface EntranceProviderProps {
+interface EntranceProviderProps {
   children: ReactNode;
   /** Override the initial value (tests). */
   initialEntrance?: EntranceId;

@@ -54,7 +54,7 @@ const SetConnectionConfigContext = createContext<
 >(null);
 const FingerprintGateContext = createContext<ResumeFingerprintGateState | null>(null);
 
-export interface ClientProviderProps {
+interface ClientProviderProps {
   /** Override the NexusClient (tests). If omitted, the factory selects. */
   client?: NexusClient;
   /** Override desktop capabilities (tests). `null` hides desktop affordances. */

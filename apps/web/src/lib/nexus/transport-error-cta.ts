@@ -45,7 +45,7 @@ function secondaryCtaFor(kind: TransportErrorKind): TransportCtaKind | null {
   }
 }
 
-export interface TransportErrorCopy {
+interface TransportErrorCopy {
   /** Caller-owned headline (primitive `title` prop). */
   title: string;
   /** Caller-owned body (primitive `body` prop). */

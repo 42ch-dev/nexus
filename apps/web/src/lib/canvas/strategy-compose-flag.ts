@@ -17,7 +17,7 @@ import type { EntranceId } from '@/components/layout/entrance-registry';
 /** Browser persistence key — `nexus-` convention like `nexus-web-locale`. */
 export const COMPOSE_FLAG_STORAGE_KEY = 'nexus-flag-strategy-canvas-compose';
 
-export type ComposeFlagSelection = 'on' | 'off';
+type ComposeFlagSelection = 'on' | 'off';
 
 /** D14 audience default: developer entrance stages compose, content-creator does not. */
 export function defaultComposeFlagFor(entrance: EntranceId): boolean {

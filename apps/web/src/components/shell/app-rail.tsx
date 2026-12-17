@@ -16,7 +16,7 @@ import { useEntrance } from '@/lib/entrance-context';
 import { useToast } from '@/lib/use-toast';
 import { cn } from '@/lib/utils';
 
-export interface AppRailProps {
+interface AppRailProps {
   /** Test/Storybook injection seam — defaults to the entrance registry. */
   apps?: readonly AppDef[];
 }

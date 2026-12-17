@@ -19,7 +19,7 @@ const OPEN_FINDING_STATUSES = 'open,triaged,in_review';
 /** Broad page so neighbor resolution covers most manuscripts in one page. */
 const NEIGHBOR_PAGE_LIMIT = 200;
 
-export interface ChapterNeighbors {
+interface ChapterNeighbors {
   /** All loaded chapters for the Work, in server order. */
   chapters: ChapterSummary[];
   /** Immediately preceding chapter relative to the current one, or null. */

@@ -41,7 +41,7 @@ function writeStoredCreatorId(id: string | null): void {
   }
 }
 
-export interface ActiveCreatorProviderProps {
+interface ActiveCreatorProviderProps {
   children: ReactNode;
   initialCreatorId?: string | null;
 }

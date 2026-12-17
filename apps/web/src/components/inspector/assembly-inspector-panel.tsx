@@ -20,7 +20,7 @@ import { BudgetBlock } from './budget-block';
 import { DirectiveStatusBlock } from './directive-status-block';
 import { SlotMapBlock } from './slot-map-block';
 
-export interface AssemblyInspectorPanelProps {
+interface AssemblyInspectorPanelProps {
   packet: MomentInspectResponse;
   /** Batch B (T4) extension point — the directive set/clear form. */
   directiveActions?: React.ReactNode;

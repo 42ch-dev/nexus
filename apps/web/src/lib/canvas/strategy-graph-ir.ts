@@ -48,7 +48,7 @@ export interface SlotPatternSummary {
   effect_class: string | null;
 }
 
-export interface StrategyIrProjectionOptions {
+interface StrategyIrProjectionOptions {
   /** Slot node ids the author expanded; an expanded slot renders as a group with children. */
   expandedSlots?: ReadonlySet<string>;
   /** Pattern registry listing; supplies declared slots for the pinned pattern. */

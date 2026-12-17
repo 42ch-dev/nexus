@@ -22,7 +22,7 @@ import type { SimulationTrajectory, WorkflowDocument } from '@42ch/nexus-contrac
 
 import { useNexusClient } from '@/lib/client-context';
 
-export interface SimulationSnapshot {
+interface SimulationSnapshot {
   trajectory: SimulationTrajectory;
   /** Canonical identity of the document the trajectory was walked from. */
   identity: string;
@@ -54,7 +54,7 @@ function sameDocument(snapshot: SimulationSnapshot, doc: WorkflowDocument): bool
   return identityOf(doc) === snapshot.identity;
 }
 
-export interface SimulationState {
+interface SimulationState {
   status: SimulationStatus;
   isStale: boolean;
   trajectory: SimulationTrajectory | null;

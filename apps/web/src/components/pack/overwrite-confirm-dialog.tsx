@@ -19,7 +19,7 @@ import { AlertTriangle } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 
-export interface OverwriteConfirmDialogProps {
+interface OverwriteConfirmDialogProps {
   open: boolean;
   overwriteCount?: number;
   onConfirm: () => void;

@@ -105,7 +105,7 @@ export type RunObservationPhase =
   | 'terminal'
   | 'error';
 
-export interface RunObservationState {
+interface RunObservationState {
   /** Current phase of the observed run's stream. */
   phase: RunObservationPhase;
   /**

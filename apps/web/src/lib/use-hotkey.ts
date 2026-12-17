@@ -34,7 +34,7 @@
  */
 import { useEffect, useRef } from 'react';
 
-export interface UseHotkeyOptions {
+interface UseHotkeyOptions {
   /** Call `event.preventDefault()` when the hotkey matches. Default: `true`. */
   readonly preventDefault?: boolean;
 }

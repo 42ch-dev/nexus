@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Button, Input, Label } from '@42ch/nexus-ui';
 
-export interface WorkspacePathFieldProps {
+interface WorkspacePathFieldProps {
   /** Required — `label htmlFor` ↔ readonly `Input` a11y association. */
   id: string;
   /** Display value. */

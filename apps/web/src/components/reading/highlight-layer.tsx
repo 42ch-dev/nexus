@@ -17,7 +17,7 @@ import { rangeFromOffsets } from './use-text-selection';
 
 type ReadingAnnotationColor = ReadingAnnotation['color'];
 
-export interface HighlightLayerProps {
+interface HighlightLayerProps {
   annotations: ReadingAnnotation[];
   /** Plain-text body length used for drift detection. */
   bodyLength: number;

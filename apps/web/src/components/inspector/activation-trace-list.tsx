@@ -26,7 +26,7 @@ export type ActivationTraceEntryWithHop =
     hop_origin_entry_id?: string;
   };
 
-export interface ActivationTraceListProps {
+interface ActivationTraceListProps {
   trace: ActivationTraceEntryWithHop[];
   /** `entry_id` → slot id, derived from `MomentInspectResponse.slot_map`. */
   slotByEntry: ReadonlyMap<string, string>;
