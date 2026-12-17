@@ -18,7 +18,7 @@ import {
   CardTitle,
 } from '@42ch/nexus-ui';
 
-export type GlobalTimelineLayer = 'brief' | 'narrative';
+type GlobalTimelineLayer = 'brief' | 'narrative';
 
 export interface GlobalTimelineListRow {
   id: string;
@@ -30,15 +30,15 @@ export interface GlobalTimelineListRow {
   href?: string;
 }
 
-export type GlobalTimelineListState = 'ready' | 'empty' | 'loading' | 'error';
+type GlobalTimelineListState = 'ready' | 'empty' | 'loading' | 'error';
 
-export type RenderGlobalTimelineRow = (
+type RenderGlobalTimelineRow = (
   row: GlobalTimelineListRow,
   className: string,
   content: ReactNode,
 ) => ReactNode;
 
-export interface GlobalTimelineListChromeProps {
+interface GlobalTimelineListChromeProps {
   title: string;
   description: string;
   listAriaLabel: string;

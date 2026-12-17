@@ -15,7 +15,7 @@ import { HubCard } from './hub-card';
 import type { BadgeProps } from '@/components/ui/badge';
 
 /** One session reduced to the fields the card renders. */
-export interface SessionCardView {
+interface SessionCardView {
   /** Full contract id — carried in the run-view href. */
   sessionId: string;
   /** `shortId(session_id)` — the visible title. */
@@ -43,9 +43,9 @@ export interface SessionCardLinkArgs {
 }
 
 /** Caller-owned link element (`<Link>` in the app, `<a>` in the gallery). */
-export type SessionCardLinkRenderer = (args: SessionCardLinkArgs) => ReactNode;
+type SessionCardLinkRenderer = (args: SessionCardLinkArgs) => ReactNode;
 
-export interface SessionCardChromeProps {
+interface SessionCardChromeProps {
   card: SessionCardView;
   copy: SessionCardCopy;
   renderLink: SessionCardLinkRenderer;

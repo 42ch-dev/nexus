@@ -1,6 +1,6 @@
 import { Button } from '@42ch/nexus-ui';
 
-export interface SettingsSetupSectionChromeProps {
+interface SettingsSetupSectionChromeProps {
   /** Called when the Re-run Setup CTA is clicked. */
   onReRunSetup?: () => void;
   /** Section title. Defaults to English "Setup". */

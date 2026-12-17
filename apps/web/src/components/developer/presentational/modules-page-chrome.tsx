@@ -19,7 +19,7 @@ import { EmptyState, ErrorState, LoadingState, UnavailableState } from '@/compon
 import { cn } from '@/lib/utils';
 
 /** List row — structural subset of the daemon's module summary. */
-export interface ModuleSummaryView {
+interface ModuleSummaryView {
   module_id: string;
   name: string;
   version: string;
@@ -29,7 +29,7 @@ export interface ModuleSummaryView {
 }
 
 /** Manifest panel — structural subset of the daemon's module detail. */
-export interface ModuleManifestView {
+interface ModuleManifestView {
   module_id: string;
   name: string;
   version: string;
@@ -97,7 +97,7 @@ export interface ModuleDetailCopy {
 }
 
 /** The list query, reduced to what the chrome renders. */
-export interface ModulesListView {
+interface ModulesListView {
   items?: readonly ModuleSummaryView[];
   isLoading: boolean;
   isError: boolean;
@@ -107,7 +107,7 @@ export interface ModulesListView {
   onRefresh: () => void;
 }
 
-export interface ModulesPageChromeProps {
+interface ModulesPageChromeProps {
   copy: ModulesPageCopy;
   list: ModulesListView;
   selectedId: string | null;
@@ -228,7 +228,7 @@ export function ModulesPageChrome({
 }
 
 /** The detail query, reduced to what the manifest panel renders. */
-export interface ModuleDetailView {
+interface ModuleDetailView {
   data?: ModuleManifestView | null;
   isLoading: boolean;
   isError: boolean;
@@ -236,7 +236,7 @@ export interface ModuleDetailView {
   onRetry: () => void;
 }
 
-export interface ModuleDetailChromeProps {
+interface ModuleDetailChromeProps {
   copy: ModuleDetailCopy;
   detail: ModuleDetailView;
   /** The Run Studio mount point; the wiring owns its queries and state. */

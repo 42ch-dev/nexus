@@ -23,7 +23,7 @@
  */
 import { BookMarked, Flag, Hourglass, Milestone } from 'lucide-react';
 
-export interface TimelineBriefEraChromeProps {
+interface TimelineBriefEraChromeProps {
   title: string;
   blockTypeLabel: string;
   /**
@@ -104,7 +104,7 @@ export function TimelineBriefEraChrome({
   );
 }
 
-export interface TimelineEventChromeProps {
+interface TimelineEventChromeProps {
   title: string;
   blockTypeLabel: string;
   occurredAtHint: string | null;
@@ -157,7 +157,7 @@ export function TimelineEventChrome({
   );
 }
 
-export interface TimelineKeyBlockChromeProps {
+interface TimelineKeyBlockChromeProps {
   title: string;
   blockTypeLabel: string;
   sourceAnchorLabel: string;
@@ -196,7 +196,7 @@ export function TimelineKeyBlockChrome({
   );
 }
 
-export interface WorkTimelineNarrativeEventChromeProps {
+interface WorkTimelineNarrativeEventChromeProps {
   title: string;
   eventId: string;
   chapterAnchor: string | null;
@@ -257,7 +257,7 @@ export function WorkTimelineNarrativeEventChrome({
   );
 }
 
-export interface WorkTimelineMomentSceneChromeProps {
+interface WorkTimelineMomentSceneChromeProps {
   title: string;
   sceneId: string;
   manuscriptAnchorLabel: string | null;
@@ -308,7 +308,7 @@ export function WorkTimelineMomentSceneChrome({
   );
 }
 
-export interface WorkTimelineMomentBeatChromeProps {
+interface WorkTimelineMomentBeatChromeProps {
   title: string;
   manuscriptAnchorLabel: string | null;
   status?: string;

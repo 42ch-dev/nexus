@@ -10,7 +10,7 @@ import { Link } from 'react-router';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
-export interface HubCardProps {
+interface HubCardProps {
   /** Stable test-id stem (`service` → `hub-card-service`). */
   id: string;
   /** Title text, or a node when the owning surface needs inline markup. */

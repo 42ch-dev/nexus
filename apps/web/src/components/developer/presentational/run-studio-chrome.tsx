@@ -35,7 +35,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { ErrorState, LoadingState } from '@/components/ui/states';
 
-export interface RunStudioWorldView {
+interface RunStudioWorldView {
   options: readonly { world_id: string; title: string }[];
   value: string;
   onChange: (worldId: string) => void;
@@ -44,7 +44,7 @@ export interface RunStudioWorldView {
   onRetry: () => void;
 }
 
-export interface RunStudioFormView {
+interface RunStudioFormView {
   schema: InvocationSchema | null | undefined;
   requiredKeyBlockTypes?: string[];
   values: Record<string, unknown>;
@@ -58,7 +58,7 @@ export interface RunStudioFormView {
   graph: { isLoading: boolean; isError: boolean; onRetry: () => void } | null;
 }
 
-export interface RunStudioAdvancedView {
+interface RunStudioAdvancedView {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   json: string;
@@ -67,7 +67,7 @@ export interface RunStudioAdvancedView {
   error: string | null;
 }
 
-export interface RunStudioRunView {
+interface RunStudioRunView {
   pending: boolean;
   canRun: boolean;
   onRun: () => void;
@@ -77,7 +77,7 @@ export interface RunStudioRunView {
   onDetailRetry: () => void;
 }
 
-export interface RunStudioProposalView {
+interface RunStudioProposalView {
   /** Inspected run (fresh POST response or detail read); `null` → no inspector. */
   run: {
     /** Short correlation id, caller-shortened for display. */
@@ -93,7 +93,7 @@ export interface RunStudioProposalView {
   onDiscard: () => void;
 }
 
-export interface RunStudioRunsView {
+interface RunStudioRunsView {
   rows: RunTableRow[];
   copy: RunsTableCopy;
   isLoading: boolean;
@@ -163,7 +163,7 @@ export interface RunStudioCopy {
   proposalsCopy: ProposalSectionsCopy;
 }
 
-export interface RunStudioChromeProps {
+interface RunStudioChromeProps {
   copy: RunStudioCopy;
   world: RunStudioWorldView;
   form: RunStudioFormView;

@@ -39,7 +39,7 @@ export interface ValidatePresetResultView {
   stateSuffix?: string;
 }
 
-export interface ValidatePresetDialogChromeProps {
+interface ValidatePresetDialogChromeProps {
   copy: ValidatePresetCopy;
   path: string;
   onPathChange: (value: string) => void;
