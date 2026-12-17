@@ -36,10 +36,10 @@ import { compareSemVer, isReleaseSemVer } from "./semver.mjs";
 import { runGit } from "./assert-version-greater.mjs";
 
 /** Changelog file bootstrapped by the release-flow work (baseline marker). */
-export const CHANGELOG_PATH = "CHANGELOG.md";
+const CHANGELOG_PATH = "CHANGELOG.md";
 
 /** Conventional-commit groups, in rendering order. */
-export const GROUPS = [
+const GROUPS = [
   { heading: "Features", types: ["feat"] },
   { heading: "Fixes", types: ["fix"] },
   {
