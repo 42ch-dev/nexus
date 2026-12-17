@@ -1011,7 +1011,7 @@ function readString(value: unknown): string | undefined {
  * `canon` state project onto the Narrative layer (plan Global Constraints
  * merge discipline; the T1 route filters server-side, this re-enforces).
  */
-export function isMergeableComputeEvent(event: TimelineEventInfo): boolean {
+function isMergeableComputeEvent(event: TimelineEventInfo): boolean {
   return event.event_type === 'compute_result' && event.status === 'canon';
 }
 
@@ -1023,9 +1023,8 @@ export function isMergeableComputeEvent(event: TimelineEventInfo): boolean {
  *
  * `affectedEntries` resolves `affected_key_block_ids` against the map
  * (unknown ids fall back to the id itself — honest).
- * Exported for unit tests; consumed by `mergeComputeEvents`.
  */
-export function buildComputeNodePayload(
+function buildComputeNodePayload(
   event: TimelineEventInfo,
   graphById: ReadonlyMap<string, string>,
   moduleNames?: ReadonlyMap<string, string>,
@@ -1075,7 +1074,7 @@ export function buildComputeNodePayload(
  * compute undated base could land on top of it whenever
  * `datedComputeCount < kbUndatedCount`).
  */
-export function mergeComputeEvents(
+function mergeComputeEvents(
   events: TimelineEventInfo[],
   graph: TimelineGraph,
   kbDatedCount: number,

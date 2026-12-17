@@ -14,7 +14,7 @@ import { useWorldKbGraph } from '@/lib/canvas/use-world-kb-data';
 import type { ChapterSummary } from '@42ch/nexus-contracts';
 
 /** Non-terminal finding statuses (open + triaged + in_review). */
-export const OPEN_FINDING_STATUSES = 'open,triaged,in_review';
+const OPEN_FINDING_STATUSES = 'open,triaged,in_review';
 
 /** Broad page so neighbor resolution covers most manuscripts in one page. */
 const NEIGHBOR_PAGE_LIMIT = 200;

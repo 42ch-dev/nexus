@@ -24,7 +24,7 @@ export type WorkProfile = 'novel' | 'essay' | 'game_bible' | 'script';
  * first entry is the dialog's display default (the field is still omitted on
  * an untouched form so the daemon stores NULL; see the dialog).
  */
-export const WORK_PROFILE_VALUES = [
+const WORK_PROFILE_VALUES = [
   'novel',
   'essay',
   'game_bible',
@@ -32,7 +32,7 @@ export const WORK_PROFILE_VALUES = [
 ] as const satisfies readonly WorkProfile[];
 
 /** Human-readable labels keyed by wire value. */
-export const WORK_PROFILE_LABELS: Record<WorkProfile, string> = {
+const WORK_PROFILE_LABELS: Record<WorkProfile, string> = {
   novel: 'Novel',
   essay: 'Essay',
   game_bible: 'Game Bible',

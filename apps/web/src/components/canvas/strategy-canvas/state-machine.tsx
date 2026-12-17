@@ -4,12 +4,10 @@
  * panel, steering artifacts list, and the edit-form shape used by the three
  * inspector sections.
  */
-import { type Node } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ScrollText } from 'lucide-react';
 
 import type { IdeaArtifact } from '@/components/canvas/idea-input';
-import type { StrategyNodeData } from '@/lib/canvas/strategy-graph';
 import type { PresetState } from '@/lib/canvas/preset-yaml';
 
 export type Section = 'state' | 'transition' | 'prompt';
@@ -125,13 +123,4 @@ export function ArtifactsList({ artifacts }: { artifacts: IdeaArtifact[] }) {
       )}
     </section>
   );
-}
-
-export function selectedStateOf(
-  selected: Node | null,
-  states: PresetState[] | undefined,
-): PresetState | undefined {
-  if (!selected || !states) return undefined;
-  const stateId = (selected.data as StrategyNodeData).stateId;
-  return states.find((s) => s.id === stateId);
 }

@@ -2,7 +2,7 @@ import type { NarrativeWorldState } from '@42ch/nexus-contracts';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
-export const ALL_WORLDS = null;
+const ALL_WORLDS = null;
 
 export function countFragmentsByWorld(fragments: { world_id?: string | null }[]): Record<string, number> {
   const counts: Record<string, number> = {};
@@ -14,7 +14,7 @@ export function countFragmentsByWorld(fragments: { world_id?: string | null }[])
   return counts;
 }
 
-export function worldOptionLabel(
+function worldOptionLabel(
   world: NarrativeWorldState,
   fragmentCount: number,
   t: TFunction<'memory'>,

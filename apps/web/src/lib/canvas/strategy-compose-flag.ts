@@ -14,8 +14,6 @@ import { useSyncExternalStore } from 'react';
 import { useEntrance } from '@/lib/entrance-context';
 import type { EntranceId } from '@/components/layout/entrance-registry';
 
-export const STRATEGY_CANVAS_COMPOSE_FLAG = 'strategy_canvas_compose';
-
 /** Browser persistence key — `nexus-` convention like `nexus-web-locale`. */
 export const COMPOSE_FLAG_STORAGE_KEY = 'nexus-flag-strategy-canvas-compose';
 
@@ -36,19 +34,10 @@ export function resolveComposeFlag(
   return defaultComposeFlagFor(entrance);
 }
 
-export function readStoredComposeFlag(): ComposeFlagSelection | null {
+function readStoredComposeFlag(): ComposeFlagSelection | null {
   if (typeof window === 'undefined') return null;
   const value = window.localStorage.getItem(COMPOSE_FLAG_STORAGE_KEY);
   return value === 'on' || value === 'off' ? value : null;
-}
-
-export function writeStoredComposeFlag(selection: ComposeFlagSelection | null): void {
-  if (typeof window === 'undefined') return;
-  if (selection === null) {
-    window.localStorage.removeItem(COMPOSE_FLAG_STORAGE_KEY);
-  } else {
-    window.localStorage.setItem(COMPOSE_FLAG_STORAGE_KEY, selection);
-  }
 }
 
 function subscribe(onStoreChange: () => void): () => void {

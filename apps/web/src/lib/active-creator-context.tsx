@@ -85,7 +85,7 @@ export function ActiveCreatorProvider({
   );
 }
 
-export function useDefaultProfileAutoSelect(
+function useDefaultProfileAutoSelect(
   activeCreatorId: string | null,
   setActiveCreatorId: (id: string | null) => void,
 ) {

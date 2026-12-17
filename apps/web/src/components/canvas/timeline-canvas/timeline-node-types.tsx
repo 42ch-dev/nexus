@@ -209,7 +209,7 @@ export const TimelineKeyBlockNode = memo(function TimelineKeyBlockNode({
  * with `TimelineEventNode` (worldkb spine + narrative accents); the Cpu icon,
  * "Compute result" kind pill, and provenance chip carry the distinction.
  */
-export const TimelineComputeResultNode = memo(function TimelineComputeResultNode({
+const TimelineComputeResultNode = memo(function TimelineComputeResultNode({
   data,
   selected,
   dragging,

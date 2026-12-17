@@ -122,7 +122,7 @@ const COMMON_NAV_GROUPS: readonly ShellNavGroup[] = [
   MEMORY_GROUP,
 ];
 
-export const ENTRANCE_DESCRIPTORS: readonly EntranceDescriptor[] = [
+const ENTRANCE_DESCRIPTORS: readonly EntranceDescriptor[] = [
   {
     id: 'content-creator',
     layoutLabel: 'Create',

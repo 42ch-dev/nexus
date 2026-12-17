@@ -67,7 +67,7 @@ function stateTone(key: SessionStateKey | null): AgentSessionView['stateTone'] {
   }
 }
 
-export function toAgentSessionView(
+function toAgentSessionView(
   session: AgentHostSessionSummary,
   stateLabel: (key: SessionStateKey | 'unknown') => string,
 ): AgentSessionView {

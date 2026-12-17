@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils';
 
 export type WorldLayer = 'brief' | 'narrative' | 'moment';
 
-export const WORLD_LAYERS: readonly WorldLayer[] = ['brief', 'narrative', 'moment'];
+const WORLD_LAYERS: readonly WorldLayer[] = ['brief', 'narrative', 'moment'];
 
 /** Derive the active layer from `?layer=`; anything unknown defaults to Brief. */
 export function parseWorldLayer(raw: string | null): WorldLayer {

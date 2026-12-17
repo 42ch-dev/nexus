@@ -222,7 +222,7 @@ export function validateRuleForm(state: RuleFormState): Partial<Record<RuleFormE
  * Build the AR-2 constraint carrier for the selected family. Returns `null`
  * when no family is chosen (validation rejects that state first).
  */
-export function buildConstraintCarrier(state: RuleFormState): Record<string, unknown> | null {
+function buildConstraintCarrier(state: RuleFormState): Record<string, unknown> | null {
   switch (state.family) {
     case 'module_presence':
     case 'module_absence':

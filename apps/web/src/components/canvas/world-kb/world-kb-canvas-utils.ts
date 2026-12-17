@@ -58,7 +58,7 @@ export function patchFromForm(form: EntityEditForm, dirty: EntityField[], dialec
   return patch;
 }
 
-export function safeJson(text: string): Record<string, unknown> | undefined {
+function safeJson(text: string): Record<string, unknown> | undefined {
   try {
     return JSON.parse(text);
   } catch {

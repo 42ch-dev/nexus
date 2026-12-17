@@ -34,7 +34,7 @@ export interface AgentChoice {
 }
 
 /** Installed, picker-visible scan rows in scan order (recommended = first). */
-export function buildAgentChoices(entries: AgentScanEntry[]): AgentChoice[] {
+function buildAgentChoices(entries: AgentScanEntry[]): AgentChoice[] {
   const items = resolveCatalogItems(entries);
   return items
     .map((item, index) => ({ pickerId: item.pickerId, entry: entries[index]!, item }))

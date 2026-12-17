@@ -37,7 +37,7 @@ export interface RelationshipForm {
 
 export type RelationshipFormErrors = Partial<Record<keyof RelationshipForm, string>>;
 
-export function formFromRelationship(rel: WorldKbRelationshipProjection): RelationshipForm {
+function formFromRelationship(rel: WorldKbRelationshipProjection): RelationshipForm {
   return {
     sourceEntityId: rel.source_entity_id,
     targetEntityId: rel.target_entity_id,

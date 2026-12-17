@@ -283,7 +283,7 @@ const CHILD_ORIGIN_X = 8;
 const CHILD_ORIGIN_Y = 40;
 const CHILD_ROW_Y = 56;
 
-export function layoutSceneNodes(
+function layoutSceneNodes(
   workId: string,
   fixture: SceneBeatFixturePayload | undefined,
   chapterIds: Set<number>,
@@ -329,7 +329,7 @@ export function layoutSceneNodes(
  * whose `sceneId` is not in `emittedSceneIds` (scene filtered out or missing)
  * are skipped so the projection never emits a dangling `parentId`.
  */
-export function layoutBeatNodes(
+function layoutBeatNodes(
   workId: string,
   fixture: SceneBeatFixturePayload | undefined,
   emittedSceneIds: Set<string>,
