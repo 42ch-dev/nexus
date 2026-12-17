@@ -30,7 +30,7 @@ interface RequestDetailsLike {
 
 export const AUTH_HEADER = 'x-api-key';
 /** Auth is injected only for daemon API calls under this path prefix. */
-export const AUTH_PATH_PREFIX = '/v1/daemon/';
+const AUTH_PATH_PREFIX = '/v1/daemon/';
 /** Only fetch/XHR may carry the credential; never images, media, etc. */
 const AUTH_RESOURCE_TYPES: Record<string, true> = { xhr: true, fetch: true };
 

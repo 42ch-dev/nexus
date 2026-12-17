@@ -35,12 +35,12 @@ export const READINESS_DEADLINE_MS = 15_000;
 /** Per-request probe timeout inside that deadline. */
 export const PROBE_REQUEST_TIMEOUT_MS = 2_000;
 /** Bound on waiting for a stopped attached service to release its port. */
-export const PORT_RELEASE_DEADLINE_MS = 3_000;
+const PORT_RELEASE_DEADLINE_MS = 3_000;
 /**
  * Remainder of the frozen 30s `reset_local_database` invoke budget after the 5s
  * close and the 15s restart readiness window.
  */
-export const NATIVE_RESET_TIMEOUT_MS = 10_000;
+const NATIVE_RESET_TIMEOUT_MS = 10_000;
 /** Poll cadence: 100ms for the first second, then 250ms. */
 const PROBE_FAST_INTERVAL_MS = 100;
 const PROBE_SLOW_INTERVAL_MS = 250;
@@ -51,7 +51,7 @@ const RECORD_SEGMENTS = ['.nexus42', 'run', 'service.json'] as const;
 
 export type UtilityOperation = 'start' | 'close' | 'reset-local-state';
 
-export const UTILITY_OPERATIONS: readonly UtilityOperation[] = ['start', 'close', 'reset-local-state'];
+const UTILITY_OPERATIONS: readonly UtilityOperation[] = ['start', 'close', 'reset-local-state'];
 
 export interface UtilityRequest {
   generation: number;
@@ -83,8 +83,6 @@ export interface UtilityCrashedMessage {
   type: 'utility-crashed';
   message: string;
 }
-
-export type UtilityMessage = UtilityReply | ServiceReadyMessage | UtilityReadyMessage | UtilityCrashedMessage;
 
 const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -139,7 +137,7 @@ export function utilityErr(generation: number, request_id: string, code: string,
   return { generation, request_id, ok: false, error: { code, message } };
 }
 
-export function isUtilityReply(raw: unknown): raw is UtilityReply {
+function isUtilityReply(raw: unknown): raw is UtilityReply {
   if (!raw || typeof raw !== 'object') return false;
   const body = raw as Partial<UtilityReply>;
   return (
@@ -149,7 +147,7 @@ export function isUtilityReply(raw: unknown): raw is UtilityReply {
   );
 }
 
-export function isServiceReadyMessage(raw: unknown): raw is ServiceReadyMessage {
+function isServiceReadyMessage(raw: unknown): raw is ServiceReadyMessage {
   return (
     !!raw &&
     typeof raw === 'object' &&
@@ -160,7 +158,7 @@ export function isServiceReadyMessage(raw: unknown): raw is ServiceReadyMessage 
   );
 }
 
-export function isUtilityCrashedMessage(raw: unknown): raw is UtilityCrashedMessage {
+function isUtilityCrashedMessage(raw: unknown): raw is UtilityCrashedMessage {
   return !!raw && typeof raw === 'object' && 'type' in raw && raw.type === 'utility-crashed';
 }
 
@@ -169,7 +167,7 @@ export function isUtilityCrashedMessage(raw: unknown): raw is UtilityCrashedMess
  * boundary. The service constructs it through the schema-derived builder; this
  * only refuses a frame that cannot be that record (no schema fork).
  */
-export function assertDiscoveryShape(raw: unknown): CoreServiceDiscovery {
+function assertDiscoveryShape(raw: unknown): CoreServiceDiscovery {
   if (!raw || typeof raw !== 'object') {
     throw utilityError('invalid_input', 'service discovery must be an object');
   }

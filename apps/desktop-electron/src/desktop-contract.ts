@@ -34,16 +34,15 @@ export const MAX_STATUS_BYTES = 4 * 1024; // status event frame
 export const MAX_DIAGNOSTIC_BYTES = 2 * 1024; // status detail tail
 export const MAX_PATH_BYTES = 4096;
 export const MAX_URL_BYTES = 8192;
-export const MAX_CREATOR_ID_BYTES = 256;
-export const MAX_AGENT_NAME_BYTES = 256;
-export const MAX_LAUNCH_COMMAND_BYTES = 8192;
-export const MAX_CONNECTION_JSON_BYTES = 64 * 1024;
+const MAX_CREATOR_ID_BYTES = 256;
+const MAX_AGENT_NAME_BYTES = 256;
+const MAX_LAUNCH_COMMAND_BYTES = 8192;
+const MAX_CONNECTION_JSON_BYTES = 64 * 1024;
 
 export const MAX_ACTIVE_CALLS = 32;
 export const MAX_QUEUED_CALLS = 16;
 export const MAX_QUEUED_BYTES = MAX_REQUEST_BYTES;
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-export const LIFECYCLE_RESTART_TIMEOUT_MS = 25_000;
 
 const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -489,7 +488,7 @@ const OPERATION_VALIDATORS: Record<DesktopOperation, PayloadValidator> = {
   toggle_maximize_window: (op, payload) => validateNullPayload(op, payload),
 };
 
-export function assertDesktopOperation(value: unknown): DesktopOperation {
+function assertDesktopOperation(value: unknown): DesktopOperation {
   if (
     typeof value !== 'string' ||
     !DESKTOP_OPERATIONS.includes(value as DesktopOperation)
@@ -675,7 +674,6 @@ export function isAllowedDesktopExternalUrl(url: unknown): boolean {
 
 export const DESKTOP_SCHEME = 'nexus';
 export const DESKTOP_HOST = 'app';
-export const DESKTOP_ORIGIN = 'nexus://app';
 
 export interface DesktopOriginOptions {
   /** Explicitly launched dev HMR on localhost:5173 only. */
