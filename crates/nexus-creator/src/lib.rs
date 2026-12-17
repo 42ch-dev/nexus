@@ -21,7 +21,7 @@ pub mod local_identity;
 
 pub use errors::CreatorError;
 
-pub use local_identity::{generate_anonymous_id, generate_local_id, is_valid_creator_id};
+pub use local_identity::{generate_local_id, is_valid_creator_id};
 
 pub use nexus_contracts::{
     CreatorId, CreatorStatus as ContractCreatorStatus,
