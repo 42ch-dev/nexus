@@ -18,7 +18,7 @@ import { Loader2, Play, RotateCcw, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useResumeStrategy, useRunStrategy, useSteerStrategy } from '@/lib/canvas/use-strategy-data';
 
-export type IdeaVerb = 'run' | 'steer' | 'resume';
+type IdeaVerb = 'run' | 'steer' | 'resume';
 
 export interface IdeaArtifact {
   id: string;
@@ -28,7 +28,7 @@ export interface IdeaArtifact {
   at: number;
 }
 
-export interface IdeaInputProps {
+interface IdeaInputProps {
   presetId: string;
   creatorId?: string;
   scheduleId?: string;

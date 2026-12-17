@@ -31,7 +31,7 @@ import type { SimulationStatus } from '@/lib/canvas/use-simulation-trajectory';
 import type { ApproveRenderState } from './hooks/use-approve-strategy';
 import type { ApplyRenderState } from './hooks/use-apply-strategy';
 
-export interface ApproveDisclosureProps {
+interface ApproveDisclosureProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Authoritative surface state: `'stale'` alone renders the stale banner. */

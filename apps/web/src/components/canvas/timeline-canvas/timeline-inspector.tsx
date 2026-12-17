@@ -303,7 +303,7 @@ function observerLabels(
   });
 }
 
-export interface TimelineInspectorProps {
+interface TimelineInspectorProps {
   node: Node<TimelineNodeData>;
   ctxRef: MutableRefObject<TimelineCanvasAdapterContext>;
 }

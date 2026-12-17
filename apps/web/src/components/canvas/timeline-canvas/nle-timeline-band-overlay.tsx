@@ -15,7 +15,7 @@ import {
   projectWorldTimelineNodesToNleTracks,
 } from './nle-timeline-projection';
 
-export type NleTimelineBandOverlayProps = {
+type NleTimelineBandOverlayProps = {
   nodes: Node[];
   surface: 'world' | 'work';
   activeLayer: 'brief' | 'narrative' | 'moment';

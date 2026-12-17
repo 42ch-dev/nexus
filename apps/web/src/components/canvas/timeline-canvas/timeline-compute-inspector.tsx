@@ -53,7 +53,7 @@ function buildParamsDigest(params: Record<string, unknown> | undefined): string 
   return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
-export interface TimelineComputeInspectorProps {
+interface TimelineComputeInspectorProps {
   node: Node<TimelineNodeData>;
   ctxRef: MutableRefObject<TimelineCanvasAdapterContext>;
 }

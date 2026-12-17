@@ -112,7 +112,7 @@ import { EraCreateDialog } from './era-create-dialog';
 import { ForkCreateDialog } from './fork-create-dialog';
 import { ForkLineageBadge } from './fork-lineage-badge';
 
-export interface TimelineCanvasProps {
+interface TimelineCanvasProps {
   worldId: string;
   /**
    * The fixture is captured by the adapter factory (alongside the active

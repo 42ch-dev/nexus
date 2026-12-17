@@ -50,7 +50,7 @@ import {
 } from './strategy-canvas/state-machine';
 import type { IdeaArtifact } from '@/components/canvas/idea-input';
 
-export interface StrategyCanvasProps {
+interface StrategyCanvasProps {
   presetId: string;
   onApproveCandidate?: () => void;
 }

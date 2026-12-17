@@ -117,7 +117,7 @@ export function sceneBeatPayloadFromOutline(
 }
 
 /** A pending canvas patch awaiting confirmation, captured for conflict replay. */
-export type PendingPatch =
+type PendingPatch =
   | { kind: 'structure'; request: OutlinePatchStructureRequest }
   | { kind: 'chapter'; chapter: number; request: OutlinePatchChapterRequest }
   | { kind: 'timeline'; request: TimelinePatchEventRequest };

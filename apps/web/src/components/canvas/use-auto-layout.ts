@@ -4,7 +4,7 @@ import type { Edge, Node } from '@xyflow/react';
 
 import type { CanvasSurfaceLayoutOptions } from './canvas-surface-adapter';
 
-export interface UseAutoLayoutResult<TNodeData extends Record<string, unknown>> {
+interface UseAutoLayoutResult<TNodeData extends Record<string, unknown>> {
   nodes: Node<TNodeData>[];
   isLayouting: boolean;
   relayout: () => void;

@@ -56,7 +56,7 @@ const SORT_KEY_WORDS: Record<SortKey, string> = {
   updated: 'timeline.altView.sortKey.updated',
 };
 
-export interface TimelineAltViewProps {
+interface TimelineAltViewProps {
   nodes: Node<TimelineNodeData>[];
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string) => void;

@@ -138,7 +138,7 @@ export function beatNodeId(beatId: string): string {
   return `beat:${beatId}`;
 }
 
-export interface OutlineGraphProjection {
+interface OutlineGraphProjection {
   nodes: Node[];
   edges: Edge[];
 }

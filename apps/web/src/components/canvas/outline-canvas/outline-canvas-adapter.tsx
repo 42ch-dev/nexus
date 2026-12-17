@@ -43,7 +43,7 @@ export interface OutlineSurfaceGraph {
   sceneBeatFixture: SceneBeatFixturePayload;
 }
 
-export type OutlineNodeData =
+type OutlineNodeData =
   | OutlineVolumeNodeData
   | OutlineChapterNodeData
   | OutlineSceneNodeData

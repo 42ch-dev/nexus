@@ -23,7 +23,7 @@ import { Button } from '@/components/ui';
 import { shortId } from '@/lib/format';
 import type { ForkLineage } from '@/api/queries';
 
-export interface ForkLineageBadgeProps {
+interface ForkLineageBadgeProps {
   lineage: ForkLineage;
   onOpenParent?: () => void;
   unavailable?: boolean;

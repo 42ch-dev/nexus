@@ -60,7 +60,7 @@ export interface StrategyCanvasAdapterContext {
   patterns?: PatternSummary[];
 }
 
-export type StrategyCanvasAdapter = CanvasSurfaceAdapter<StrategySurfaceGraph, StrategyNodeData, StrategyEdgeData>;
+type StrategyCanvasAdapter = CanvasSurfaceAdapter<StrategySurfaceGraph, StrategyNodeData, StrategyEdgeData>;
 
 /**
  * `projectGraph` performs the projection via `buildStrategyGraphFromIr` inside

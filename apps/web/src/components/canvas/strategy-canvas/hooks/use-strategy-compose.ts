@@ -46,14 +46,14 @@ export interface ComposeRefusal {
   details: Record<string, unknown>;
 }
 
-export interface UnboundSlot {
+interface UnboundSlot {
   slotNodeId: string;
   patternId: string;
   patternVersion: string;
   slots: string[];
 }
 
-export interface NestTarget {
+interface NestTarget {
   attachNodeId: string;
   package: { id: string; version: string };
 }

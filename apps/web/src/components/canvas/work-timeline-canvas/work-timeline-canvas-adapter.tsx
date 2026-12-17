@@ -95,7 +95,7 @@ import { workTimelineNodeTypes } from './work-timeline-node-types';
 import { renderWorkTimelineInspector } from './work-timeline-inspector';
 
 /** Single graph source — no wrapper, no join. Mirrors V1.122 §3.1. */
-export type WorkTimelineGraph = WorkOutline;
+type WorkTimelineGraph = WorkOutline;
 
 /**
  * Layer kind on the Work Timeline surface (architect §7.1 + V1.156 §3.3.3
@@ -165,7 +165,7 @@ export interface WorkTimelineNodeData {
  * labels (same as V1.108); the Work Timeline surface introduces NO new
  * edge types.
  */
-export type WorkTimelineEdgeData = {
+type WorkTimelineEdgeData = {
   [key: string]: unknown;
   relation: 'realizes_event' | 'foreshadows';
   sourceEventId?: string;

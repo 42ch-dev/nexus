@@ -34,7 +34,7 @@ import {
 import type { SceneBeatFixturePayload } from './graph-projection';
 import type { ChapterSummary, WorkOutline } from '@42ch/nexus-contracts';
 
-export interface OutlineAltViewProps {
+interface OutlineAltViewProps {
   outline: WorkOutline;
   chapters: ChapterSummary[];
   sceneBeatFixture?: SceneBeatFixturePayload;

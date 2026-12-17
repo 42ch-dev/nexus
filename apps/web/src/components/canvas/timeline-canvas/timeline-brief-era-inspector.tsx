@@ -71,7 +71,7 @@ function computeDirty(
   return dirty;
 }
 
-export interface TimelineBriefEraInspectorProps {
+interface TimelineBriefEraInspectorProps {
   node: Node<TimelineNodeData>;
   ctxRef: MutableRefObject<TimelineCanvasAdapterContext>;
 }

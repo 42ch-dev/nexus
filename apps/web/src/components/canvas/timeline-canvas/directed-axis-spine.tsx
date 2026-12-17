@@ -39,7 +39,7 @@ export type MomentSpineConfig = {
   }>;
 };
 
-export type DirectedAxisSpineConfig =
+type DirectedAxisSpineConfig =
   | BriefSpineConfig
   | NarrativeSpineConfig
   | MomentSpineConfig;

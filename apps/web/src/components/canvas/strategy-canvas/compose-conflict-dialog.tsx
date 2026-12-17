@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import type { ComposeConflict, ComposeRefusal } from './hooks/use-strategy-compose';
 
-export interface ComposeConflictDialogProps {
+interface ComposeConflictDialogProps {
   conflict: ComposeConflict | null;
   refusal: ComposeRefusal | null;
   onReload: () => void;
