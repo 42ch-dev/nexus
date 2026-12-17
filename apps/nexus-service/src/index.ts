@@ -26,7 +26,7 @@ function isConfirmedClosed(report: CoreCloseReport): boolean {
   return report.state === 'closed' && report.cleanup_confirmed;
 }
 
-export interface CloseOwnerOptions {
+interface CloseOwnerOptions {
   getServer: () => Server | undefined;
   closeCore: () => Promise<CoreCloseReport>;
   /** Total wall-clock budget for one close attempt. */

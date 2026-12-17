@@ -4,14 +4,14 @@ import { isLoopbackBindHost } from './bind.js';
 import type { AuthSessionStore } from './auth-session.js';
 import type { ResolvedServiceConfig } from './config.js';
 
-export type AuthMode = 'keyed_all' | 'keyless_localhost';
+type AuthMode = 'keyed_all' | 'keyless_localhost';
 
 export interface AuthDecision {
   ok: true;
   scheme: 'api_key' | 'loopback_bypass' | 'session_cookie';
 }
 
-export interface AuthFailure {
+interface AuthFailure {
   ok: false;
   status: number;
   code: string;
@@ -19,7 +19,7 @@ export interface AuthFailure {
   details?: Record<string, unknown>;
 }
 
-export type AuthResult = AuthDecision | AuthFailure;
+type AuthResult = AuthDecision | AuthFailure;
 
 export function authMode(config: ResolvedServiceConfig): AuthMode {
   return config.apiKey ? 'keyed_all' : 'keyless_localhost';

@@ -113,18 +113,18 @@ export interface DomainRoute {
 }
 
 /** A family handler's success payload plus its retained status override. */
-export type DomainResult =
+type DomainResult =
   | { status?: number; body: unknown }
   | { kind: 'sse'; run: (res: ServerResponse) => Promise<void> };
 
 
 export type RouteTier = 'unguarded' | 'tier1' | 'tier2' | 'provider_stream';
 
-export type RouteHandlerResult =
+type RouteHandlerResult =
   | { kind: 'json'; body: unknown; status?: number }
   | { kind: 'sse'; run: (res: ServerResponse) => Promise<void> };
 
-export interface RouteMatch {
+interface RouteMatch {
   tier: RouteTier;
   worldId?: string;
   sessionId?: string;
