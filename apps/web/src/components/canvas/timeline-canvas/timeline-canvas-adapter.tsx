@@ -1023,7 +1023,6 @@ function isMergeableComputeEvent(event: TimelineEventInfo): boolean {
  *
  * `affectedEntries` resolves `affected_key_block_ids` against the map
  * (unknown ids fall back to the id itself — honest).
- * Exported for unit tests; consumed by `mergeComputeEvents`.
  */
 function buildComputeNodePayload(
   event: TimelineEventInfo,
