@@ -378,6 +378,24 @@ describe('discovery-lifecycle (P5-T4)', () => {
     assert.equal(readRecord(home), null);
   });
 
+  test('a planted FIFO record does not block reads or removal', { skip: process.platform === 'win32' }, async () => {
+    const { readPublishedDiscovery, removeOwnedDiscovery } = await import(join(serviceRoot, 'dist', 'discovery.js'));
+    const home = emptyHome();
+    const service = await startServiceAt(home);
+    const recordPath = join(home, '.nexus42', 'run', 'service.json');
+    const instanceId = service.discovery.instance_id;
+    try {
+      rmSync(recordPath, { force: true });
+      const fifo = spawnSync('mkfifo', [recordPath]);
+      assert.equal(fifo.status, 0, 'FIFO fixture created');
+      assert.equal(readPublishedDiscovery(home), null, 'a FIFO record is not read and does not block');
+      assert.deepEqual(await removeOwnedDiscovery(instanceId), { removed: false, reason: 'not_owner' });
+      assert.equal(existsSync(recordPath), true, 'planted FIFO is not unlinked');
+    } finally {
+      await closeServiceBounded(service);
+    }
+  });
+
   function writeLockFile(path, token, pid) {
     writeFileSync(
       path,

@@ -246,8 +246,9 @@ type PublishedDiscoveryRead =
   | { status: 'record'; record: CoreServiceDiscovery | null };
 
 /**
- * Read the published record through one descriptor: open with O_NOFOLLOW,
- * then fstat/read that same fd, so the file-type check and the read cannot
+ * Read the published record through one descriptor: open with O_NOFOLLOW
+ * and O_NONBLOCK (a planted FIFO leaf must not block the open), then
+ * fstat/read that same fd, so the file-type check and the read cannot
  * resolve different inodes and a planted leaf symlink is refused without a
  * path check-then-use.
  */
@@ -255,7 +256,7 @@ function readPublishedDiscoveryAttempt(home: string): PublishedDiscoveryRead {
   const path = discoveryRecordPath(home);
   let fd: number;
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT'
       ? { status: 'missing' }
