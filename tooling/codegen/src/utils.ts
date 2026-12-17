@@ -66,16 +66,6 @@ export function schemaToTypeName(fileName: string): string {
 }
 
 /**
- * Convert PascalCase to snake_case for Rust module names.
- * Example: "WorldMembership" -> "world_membership"
- */
-export function toSnakeCase(str: string): string {
-  return str
-    .replace(/([a-z])([A-Z])/g, '$1_$2')
-    .toLowerCase();
-}
-
-/**
  * Simple logger utility
  */
 export const logger = {
