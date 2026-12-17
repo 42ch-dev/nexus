@@ -253,7 +253,10 @@ pub async fn canonicalize_workspace_root(root: &Path) -> Result<PathBuf, Session
 ///
 /// Returns [`SessionError::PathEscape`] when `target` does not start with
 /// `workspace_root`.
-pub(crate) fn enforce_path_boundary(target: &Path, workspace_root: &Path) -> Result<(), SessionError> {
+pub(crate) fn enforce_path_boundary(
+    target: &Path,
+    workspace_root: &Path,
+) -> Result<(), SessionError> {
     if target.starts_with(workspace_root) {
         Ok(())
     } else {

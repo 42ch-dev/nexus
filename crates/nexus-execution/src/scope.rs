@@ -34,7 +34,10 @@ pub(crate) fn scope_directory(
 ///
 /// Returns [`SessionError::ManifestInvalid`] when `change_path` fails
 /// [`validate_relative_path`].
-pub(crate) fn resolve_in_scope(scope_dir: &Path, change_path: &str) -> Result<PathBuf, SessionError> {
+pub(crate) fn resolve_in_scope(
+    scope_dir: &Path,
+    change_path: &str,
+) -> Result<PathBuf, SessionError> {
     validate_relative_path(change_path)?;
     let target = scope_dir.join(change_path);
     Ok(target)
