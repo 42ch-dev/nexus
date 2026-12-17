@@ -5,6 +5,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { resolveNativeCommand } from '../../../scripts/native-bins.mjs';
 import { Worker } from 'node:worker_threads';
 import { cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
@@ -16,11 +17,17 @@ const nodePath = loadNodePath();
 
 function seedHome() {
   const home = tempDir('nexus-callback-');
-  const seed = spawnSync(
-    'cargo',
-    ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
-    { cwd: root },
-  );
+  const command = resolveNativeCommand('cargo', [
+    'run',
+    '-q',
+    '-p',
+    'nexus-core-node',
+    '--bin',
+    'native-wire-fixture-seed',
+    '--',
+    home,
+  ]);
+  const seed = spawnSync(command.command, command.args, { cwd: root });
   assert.equal(seed.status, 0, seed.stderr?.toString());
   return home;
 }

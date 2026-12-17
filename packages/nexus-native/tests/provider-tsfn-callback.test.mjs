@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { openCore } from '../dist/index.js';
+import { resolveNativeCommand } from '../../../scripts/native-bins.mjs';
 import { cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -11,11 +12,17 @@ const root = join(__dirname, '..', '..', '..');
 
 function seedHome() {
   const home = tempDir('nexus-tsfn-callback-');
-  const seed = spawnSync(
-    'cargo',
-    ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
-    { cwd: root },
-  );
+  const command = resolveNativeCommand('cargo', [
+    'run',
+    '-q',
+    '-p',
+    'nexus-core-node',
+    '--bin',
+    'native-wire-fixture-seed',
+    '--',
+    home,
+  ]);
+  const seed = spawnSync(command.command, command.args, { cwd: root });
   assert.equal(seed.status, 0, seed.stderr?.toString());
   return home;
 }

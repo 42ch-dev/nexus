@@ -56,6 +56,7 @@ The corpus is organized by subject area under `docs/specs/<class>/`. Every page 
 | --- | --- |
 | [`architecture/actor-product-model.md`](architecture/actor-product-model.md) | Actor Product Model |
 | [`architecture/agent-profile-service-persistence.md`](architecture/agent-profile-service-persistence.md) | Agent Profile Service Persistence |
+| [`architecture/ci-gates-and-native-artifacts.md`](architecture/ci-gates-and-native-artifacts.md) | CI Gates and Native Artifacts |
 | [`architecture/connect-event-delivery-and-operation-receipts.md`](architecture/connect-event-delivery-and-operation-receipts.md) | Connect Replay/Negotiation Wire + Operation Receipts |
 | [`architecture/entity-scope-model.md`](architecture/entity-scope-model.md) | Nexus Entity Scope Model |
 | [`architecture/holder-governance.md`](architecture/holder-governance.md) | Actor Holder Governance |

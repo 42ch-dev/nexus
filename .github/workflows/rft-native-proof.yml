@@ -74,20 +74,17 @@ on:
         required: false
         default: ''
   schedule:
-    # Nightly full four-platform proof on main: the PR lane runs only the
-    # fastest row, so this is the drift check that covers the other rows.
+    # Nightly full four-platform proof on main. Pull requests do not trigger
+    # this workflow; the full matrix covers main, nightly and manual runs.
     - cron: '30 2 * * *'
   push:
     branches: [main]
-    paths: &proof-paths
+    paths:
       - 'packages/nexus-native/**'
       - 'packages/nexus-native-*/**'
       - 'crates/nexus-core-node/**'
       - 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py'
       - '.github/workflows/rft-native-proof.yml'
-  pull_request:
-    branches: [main]
-    paths: *proof-paths
 
 concurrency:
   # A retry run is dispatched onto the same ref, so it must not share the
@@ -149,7 +146,6 @@ jobs:
       - id: rows
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
           ROWS_INPUT: ${{ inputs.rows }}
         run: |
           set -euo pipefail
@@ -159,12 +155,7 @@ jobs:
             {"slug":"darwin-x64","os":"macos-15-intel","short":"macx64","target":"x86_64-apple-darwin","matrix":true},
             {"slug":"linux-x64-gnu","os":"ubuntu-24.04","short":"linux","target":"x86_64-unknown-linux-gnu","matrix":false}
           ]'
-          if [ "${EVENT_NAME}" = "pull_request" ]; then
-            # PR lane: only the fastest row. The packaging/ABI hazards this
-            # workflow guards are per-row identical for generic cross-platform
-            # code; the full matrix covers the other rows on main/nightly.
-            keep='["darwin-arm64"]'
-          elif [ -n "${ROWS_INPUT}" ]; then
+          if [ -n "${ROWS_INPUT}" ]; then
             keep="$(printf '%s' "${ROWS_INPUT}" | jq -Rc 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))')"
           else
             keep="$(jq -c 'map(.slug)' <<< "${all}")"
@@ -236,13 +227,6 @@ jobs:
           # wasm32-unknown-unknown: nexus-core-node's graph pulls
           # nexus-wasm-host, whose build.rs compiles the embedded modules.
           rust-targets: ${{ matrix.target }},wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266  # v2
-        with:
-          shared-key: nexus-rust-rft-native-${{ matrix.slug }}
-          workspaces: .
-          cache-all-crates: false
-          cache-on-failure: false
 
       - name: Assert macOS toolchain contract (Xcode 16.4, deployment target 11.0)
         if: runner.os == 'macOS'
@@ -339,10 +323,9 @@ jobs:
     name: linux-x64-gnu
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    # PR lane runs darwin-arm64 only (see rft-matrix above); the glibc-2.28
-    # container proof belongs to the main/nightly/dispatch lane, and a retry
-    # dispatch narrows the lane to the rows it was given.
-    if: github.event_name != 'pull_request' && (inputs.rows == '' || contains(inputs.rows, 'linux-x64-gnu'))
+    # The glibc-2.28 container proof runs on main, nightly and manual dispatch;
+    # a retry dispatch narrows the lane to the rows it was given.
+    if: inputs.rows == '' || contains(inputs.rows, 'linux-x64-gnu')
     container:
       # Pinned by immutable digest (see MANYLINUX_IMAGE_DIGEST). A tag, even a
       # version-looking one, can be repointed; a digest cannot.
@@ -444,13 +427,6 @@ jobs:
           node-version: ${{ env.NODE_FLOOR }}
           pnpm-version: ${{ env.PNPM_VERSION }}
           rust-toolchain: ""
-
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266  # v2
-        with:
-          shared-key: nexus-rust-rft-native-linux-x64-gnu
-          workspaces: .
-          cache-all-crates: false
-          cache-on-failure: false
 
       - name: Build contracts and loader facade
         run: |
