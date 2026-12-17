@@ -214,7 +214,7 @@ export function isDesktopHtmlNavigation(acceptHeader: string | null | undefined)
   });
 }
 
-export interface DesktopNavigationOptions {
+interface DesktopNavigationOptions {
   dev?: boolean;
 }
 

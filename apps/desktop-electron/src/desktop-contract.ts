@@ -122,7 +122,7 @@ export interface DaemonStatus {
 }
 
 /** Immutable nonsecret runtime metadata populated by main before preload. */
-export interface DesktopRuntimeMetadata {
+interface DesktopRuntimeMetadata {
   localEndpoint: string;
 }
 
@@ -192,21 +192,21 @@ export interface DesktopOperationResult {
 }
 
 
-export interface DesktopRequest {
+interface DesktopRequest {
   version: typeof DESKTOP_ENVELOPE_VERSION;
   request_id: string;
   operation: DesktopOperation;
   payload?: unknown;
 }
 
-export interface DesktopSuccess {
+interface DesktopSuccess {
   version: typeof DESKTOP_ENVELOPE_VERSION;
   request_id: string;
   ok: true;
   result: unknown;
 }
 
-export interface DesktopFailure {
+interface DesktopFailure {
   version: typeof DESKTOP_ENVELOPE_VERSION;
   request_id: string;
   ok: false;

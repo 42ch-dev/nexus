@@ -21,7 +21,7 @@ export interface ActiveConnectionAuth {
 }
 
 /** Minimal shape of a Chromium webRequest details object the policy needs. */
-export interface RequestDetailsLike {
+interface RequestDetailsLike {
   url: string;
   resourceType: string;
   /** Presence of renderer-set auth on the outgoing request. */

@@ -37,7 +37,7 @@ import {
   type DesktopResponse,
 } from './desktop-contract.js';
 
-export type DesktopHandlerContext = { operation: DesktopOperation };
+type DesktopHandlerContext = { operation: DesktopOperation };
 
 export type DesktopHandlers = {
   [O in DesktopOperation]: (
@@ -58,7 +58,7 @@ export interface RegisterDesktopIpcOptions extends DesktopOriginOptions {
  * no frame object and the request MUST be rejected (never fall back to
  * `sender.getURL()`).
  */
-export interface DesktopSenderView {
+interface DesktopSenderView {
   windowAlive: boolean;
   senderIsSelectedWebContents: boolean;
   senderFramePresent: boolean;

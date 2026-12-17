@@ -149,7 +149,7 @@ async function withConfigLock<T>(lockPath: string, run: () => Promise<T>): Promi
 }
 
 /** Operations P0-T2 owns in the frozen host-contract table. */
-export type DesktopConfigOperation =
+type DesktopConfigOperation =
   | 'get_workspace_root'
   | 'set_workspace_path'
   | 'switch_active_creator'
@@ -161,14 +161,14 @@ export type DesktopConfigOperation =
   | 'get_agent_profile'
   | 'set_agent_profile';
 
-export type DesktopConfigHandlers = Pick<DesktopHandlers, DesktopConfigOperation>;
+type DesktopConfigHandlers = Pick<DesktopHandlers, DesktopConfigOperation>;
 
 /**
  * The value `createDesktopConfig` returns: the config handler map T7 composes
  * into the full `DesktopHandlers`, plus the canonical active-workspace resolver
  * the guarded OS actions (P0-T3) re-resolve on every call.
  */
-export type DesktopConfig = DesktopConfigHandlers & {
+type DesktopConfig = DesktopConfigHandlers & {
   resolveWorkspaceRoot(): Promise<string>;
 };
 
