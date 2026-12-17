@@ -13,7 +13,7 @@ use crate::session::{enforce_path_boundary, SessionError};
 /// [`enforce_path_boundary`] raises: [`SessionError::ManifestInvalid`] for a
 /// malformed relative path, or the boundary violation when the joined path
 /// escapes `canonical_root`.
-pub fn scope_directory(
+pub(crate) fn scope_directory(
     canonical_root: &Path,
     scope_relative: &str,
 ) -> Result<PathBuf, SessionError> {
@@ -34,7 +34,10 @@ pub fn scope_directory(
 ///
 /// Returns [`SessionError::ManifestInvalid`] when `change_path` fails
 /// [`validate_relative_path`].
-pub fn resolve_in_scope(scope_dir: &Path, change_path: &str) -> Result<PathBuf, SessionError> {
+pub(crate) fn resolve_in_scope(
+    scope_dir: &Path,
+    change_path: &str,
+) -> Result<PathBuf, SessionError> {
     validate_relative_path(change_path)?;
     let target = scope_dir.join(change_path);
     Ok(target)

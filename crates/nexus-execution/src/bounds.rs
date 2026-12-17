@@ -17,7 +17,7 @@ pub const MAX_ENTRIES_JSON: usize = 512_000;
 ///
 /// Returns [`SessionError::ManifestInvalid`] when the path is empty, exceeds
 /// [`MAX_PATH_LEN`], is absolute, or contains a `..` component.
-pub fn validate_relative_path(path: &str) -> Result<(), SessionError> {
+pub(crate) fn validate_relative_path(path: &str) -> Result<(), SessionError> {
     if path.is_empty() {
         return Err(SessionError::ManifestInvalid(
             "path must not be empty".into(),
@@ -40,7 +40,7 @@ pub fn validate_relative_path(path: &str) -> Result<(), SessionError> {
 ///
 /// Returns [`SessionError::ManifestInvalid`] when the length is not
 /// [`MAX_HASH_LEN`] or any character is outside `0-9a-f`.
-pub fn validate_hash_hex(hash: &str) -> Result<(), SessionError> {
+pub(crate) fn validate_hash_hex(hash: &str) -> Result<(), SessionError> {
     if hash.len() != MAX_HASH_LEN {
         return Err(SessionError::ManifestInvalid(
             "expectedHash must be 64-char lowercase hex".into(),
@@ -60,7 +60,7 @@ pub fn validate_hash_hex(hash: &str) -> Result<(), SessionError> {
 ///
 /// Returns [`SessionError::ManifestInvalid`] when the encoded length exceeds
 /// [`MAX_ENCODED_BODY`].
-pub fn validate_encoded_body(encoded: &str) -> Result<(), SessionError> {
+pub(crate) fn validate_encoded_body(encoded: &str) -> Result<(), SessionError> {
     if encoded.len() > MAX_ENCODED_BODY {
         return Err(SessionError::ManifestInvalid(
             "contentBase64 too large".into(),
@@ -75,7 +75,7 @@ pub fn validate_encoded_body(encoded: &str) -> Result<(), SessionError> {
 ///
 /// Returns [`SessionError::ManifestInvalid`] when the JSON exceeds
 /// [`MAX_ENTRIES_JSON`].
-pub fn validate_entries_json_len(json: &str) -> Result<(), SessionError> {
+pub(crate) fn validate_entries_json_len(json: &str) -> Result<(), SessionError> {
     if json.len() > MAX_ENTRIES_JSON {
         return Err(SessionError::ManifestInvalid(
             "intent metadata too large".into(),

@@ -920,7 +920,7 @@ pub fn hash_bytes(bytes: &[u8]) -> String {
 ///
 /// Returns a rendering of the base64 failure when `encoded` (trimmed) is not
 /// valid standard-alphabet base64.
-pub fn decode_base64(encoded: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_base64(encoded: &str) -> Result<Vec<u8>, String> {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD
         .decode(encoded.trim())
@@ -933,7 +933,7 @@ pub fn decode_base64(encoded: &str) -> Result<Vec<u8>, String> {
 ///
 /// Returns [`io::ErrorKind::NotFound`] when `target` has no parent, or when
 /// that parent is not an existing directory.
-pub fn require_parent_exists(target: &Path) -> io::Result<()> {
+pub(crate) fn require_parent_exists(target: &Path) -> io::Result<()> {
     match target.parent() {
         Some(parent) if parent.is_dir() => Ok(()),
         _ => Err(io::Error::new(
