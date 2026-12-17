@@ -242,7 +242,7 @@ function isTerminalHostEvent(event: ProviderHostEvent): boolean {
   return 'OpFinished' in event || 'OpFailed' in event || 'SessionStopped' in event;
 }
 
-export function parseCursor(cursor: string): { epoch: string; sequence: number } | null {
+function parseCursor(cursor: string): { epoch: string; sequence: number } | null {
   const idx = cursor.indexOf(':');
   if (idx <= 0) return null;
   const epoch = cursor.slice(0, idx);

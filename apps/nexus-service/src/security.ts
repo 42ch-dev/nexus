@@ -25,7 +25,7 @@ export function authMode(config: ResolvedServiceConfig): AuthMode {
   return config.apiKey ? 'keyed_all' : 'keyless_localhost';
 }
 
-export function constantTimeEqual(a: string, b: string): boolean {
+function constantTimeEqual(a: string, b: string): boolean {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
   if (left.length !== right.length) return false;

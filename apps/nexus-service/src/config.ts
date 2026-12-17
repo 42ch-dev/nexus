@@ -184,7 +184,7 @@ export function formatHttpAuthority(host: string, port: number): string {
   return `[${trimmed}]:${port}`;
 }
 
-export function httpOriginForBindHost(host: string, port: number): string {
+function httpOriginForBindHost(host: string, port: number): string {
   return `http://${formatHttpAuthority(host, port)}`;
 }
 
