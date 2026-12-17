@@ -18,13 +18,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SCENE_STATUS_LABEL_KEYS, type OutlineSceneStatus } from '../graph-projection';
 
 /** Resolved Scene data passed in by the orchestrator. */
-export interface SceneInspectorScene {
+interface SceneInspectorScene {
   sceneId: string;
   title: string | null;
   status: OutlineSceneStatus | null;
 }
 
-export interface SceneInspectorProps {
+interface SceneInspectorProps {
   scene: SceneInspectorScene | null;
   parentChapterTitle: string | null;
 }

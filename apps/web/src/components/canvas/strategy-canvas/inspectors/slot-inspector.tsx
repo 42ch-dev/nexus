@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { StrategyNodeData } from '@/lib/canvas/strategy-graph';
 
-export interface SlotInspectorProps {
+interface SlotInspectorProps {
   node: StrategyNodeData;
   patterns: { id: string | null; version: string | null; available: boolean; reason: string | null }[];
   isComposing: boolean;

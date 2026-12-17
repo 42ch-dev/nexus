@@ -51,7 +51,7 @@ import { useViewport } from '@xyflow/react';
  * Defaults per plan Global Constraints + architect §3.2 feasibility review:
  *   zoomInThreshold = 0.70, zoomOutThreshold = 0.55 (0.15-unit hysteresis).
  */
-export interface SemanticZoomThresholds {
+interface SemanticZoomThresholds {
   zoomInThreshold: number;
   zoomOutThreshold: number;
 }
@@ -72,7 +72,7 @@ export const DEFAULT_SEMANTIC_ZOOM_THRESHOLDS: SemanticZoomThresholds = {
  * Zooming IN past `zoomInThreshold` swaps coarse → fine; zooming OUT past
  * `zoomOutThreshold` swaps fine → coarse.
  */
-export interface SemanticZoomLayerChain<TLayer extends string> {
+interface SemanticZoomLayerChain<TLayer extends string> {
   coarseLayer: TLayer;
   fineLayer: TLayer;
 }
@@ -148,7 +148,7 @@ export function computeSemanticZoomTransition<TLayer extends string>(args: {
  *   provided, the hook reads zoom from this getter instead of React Flow's
  *   `useViewport()`. Production callers omit this so the hook wires to RF.
  */
-export interface UseSemanticZoomOptions<TLayer extends string> {
+interface UseSemanticZoomOptions<TLayer extends string> {
   activeLayer: TLayer;
   onLayerChange: (layer: TLayer) => void;
   chain: SemanticZoomLayerChain<TLayer>;

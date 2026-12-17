@@ -61,7 +61,7 @@ import {
 import { NleTimelineBandOverlay } from '../timeline-canvas/nle-timeline-band-overlay';
 import { filterTimelineEntityNodes } from '../timeline-canvas/nle-timeline-projection';
 
-export interface WorkTimelineCanvasProps {
+interface WorkTimelineCanvasProps {
   workId: string;
   /**
    * The fixture is forwarded to the adapter context so the adapter's

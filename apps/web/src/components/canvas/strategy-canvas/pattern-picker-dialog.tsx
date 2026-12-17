@@ -9,7 +9,7 @@ import type { ListPatternsResponse } from '@42ch/nexus-contracts';
 
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 
-export interface PatternPickerDialogProps {
+interface PatternPickerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   patterns: ListPatternsResponse['items'];

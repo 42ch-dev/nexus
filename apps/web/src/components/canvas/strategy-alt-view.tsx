@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import type { ParsedPreset } from '@/lib/canvas/preset-yaml';
 import { innerGraphIdOf, stateKind } from '@/lib/canvas/preset-yaml';
 
-export interface StrategyAltViewProps {
+interface StrategyAltViewProps {
   parsed: ParsedPreset;
   statusByState?: Record<string, string>;
 }

@@ -67,7 +67,7 @@ function useCanvasGridMetrics(): { gap: number; size: number } {
   return metrics;
 }
 
-export interface CanvasShellProps {
+interface CanvasShellProps {
   nodes: Node[];
   edges: Edge[];
   nodeTypes: NodeTypes;

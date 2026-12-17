@@ -30,12 +30,12 @@ export type OutlineChangedField =
   | 'link_foreshadow'
   | 'unlink_foreshadow';
 
-export interface OutlineConflictModalDraft {
+interface OutlineConflictModalDraft {
   fields: OutlineChangedField[];
   conflictingPath: string;
 }
 
-export interface OutlineConflictModalProps {
+interface OutlineConflictModalProps {
   open: boolean;
   currentRevision: number;
   draft: OutlineConflictModalDraft;

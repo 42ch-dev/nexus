@@ -22,7 +22,7 @@ import type { Viewport } from '@xyflow/react';
 // SPA with a handful of concurrent surfaces. upgrade: add LRU when surface count grows.
 const viewportCache = new Map<string, Viewport>();
 
-export interface UseCanvasViewportResult {
+interface UseCanvasViewportResult {
   readonly cachedViewport: Viewport | null;
   onViewportChange: (viewport: Viewport) => void;
 }

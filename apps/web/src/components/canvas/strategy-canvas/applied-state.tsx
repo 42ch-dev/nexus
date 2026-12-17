@@ -11,9 +11,9 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 
-export type AppliedStateKind = 'never-applied' | 'approved-unapplied' | 'unreadable';
+type AppliedStateKind = 'never-applied' | 'approved-unapplied' | 'unreadable';
 
-export interface StrategyAppliedStateProps {
+interface StrategyAppliedStateProps {
   state: AppliedStateKind;
   reason?: string;
   refusal?: string | null;

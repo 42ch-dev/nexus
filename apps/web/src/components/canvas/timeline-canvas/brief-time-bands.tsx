@@ -35,7 +35,7 @@ import type { WorldKbEntityProjection } from '@42ch/nexus-contracts';
 
 import type { EraTreeNode } from './brief-era-tree';
 
-export interface BriefTimeBandsProps {
+interface BriefTimeBandsProps {
   tree: EraTreeNode[];
   onSelectEra?: (eraId: string) => void;
 }

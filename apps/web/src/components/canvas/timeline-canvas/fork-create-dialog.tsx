@@ -30,7 +30,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Button, Input, Label } from '@/components/ui';
 import { isForkInvalidInputError, useCreateFork } from '@/api/queries';
 
-export interface ForkCreateDialogProps {
+interface ForkCreateDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   worldId: string;

@@ -61,7 +61,7 @@ import type {
 
 const EMPTY_SCENE_BEAT_FIXTURE: SceneBeatFixturePayload = { scenes: [], beats: [] };
 
-export interface OutlineCanvasProps {
+interface OutlineCanvasProps {
   workId: string;
   initialSelectedChapterId?: number | null;
   /**
