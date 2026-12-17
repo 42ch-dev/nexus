@@ -309,25 +309,6 @@ export async function spawnOwnedConnection(
   return ownedStub;
 }
 
-export async function createAcpSession(owned: OwnedConnection, cwd: string): Promise<string> {
-  const exitRace = attachExitRace(owned.child);
-  try {
-    const response = await Promise.race([
-      owned.connection.agent.request(AGENT_METHODS.session_new, { cwd, mcpServers: [] }),
-      exitRace.promise,
-    ]);
-    const sessionId = String(response.sessionId);
-    owned.acpSessionId = sessionId;
-    return sessionId;
-  } catch (error) {
-    const reap = await cleanupOwnedConnection(owned);
-    if (!reap.confirmed) {
-      throw new CleanupUnconfirmedError('new_session_cleanup_unconfirmed', owned, error);
-    }
-    throw error;
-  }
-}
-
 export async function waitForChildExit(
   child: ChildProcessWithoutNullStreams,
   timeoutMs: number,
@@ -423,8 +404,4 @@ export async function cleanupOwnedConnection(
   } catch {
   }
   return await reapChild(owned.child, owned.boundIdentity, budgetMs);
-}
-
-export async function closeOwnedConnection(owned: OwnedConnection): Promise<ReapResult> {
-  return await cleanupOwnedConnection(owned);
 }
