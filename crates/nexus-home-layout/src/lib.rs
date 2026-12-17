@@ -321,7 +321,7 @@ pub fn creator_soul_md_path(home: &Path, creator_id: &str) -> PathBuf {
 /// components. Callers (e.g., `nexus_creator_memory::bearer`) validate both
 /// ids before calling; this is the safety net.
 #[must_use]
-pub fn character_root(home: &Path, owner_creator_id: &str, character_id: &str) -> PathBuf {
+pub(crate) fn character_root(home: &Path, owner_creator_id: &str, character_id: &str) -> PathBuf {
     assert_creator_id_safe(owner_creator_id);
     assert_character_id_safe(character_id);
     nexus_root_from_home(home)
@@ -338,7 +338,7 @@ pub fn character_root(home: &Path, owner_creator_id: &str, character_id: &str) -
 /// # Defense-in-depth
 ///
 /// Panics on traversal components in either id (assertions are applied in
-/// [`character_root`]).
+/// `character_root`).
 #[must_use]
 pub fn character_soul_md_path(home: &Path, owner_creator_id: &str, character_id: &str) -> PathBuf {
     character_root(home, owner_creator_id, character_id).join("SOUL.md")
@@ -354,7 +354,7 @@ pub fn character_soul_md_path(home: &Path, owner_creator_id: &str, character_id:
 /// # Defense-in-depth
 ///
 /// Panics on traversal components in either id (assertions are applied in
-/// [`character_root`]).
+/// `character_root`).
 #[must_use]
 pub fn character_long_term_memory_dir(
     home: &Path,

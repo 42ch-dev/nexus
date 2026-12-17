@@ -152,7 +152,7 @@ pub fn scan_user_presets(nexus_home: &Path, caps: &dyn CapabilityCatalog) -> Use
 ///
 /// # Errors
 /// Returns [`UserPresetWarning`] if the preset directory is missing, YAML parsing fails, or validation fails.
-pub fn load_user_preset_from_dir(
+pub(crate) fn load_user_preset_from_dir(
     bundle_dir: &Path,
     dir_name: &str,
     caps: &dyn CapabilityCatalog,

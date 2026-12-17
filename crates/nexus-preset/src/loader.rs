@@ -1207,7 +1207,7 @@ const KNOWN_TOP_LEVEL_KEYS: &[&str] = &["preset", "states", "inner_graphs", "sig
 // Allow: first paragraph intentionally lists the purpose in full for
 // single-reading callers of this helper; splitting would reduce clarity.
 #[allow(clippy::too_long_first_doc_paragraph)]
-pub fn warn_unknown_top_level_keys(yaml_value: &serde_yaml::Value) {
+pub(crate) fn warn_unknown_top_level_keys(yaml_value: &serde_yaml::Value) {
     let Some(mapping) = yaml_value.as_mapping() else {
         return;
     };
