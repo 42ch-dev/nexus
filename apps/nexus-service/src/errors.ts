@@ -176,7 +176,7 @@ export function toErrorBody(error: HttpError, requestId: string): ApiErrorBody {
   };
 }
 
-export function walkJsonSafeIntegers(value: unknown, path = 'body'): void {
+function walkJsonSafeIntegers(value: unknown, path = 'body'): void {
   if (value === null || value === undefined) return;
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {

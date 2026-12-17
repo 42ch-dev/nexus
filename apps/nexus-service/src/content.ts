@@ -19,7 +19,7 @@ import type { DomainRoute } from './routes.js';
 import { parseOptionalInteger, withPrincipal, wirePayload } from './world-kb.js';
 
 /** Chapter content query from `?volume=` (a present volume must be non-zero). */
-export function chapterQuery(searchParams: URLSearchParams): ChapterContentQuery {
+function chapterQuery(searchParams: URLSearchParams): ChapterContentQuery {
   const volume = parseOptionalInteger(searchParams, 'volume', { min: 1 });
   return volume === undefined ? {} : { volume };
 }

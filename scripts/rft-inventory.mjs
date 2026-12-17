@@ -542,7 +542,7 @@ async function executableCli(root, declarations, provenance) {
   return cohorts;
 }
 
-export async function collectInventory({ baseline, inventoriesDir }) {
+async function collectInventory({ baseline, inventoriesDir }) {
   const root = process.cwd();
   if (!/^[a-f0-9]{40}$/.test(baseline)) throw new Error('baseline must be a full commit SHA');
   await exec('git', ['merge-base', '--is-ancestor', baseline, 'HEAD'], { cwd: root });
@@ -688,7 +688,7 @@ export async function collectInventory({ baseline, inventoriesDir }) {
   return { rows: finalRows, discrepancies: discrepancies.sort((a, b) => a.id.localeCompare(b.id)), summary };
 }
 
-export function discrepancyReport(result) {
+function discrepancyReport(result) {
   return `# RFT disposition discrepancies\n\nBaseline: ${result.summary.baseline}\n\nStatic source closure and executable clap proof only; no business operation, migration, network or paid call executed.\n\n## Summary sets\n\n\`\`\`json\n${JSON.stringify(result.summary, null, 2)}\n\`\`\`\n\n## Classified contradictions and blockers\n\n${result.discrepancies.map(item => `- **${item.severity}: ${item.id}** — ${item.detail}`).join('\n')}\n\n## Explicit nonregistrations\n\n${result.summary.extra_unregistered.map(item => `- ${item.id}: ${item.disposition}`).join('\n')}\n`;
 }
 
