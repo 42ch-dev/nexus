@@ -223,7 +223,7 @@ pub fn parse_snapshot_hashes(
 /// Canonicalize a workspace root path (V1.58 P0 T2 — R-V156P0-M002).
 ///
 /// Resolves symlinks and relative components via `std::fs::canonicalize` so
-/// the prefix-boundary check in [`enforce_path_boundary`] is robust. The
+/// the prefix-boundary check in `enforce_path_boundary` is robust. The
 /// syscall is wrapped in `tokio::task::spawn_blocking` because tokio has no
 /// native async `canonicalize` (unlike `tokio::fs::read_dir`,
 /// `tokio::fs::File::open`, etc.); running the blocking syscall inline would
@@ -253,7 +253,7 @@ pub async fn canonicalize_workspace_root(root: &Path) -> Result<PathBuf, Session
 ///
 /// Returns [`SessionError::PathEscape`] when `target` does not start with
 /// `workspace_root`.
-pub fn enforce_path_boundary(target: &Path, workspace_root: &Path) -> Result<(), SessionError> {
+pub(crate) fn enforce_path_boundary(target: &Path, workspace_root: &Path) -> Result<(), SessionError> {
     if target.starts_with(workspace_root) {
         Ok(())
     } else {
