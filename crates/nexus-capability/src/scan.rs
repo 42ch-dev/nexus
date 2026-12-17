@@ -40,7 +40,7 @@ pub struct AdmittedCapabilityStats {
     pub files: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Result of [`scan_user_capabilities`].
+/// Result of `scan_user_capabilities`.
 ///
 /// Admitted entries are appended after builtins by the registry constructors
 /// (AR-36); skipped entries carry their reasons and were already logged.
@@ -110,7 +110,7 @@ pub struct ScanOutcome {
 /// [`scan_user_capabilities_with_executor`] (feature `wasm`).
 #[must_use]
 #[allow(clippy::implicit_hasher)] // same builder-agnostic set contract as `admit`
-pub fn scan_user_capabilities(dir: &Path, builtin_names: &HashSet<&str>) -> ScanOutcome {
+pub(crate) fn scan_user_capabilities(dir: &Path, builtin_names: &HashSet<&str>) -> ScanOutcome {
     #[cfg(feature = "wasm")]
     {
         scan_user_capabilities_inner(dir, builtin_names, &(None, None))
@@ -127,7 +127,7 @@ pub fn scan_user_capabilities(dir: &Path, builtin_names: &HashSet<&str>) -> Scan
 #[must_use]
 #[cfg(feature = "wasm")]
 #[allow(clippy::implicit_hasher)]
-pub fn scan_user_capabilities_with_executor(
+pub(crate) fn scan_user_capabilities_with_executor(
     dir: &Path,
     builtin_names: &HashSet<&str>,
     engine: Option<&std::sync::Arc<nexus_wasm_host::WasmEngine>>,

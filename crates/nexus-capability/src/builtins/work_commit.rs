@@ -43,7 +43,7 @@ pub fn require_executor(
 /// [`CapabilityError::InputInvalid`] when `works_root` resolves anywhere but
 /// this executor's own `Works/` tree (external or nested), refused here before
 /// the claim or any directory/byte mutation.
-pub fn resolve_works_dirs(
+pub(crate) fn resolve_works_dirs(
     executor: &dyn WorkspaceExecutor,
     works_root: &Path,
 ) -> Result<(PathBuf, PathBuf), CapabilityError> {
@@ -189,7 +189,7 @@ pub async fn claim_work_ref(
 ///
 /// # Errors
 /// Same as [`claim_work_ref`].
-pub async fn claim_work_ref_with_recording(
+pub(crate) async fn claim_work_ref_with_recording(
     pool: Option<&SqlitePool>,
     creator_id: &str,
     work_id: &str,
@@ -294,7 +294,7 @@ pub async fn publish_work_identity(
 ///
 /// # Errors
 /// Same as [`publish_work_identity`]; a recording run never fails here.
-pub async fn publish_work_identity_with_recording(
+pub(crate) async fn publish_work_identity_with_recording(
     pool: Option<&SqlitePool>,
     creator_id: &str,
     work_id: &str,
@@ -728,7 +728,7 @@ impl Drop for ScaffoldBatch {
 /// # Errors
 /// Propagates the executor's refusal for the first artifact it refuses;
 /// nothing after it is committed.
-pub async fn commit_work_bytes_batch(
+pub(crate) async fn commit_work_bytes_batch(
     executor: &dyn WorkspaceExecutor,
     workspace_root: &Path,
     work_ref: &str,
