@@ -67,7 +67,7 @@ export const NODE_STATUS_DOT: Record<NodeStatus, string> = {
   completed: 'bg-teal-700',
 };
 
-export type NodeAccent = boolean | 'strategy' | 'outline' | 'worldkb';
+type NodeAccent = boolean | 'strategy' | 'outline' | 'worldkb';
 
 const ACCENT_SPINE_CLASSES: Record<Exclude<NodeAccent, boolean>, string> = {
   strategy: 'border-l-[3px] border-l-canvas-strategy-accent',
@@ -75,7 +75,7 @@ const ACCENT_SPINE_CLASSES: Record<Exclude<NodeAccent, boolean>, string> = {
   worldkb: 'border-l-[3px] border-l-canvas-worldkb-accent',
 };
 
-export interface NodeChromeShellProps {
+interface NodeChromeShellProps {
   selected?: boolean;
   status?: NodeStatus;
   accent?: NodeAccent;

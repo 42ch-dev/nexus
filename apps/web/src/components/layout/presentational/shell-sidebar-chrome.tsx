@@ -22,14 +22,14 @@ export interface ShellNavGroup {
 /** Custom renderer for a nav item (receives the computed className, SSOT inner
  * content, and active state). The chrome always resolves a default before
  * passing it to its sub-renderers, so helpers take this as required. */
-export type RenderNavItem = (
+type RenderNavItem = (
   item: ShellNavItem,
   className: string,
   content: ReactNode,
   isActive: boolean,
 ) => ReactNode;
 
-export interface ShellSidebarChromeProps {
+interface ShellSidebarChromeProps {
   activeTab: ShellSidebarTab;
   activeRoute: string;
   navGroups: ShellNavGroup[];

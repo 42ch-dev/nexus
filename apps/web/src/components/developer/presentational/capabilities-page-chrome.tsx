@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 
 /** A capability row, reduced to what the chrome renders. */
-export interface CapabilityView {
+interface CapabilityView {
   name: string;
   inputSchema: string;
   outputSchema: string;
@@ -49,7 +49,7 @@ export interface CapabilitiesPageCopy {
 }
 
 /** The list query, reduced to what the chrome renders. */
-export interface CapabilitiesListView {
+interface CapabilitiesListView {
   items?: readonly CapabilityView[];
   isLoading: boolean;
   isError: boolean;
@@ -57,7 +57,7 @@ export interface CapabilitiesListView {
   onRefresh: () => void;
 }
 
-export interface CapabilitiesPageChromeProps {
+interface CapabilitiesPageChromeProps {
   copy: CapabilitiesPageCopy;
   list: CapabilitiesListView;
   /** Controlled filter text (the caller owns where the seed comes from). */

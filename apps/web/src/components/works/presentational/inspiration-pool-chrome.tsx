@@ -75,7 +75,7 @@ export interface InspirationPoolWorkLinkArgs {
   children: ReactNode;
 }
 
-export interface InspirationPoolChromeProps {
+interface InspirationPoolChromeProps {
   copy: InspirationPoolCopy;
   state?: InspirationPoolChromeState;
   rows: InspirationPoolRow[];

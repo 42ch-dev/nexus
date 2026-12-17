@@ -14,11 +14,11 @@ import { ErrorState } from '@/components/ui/states';
 
 import { HubTabBar, type HubTab, type HubTabBarLabels } from './hub-tab-bar';
 
-export type CreatorEntityRef =
+type CreatorEntityRef =
   | { kind: 'work'; id: string; label: string }
   | { kind: 'world'; id: string; label: string };
 
-export type CreatorShellCreateLabels = {
+type CreatorShellCreateLabels = {
   createWorldTitle: string;
   createWorldDescription: string;
   createWorkTitle: string;
@@ -27,7 +27,7 @@ export type CreatorShellCreateLabels = {
   createWorldDisabledTitle?: string;
 };
 
-export type CreatorShellInlineCreateLabels = {
+type CreatorShellInlineCreateLabels = {
   tabs: HubTabBarLabels;
   tabsAriaLabel: string;
   world: {
@@ -63,7 +63,7 @@ export type CreatorShellInlineWorkSubmit = {
   workProfile?: string;
 };
 
-export type CreatorShellControllerLabels = {
+type CreatorShellControllerLabels = {
   title: string;
   description: string;
   /** Host-interpolated selection summary (i18n-friendly). */
@@ -337,7 +337,7 @@ function InlineWorkForm({
   );
 }
 
-export type CreatorShellContentProps =
+type CreatorShellContentProps =
   | {
       mode: 'create';
       canCreateWorld: boolean;

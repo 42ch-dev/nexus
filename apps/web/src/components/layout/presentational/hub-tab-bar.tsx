@@ -9,7 +9,7 @@ export type HubTabBarLabels = {
   work: string;
 };
 
-export type HubTabBarProps = {
+type HubTabBarProps = {
   activeTab: HubTab;
   onTabChange: (tab: HubTab) => void;
   labels: HubTabBarLabels;

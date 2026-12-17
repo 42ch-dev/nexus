@@ -22,7 +22,7 @@ export interface AgentSessionView {
   model?: string;
 }
 
-export interface AgentSessionsCopy {
+interface AgentSessionsCopy {
   loadingLabel: string;
   errorTitle: string;
   retryLabel: string;
@@ -41,7 +41,7 @@ export interface AgentSessionsCopy {
   cancelLabel: string;
 }
 
-export interface AgentSessionsChromeProps {
+interface AgentSessionsChromeProps {
   status: 'loading' | 'error' | 'empty' | 'ready';
   sessions: readonly AgentSessionView[];
   copy: AgentSessionsCopy;

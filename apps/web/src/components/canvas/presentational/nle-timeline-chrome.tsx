@@ -37,12 +37,12 @@ export type NleTimelineTrack = {
 };
 
 /** Tick mark on the time ruler. */
-export type NleTimelineRulerTick = {
+type NleTimelineRulerTick = {
   positionPx: number;
   label: string;
 };
 
-export type NleTimelineChromeProps = {
+type NleTimelineChromeProps = {
   tracks: NleTimelineTrack[];
   contentWidthPx?: number;
   laneHeightPx?: number;

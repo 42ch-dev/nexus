@@ -10,7 +10,7 @@ export type HubCardListItem = {
   label: string;
 };
 
-export type HubCardListPaneLabels = {
+type HubCardListPaneLabels = {
   emptyWorlds: string;
   emptyWorks: string;
   /** Optional i18n key forwarded to the empty state for author review. */
@@ -18,7 +18,7 @@ export type HubCardListPaneLabels = {
   emptyWorksKey?: string;
 };
 
-export type HubCardListPaneProps = {
+type HubCardListPaneProps = {
   activeTab: HubTab;
   worlds: HubCardListItem[];
   works: HubCardListItem[];

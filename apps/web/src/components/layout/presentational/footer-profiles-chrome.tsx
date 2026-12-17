@@ -3,13 +3,13 @@ import { type KeyboardEvent, type Ref } from 'react';
 
 import { cn } from '@/lib/utils';
 
-export interface FooterProfile {
+interface FooterProfile {
   id: string;
   displayName: string;
   active?: boolean;
 }
 
-export interface FooterProfilesChromeProps {
+interface FooterProfilesChromeProps {
   /** Section label above the toolbar (e.g. "Profiles"). */
   sectionLabel: string;
   /** Accessible name for the add-profile button. */
