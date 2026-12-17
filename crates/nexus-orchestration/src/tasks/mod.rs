@@ -51,7 +51,6 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use thiserror::Error;
 
 /// Hidden context key carrying the trusted nexus home root for trace writes.
 ///
@@ -62,19 +61,6 @@ use thiserror::Error;
 /// ever written here; the shared trace writer derives the per-run file from
 /// it via the nexus-root entrypoint.
 pub(crate) const TRACE_HOME_KEY: &str = "__trace_home";
-
-/// Errors from Task execution.
-#[derive(Error, Debug)]
-pub enum TaskExecError {
-    #[error("capability not found: {0}")]
-    CapabilityNotFound(String),
-    #[error("capability execution failed: {0}")]
-    CapabilityFailed(#[from] CapabilityError),
-    #[error("feature not wired: {feature} (since {since})")]
-    WsUnwired { feature: String, since: String },
-    #[error("invalid input for task: {0}")]
-    InvalidInput(String),
-}
 
 /// Mint a run-level correlation id (`run_<uuid32>`).
 pub(crate) fn generate_run_id() -> NexusRunId {
@@ -2851,26 +2837,6 @@ impl AcpPromptTask {
             template: template.into(),
             tool_policy,
             session_id: session_id.unwrap_or_else(|| "default".to_string()),
-            agent_ref: None,
-        }
-    }
-
-    /// Test helper: create an `AcpPromptTask` with a prompt executor directly.
-    pub fn new_for_test(
-        executor: std::sync::Arc<dyn nexus_capability::PromptExecutor>,
-        state_id: impl Into<String>,
-        template: impl Into<String>,
-        tool_policy: ToolPolicy,
-    ) -> Self {
-        Self {
-            executor: Some(executor),
-            session_cancels: std::sync::Arc::new(std::sync::RwLock::new(
-                std::collections::HashMap::new(),
-            )),
-            state_id: state_id.into(),
-            template: template.into(),
-            tool_policy,
-            session_id: "default".to_string(),
             agent_ref: None,
         }
     }

@@ -22,12 +22,6 @@ use tokio::sync::Mutex;
 use super::admission::{admit, CompletedSet, RunningSet};
 use nexus_session_storage::run_state::WorkflowStateStore;
 
-/// `creator_schedules.execution_policy` value for a never-started legacy row
-/// (the migration default).
-///
-/// No owned session, never started by boot/tick/cron until an explicit public
-/// `schedule start` opts it in.
-pub const EXECUTION_POLICY_LEGACY_INERT: &str = "legacy_inert";
 /// `creator_schedules.execution_policy` value for a new admission that IS
 /// driven by the daemon coordinator (`WorkflowRunCoordinator::admit_schedule`).
 pub const EXECUTION_POLICY_DRIVEN_V1: &str = "driven_v1";

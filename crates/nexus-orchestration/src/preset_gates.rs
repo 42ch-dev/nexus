@@ -372,20 +372,6 @@ fn previous_preset_remediation(preset: &str) -> String {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ForceGatesAudit {
-    /// Preset ID that was force-started.
-    pub preset_id: String,
-    /// Work ID.
-    pub work_id: String,
-    /// Creator ID who authorized the bypass.
-    pub creator_id: String,
-    /// User-provided reason text.
-    pub reason: String,
-    /// ISO-8601 timestamp.
-    pub timestamp: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
