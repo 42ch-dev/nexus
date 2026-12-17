@@ -48,7 +48,7 @@ pub const fn state_delta_op_wire(
 /// Returns `CapabilityError::InputInvalid` for unknown ops, missing target
 /// entries, path validation failures, or type mismatches.
 /// Returns `CapabilityError::Internal` on DB write failures.
-pub(crate) async fn apply_state_delta_pool(
+pub async fn apply_state_delta_pool(
     pool: &SqlitePool,
     deltas: &[ComputeOutputStateDelta],
 ) -> Result<usize, CapabilityError> {
