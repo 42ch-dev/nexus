@@ -138,7 +138,7 @@ impl ModuleCache {
     /// most one entry per module id — bounded by the operator-installed /
     /// embedded module set.
     #[must_use]
-    pub fn get_checked(
+    pub(crate) fn get_checked(
         &self,
         id: &str,
         bytes_hash: u64,
@@ -170,7 +170,7 @@ impl ModuleCache {
     ///
     /// Returns [`ComputeError::InvalidModule`] if `bytes` is not valid wasm or
     /// `manifest_json` cannot be deserialized into a [`ModuleManifest`].
-    pub fn compile_and_insert(
+    pub(crate) fn compile_and_insert(
         &self,
         engine: &WasmEngine,
         id: &str,

@@ -148,7 +148,7 @@ pub fn load_system_preset_from_dir(
 
 /// Get the system preset base directory path: `<nexus_home>/presets/_system/`.
 #[must_use]
-pub fn system_preset_base_dir(nexus_home: &Path) -> PathBuf {
+pub(crate) fn system_preset_base_dir(nexus_home: &Path) -> PathBuf {
     nexus_home.join("presets").join(SYSTEM_PRESET_DIR_NAME)
 }
 
@@ -170,7 +170,7 @@ pub fn list_system_preset_ids(result: &SystemPresetScanResult) -> Vec<String> {
 
 /// Find a system preset entry by qualified ID.
 #[must_use]
-pub fn find_system_preset<'a>(
+pub(crate) fn find_system_preset<'a>(
     result: &'a SystemPresetScanResult,
     qualified_id: &str,
 ) -> Option<&'a SystemPresetEntry> {
@@ -187,7 +187,7 @@ pub fn find_system_preset<'a>(
 /// The preset uses `kind: capability` enter actions for direct capability
 /// invocation (sync.pull → outbox.flush → registry.refresh → end), matching
 /// the behavior of the previous hardcoded Rust graph.
-pub const EMBEDDED_MAINTENANCE_YAML: &str = r#"
+pub(crate) const EMBEDDED_MAINTENANCE_YAML: &str = r#"
 preset:
   id: maintenance
   version: 1

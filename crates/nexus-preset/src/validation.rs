@@ -120,7 +120,7 @@ impl ValidationResult {
 
     /// Convert to the legacy `ValidationProblem` format used by `PresetLoadError`.
     #[must_use]
-    pub fn to_problems(&self) -> Vec<super::loader::ValidationProblem> {
+    pub(crate) fn to_problems(&self) -> Vec<super::loader::ValidationProblem> {
         self.diagnostics
             .iter()
             .map(|d| super::loader::ValidationProblem {
@@ -2835,7 +2835,7 @@ pub use nexus_contracts::local::orchestration::FL_E_STAGES;
 ///
 /// Each stage maps to one or more preset IDs that are valid for that stage.
 /// The first entry is the default preset for that stage.
-pub const STAGE_PRESET_ALLOWLIST: &[(&str, &[&str])] = &[
+pub(crate) const STAGE_PRESET_ALLOWLIST: &[(&str, &[&str])] = &[
     ("intake", &["creative-brief-intake"]),
     ("research", &["research"]),
     ("produce", &["novel-writing"]),
@@ -2861,7 +2861,7 @@ pub fn default_preset_for_stage(stage: &str) -> Option<&'static str> {
 ///
 /// Returns `None` if the stage is not a valid FL-E stage.
 #[must_use]
-pub fn allowed_presets_for_stage(stage: &str) -> Option<&'static [&'static str]> {
+pub(crate) fn allowed_presets_for_stage(stage: &str) -> Option<&'static [&'static str]> {
     STAGE_PRESET_ALLOWLIST
         .iter()
         .find(|(s, _)| *s == stage)
