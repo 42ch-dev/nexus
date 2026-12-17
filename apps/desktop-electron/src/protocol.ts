@@ -45,7 +45,7 @@ export function resolveDistRoot(repoRoot: string): string {
   return join(repoRoot, 'apps', 'web', 'dist');
 }
 
-export function assertDistPresent(distRoot: string): void {
+function assertDistPresent(distRoot: string): void {
   const indexPath = join(distRoot, 'index.html');
   if (!existsSync(indexPath)) {
     throw new Error(
@@ -62,7 +62,7 @@ function contentType(filePath: string): string {
 
 
 /** Privileges for `nexus` — must be registered before app ready (P0-T7 main). */
-export const DESKTOP_SCHEME_PRIVILEGES = {
+const DESKTOP_SCHEME_PRIVILEGES = {
   scheme: DESKTOP_SCHEME,
   privileges: {
     standard: true,

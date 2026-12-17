@@ -155,7 +155,7 @@ export class DesktopQuitController {
 
 
 /** Minimum standalone Node for the detached service (`package.json` `engines`). */
-export const DETACHED_SERVICE_NODE_VERSION = '22.22.0';
+const DETACHED_SERVICE_NODE_VERSION = '22.22.0';
 
 const NODE_VERSION_RE = /^v?(\d+)\.(\d+)\.(\d+)/;
 const NODE_PROBE_TIMEOUT_MS = 5_000;
