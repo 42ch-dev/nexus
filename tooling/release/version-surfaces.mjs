@@ -52,7 +52,7 @@ export const ELECTRON_PACKAGE_PATH = "apps/desktop-electron/package.json";
 /** Electron packaging product descriptor (asserted by the packaging preflight). */
 export const PRODUCT_JSON_PATH = "apps/desktop-electron/resources/product.json";
 /** Standalone Node HTTP service manifest — the version its runtime surfaces report. */
-export const SERVICE_PACKAGE_PATH = "apps/nexus-service/package.json";
+const SERVICE_PACKAGE_PATH = "apps/nexus-service/package.json";
 /** Cargo lockfile pinning workspace member versions. */
 export const CARGO_LOCK_PATH = "Cargo.lock";
 /**
@@ -81,7 +81,7 @@ export const LOCKSTEP_PATHS = [
  * built native artifact's embedded version by the `nexus-native` loader.
  * @type {readonly string[]}
  */
-export const NATIVE_PLATFORM_PACKAGE_PATHS = [
+const NATIVE_PLATFORM_PACKAGE_PATHS = [
   "packages/nexus-native-darwin-arm64/package.json",
   "packages/nexus-native-darwin-x64/package.json",
   "packages/nexus-native-linux-x64-gnu/package.json",
