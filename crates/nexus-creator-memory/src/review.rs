@@ -313,8 +313,8 @@ pub fn create_fragment_from_review(record: &PendingReviewInput) -> MemoryFragmen
         record.raw_digest.clone()
     };
 
-    // V1.2 residual R9 (pipeline, nit): Fragment TTL has no cleanup mechanism
-    // Fragment TTL cleanup deferred to V1.4; expired fragments consume disk until manual cleanup
+    // TODO(#1035): Fragment TTL has no cleanup mechanism; expired fragments
+    // consume disk until manual cleanup.
     let ttl = match record
         .task_kind
         .parse::<TaskKind>()
@@ -529,15 +529,17 @@ pub trait SessionDigestSummarizer: Send + Sync {
 /// Idempotency check (T5.10): The same `session_id` must not produce
 /// duplicate long-term memories. This function scans all memories
 /// for the creator and checks their `source_session_ids` frontmatter field.
-///
-// V1.2 residual R7 (pipeline, nit): O(N) idempotency check on promotion
-// O(N) file scan acceptable at current scale; optimize if review count exceeds ~1000
-///
-/// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
-///
 /// Returns `true` if the session is already present in any memory's
 /// `source_session_ids` list.
+///
+/// The scan is linear in the creator's memory count; the scale threshold for
+/// replacing it is recorded in
+/// `.agents/adr/implemented/architecture/2026-12-18-creator-memory-promotion-idempotency-linear-scan.md`.
+///
+/// # Errors
+///
+/// Returns [`MemoryError`] when the bearer is invalid or the memory directory
+/// cannot be read.
 ///
 /// # Example
 ///
@@ -593,13 +595,6 @@ pub fn check_session_already_promoted(
 ///
 /// Returns the created `LongTermMemory` with its `memory_id`.
 ///
-/// # Errors
-///
-/// Returns `MemoryError::ValidationError` if:
-/// - Session already promoted (idempotency check)
-/// - Summarizer fails (graceful degradation)
-/// - Memory save fails
-///
 /// # Example
 ///
 /// ```rust
@@ -625,8 +620,11 @@ pub fn check_session_already_promoted(
 /// # Errors
 ///
 /// Returns [`MemoryError::AlreadyPromoted`] when the session already has a
-/// long-term memory file, and [`MemoryError`] on summarizer/validation/I/O
-/// failure.
+/// long-term memory file, propagates any error returned by the summarizer, and
+/// returns [`MemoryError::InvalidIdFormat`] or [`MemoryError::ValidationError`]
+/// for invalid bearer IDs, failed scanning, validation, or saving, or a broken
+/// minted-id invariant (I/O failures are mapped to
+/// [`MemoryError::ValidationError`]).
 pub async fn promote_to_long_term<S: SessionDigestSummarizer>(
     home: &Path,
     bearer: MemoryBearerRef<'_>,

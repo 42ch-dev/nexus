@@ -107,8 +107,8 @@ impl SoulDocument {
     ///
     /// # Errors
     ///
-    /// Returns [`MemoryError::ValidationError`] when a required section is
-    /// missing or a parser error occurs.
+    /// Returns [`MemoryError::SoulMissingSection`] when a required section is
+    /// missing.
     pub fn validate(&self) -> Result<(), MemoryError> {
         for section in REQUIRED_SECTIONS {
             let has_section = match *section {
@@ -124,9 +124,12 @@ impl SoulDocument {
         }
         Ok(())
     }
+    /// Parse SOUL.md content into a document.
     ///
     /// # Errors
-    /// Returns `Err(MemoryError::...)` if validation fails.
+    ///
+    /// Returns [`MemoryError::SoulFrontmatterError`] when YAML frontmatter
+    /// cannot be parsed.
     pub fn parse(content: &str) -> Result<Self, MemoryError> {
         let mut doc = Self::new();
 

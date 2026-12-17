@@ -15,8 +15,9 @@ use crate::memory_io;
 use std::path::Path;
 
 /// Memory kinds that contribute to the Experience section.
-// V1.2 residual R14 (pipeline, nit): EXPERIENCE_MEMORY_KINDS hardcoded not derived from enum
-// Hardcoded array intentional; derive-from-enum requires const generics or macro
+///
+/// Kept as an explicit list; see
+/// `.agents/adr/implemented/architecture/2026-12-18-creator-memory-experience-kind-list-explicit.md`.
 const EXPERIENCE_MEMORY_KINDS: &[&str] = &[
     "story_summary",
     "review_note",
@@ -104,9 +105,11 @@ pub async fn aggregate_experience(
         used_acp,
     })
 }
+/// Preview experience aggregation without updating SOUL.md.
 ///
 /// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
+///
+/// Returns [`MemoryError`] when experience entries cannot be collected.
 pub async fn aggregate_experience_preview(
     home: &Path,
     bearer: MemoryBearerRef<'_>,

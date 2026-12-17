@@ -162,16 +162,15 @@ impl LongTermMemory {
         })?;
         Ok(format!("---\n{yaml}---\n{}", self.body))
     }
-    ///
-    /// # Errors
-    /// Returns `Err(MemoryError::...)` if validation fails.
-    ///
-    /// # Errors
-    /// Returns `Err(MemoryError::...)` if validation fails.
     /// Parse a memory file's content (frontmatter + body).
     ///
     /// Extracts the YAML frontmatter between `---` delimiters and
     /// treats everything after the closing `---` as the body.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemoryError::ValidationError`] when the frontmatter
+    /// delimiters are missing or invalid, or the YAML cannot be parsed.
     pub fn parse(content: &str) -> Result<Self, MemoryError> {
         let (fm_str, body) = extract_frontmatter_and_body(content)
             .map_err(|e| MemoryError::ValidationError(format!("cannot parse memory file: {e}")))?;
