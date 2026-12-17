@@ -5,7 +5,7 @@ import type { FindingDetailResponse } from '@42ch/nexus-contracts';
  * id, title, status, kind, severity, target_executor, created_at, rule_suggestion.
  * `rule_suggestion` is truncated to ~200 characters.
  */
-export const CSV_COLUMNS: { key: keyof FindingDetailResponse; label: string; truncate?: number }[] = [
+const CSV_COLUMNS: { key: keyof FindingDetailResponse; label: string; truncate?: number }[] = [
   { key: 'finding_id', label: 'id' },
   { key: 'title', label: 'title' },
   { key: 'status', label: 'status' },
@@ -17,7 +17,7 @@ export const CSV_COLUMNS: { key: keyof FindingDetailResponse; label: string; tru
 ];
 
 /** Escape a single CSV field per RFC 4180. */
-export function csvField(value: unknown, truncate?: number): string {
+function csvField(value: unknown, truncate?: number): string {
   if (value === undefined || value === null) return '';
   let str =
     typeof value === 'string'

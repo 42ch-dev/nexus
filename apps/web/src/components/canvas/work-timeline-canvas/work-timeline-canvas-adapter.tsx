@@ -695,7 +695,7 @@ const ORDERING_DISCLAIMER =
  * live region, not a visible label. If a future iteration localises the
  * canvas a11y summary, mirror the change here.
  */
-export function summarizeWorkTimelineGraph(graph: WorkTimelineGraph): string {
+function summarizeWorkTimelineGraph(graph: WorkTimelineGraph): string {
   const events = graph.timeline_events ?? [];
   const foreshadows = graph.foreshadows ?? [];
   const volumes = graph.volumes ?? [];

@@ -14,14 +14,6 @@ import { isWorkProfile } from '@/lib/work-profiles';
  */
 export type ReadingChromeProfile = 'novel' | 'essay' | 'game-bible' | 'script';
 
-/** Ordered list of chrome profiles for iteration/display. */
-export const READING_CHROME_PROFILES: readonly ReadingChromeProfile[] = [
-  'novel',
-  'essay',
-  'game-bible',
-  'script',
-];
-
 /**
  * Map a backend `work_profile` value (or any string) to a chrome profile.
  * Unknown values fall back to `novel`, matching the V1.91 acceptance bar.
@@ -33,13 +25,4 @@ export function toReadingChromeProfile(
   if (value === 'game_bible') return 'game-bible';
   if (isWorkProfile(value)) return value as ReadingChromeProfile;
   return 'novel';
-}
-
-/**
- * Type guard: narrows an arbitrary string to a {@link ReadingChromeProfile}.
- */
-export function isReadingChromeProfile(
-  value: string,
-): value is ReadingChromeProfile {
-  return (READING_CHROME_PROFILES as readonly string[]).includes(value);
 }

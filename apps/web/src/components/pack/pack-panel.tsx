@@ -42,7 +42,7 @@ export type PackConflictPolicy = 'skip' | 'rename' | 'overwrite';
  * message (plan error-states list: "oversized file (client-side guard
  * before upload)").
  */
-export const MAX_PACK_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_PACK_FILE_BYTES = 2 * 1024 * 1024;
 
 const CONFLICT_POLICIES: PackConflictPolicy[] = ['skip', 'rename', 'overwrite'];
 

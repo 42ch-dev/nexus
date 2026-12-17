@@ -941,7 +941,7 @@ export function readBrowserAgentProfile(
 }
 
 /** Wire (`launch_command`) → app snapshot (`launchCommand`). */
-export function snapshotFromWire(profile: AgentProfile): AgentProfileSnapshot {
+function snapshotFromWire(profile: AgentProfile): AgentProfileSnapshot {
   return profile.launch_command !== undefined
     ? { name: profile.name, launchCommand: profile.launch_command }
     : { name: profile.name };
@@ -1410,7 +1410,7 @@ function ratioToScrollProgress(ratio: number): number {
   return Math.max(0, Math.min(SCROLL_PROGRESS_UNIT, Math.round(ratio * SCROLL_PROGRESS_UNIT)));
 }
 
-export function useReadingProgress(
+function useReadingProgress(
   workId: string | undefined,
   chapter: number | undefined,
   volume: number | undefined,
@@ -1423,7 +1423,7 @@ export function useReadingProgress(
   });
 }
 
-export function useSaveReadingProgress(options?: { showToast?: boolean }) {
+function useSaveReadingProgress(options?: { showToast?: boolean }) {
   const client = useNexusClient();
   const qc = useQueryClient();
   const errorToast = useErrorToast();

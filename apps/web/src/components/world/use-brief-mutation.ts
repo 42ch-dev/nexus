@@ -42,7 +42,7 @@ export interface UseSaveBriefOptions {
 }
 
 /** Mint a fresh World KB entity id (mirrors the pack-import convention). */
-export function mintBriefEntityId(): string {
+function mintBriefEntityId(): string {
   return `kb_${crypto.randomUUID().replaceAll('-', '')}`;
 }
 

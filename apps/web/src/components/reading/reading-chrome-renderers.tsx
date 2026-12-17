@@ -23,7 +23,7 @@ export type HeadingProps = NodeProps<
  * spacing tokens) to body copy. Used by every profile so the prose column keeps
  * its book-like rhythm.
  */
-export function ProseParagraph({ node: _node, ...props }: NodeProps<HTMLParagraphElement>) {
+function ProseParagraph({ node: _node, ...props }: NodeProps<HTMLParagraphElement>) {
   return (
     <p
       style={{

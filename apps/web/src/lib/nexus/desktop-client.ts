@@ -72,7 +72,7 @@ export function resolveDesktopPort(explicit?: number | string): number {
  * `fetch` to `http://127.0.0.1:<port>` is a cross-origin call the renderer
  * can fail even when `curl` against the daemon succeeds.
  */
-export function isViteDevOrigin(): boolean {
+function isViteDevOrigin(): boolean {
   if (typeof window === 'undefined') return false;
   const { protocol, hostname, port } = window.location;
   if (protocol !== 'http:' && protocol !== 'https:') return false;

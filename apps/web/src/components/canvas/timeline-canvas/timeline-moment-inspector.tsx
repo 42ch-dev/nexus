@@ -119,7 +119,7 @@ function TimelineMomentInspectorShell({
   );
 }
 
-export function TimelineMomentSceneInspector({
+function TimelineMomentSceneInspector({
   node,
 }: {
   node: Node<WorkTimelineNodeData>;
@@ -170,7 +170,7 @@ export function TimelineMomentSceneInspector({
   );
 }
 
-export function TimelineMomentBeatInspector({
+function TimelineMomentBeatInspector({
   node,
 }: {
   node: Node<WorkTimelineNodeData>;

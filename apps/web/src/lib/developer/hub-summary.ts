@@ -42,7 +42,7 @@ export interface ServiceSummary {
  * The service entry URL: the active remote endpoint, else this document's
  * origin (the same-origin loopback the browser client targets by default).
  */
-export function resolveEntryUrl(config: ConnectionConfig | null): string {
+function resolveEntryUrl(config: ConnectionConfig | null): string {
   if (config?.active === true && config.endpointUrl) return config.endpointUrl;
   return typeof window === 'undefined' ? '' : window.location.origin;
 }

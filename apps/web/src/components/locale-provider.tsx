@@ -22,7 +22,7 @@ const LocaleContext = createContext<LocaleContextValue | null>(null);
 const STORAGE_KEY = 'nexus-web-locale';
 
 /** Runtime type guard for a locale preference value. */
-export function isLocalePreference(value: unknown): value is LocalePreference {
+function isLocalePreference(value: unknown): value is LocalePreference {
   return value === 'system' || value === 'en' || value === 'zh-CN';
 }
 

@@ -348,7 +348,7 @@ export function ModuleDetailChrome({ copy, detail, runStudio }: ModuleDetailChro
   );
 }
 
-export function DetailField({
+function DetailField({
   label,
   value,
   testId,

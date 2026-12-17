@@ -22,7 +22,7 @@ export function severityVariant(severity: string | undefined | null): BadgeProps
  * `not_started` neutral, `outlined` queued, `draft` warning, `finalized` running,
  * `published` preset.
  */
-export function chapterStatusVariant(status: ChapterStatus | undefined | null): BadgeProps['variant'] {
+function chapterStatusVariant(status: ChapterStatus | undefined | null): BadgeProps['variant'] {
   switch (status) {
     case 'outlined':
       return 'queued';

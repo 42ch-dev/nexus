@@ -73,7 +73,7 @@ export function closePalette(): void {
 }
 
 /** Subscribe to palette open state. Re-renders on open/close only. */
-export function useCommandPalette(): boolean {
+function useCommandPalette(): boolean {
   return useSyncExternalStore(subscribePalette, getPaletteOpen, getPaletteOpen);
 }
 

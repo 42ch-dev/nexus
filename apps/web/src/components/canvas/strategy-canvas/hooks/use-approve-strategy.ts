@@ -33,7 +33,7 @@ export type ApproveRenderState =
   | { kind: 'refused'; message: string; copy: RefusalCopy | null };
 
 /** Translation identity for a named approval refusal; null keeps the wire message. */
-export function approveRefusalCopy(error: NexusClientError): RefusalCopy | null {
+function approveRefusalCopy(error: NexusClientError): RefusalCopy | null {
   const details = (error.details ?? {}) as Record<string, unknown>;
   const str = (value: unknown) => (typeof value === 'string' ? value : '');
   // Repeat approve of the same content: 409 names the snapshot that already

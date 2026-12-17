@@ -163,7 +163,7 @@ function SimulationMarkers({ data }: { data: StrategyNodeData }) {
 }
 
 /** Inner-graph group node (contains child steps). */
-export const StrategyGroupNode = memo(function StrategyGroupNode({
+const StrategyGroupNode = memo(function StrategyGroupNode({
   data,
   selected,
   dragging,
@@ -191,7 +191,7 @@ export const StrategyGroupNode = memo(function StrategyGroupNode({
 });
 
 /** Converge merge-point join node. */
-export const StrategyJoinNode = memo(function StrategyJoinNode({
+const StrategyJoinNode = memo(function StrategyJoinNode({
   data,
   selected,
   dragging,
@@ -243,7 +243,7 @@ export const StrategyTerminalNode = memo(function StrategyTerminalNode({
 });
 
 /** Inner-graph child step node. */
-export const StrategyInnerNode = memo(function StrategyInnerNode({
+const StrategyInnerNode = memo(function StrategyInnerNode({
   data,
   selected,
   dragging,

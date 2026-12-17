@@ -41,7 +41,7 @@ import type {
 } from './timeline-canvas-adapter';
 
 /** Build a "key: value · key: value" digest from run invocation params. */
-export function buildParamsDigest(params: Record<string, unknown> | undefined): string | undefined {
+function buildParamsDigest(params: Record<string, unknown> | undefined): string | undefined {
   if (!params) return undefined;
   const parts: string[] = [];
   for (const [key, value] of Object.entries(params)) {

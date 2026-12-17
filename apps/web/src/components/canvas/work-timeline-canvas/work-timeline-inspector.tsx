@@ -352,7 +352,7 @@ export function WorkTimelineMomentBeatInspector({
  *     attribution (spec §3.3.3 — full bound-World Brief with source-World
  *     attribution). Hidden when no World is bound (honest scope cut).
  */
-export function WorkTimelineBriefEraInspector({
+function WorkTimelineBriefEraInspector({
   node,
   worldId,
 }: {

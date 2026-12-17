@@ -51,7 +51,7 @@ function statusTextColorVar(status: ChapterStatus): string {
   return `var(${STATUS_TEXT_TOKEN_VAR[status]})`;
 }
 
-export const OutlineVolumeNode = memo(function OutlineVolumeNode({
+const OutlineVolumeNode = memo(function OutlineVolumeNode({
   data,
   selected,
   dragging,
@@ -115,7 +115,7 @@ export const OutlineChapterNode = memo(function OutlineChapterNode({
   );
 });
 
-export const OutlineTimelineEventNode = memo(function OutlineTimelineEventNode({
+const OutlineTimelineEventNode = memo(function OutlineTimelineEventNode({
   data,
   selected,
   dragging,

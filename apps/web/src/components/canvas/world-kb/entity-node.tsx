@@ -51,7 +51,7 @@ interface SourceAnchorNodeData {
 }
 
 /** Entity card node — name / BlockType / lifecycle badge / source-anchor count. */
-export const WorldKbEntityNode = memo(function WorldKbEntityNode({
+const WorldKbEntityNode = memo(function WorldKbEntityNode({
   data,
   selected,
   dragging,
@@ -123,7 +123,7 @@ export const WorldKbEntityNode = memo(function WorldKbEntityNode({
 });
 
 /** Read-only source-anchor provenance origin node. */
-export const WorldKbSourceAnchorNode = memo(function WorldKbSourceAnchorNode({
+const WorldKbSourceAnchorNode = memo(function WorldKbSourceAnchorNode({
   data,
   dragging,
 }: NodeProps) {

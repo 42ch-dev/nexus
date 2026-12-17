@@ -127,17 +127,6 @@ function buildClient(config: ConnectionConfig | null, desktop: boolean): NexusCl
 }
 
 /**
- * Select clients once, at module/factory scope. Extracted so the provider is a
- * thin wrapper and detection is trivially testable without React.
- */
-export function selectClients(): ResolvedClients {
-  if (!isDesktopBuild()) {
-    return { client: new BrowserClient(), desktop: null };
-  }
-  return { client: new DesktopClient(), desktop: new ElectronDesktopCapabilities() };
-}
-
-/**
  *
  * Blocks the app from mounting any screen that may issue authenticated daemon
  * requests until a pinned remote fingerprint is re-verified. Local mode and
