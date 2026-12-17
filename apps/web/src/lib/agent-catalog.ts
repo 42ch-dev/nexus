@@ -1,11 +1,6 @@
 import type { AgentScanEntry } from '@42ch/nexus-contracts';
 import overrides from '@config/agent-catalog-overrides.json';
 
-export interface AgentOutboundUrls {
-  installUrl?: string | null;
-  docsUrl?: string | null;
-}
-
 interface AgentOverride {
   displayName?: string;
   docsUrl?: string;
