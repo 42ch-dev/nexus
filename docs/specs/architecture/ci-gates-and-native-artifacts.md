@@ -17,7 +17,8 @@ The pull-request gate is deliberately split between checks that need no native c
 | `CI` — Rust test and feature cohorts | runs when `rust` matches | same | `workflow_dispatch` | Rust unit, integration and feature checks |
 | `Platform Behaviour` — `desktop-clean-home` | runs on `ubuntu-latest` when `desktop` matches; restores the Linux addon | same | `workflow_dispatch` | Platform-neutral desktop host tests; no macOS runner queue in the PR lane |
 | `Platform Behaviour` — `platform-subset` | skipped | runs on Windows and macOS when `rust` matches | `workflow_dispatch` | Platform-specific Rust behavior proof |
-| `Native Artifacts` — build and macOS desktop proof | not triggered | runs on native-input paths | nightly schedule and `workflow_dispatch` | Builds native addon and fixture binaries; runs the macOS desktop proof |
+| `Native Artifacts` — build artifacts | not triggered | runs on native-input paths | nightly schedule and `workflow_dispatch` | Builds and caches the native addon and fixture binaries |
+| `Native Artifacts` — macOS desktop proof | not triggered | not triggered | nightly schedule and `workflow_dispatch` | Runs the complete desktop host suite on macOS from the `darwin-arm64` artifact |
 | `RFT Native Package Proof` | not triggered | runs on native-proof paths | nightly schedule and `workflow_dispatch` | Four-platform native package, inspection and install proof |
 
 `Platform Behaviour` on a pull request therefore has two jobs at most: `Classify changed files` and the Linux `Desktop clean-home tests` job. That Linux job excludes `verify-launch.test.mjs`, which exercises the macOS-only direct-exec probe through `plutil`; the nightly macOS desktop proof runs the complete `apps/desktop-electron/tests/*.test.mjs` and `apps/desktop-electron/scripts/*.test.mjs` list after the `darwin-arm64` artifact has been produced.
@@ -33,7 +34,7 @@ The pull-request gate is deliberately split between checks that need no native c
 
 `Native Artifacts` restores the key before building. On a miss it runs `packages/nexus-native/scripts/build.mjs`, and for `linux-x64` also builds the `nexus42` CLI and `native-wire-fixture-seed` binary with `cargo build --locked`, verifies the staged files and saves the cache. On a hit it skips the build. The workflow runs on a nightly schedule, on `main` pushes touching native inputs, and on `workflow_dispatch`.
 
-The pull-request `nexus-service` job and the Linux `desktop-clean-home` job restore the same `linux-x64` key. On a cache miss they rebuild the same files with the same `build.mjs` and `cargo build --locked` commands; the artifact path is a cache, not a condition for running a test. Both jobs verify the restored or rebuilt files before running tests.
+The pull-request `nexus-service` job restores the `linux-x64` key (addon manifests, `nexus42` and `native-wire-fixture-seed`); on a cache miss it runs `build.mjs` and both `cargo build --locked` commands. The Linux `desktop-clean-home` job restores the same key for the addon paths and on a miss runs only `build.mjs` (it does not use the CLI or seed). The artifact path is a cache, not a condition for running a test: both jobs verify the restored or rebuilt files before running tests.
 
 ### 3. Test binary resolution
 
@@ -54,8 +55,8 @@ The service job sets those variables to the restored or rebuilt paths under `tar
 
 ## Invariants
 
-- **A cache hit never removes a test.** Both the service and desktop jobs verify the native files and run their full test lists whether the artifact was restored or rebuilt.
-- **A cache miss rebuilds the same artifact.** The fallback uses the same `build.mjs` and `cargo build --locked` commands as the nightly lane.
+- **A cache hit never removes a test.** Both the service and desktop jobs verify the native files they need and run their full test lists whether the artifact was restored or rebuilt.
+- **A cache miss rebuilds the missing artifact.** The service fallback uses `build.mjs` plus both `cargo build --locked` commands; the desktop fallback uses `build.mjs` for the addon it loads.
 - **The artifact key covers every native build input.** A change to the Rust workspace, module tree, CLI crate, loader build script, lockfile or toolchain file changes the key; a change to those inputs without changing the key is a defect.
 - **Pull-request checks stay off hosted macOS.** The desktop PR job runs on Linux; macOS desktop coverage runs in the nightly/dispatch proof after the darwin artifact exists.
 - **Platform and package proofs remain post-merge or nightly.** `platform-subset` and `RFT Native Package Proof` do not run on pull requests; their evidence stays required on `main`, the schedule or dispatch.

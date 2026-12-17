@@ -58,7 +58,8 @@ jobs:
               - 'packages/nexus-provider-acp/**'
               - 'packages/nexus-contracts/**'
               - 'packages/nexus-native/**'
-              - 'packages/nexus-native-darwin-*/**'
+              - 'packages/nexus-native-linux-x64-gnu/**'
+              - 'scripts/native-artifact-key.mjs'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - '.github/workflows/platform-behaviour.yml'
@@ -237,8 +238,6 @@ jobs:
           path: |
             packages/nexus-native/native
             packages/nexus-native-linux-x64-gnu/native
-            target/debug/nexus42
-            target/debug/native-wire-fixture-seed
           key: nexus-native-v1-linux-x64-${{ steps.native-key.outputs.hash }}
           fail-on-cache-miss: false
 

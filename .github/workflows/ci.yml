@@ -152,6 +152,8 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'pnpm-lock.yaml'
+              - 'scripts/native-artifact-key.mjs'
+              - 'scripts/native-bins.mjs'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
               - '!**/*.md'

@@ -129,7 +129,7 @@ jobs:
         with:
           node-version: '22.22.0'
           pnpm-version: '11.25.0'
-          rust-toolchain: ""
+          rust-toolchain: stable
 
       - name: Compute native artifact key
         id: native-key
