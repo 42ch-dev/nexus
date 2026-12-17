@@ -158,7 +158,7 @@ impl PeerResponder for ConnectResponderAdapter {
 /// builtin roster alone is the reserved set (the caller-side snapshot helper
 /// [`live_reserved_tool_ids`] covers exactly that case).
 #[allow(clippy::too_many_arguments)] // one decision, the eight admission inputs
-pub fn admit_consistent_with_reservation<S: std::hash::BuildHasher>(
+pub(crate) fn admit_consistent_with_reservation<S: std::hash::BuildHasher>(
     table: &PeerToolTable,
     capability_registry: Option<&CapabilityRegistryHolder>,
     builtin_tool_ids: &HashSet<String, S>,
@@ -229,7 +229,7 @@ pub fn admit_consistent_with_reservation<S: std::hash::BuildHasher>(
 /// the holder's reservation, read once.
 ///
 /// With a holder present, the live admission path is
-/// [`admit_consistent_with_reservation`] — the decision must be consistent
+/// `admit_consistent_with_reservation` — the decision must be consistent
 /// with the reservation at the moment it is made, not with a pre-taken
 /// snapshot (a snapshot can miss a name a concurrent swap reserves before the
 /// registration lands). This helper remains for the no-holder case (builtin
