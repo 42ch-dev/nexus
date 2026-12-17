@@ -58,7 +58,8 @@ jobs:
               - 'packages/nexus-provider-acp/**'
               - 'packages/nexus-contracts/**'
               - 'packages/nexus-native/**'
-              - 'packages/nexus-native-darwin-*/**'
+              - 'packages/nexus-native-linux-x64-gnu/**'
+              - 'scripts/native-artifact-key.mjs'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - '.github/workflows/platform-behaviour.yml'
@@ -66,7 +67,7 @@ jobs:
   platform-subset:
     name: Platform subset (${{ matrix.os }})
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
+    if: github.event_name != 'pull_request' && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -204,12 +205,17 @@ jobs:
     name: Desktop clean-home tests
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.desktop == 'true'
-    runs-on: macos-latest
-    # The addon staged below compiles the Rust workspace from cold on this
-    # runner; 30 minutes cancelled the job mid-compile rather than in a test.
-    timeout-minutes: 75
+    # The PR lane runs the platform-neutral desktop tests on Linux and restores
+    # the Linux addon from the content-addressed native artifact cache. The
+    # macOS desktop proof runs in the nightly Native Artifacts workflow.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SQLX_OFFLINE: "true"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           lfs: true
 
@@ -221,6 +227,20 @@ jobs:
           rust-toolchain: stable
           rust-targets: wasm32-unknown-unknown
 
+      - name: Compute native artifact key
+        id: native-key
+        run: echo "hash=$(node scripts/native-artifact-key.mjs)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native artifacts
+        id: native-artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            packages/nexus-native/native
+            packages/nexus-native-linux-x64-gnu/native
+          key: nexus-native-v1-linux-x64-${{ steps.native-key.outputs.hash }}
+          fail-on-cache-miss: false
+
       - name: Build packaging prerequisites
         run: |
           set -euo pipefail
@@ -231,14 +251,31 @@ jobs:
           pnpm --dir apps/nexus-service run build
           pnpm --dir apps/desktop-electron run build
 
-      - name: Stage the native addon
+      - name: Build native addon (cache miss fallback)
         # The connection store and both config writers publish through the native
         # publisher, so a checkout without the staged `.node` makes every write
-        # refuse. The artifact is gitignored; building it here is what makes this
-        # job test publication rather than the absence of a binding.
+        # refuse. Nightly native-artifacts seeds the cache; a miss rebuilds it.
+        if: steps.native-artifacts.outputs.cache-hit != 'true'
+        run: node packages/nexus-native/scripts/build.mjs
+
+      - name: Verify native artifacts
         run: |
-          node packages/nexus-native/scripts/build.mjs
-          test -s packages/nexus-native-darwin-arm64/native/nexus_core_node.node
+          test -s packages/nexus-native/native/nexus_core_node.node
+          test -s packages/nexus-native/native/compatibility.json
+          test -s packages/nexus-native-linux-x64-gnu/native/nexus_core_node.node
+          test -s packages/nexus-native-linux-x64-gnu/native/compatibility.json
 
       - name: Run desktop clean-home tests
-        run: node --test apps/desktop-electron/tests/*.test.mjs apps/desktop-electron/scripts/*.test.mjs
+        # verify-launch.test.mjs exercises the macOS-only direct-exec probe
+        # (including plutil); the nightly macOS proof runs the full list.
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(apps/desktop-electron/tests/*.test.mjs apps/desktop-electron/scripts/*.test.mjs)
+          selected=()
+          for file in "${files[@]}"; do
+            if [ "${file}" != "apps/desktop-electron/tests/verify-launch.test.mjs" ]; then
+              selected+=("${file}")
+            fi
+          done
+          node --test "${selected[@]}"

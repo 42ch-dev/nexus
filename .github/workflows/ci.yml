@@ -152,6 +152,8 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'pnpm-lock.yaml'
+              - 'scripts/native-artifact-key.mjs'
+              - 'scripts/native-bins.mjs'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
               - '!**/*.md'
@@ -243,6 +245,7 @@ jobs:
           # ENOSPC headroom policy (same as rust-checks): never cache every
           # crate, never persist a partial cache from a failed run.
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       # The callsite check below proves consumers compile; this proves the
       # freshly regenerated Rust still matches the JSON Schemas. Without it a
@@ -295,6 +298,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Check formatting
         run: cargo +"${FMT_NIGHTLY}" fmt --all -- --check
@@ -396,6 +400,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-sqlx
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Verify sqlx offline metadata is up-to-date
         run: |
@@ -452,6 +457,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-connect-host
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Run clippy (connect-host)
         run: cargo clippy -p nexus42 --features connect-host --all-targets -- -D warnings
@@ -488,6 +494,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-provider-conformance
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Run provider conformance tests
         run: cargo test -p nexus-provider-conformance
@@ -544,6 +551,9 @@ jobs:
       CARGO_INCREMENTAL: "0"
       # CI-only: skip debuginfo for faster codegen/link and far smaller target/.
       CARGO_PROFILE_DEV_DEBUG: "0"
+      NEXUS_NATIVE_SEED_BIN: ${{ github.workspace }}/target/debug/native-wire-fixture-seed
+      NEXUS42_BIN: ${{ github.workspace }}/target/debug/nexus42
+      NEXUS_NATIVE_ADDON_PREBUILT: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -554,17 +564,20 @@ jobs:
           # nexus-core-node's graph pulls nexus-wasm-host, whose build.rs
           # compiles the embedded modules from source.
           rust-targets: wasm32-unknown-unknown
-      - name: Read workspace version for cargo cache key
-        id: workspace-version
-        run: |
-          v=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266  # v2
+      - name: Compute native artifact key
+        id: native-key
+        run: echo "hash=$(node scripts/native-artifact-key.mjs)" >> "$GITHUB_OUTPUT"
+      - name: Restore native artifacts
+        id: native-artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
-          shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-service-native
-          workspaces: .
-          cache-all-crates: false
-          cache-on-failure: false
+          path: |
+            packages/nexus-native/native
+            packages/nexus-native-linux-x64-gnu/native
+            target/debug/nexus42
+            target/debug/native-wire-fixture-seed
+          key: nexus-native-v1-linux-x64-${{ steps.native-key.outputs.hash }}
+          fail-on-cache-miss: false
       - name: Build workspace type dependencies
         # The service's `tsc` resolves these through each package's built `dist`
         # declarations (same order as the TypeScript leg).
@@ -572,22 +585,27 @@ jobs:
           pnpm --filter @42ch/nexus-contracts run build
           pnpm --filter @42ch/nexus-native run build
           pnpm --filter @42ch/nexus-provider-acp run build
-      - name: Stage the native addon
-        # The loader reads exactly `packages/nexus-native-<platform>/native/
-        # nexus_core_node.node`; the artifact is gitignored, so a checkout alone
-        # can never satisfy a boot. Assert the staged pair so a silent build
-        # no-op fails here instead of skipping the real boot.
+      - name: Build native artifacts (cache miss fallback)
+        # Nightly `native-artifacts` seeds the content-addressed cache. A miss
+        # (for example a Rust change before the next nightly run) rebuilds the
+        # same binaries here rather than skipping coverage.
+        if: steps.native-artifacts.outputs.cache-hit != 'true'
         run: |
           node packages/nexus-native/scripts/build.mjs
+          cargo build --locked -p nexus42 --bin nexus42
+          cargo build --locked -p nexus-core-node --bin native-wire-fixture-seed
+      - name: Verify native artifacts
+        # The loader reads exactly `packages/nexus-native-<platform>/native/
+        # nexus_core_node.node`; a checkout alone cannot satisfy a boot.
+        run: |
+          test -s packages/nexus-native/native/nexus_core_node.node
+          test -s packages/nexus-native/native/compatibility.json
           test -s packages/nexus-native-linux-x64-gnu/native/nexus_core_node.node
           test -s packages/nexus-native-linux-x64-gnu/native/compatibility.json
-      - name: Build the CLI used by the one-kernel test
-        # The native addon and CLI select different feature graphs. Building
-        # the addon does not prebuild `cargo run -p nexus42 --bin nexus42`;
-        # keep that cold compile/link outside Node's per-file test timeout.
-        run: cargo build --locked -p nexus42 --bin nexus42
+          test -x target/debug/nexus42
+          test -x target/debug/native-wire-fixture-seed
       - name: Test nexus-service boot and bind gate
-        run: pnpm --filter @42ch/nexus-service run test
+        run: pnpm --filter @42ch/nexus-service run test:ci
       - name: Check nexus-service test discovery and naming contract
         run: |
           node apps/nexus-service/tooling/run-service-tests.mjs --self-test
@@ -973,6 +991,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-module-dx
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: filter
@@ -1156,6 +1175,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-${{ matrix.group }}
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Setup monorepo for provider-acp tests
         if: matrix.group == 'hosts' || matrix.group == 'cli'
@@ -1247,6 +1267,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-connect-host-runtime
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Check the Connect-only runtime bin
         run: cargo check -p nexus42 --no-default-features --features connect-host --bin nexus-runtime
@@ -1316,6 +1337,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-memory-remote
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Run nexus-core memory-remote drift-guard tests
         # I-000338's `memory_credentials` drift guards are
@@ -1382,6 +1404,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-core-feature-cohorts
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Core library feature cohorts (no dev-target unification)
         # R-V1195P4-001 (v1.196 P1-T2): `cargo test` builds activate
@@ -1431,6 +1454,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-core-domain-owners
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Core domain owners (no optional features)
         run: >-
@@ -1477,6 +1501,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-core-host-execution
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Execution and lifecycle owners
         # `approve_route` is `#![cfg(feature = "execution")]`: a cargo run that does not enable
@@ -1544,6 +1569,7 @@ jobs:
           shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-core-host-state
           workspaces: .
           cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Host state and compute owners
         run: >-

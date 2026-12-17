@@ -17,6 +17,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { resolveNativeCommand } from '../../../scripts/native-bins.mjs';
 import {
   chmodSync,
   existsSync,
@@ -36,11 +37,17 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 function seedHome() {
   const home = mkdtempSync(join(tmpdir(), 'nexus-readonly-config-'));
-  const seeded = spawnSync(
-    'cargo',
-    ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
-    { cwd: root, encoding: 'utf8' },
-  );
+  const command = resolveNativeCommand('cargo', [
+    'run',
+    '-q',
+    '-p',
+    'nexus-core-node',
+    '--bin',
+    'native-wire-fixture-seed',
+    '--',
+    home,
+  ]);
+  const seeded = spawnSync(command.command, command.args, { cwd: root, encoding: 'utf8' });
   assert.equal(seeded.status, 0, `the fixture seed failed: ${seeded.stderr}`);
   return home;
 }

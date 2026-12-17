@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { isNativeCoreErrorCode, openCore, parseNativeCoreError } from '../dist/index.js';
+import { resolveNativeCommand } from '../../../scripts/native-bins.mjs';
 import { captureTeardown, cleanupTempDirs, tempDir } from './helpers/temp-dirs.mjs';
 
 /**
@@ -46,11 +47,17 @@ function realpathOf(path) {
 
 function seedHome() {
   const home = tempDir('nexus-native-actor-host-');
-  const seed = spawnSync(
-    'cargo',
-    ['run', '-q', '-p', 'nexus-core-node', '--bin', 'native-wire-fixture-seed', '--', home],
-    { cwd: root },
-  );
+  const command = resolveNativeCommand('cargo', [
+    'run',
+    '-q',
+    '-p',
+    'nexus-core-node',
+    '--bin',
+    'native-wire-fixture-seed',
+    '--',
+    home,
+  ]);
+  const seed = spawnSync(command.command, command.args, { cwd: root });
   assert.equal(seed.status, 0, seed.stderr?.toString());
   const creativeRoot = join(home, 'creative', CREATOR, 'default');
   mkdirSync(creativeRoot, { recursive: true });
@@ -150,11 +157,13 @@ describe('native Actor Host surface (P0-T5)', { concurrency: 1 }, () => {
 
   before(async () => {
     ({ home, creativeRoot } = seedHome());
-    const addon = spawnSync('node', ['packages/nexus-native/scripts/build.mjs'], {
-      cwd: root,
-      stdio: 'inherit',
-    });
-    assert.equal(addon.status, 0, 'native addon build must succeed');
+    if (process.env.NEXUS_NATIVE_ADDON_PREBUILT !== '1') {
+      const addon = spawnSync('node', ['packages/nexus-native/scripts/build.mjs'], {
+        cwd: root,
+        stdio: 'inherit',
+      });
+      assert.equal(addon.status, 0, 'native addon build must succeed');
+    }
     const acp = spawnSync('pnpm', ['--filter', '@42ch/nexus-provider-acp', 'build'], {
       cwd: root,
       stdio: 'inherit',

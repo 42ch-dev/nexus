@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { resolveNativeCommand } from '../../../../scripts/native-bins.mjs';
 
 /**
  * Run a child process and assert it succeeded.
@@ -13,7 +14,8 @@ import { spawnSync } from 'node:child_process';
  * @param {string} [label] Context prepended to the command on failure.
  */
 export function spawnChecked(command, args = [], options = {}, label = '') {
-  return assertSpawnSucceeded(spawnSync(command, args, options), command, args, label);
+  const resolved = resolveNativeCommand(command, args);
+  return assertSpawnSucceeded(spawnSync(resolved.command, resolved.args, options), resolved.command, resolved.args, label);
 }
 
 /**

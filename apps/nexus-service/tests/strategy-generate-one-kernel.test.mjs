@@ -28,6 +28,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { before, after, describe, test } from 'node:test';
 
 import { spawnChecked } from './helpers/spawn.mjs';
+import { resolveNativeCommand } from '../../../scripts/native-bins.mjs';
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(serviceRoot, '..', '..');
@@ -203,25 +204,25 @@ describe('generate one-kernel drift guard (P6-T10)', { timeout: 600_000 }, () =>
 
     const danglingPath = join(home, 'dangling-request.json');
     writeFileSync(danglingPath, JSON.stringify(danglingRequest(), null, 2));
-    const exhausted = spawnSync(
-      'cargo',
-      [
-        'run',
-        '-q',
-        '-p',
-        'nexus42',
-        '--bin',
-        'nexus42',
-        '--',
-        'preset',
-        'generate',
-        EXHAUST_STRATEGY,
-        '--request',
-        danglingPath,
-        '--json',
-      ],
-      { env: cliEnv, encoding: 'utf8' },
-    );
+    const exhaustedCommand = resolveNativeCommand('cargo', [
+      'run',
+      '-q',
+      '-p',
+      'nexus42',
+      '--bin',
+      'nexus42',
+      '--',
+      'preset',
+      'generate',
+      EXHAUST_STRATEGY,
+      '--request',
+      danglingPath,
+      '--json',
+    ]);
+    const exhausted = spawnSync(exhaustedCommand.command, exhaustedCommand.args, {
+      env: cliEnv,
+      encoding: 'utf8',
+    });
     assert.notEqual(exhausted.status, 0, 'lint exhaustion is a non-zero exit');
     const details = JSON.parse(exhausted.stdout);
     assert.equal(details.code, 'lint_exhausted');

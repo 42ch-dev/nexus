@@ -1,0 +1,165 @@
+name: Native Artifacts
+
+# Content-addressed native addon and fixture binaries consumed by PR CI.
+# Nightly and main pushes seed the cache; PR jobs restore it and fall back to a
+# local build only on a miss. The key is derived from Git blob ids of the Rust,
+# module, CLI and loader build inputs, so unrelated TypeScript/docs commits
+# keep the same artifact.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 3 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - 'rust-toolchain'
+      - 'crates/**'
+      - 'modules/**'
+      - 'apps/nexus42/**'
+      - 'packages/nexus-native/scripts/build.mjs'
+      - 'packages/nexus-native/package.json'
+      - 'scripts/native-artifact-key.mjs'
+      - '.github/workflows/native-artifacts.yml'
+
+concurrency:
+  group: native-artifacts-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SQLX_OFFLINE: "true"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  build-artifacts:
+    name: Native artifacts (${{ matrix.slug }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slug: linux-x64
+            os: ubuntu-latest
+            package_dir: packages/nexus-native-linux-x64-gnu
+            cache_paths: |
+              packages/nexus-native/native
+              packages/nexus-native-linux-x64-gnu/native
+              target/debug/nexus42
+              target/debug/native-wire-fixture-seed
+            build_binaries: true
+          - slug: darwin-arm64
+            os: macos-latest
+            package_dir: packages/nexus-native-darwin-arm64
+            cache_paths: |
+              packages/nexus-native/native
+              packages/nexus-native-darwin-arm64/native
+            build_binaries: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          filter: blob:none
+
+      - uses: ./.github/actions/setup-monorepo
+        with:
+          node-version: '22.22.0'
+          pnpm-version: '11.25.0'
+          rust-toolchain: stable
+          rust-targets: wasm32-unknown-unknown
+
+      - name: Compute native artifact key
+        id: native-key
+        run: echo "hash=$(node scripts/native-artifact-key.mjs)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native artifact cache
+        id: native-artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ matrix.cache_paths }}
+          key: nexus-native-v1-${{ matrix.slug }}-${{ steps.native-key.outputs.hash }}
+          fail-on-cache-miss: false
+
+      - name: Build native artifacts
+        if: steps.native-artifacts.outputs.cache-hit != 'true'
+        run: |
+          node packages/nexus-native/scripts/build.mjs
+          if [ "${{ matrix.build_binaries }}" = "true" ]; then
+            cargo build --locked -p nexus42 --bin nexus42
+            cargo build --locked -p nexus-core-node --bin native-wire-fixture-seed
+          fi
+
+      - name: Verify native artifacts
+        run: |
+          test -s packages/nexus-native/native/nexus_core_node.node
+          test -s packages/nexus-native/native/compatibility.json
+          test -s ${{ matrix.package_dir }}/native/nexus_core_node.node
+          test -s ${{ matrix.package_dir }}/native/compatibility.json
+          if [ "${{ matrix.build_binaries }}" = "true" ]; then
+            test -x target/debug/nexus42
+            test -x target/debug/native-wire-fixture-seed
+          fi
+
+      - name: Save native artifact cache
+        if: steps.native-artifacts.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ matrix.cache_paths }}
+          key: nexus-native-v1-${{ matrix.slug }}-${{ steps.native-key.outputs.hash }}
+
+  desktop-clean-home-macos:
+    name: Desktop clean-home proof (macOS)
+    needs: build-artifacts
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          lfs: true
+
+      - uses: ./.github/actions/setup-monorepo
+        with:
+          node-version: '22.22.0'
+          pnpm-version: '11.25.0'
+          rust-toolchain: stable
+
+      - name: Compute native artifact key
+        id: native-key
+        run: echo "hash=$(node scripts/native-artifact-key.mjs)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore darwin-arm64 native artifacts
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: |
+            packages/nexus-native/native
+            packages/nexus-native-darwin-arm64/native
+          key: nexus-native-v1-darwin-arm64-${{ steps.native-key.outputs.hash }}
+          fail-on-cache-miss: true
+
+      - name: Build packaging prerequisites
+        run: |
+          set -euo pipefail
+          pnpm run build:web
+          pnpm --filter @42ch/nexus-contracts run build
+          pnpm --filter @42ch/nexus-provider-acp run build
+          pnpm --filter @42ch/nexus-native run build
+          pnpm --dir apps/nexus-service run build
+          pnpm --dir apps/desktop-electron run build
+
+      - name: Verify native artifacts
+        run: |
+          test -s packages/nexus-native/native/nexus_core_node.node
+          test -s packages/nexus-native/native/compatibility.json
+          test -s packages/nexus-native-darwin-arm64/native/nexus_core_node.node
+          test -s packages/nexus-native-darwin-arm64/native/compatibility.json
+
+      - name: Run desktop clean-home tests
+        run: node --test apps/desktop-electron/tests/*.test.mjs apps/desktop-electron/scripts/*.test.mjs
