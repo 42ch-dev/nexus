@@ -1839,7 +1839,7 @@ async function refreshListedWorktree(track, repoRoot, environment) {
   return null;
 }
 
-export async function sweepWorktreeInventory(options, environment = process.env) {
+async function sweepWorktreeInventory(options, environment = process.env) {
   const refusals = [];
   const refuse = (code, detail, exitCode = EXIT_FACTS) => refusals.push(refusal(code, detail, exitCode));
 
