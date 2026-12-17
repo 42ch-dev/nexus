@@ -12,11 +12,11 @@ const exec = promisify(execFile);
 export const REMEDIATION_COMMAND = 'pnpm dev:backend:refresh';
 export const CURRENT_WRITER_PROTOCOL = 0;
 export const DEFAULT_DAEMON_PORT = 8420;
-export const DEFAULT_DAEMON_HOST = '127.0.0.1';
-export const HEALTH_PATH = '/v1/daemon/runtime/health';
-export const SERVICE_STATUS_PATH = '/v1/daemon/daemon/status';
+const DEFAULT_DAEMON_HOST = '127.0.0.1';
+const HEALTH_PATH = '/v1/daemon/runtime/health';
+const SERVICE_STATUS_PATH = '/v1/daemon/daemon/status';
 /** Prefix the standalone TS service reports in `implementation_scope`. */
-export const STANDALONE_SERVICE_SCOPE_PREFIX = 'standalone-service';
+const STANDALONE_SERVICE_SCOPE_PREFIX = 'standalone-service';
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -118,7 +118,7 @@ export async function getHostTriple(env = process.env) {
   return line.slice('host: '.length).trim();
 }
 
-export async function getPackageVersion(repoRoot = getRepoRoot()) {
+async function getPackageVersion(repoRoot = getRepoRoot()) {
   const cargoToml = await readFile(join(repoRoot, 'Cargo.toml'), 'utf8');
   const match = cargoToml.match(/^\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m);
   if (!match) throw new Error('Unable to resolve workspace package version from Cargo.toml');
@@ -171,7 +171,7 @@ function validateManifestShape(raw) {
   }
 }
 
-export function formatRemediation(message) {
+function formatRemediation(message) {
   return `${message} Remediation: ${REMEDIATION_COMMAND}`;
 }
 
@@ -182,7 +182,7 @@ export class BackendCompatibilityError extends Error {
   }
 }
 
-export function parsePortValue(raw, label = 'port') {
+function parsePortValue(raw, label = 'port') {
   if (typeof raw !== 'string' || raw === '') {
     throw new Error(`Invalid ${label}: ${raw}`);
   }
@@ -591,7 +591,7 @@ export async function assertCompatibleRunningService({
   return assertStandaloneServiceStatus(status, { baseUrl, port });
 }
 
-export async function prepareDevCliWebEnvironment(env = process.env) {
+async function prepareDevCliWebEnvironment(env = process.env) {
   const repoRoot = getRepoRoot();
   const targetDir = await resolveTargetDir(env);
   const artifactPath = defaultArtifactPath({ targetDir });
@@ -619,7 +619,7 @@ export async function prepareDevCliWebEnvironment(env = process.env) {
   };
 }
 
-export async function runDevCliWebPreflight(env = process.env) {
+async function runDevCliWebPreflight(env = process.env) {
   const prepared = await prepareDevCliWebEnvironment(env);
   const bind = resolveDevBindHost(env.NEXUS42_DEV_HOST);
   process.stdout.write(`export VITE_DAEMON_URL=${JSON.stringify(prepared.baseUrl)}\n`);

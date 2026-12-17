@@ -93,7 +93,7 @@ export function nearestRankP95(samples) {
   return sorted[Math.min(rank - 1, sorted.length - 1)];
 }
 
-export function maxSample(samples) { return samples.length ? Math.max(...samples) : null; }
+function maxSample(samples) { return samples.length ? Math.max(...samples) : null; }
 
 export function evaluateDx2(samples) {
   const p95 = nearestRankP95(samples); const max = maxSample(samples);
@@ -107,7 +107,7 @@ export function evaluateDx3(samples) {
 
 export function isCargoFamilyCommand(commandLine) { return CARGO_FAMILY.test(commandLine) || NATIVE_BUILD.test(commandLine); }
 
-export function parsePsLines(output) {
+function parsePsLines(output) {
   return output.split('\n').map(l => l.trim()).filter(Boolean).map(line => {
     const m = line.match(/^(\d+)\s+(\d+)\s+(.+)$/);
     return m ? { pid: +m[1], ppid: +m[2], command: m[3] } : null;
@@ -184,7 +184,7 @@ async function runVersion(command, args) {
   try { return (await exec(command, args)).stdout.trim().split('\n')[0]; } catch { return 'N/A'; }
 }
 
-export async function captureCompilerVersions() {
+async function captureCompilerVersions() {
   const rustc = await runVersion('rustc', ['--version']);
   const cargo = await runVersion('cargo', ['--version']);
   const linker = process.platform === 'darwin'
@@ -193,7 +193,7 @@ export async function captureCompilerVersions() {
   return { rustc, cargo, linker };
 }
 
-export async function captureEnvironment(repoRoot, { includeCompiler = false } = {}) {
+async function captureEnvironment(repoRoot, { includeCompiler = false } = {}) {
   const cpuList = cpus();
   const compiler = includeCompiler ? await captureCompilerVersions() : { rustc: 'N/A', cargo: 'N/A', linker: 'N/A' };
   return {
@@ -212,7 +212,7 @@ export async function captureEnvironment(repoRoot, { includeCompiler = false } =
   };
 }
 
-export async function sampleProcessForest(rootPids) {
+async function sampleProcessForest(rootPids) {
   const psOutput = (await exec('ps', ['-eo', 'pid=,ppid=,command='])).stdout;
   const perRoot = [];
   for (const rootPid of rootPids) perRoot.push({ rootPid, ...countCargoTraces(rootPid, psOutput) });
@@ -528,7 +528,7 @@ export async function measureColdLaunchSample({ spawnChild, resolveOrigin, waitF
   return { child, origin, elapsedMs: performance.now() - t0, originResolveMs };
 }
 
-export async function resolveViteOrigin({ child, config, rootPids, fallbackOrigin, timeoutMs = 120_000 }) {
+async function resolveViteOrigin({ child, config, rootPids, fallbackOrigin, timeoutMs = 120_000 }) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const captured = child.getCapturedOrigin?.();
@@ -761,7 +761,7 @@ export async function runSurfaceLoop(options) {
   if (runError) throw runError;
 }
 
-export async function runNegativeCase(name, { port, outDir, repoRoot, env }) {
+async function runNegativeCase(name, { port, outDir, repoRoot, env }) {
   const startedAt = new Date().toISOString();
   const command = process.argv.join(' ');
   let environment = null;
@@ -869,7 +869,7 @@ export async function runNegativeCase(name, { port, outDir, repoRoot, env }) {
   if (runError) throw runError;
 }
 
-export async function runBoundaryDemo({ port, outDir, repoRoot }) {
+async function runBoundaryDemo({ port, outDir, repoRoot }) {
   const startedAt = new Date().toISOString();
   const command = process.argv.join(' ');
   let environment = null;
@@ -939,7 +939,7 @@ export async function runBoundaryDemo({ port, outDir, repoRoot }) {
   if (runError) throw runError;
 }
 
-export async function runRefreshReproof({ outDir, repoRoot }) {
+async function runRefreshReproof({ outDir, repoRoot }) {
   const startedAt = new Date().toISOString();
   const command = process.argv.join(' ');
   let environment = null;

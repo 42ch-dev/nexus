@@ -28,7 +28,7 @@
  *   - Preserve every existing CSS variable and Tailwind utility name.
  */
 import { readFile } from 'node:fs/promises';
-import { join, dirname, resolve } from 'node:path';
+import { join } from 'node:path';
 import { parseDocument } from 'yaml';
 
 /** @typedef {Record<string, unknown>} ThemeDoc */
@@ -39,7 +39,7 @@ import { parseDocument } from 'yaml';
  * @param {ThemeDoc} doc
  * @returns {Set<string>}
  */
-export function collectLeafPaths(doc, prefix = '', out = new Set()) {
+function collectLeafPaths(doc, prefix = '', out = new Set()) {
   for (const [key, value] of Object.entries(doc)) {
     const path = prefix ? `${prefix}.${key}` : key;
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
@@ -58,7 +58,7 @@ export function collectLeafPaths(doc, prefix = '', out = new Set()) {
  * @param {string} [prefix]
  * @param {Map<string, unknown>} [out]
  */
-export function indexPaths(doc, prefix = '', out = new Map()) {
+function indexPaths(doc, prefix = '', out = new Map()) {
   for (const [key, value] of Object.entries(doc)) {
     const path = prefix ? `${prefix}.${key}` : key;
     out.set(path, value);
@@ -95,7 +95,7 @@ function assertNoDuplicateKeys(source, doc) {
  * @param {string} sourceLabel
  * @returns {Promise<ThemeDoc>}
  */
-export async function parseFrontmatter(file, sourceLabel) {
+async function parseFrontmatter(file, sourceLabel) {
   const text = await readFile(file, 'utf8');
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
   if (!match) {
@@ -667,19 +667,4 @@ export function projectDesign(pair) {
   ].join('\n');
 
   return { css: cssHeader, brandCss, brandTokens };
-}
-
-/** Locate the repository root starting from a given directory. */
-export async function findRepoRoot(startDir) {
-  let dir = resolve(startDir);
-  for (;;) {
-    try {
-      await readFile(join(dir, 'DESIGN.md'), 'utf8');
-      return dir;
-    } catch {
-      const parent = dirname(dir);
-      if (parent === dir) throw new Error('repo root with DESIGN.md not found');
-      dir = parent;
-    }
-  }
 }
