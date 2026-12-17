@@ -32,8 +32,8 @@ A record carried over from a retired corpus, another repository, or a design dra
 
 The first line is `# ADR: <title>`. The header block also carries one bare line `Status: <state> — <why>`, whose state must equal the containing bucket for `proposed/`, `implemented/` and `rejected/`; an archived record keeps `Status: implemented — <why>` and carries an `Archived: YYYY-MM-DD — <reason>` line instead. `Date:`, `Scope:`, `Supersedes:` / `Superseded-by:` and `Source:` are free-form.
 
-- [`TEMPLATE-proposed.md`](TEMPLATE-proposed.md) — `Problem`, `Proposal`, `Alternatives considered`, `Acceptance criteria`, `Risks`.
-- [`TEMPLATE-implemented.md`](TEMPLATE-implemented.md) — `Problem`, `Decision`, `Alternatives considered`, `Consequences`. `Decision` is present tense.
+- [`proposed/TEMPLATE.md`](proposed/TEMPLATE.md) — `Problem`, `Proposal`, `Alternatives considered`, `Acceptance criteria`, `Risks`.
+- [`implemented/TEMPLATE.md`](implemented/TEMPLATE.md) — `Problem`, `Decision`, `Alternatives considered`, `Consequences`. `Decision` is present tense.
 - `rejected/` reuses the proposed skeleton with a frozen body; only `Problem`, `Proposal` and `Alternatives considered` are required.
 - `archived/` keeps the implemented record's sections and is frozen after the move. Migration-history ledgers carried over from the retired specs corpus are frozen history, not decisions; they keep their `Problem` / `Decision` / `Alternatives considered` / `Consequences` headings but are never cited as current authority.
 

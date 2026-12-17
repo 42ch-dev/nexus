@@ -12,7 +12,7 @@ This is the **public open-source monorepo** containing the `nexus42` CLI and the
 
 **Not in this repo:** `nexus-platform` (private TypeScript monorepo for web/API/services) — do not reference its tech stack here.
 
-**Harness coordination:** Shared results are [`.agents/knowledge/`](.agents/knowledge), [`.agents/adr/`](.agents/adr), [`docs/specs/`](docs/specs), and [`.mstar/AGENTS.md`](.mstar/AGENTS.md). Directory declarations live in the tracked [`.mstarc`](.mstarc). Delivery state is local process (gitignored) — not clone SSOT. Runtime: upstream **[Morning Star (mstar-harness)](https://github.com/btspoony/mstar-harness)** `mstar-*` skills.
+**Harness coordination:** Harness-layer rules are [`.agents/AGENTS.md`](.agents/AGENTS.md). Shared results are [`.agents/knowledge/`](.agents/knowledge), [`.agents/adr/`](.agents/adr), and [`docs/specs/`](docs/specs). Directory declarations live in the tracked [`.mstarc`](.mstarc). Delivery state is local process (gitignored) — not clone SSOT. Runtime: upstream **[Morning Star (mstar-harness)](https://github.com/btspoony/mstar-harness)** `mstar-*` skills.
 
 ## Morning Star harness (layering)
 
@@ -21,7 +21,7 @@ This repo is a **consumer** of Morning Star, not the harness maintenance repo.
 | Layer | File | Holds |
 |-------|------|-------|
 | Project | Root `AGENTS.md` (this file) | Repo identity, tech stack, build/test policy, git hygiene, crate index |
-| Harness | [`.mstar/AGENTS.md`](.mstar/AGENTS.md) | Process vs results; `.agents/knowledge/` / `.agents/adr/` / `docs/specs/` / `docs/` / `schemas/` boundaries |
+| Harness | [`.agents/AGENTS.md`](.agents/AGENTS.md) | Process vs results; `.agents/knowledge/` / `.agents/adr/` / `docs/specs/` / `docs/` / `schemas/` boundaries |
 | Runtime | `mstar-*` skills | State machine, phase gates, dispatch, QC/QA, SDD, iteration |
 
 **Do not** duplicate `mstar-*` runtime rules here. **Do not** put plan progress, residual detail, or QC conclusions in this file — share durable outcomes via `.agents/knowledge/`, `.agents/adr/`, and `docs/specs/`.
@@ -75,13 +75,13 @@ See linked AGENTS.md files for per-directory decision rules and invariants:
 | `crates/nexus-knowledge/` | Knowledge entries (World KB + User) + reference sources | [`crates/nexus-knowledge/AGENTS.md`](crates/nexus-knowledge/AGENTS.md) |
 | `crates/nexus-narrative/` | Worlds, forks, timelines, manuscripts | [`crates/nexus-narrative/AGENTS.md`](crates/nexus-narrative/AGENTS.md) |
 | `crates/nexus-moment-context-assembly/` | Per-moment context assembly | [`crates/nexus-moment-context-assembly/AGENTS.md`](crates/nexus-moment-context-assembly/AGENTS.md) |
-| `.mstar/` | Harness process directory (gitignored except `AGENTS.md`) | [`.mstar/AGENTS.md`](.mstar/AGENTS.md) |
-| `.agents/` | Code-agent skills + tracked knowledge and ADR results | [`.agents/AGENTS.md`](.agents/AGENTS.md) |
+| `.mstar/` | Harness process directory (gitignored) | — (rules: [`.agents/AGENTS.md`](.agents/AGENTS.md)) |
+| `.agents/` | Harness-layer rules + code-agent skills + tracked knowledge and ADR results | [`.agents/AGENTS.md`](.agents/AGENTS.md) |
 | `docs/specs/` | Current-state specification corpus | [`docs/specs/README.md`](docs/specs/README.md) |
 
 **`apps/` is the polyglot product-surfaces directory.** Any product surface — regardless of language (Rust CLI, Electron desktop host, web SPA, etc.) — lives under `apps/`. Reusable Rust libraries live under `crates/`. See [`apps/AGENTS.md`](apps/AGENTS.md) for the durable placement rule.
 
-**Directory split:** `{HARNESS_DIR}` = `.mstar/` (process, gitignored except `AGENTS.md`). Tracked results resolve through [`.mstarc`](.mstarc): `{KNOWLEDGE_DIR}` = `.agents/knowledge/`, `{ADR_DIR}` = `.agents/adr/`, `{SPECS_DIR}` = `docs/specs/`.
+**Directory split:** `{HARNESS_DIR}` = `.mstar/` (process, gitignored; harness-layer rules in [`.agents/AGENTS.md`](.agents/AGENTS.md)). Tracked results resolve through [`.mstarc`](.mstarc): `{KNOWLEDGE_DIR}` = `.agents/knowledge/`, `{ADR_DIR}` = `.agents/adr/`, `{SPECS_DIR}` = `docs/specs/`.
 
 **New crate policy:** when adding a new package or crate to the monorepo, create an `AGENTS.md` in that directory — even if minimal — documenting its purpose, key rules, and dependencies.
 
@@ -252,11 +252,11 @@ Running the raw command in place of the initializer is not equivalent: the initi
 | Rule | Practice |
 |------|----------|
 | Iteration / hotfix landing | GitHub PR → `target_branch` only (never local `git merge` onto the protected branch). **Merge method by PR commit count** (commits on the PR head vs base): **≤30 → merge commit** (`gh pr merge --merge`); **>30 → squash** (`gh pr merge --squash`). Rationale: harness process noise stays local, so most PRs stay small enough for a merge commit; squash only when the history is too long to keep. |
-| Harness **results** | Commit `.mstarc`, `.agents/knowledge/`, `.agents/adr/`, `docs/specs/`, and `.mstar/AGENTS.md` when shared; do **not** commit ignored process under `.mstar/` |
+| Harness **results** | Commit `.mstarc`, `.agents/AGENTS.md`, `.agents/knowledge/`, `.agents/adr/`, and `docs/specs/` when shared; do **not** commit ignored process under `.mstar/` |
 | Codegen | Schema changes and generated output in the **same commit** (see [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md)) |
 | Never commit | `target/`, `.worktrees/`, `node_modules/`, `.mstar` process paths above (gitignored — agents must self-check) |
 
-Harness process paths are **local** (see [`.mstar/AGENTS.md`](.mstar/AGENTS.md)).
+Harness process paths are **local** (see [`.agents/AGENTS.md`](.agents/AGENTS.md)).
 
 **Periodic maintenance (monthly or every ~5 iterations):**
 
