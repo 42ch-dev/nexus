@@ -71,11 +71,6 @@
     "highlightSelection": "高亮所选内容",
     "highlight": "高亮"
   },
-  "contextMenu": {
-    "copyPath": "复制路径",
-    "openWith": "打开方式…",
-    "revealInFinder": "在 Finder 中显示"
-  },
   "chrome": {
     "definitionLabel": "定义：",
     "sceneSeparator": "* * *"
