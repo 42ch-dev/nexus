@@ -75,7 +75,6 @@ impl ManuscriptState {
         self.updated_at = chrono::Utc::now().to_rfc3339();
         Ok(())
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Set active manifest.
@@ -100,7 +99,6 @@ impl ManuscriptState {
                 | (ManuscriptPhase::Finalize, ManuscriptPhase::Published)
         )
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Validate provisional cleanup before finalize/published gate.

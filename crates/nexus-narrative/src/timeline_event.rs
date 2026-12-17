@@ -179,7 +179,6 @@ impl TimelineEvent {
         self.status = TimelineEventStatus::Canon.as_str().to_string();
         Ok(())
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Reject a provisional or canon event.
@@ -190,7 +189,6 @@ impl TimelineEvent {
         self.status = TimelineEventStatus::Rejected.as_str().to_string();
         Ok(())
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Add causal predecessor.
@@ -234,10 +232,6 @@ impl TimelineEvent {
 
         Ok(())
     }
-    ///
-    /// # Errors
-    /// Returns `Err(NarrativeError::...)` if validation fails.
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Validate sequence is monotonic within branch.
@@ -252,7 +246,6 @@ impl TimelineEvent {
     }
 }
 
-///
 /// see docs/specs/runtime/local-db-schema.md
 ///
 /// The `narrative_timeline_events.created_at` DEFAULT uses `SQLite`'s
