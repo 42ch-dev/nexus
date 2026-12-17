@@ -33,10 +33,10 @@ import { resolveFromRoot, logger } from './utils';
  * Base URI used in committed schemas' `$id` / `$ref`
  * (RFC 6761 `.invalid` reserved; production domain TBD — see schemas/AGENTS.md).
  */
-export const NEXUS_SCHEMA_BASE = 'https://nexus42.invalid/schemas/';
+const NEXUS_SCHEMA_BASE = 'https://nexus42.invalid/schemas/';
 
 /** Resolved prep-layer paths (env-overridable per the architect-locked contract). */
-export interface SchemaPrepPaths {
+interface SchemaPrepPaths {
   /** Repository root (drives default resolution for the other paths). */
   repoRoot: string;
   /** Source JSON Schema tree (`schemas/`). */
@@ -82,7 +82,7 @@ export function resolvePrepPaths(): SchemaPrepPaths {
  * @param schemaObj    parsed schema (mutated in place; pass a clone to preserve the original)
  * @param relSchemaPath path relative to `schemas/`, POSIX slashes (e.g. `domain/fork-branch.schema.json`)
  */
-export function localizeSchemaRefs(
+function localizeSchemaRefs(
   schemaObj: Record<string, unknown>,
   relSchemaPath: string,
 ): Record<string, unknown> {
@@ -125,7 +125,7 @@ export function localizeSchemaRefs(
  * tree under `localizedDir`. Returns the sorted list of schema paths (relative to the
  * source schemas dir, POSIX slashes) for downstream stages.
  */
-export async function buildLocalizedSchemaTree(
+async function buildLocalizedSchemaTree(
   srcSchemasDir: string,
   localizedDir: string,
 ): Promise<string[]> {
@@ -147,7 +147,7 @@ const NON_FILE_PROTOCOL_PATTERN = /^[a-z][a-z0-9+.-]*:/i;
 /**
  * True when a ref URL is a local filesystem path or `file:` URL (not http/https).
  */
-export function isLocalFileRefUrl(url: string): boolean {
+function isLocalFileRefUrl(url: string): boolean {
   if (FILE_PROTOCOL_PATTERN.test(url)) {
     return true;
   }
@@ -157,7 +157,7 @@ export function isLocalFileRefUrl(url: string): boolean {
 /**
  * Convert a ref-parser file URL to an absolute filesystem path (hash/query stripped).
  */
-export function refUrlToFilePath(url: string): string {
+function refUrlToFilePath(url: string): string {
   const withoutFragment = url.split('#')[0] ?? url;
   const withoutQuery = withoutFragment.split('?')[0] ?? withoutFragment;
   if (FILE_PROTOCOL_PATTERN.test(withoutQuery)) {
@@ -194,7 +194,7 @@ export function assertPathWithinRoot(confinedRoot: string, candidatePath: string
 /**
  * Dereference options that disable HTTP(S) fetch and confine file reads to `localizedDir`.
  */
-export function createConfinedDereferenceOptions(localizedDir: string): ParserOptions {
+function createConfinedDereferenceOptions(localizedDir: string): ParserOptions {
   const confinedRoot = fs.realpathSync.native(path.resolve(localizedDir));
 
   return {
