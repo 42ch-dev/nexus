@@ -4118,13 +4118,14 @@ async function main() {
 /**
  * Scoped-check surface: the pure contract helpers of this driver. Importing the
  * module has no side effects; the journey only runs when the script is invoked
- * directly, so a focused authoring check can exercise the fixture extraction
- * (including the bounded pre-effect gate facts), the child-environment
- * isolation rule, the controlled model protocol and its request structure, the
- * durable admission/boundary classification, the wire refusal classification,
- * the cursor/frame classification of the same-run replay and refusal controls,
- * the bounded SSE read, the side-effect inventory, the revision resolution, the
- * bounded server close and the cleanup disposition without starting any
+ * directly, so a focused authoring check can exercise the sealed-tool,
+ * guard-attempt, scope-effect-only, hostile-marker, live-credential-channel and
+ * deterministic-receipt assertions, the history-loss explicitness check, the
+ * child-environment isolation and summary helpers, the artifact-identity and
+ * same-artifact checks, the same-run replay classification, the bounded SSE
+ * read and gap-frame parsing, the spent-token and attempt-directory helpers,
+ * the model-endpoint startup and bounded server close, the cleanup disposition,
+ * the artifact-local identities and the argument parser without starting any
  * service.
  */
 export {
