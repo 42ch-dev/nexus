@@ -26,7 +26,7 @@ import { useToast } from '@/lib/use-toast';
 import { errorMessage } from '@/lib/error-message';
 import type { DesktopCapabilityError } from '@/lib/nexus';
 
-export interface MenuPosition {
+interface MenuPosition {
   x: number;
   y: number;
 }
@@ -73,7 +73,7 @@ function isOutsideWorkspaceError(err: unknown): boolean {
   );
 }
 
-export interface PathContextMenuProps {
+interface PathContextMenuProps {
   /** Workspace-relative or absolute path to act on (e.g. body_path / outline_path). */
   path: string;
   /** Label shown above the path preview (e.g. "Body path"). */

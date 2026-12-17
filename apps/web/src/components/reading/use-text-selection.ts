@@ -16,7 +16,7 @@ export interface TextSelection {
   endOffset: number;
 }
 
-export interface TextSelectionState {
+interface TextSelectionState {
   selection: TextSelection | null;
   /** Viewport-relative position suitable for positioning a floating toolbar. */
   position: { x: number; y: number } | null;

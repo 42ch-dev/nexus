@@ -15,7 +15,7 @@ export type ResumeFingerprintGateState =
       kind?: TransportErrorKind;
     };
 
-export interface UseResumeFingerprintGateOptions {
+interface UseResumeFingerprintGateOptions {
   fetchImpl?: typeof fetch;
 }
 

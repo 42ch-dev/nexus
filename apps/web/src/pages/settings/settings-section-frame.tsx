@@ -14,7 +14,7 @@ import {
 } from '@/components/layout/settings-section-registry';
 import { cn } from '@/lib/utils';
 
-export interface SettingsSectionFrameProps {
+interface SettingsSectionFrameProps {
   activeSection: SettingsSectionId;
   onSelectSection: (section: SettingsSectionId) => void;
   children: ReactNode;

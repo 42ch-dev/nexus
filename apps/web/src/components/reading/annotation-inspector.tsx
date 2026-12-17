@@ -18,7 +18,7 @@ type ReadingAnnotationColor = ReadingAnnotation['color'];
 
 const ANNOTATION_COLORS: ReadingAnnotationColor[] = ['yellow', 'blue', 'green', 'pink'];
 
-export interface AnnotationInspectorProps {
+interface AnnotationInspectorProps {
   annotations: ReadingAnnotation[];
   onUpdate: (annotationId: string, patch: { color?: ReadingAnnotationColor; note?: string }) => void;
   onDelete: (annotationId: string) => void;

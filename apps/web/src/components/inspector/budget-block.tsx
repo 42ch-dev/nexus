@@ -9,7 +9,7 @@ import type { MomentInspectResponse } from '@42ch/nexus-contracts';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
-export interface BudgetBlockProps {
+interface BudgetBlockProps {
   budget: MomentInspectResponse['budget'];
 }
 

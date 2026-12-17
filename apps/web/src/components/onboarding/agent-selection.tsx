@@ -27,7 +27,7 @@ export interface AgentProfile {
 }
 
 /** One selectable scan row with its collision-safe picker id. */
-export interface AgentChoice {
+interface AgentChoice {
   pickerId: string;
   entry: AgentScanEntry;
   item: AgentCatalogItem;
@@ -59,9 +59,9 @@ function profileOfChoice(choice: AgentChoice): AgentProfile {
   };
 }
 
-export type AgentScanStatus = 'loading' | 'ready' | 'empty' | 'error';
+type AgentScanStatus = 'loading' | 'ready' | 'empty' | 'error';
 
-export interface AgentSelection {
+interface AgentSelection {
   status: AgentScanStatus;
   /** Human-readable scan failure ('' when the error carries no message). */
   errorReason: string;

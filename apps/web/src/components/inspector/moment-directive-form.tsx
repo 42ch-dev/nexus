@@ -27,7 +27,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { NexusClientError } from '@/lib/nexus';
 import type { MomentDirectiveRequest, MomentInspectResponse } from '@42ch/nexus-contracts';
 
-export interface MomentDirectiveFormProps {
+interface MomentDirectiveFormProps {
   /** Work scope id (`scope.kind === 'work'`). */
   workId: string;
   /** The Work's bound world id (`scope.kind === 'world'` override). The

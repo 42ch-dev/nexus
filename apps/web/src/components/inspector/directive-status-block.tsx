@@ -15,7 +15,7 @@ import type { ReactNode } from 'react';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
-export interface DirectiveStatusBlockProps {
+interface DirectiveStatusBlockProps {
   directive: MomentInspectResponse['moment_directive'];
   /** Batch B (T4) extension point — the directive set/clear form mounts here. */
   actions?: ReactNode;

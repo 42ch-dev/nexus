@@ -5,7 +5,7 @@ import type { CertFingerprintResponse } from '@42ch/nexus-contracts';
 import { BrowserClient } from '@/lib/nexus/browser-client';
 import { NexusClientError, type TransportErrorKind } from '@/lib/nexus/errors';
 
-export type FingerprintState =
+type FingerprintState =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'success'; response: CertFingerprintResponse }
@@ -16,7 +16,7 @@ export type FingerprintState =
       kind?: TransportErrorKind;
     };
 
-export interface UseFingerprintOptions {
+interface UseFingerprintOptions {
   fetchImpl?: typeof fetch;
 }
 

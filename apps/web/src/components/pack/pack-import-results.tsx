@@ -17,7 +17,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { PackImportResponse } from '@42ch/nexus-contracts';
 
-export interface PackImportResultsProps {
+interface PackImportResultsProps {
   summary: PackImportResponse;
 }
 

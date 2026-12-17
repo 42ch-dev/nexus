@@ -17,7 +17,7 @@
  */
 
 /** Literal union of admitted work-profile wire values. */
-export type WorkProfile = 'novel' | 'essay' | 'game_bible' | 'script';
+type WorkProfile = 'novel' | 'essay' | 'game_bible' | 'script';
 
 /**
  * Canonical ordered values — matches the backend CHECK constraint order. The

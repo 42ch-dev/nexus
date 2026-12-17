@@ -24,14 +24,14 @@ export interface PresetEnterTask {
 }
 
 /** Conditional `next` form — orchestration-engine.md §7.5. */
-export interface PresetConditionalNext {
+interface PresetConditionalNext {
   kind?: 'conditional';
   rules?: Array<{ when?: string; to: string }>;
   default?: string;
 }
 
 /** Context-update hook attached to a state (orchestration-engine.md §7). */
-export interface PresetContextUpdate {
+interface PresetContextUpdate {
   op?: { kind?: string };
   template_file?: string;
 }
@@ -51,7 +51,7 @@ export interface PresetState {
 }
 
 /** A node inside an inner DAG — orchestration-engine.md §7.2 `inner_graphs`. */
-export interface PresetInnerNode {
+interface PresetInnerNode {
   id: string;
   kind: string;
   depends_on?: string[];
@@ -59,7 +59,7 @@ export interface PresetInnerNode {
 }
 
 /** A named inner DAG launched by an `inner_graph` enter task. */
-export interface PresetInnerGraph {
+interface PresetInnerGraph {
   nodes: PresetInnerNode[];
   output_binding?: string;
 }

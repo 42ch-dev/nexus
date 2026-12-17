@@ -17,7 +17,7 @@ type Navigate = ReturnType<typeof useNavigate>;
  * {@link import('@42ch/nexus-contracts').ChapterSummary} satisfies this
  * structurally (it carries `chapter: number` + `volume: number`).
  */
-export interface ChapterKeyboardTarget {
+interface ChapterKeyboardTarget {
   chapter: number;
   volume: number;
 }

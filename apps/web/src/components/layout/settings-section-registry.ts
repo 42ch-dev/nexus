@@ -27,7 +27,7 @@ export type SettingsSectionId =
   | 'advanced';
 
 /** Ordered section descriptor — chrome + content share this SSOT. */
-export interface SettingsSectionDescriptor {
+interface SettingsSectionDescriptor {
   id: SettingsSectionId;
   /** i18n key under the `settings` namespace (e.g. `nav.agent`). */
   labelKey: string;
@@ -83,7 +83,7 @@ export type SettingsCloseReason =
   | 'route'
   | 'toggle';
 
-export interface ResolvedSettingsLocation {
+interface ResolvedSettingsLocation {
   section: SettingsSectionId;
   /** Hash fragment without leading `#` (e.g. `connection` for advanced). */
   hash: string;

@@ -26,7 +26,7 @@ import { useToast } from '@/lib/use-toast';
 import { toReadingChromeProfile } from '@/lib/reading-chrome';
 import type { ChapterBody } from '@42ch/nexus-contracts';
 
-export interface ReadingProseProps {
+interface ReadingProseProps {
   body: ChapterBody | undefined;
   isLoading: boolean;
   isError: boolean;

@@ -6,7 +6,7 @@ export interface AgentOutboundUrls {
   docsUrl?: string | null;
 }
 
-export interface AgentOverride {
+interface AgentOverride {
   displayName?: string;
   docsUrl?: string;
   installUrl?: string;
@@ -16,7 +16,7 @@ export interface AgentOverride {
   description?: string;
 }
 
-export interface AgentCatalogOverrides {
+interface AgentCatalogOverrides {
   schema_version: number;
   install_whitelist: Record<string, string>;
   agents: Record<string, AgentOverride>;
@@ -214,7 +214,7 @@ export function prioritizeInstalled(items: AgentCatalogItem[]): AgentCatalogItem
 }
 
 /** Bidirectional picker-id ↔ scan-entry index over a scan result. */
-export interface AgentPickerSelection {
+interface AgentPickerSelection {
   /** Map a scan entry (by reference) → its collision-safe picker id. */
   byEntry: Map<AgentScanEntry, string>;
   /** Map a collision-safe picker id → its scan entry (selection lookup). */

@@ -46,7 +46,7 @@ const MAX_PACK_FILE_BYTES = 2 * 1024 * 1024;
 
 const CONFLICT_POLICIES: PackConflictPolicy[] = ['skip', 'rename', 'overwrite'];
 
-export interface PackPanelProps {
+interface PackPanelProps {
   worldId: string;
 }
 

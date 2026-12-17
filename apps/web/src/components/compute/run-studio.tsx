@@ -57,7 +57,7 @@ import { useWorldKbGraph } from '@/lib/canvas/use-world-kb-data';
 import { formatDateTime, shortId } from '@/lib/format';
 import { useToast } from '@/lib/use-toast';
 
-export interface RunStudioProps {
+interface RunStudioProps {
   /** Module detail — the studio is module-scoped (spec §1 P1). */
   module: ModuleDetail;
   initialWorldId?: string;

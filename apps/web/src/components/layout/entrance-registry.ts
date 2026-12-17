@@ -37,7 +37,7 @@ import {
 
 export type EntranceId = 'content-creator' | 'developer'; // chrome labels: Create | Develop
 
-export interface EntranceRouteRule {
+interface EntranceRouteRule {
   /** Route path (App.tsx SSOT); longest-prefix match. */
   path: string;
   /** Nothing is create-only (Develop = full config). */
@@ -48,7 +48,7 @@ export interface EntranceRouteRule {
   settingsSection?: SettingsSectionId;
 }
 
-export interface EntranceDescriptor {
+interface EntranceDescriptor {
   id: EntranceId;
   /** "Create" | "Develop" (chrome labels). */
   layoutLabel: string;

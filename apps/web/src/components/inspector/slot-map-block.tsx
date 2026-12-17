@@ -27,7 +27,7 @@ function slotRank(slot: string): number {
   return SLOT_EMIT_RANK[slot] ?? 6;
 }
 
-export interface SlotMapBlockProps {
+interface SlotMapBlockProps {
   slotMap: MomentInspectResponse['slot_map'];
 }
 

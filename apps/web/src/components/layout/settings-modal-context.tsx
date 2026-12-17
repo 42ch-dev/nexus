@@ -44,7 +44,7 @@ import {
 
 export type { SettingsCloseReason, SettingsSectionId };
 
-export interface SettingsModalContextValue {
+interface SettingsModalContextValue {
   open: boolean;
   activeSection: SettingsSectionId;
   /** Hash without `#` when the active section uses an in-page anchor. */

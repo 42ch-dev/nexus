@@ -33,7 +33,7 @@ interface SetupCompletedContextValue {
 
 const SetupCompletedContext = createContext<SetupCompletedContextValue | null>(null);
 
-export interface SetupCompletedProviderProps {
+interface SetupCompletedProviderProps {
   children: ReactNode;
   /** Override the initial value (tests). */
   initialCompleted?: boolean;

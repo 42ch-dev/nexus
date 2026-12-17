@@ -27,7 +27,7 @@ import { cn } from '@/lib/utils';
 import { Badge, Button, Input, Label } from '@42ch/nexus-ui';
 
 /** Desktop-only capability needed by the picker to open URLs in the system browser. */
-export interface AgentPickerDesktop {
+interface AgentPickerDesktop {
   openExternalUrl(url: string): Promise<void>;
 }
 
@@ -56,7 +56,7 @@ export interface AgentPickerItem {
 
 export type AgentPickerStatus = 'loading' | 'ready' | 'empty' | 'error';
 
-export type AgentPickerDensity = 'default' | 'compact';
+type AgentPickerDensity = 'default' | 'compact';
 
 /**
  * Verify probe status for the custom-launch field.
@@ -71,7 +71,7 @@ export type AgentPickerDensity = 'default' | 'compact';
  */
 export type AgentVerifyStatus = 'idle' | 'loading' | 'success' | 'no-match' | 'error';
 
-export interface AgentPickerProps {
+interface AgentPickerProps {
   status: AgentPickerStatus;
   /** Cards shown in the primary grid (default grid — native-first, priority-sorted). */
   defaultGrid?: AgentPickerItem[];
