@@ -212,53 +212,6 @@ pub fn create_degradation_guard(config: &CliConfig) -> DegradationGuard {
     DegradationGuard::with_defaults(mode)
 }
 
-/// Persist degradation guard state to config.
-fn save_degradation_guard(guard: &DegradationGuard) -> Result<()> {
-    use crate::domain::DegradationSnapshot;
-    let snapshot = DegradationSnapshot::from_guard(guard);
-    CliConfig::mutate(|config| {
-        config.degradation_snapshot = Some(snapshot);
-        Ok(())
-    })?;
-    Ok(())
-}
-
-/// Mode-aware context assembly with degradation support (T6.7 + T6.8).
-///
-/// Routes by `runtime_mode`:
-/// - `local_only` → `Stage0Assembly` directly
-/// - `local_first` / `cloud_enhanced` → `TwoStageAssembly` with fallback to Stage0
-///
-/// Records platform results in `DegradationGuard` for degradation tracking.
-///
-/// This function is the internal routing core, shared between `assemble-moment`
-/// and future platform assembly paths. It is not wired directly to any single
-/// CLI subcommand — callers build the request and invoke it as needed.
-#[allow(dead_code)]
-async fn assemble_local_with_routing(
-    config: &CliConfig,
-    max_tokens: Option<usize>,
-    include_fragments: bool,
-    hint: Option<&str>,
-) -> Result<()> {
-    let mut guard = create_degradation_guard(config);
-    let context = assemble_context(config, &mut guard, hint, max_tokens, include_fragments).await?;
-
-    if guard.degradation_state().is_degraded() {
-        eprintln!(
-            "⚠ Degradation: {} (failures: {})",
-            guard.degradation_state().display_label(),
-            guard.failure_count()
-        );
-    }
-
-    println!("{context}");
-
-    save_degradation_guard(&guard)?;
-
-    Ok(())
-}
-
 /// Core routing function for context assembly.
 ///
 /// Dispatches to the appropriate assembly strategy based on the current
@@ -471,23 +424,6 @@ fn lore_activation_value_is_off(value: &str) -> bool {
     )
 }
 
-/// Run three-domain Moment assembly using persistent narrative + KB stores.
-///
-/// Uses `SqliteNarrativeGateway` and the admitted `SpokeBackedKbStore` from
-/// `nexus-local-db` / `nexus-spoke-adapter` for both domain slices.
-///
-/// Returns `None` when `--emit-packet` writes diagnostic JSON to stdout or
-/// `--inspect` renders the readable inspector view (normal context output
-/// should be suppressed). Returns `Some(ctx)` when normal context output
-/// should proceed.
-///
-/// # Errors
-///
-/// Returns `CliError` if the database cannot be opened or migrations fail.
-#[allow(clippy::future_not_send)]
-#[allow(clippy::fn_params_excessive_bools)]
-#[allow(clippy::too_many_arguments)] // CLI param plumbing — acceptable until refactored into builder
-#[allow(clippy::too_many_lines)] // CLI param plumbing + flag tail — same builder-refactor path
 /// The admitted Creator's `ActorView` read selection for one CLI surface
 /// (durable §4.1).
 ///
@@ -531,11 +467,19 @@ pub(crate) async fn creator_view_scope(
         .map_err(|e| crate::errors::CliError::Other(e.to_string()))
 }
 
+/// Run three-domain Moment assembly using persistent narrative + KB stores.
+///
+/// Uses `SqliteNarrativeGateway` and the admitted `SpokeBackedKbStore` from
+/// `nexus-local-db` / `nexus-spoke-adapter` for both domain slices.
+///
+/// Returns `None` when `--emit-packet` writes diagnostic JSON to stdout or
+/// `--inspect` renders the readable inspector view (normal context output
+/// should be suppressed). Returns `Some(ctx)` when normal context output
+/// should proceed.
+///
 /// # Errors
 ///
-/// Returns [`CliError`] when the active creator/workspace cannot be resolved,
-/// the moment assembly fails (unknown World/Work/branch, no admitted read
-/// selection, an assembly fault), or the response cannot be serialized.
+/// Returns `CliError` if the database cannot be opened or migrations fail.
 #[allow(clippy::future_not_send)]
 #[allow(clippy::fn_params_excessive_bools)]
 #[allow(clippy::too_many_arguments)] // CLI param plumbing — acceptable until refactored into builder
