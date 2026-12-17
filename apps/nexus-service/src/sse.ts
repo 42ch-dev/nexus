@@ -35,7 +35,7 @@ import { hostQuery, withPrincipal } from './world-kb.js';
 
 type CoreStreamGap = NonNullable<ProviderEventBatch['gap']>;
 
-export interface StoredFrame {
+interface StoredFrame {
   id: string;
   event: string;
   /** Serialized once; the socket writes these exact bytes (no UTF-16 slicing). */
@@ -45,7 +45,7 @@ export interface StoredFrame {
   isTerminal: boolean;
 }
 
-export type ReplayPlan =
+type ReplayPlan =
   | { kind: 'all'; frames: StoredFrame[] }
   | { kind: 'frames'; frames: StoredFrame[] }
   | { kind: 'wait' }
@@ -284,7 +284,7 @@ export function wireFrame(
   return { id, event, buffer, wireBytes: buffer.length, isControl, isTerminal };
 }
 
-export interface SseStreamEnd {
+interface SseStreamEnd {
   markClosed(): void;
 }
 
@@ -311,7 +311,7 @@ function noteUnretainedGap(operationId: string, site: string): void {
 }
 
 /** How a writer treats repeated control frames. */
-export interface SseWriterOptions {
+interface SseWriterOptions {
   readonly collapseControlFrames?: boolean;
 }
 
@@ -443,7 +443,7 @@ export function clientDisconnected(res: ServerResponse): boolean {
   return res.writableEnded || res.destroyed || res.socket?.destroyed === true;
 }
 
-export interface PullGateState {
+interface PullGateState {
   initialReleased: boolean;
 }
 

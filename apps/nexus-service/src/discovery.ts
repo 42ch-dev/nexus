@@ -52,7 +52,7 @@ export function discoveryRecordPath(home: string): string {
   return join(home, ...RUN_DIR_SEGMENTS, RECORD_FILE);
 }
 
-export interface DiscoveryLockToken {
+interface DiscoveryLockToken {
   pid: number;
   acquired_at: string;
   token: string;
@@ -232,7 +232,7 @@ export async function publishDiscovery(record: CoreServiceDiscovery): Promise<vo
   published = { home, instanceId: record.instance_id };
 }
 
-export interface DiscoveryRemoval {
+interface DiscoveryRemoval {
   /** True when this process owned the published record and removed it. */
   removed: boolean;
   /** Why nothing was removed: no published record, or a replacement owns it. */
@@ -282,7 +282,7 @@ export function readPublishedDiscovery(home: string): CoreServiceDiscovery | nul
   }
 }
 
-export interface DiscoveryRecordInput {
+interface DiscoveryRecordInput {
   instanceId: string;
   userHome: string;
   endpoint: CoreServiceDiscovery['endpoint'];
