@@ -193,13 +193,6 @@ impl Creator {
         self.updated_at = Some(chrono::Utc::now().to_rfc3339());
     }
 
-    /// Increment experience revision (after experience distillation).
-    pub fn increment_experience_revision(&mut self) {
-        let rev = self.experience_revision.unwrap_or(0);
-        self.experience_revision = Some(rev + 1);
-        self.updated_at = Some(chrono::Utc::now().to_rfc3339());
-    }
-
     /// Check if creator can persist experience (requires active pairing).
     #[must_use]
     pub fn can_persist_experience(&self) -> bool {
