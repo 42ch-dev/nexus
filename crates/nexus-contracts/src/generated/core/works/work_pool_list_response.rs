@@ -4,7 +4,17 @@
 
 use crate::generated::core::works::work_pool_entry::WorkPoolEntry;
 ///Offset-paginated authoring-pool page for `GET /v1/daemon/works/pool` (legacy `list_pool` envelope).
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(deny_unknown_fields)]
 pub struct WorkPoolListResponse {
     pub entries: ::std::vec::Vec<WorkPoolEntry>,
@@ -14,7 +24,7 @@ pub struct WorkPoolListResponse {
 }
 impl WorkPoolListResponse {
     pub fn builder() -> builder::WorkPoolListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

@@ -4,14 +4,24 @@
 
 use crate::generated::core::narrative::narrative_world_state::NarrativeWorldState;
 ///Response for `GET /v1/daemon/narrative/worlds/{world_id}`; 404 for an unknown World id.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(deny_unknown_fields)]
 pub struct NarrativeWorldResponse {
     pub world: NarrativeWorldState,
 }
 impl NarrativeWorldResponse {
     pub fn builder() -> builder::NarrativeWorldResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

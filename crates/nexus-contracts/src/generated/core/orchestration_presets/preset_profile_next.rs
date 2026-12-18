@@ -5,28 +5,38 @@
 use crate::generated::core::orchestration_presets::preset_profile_conditional_rule::PresetProfileConditionalRule;
 use crate::generated::core::orchestration_presets::preset_profile_labeled_next::PresetProfileLabeledNext;
 ///Next transition form (`linear` / `goNogo` / `labeled` / `conditional` / `branches`).
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(deny_unknown_fields)]
 pub struct PresetProfileNext {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub branches: ::std::vec::Vec<PresetProfileConditionalRule>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub default: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub go: ::std::option::Option<::std::string::String>,
     pub kind: ::std::string::String,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub labeled: ::std::vec::Vec<PresetProfileLabeledNext>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub nogo: ::std::option::Option<::std::string::String>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub rules: ::std::vec::Vec<PresetProfileConditionalRule>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target: ::std::option::Option<::std::string::String>,
 }
 impl PresetProfileNext {
     pub fn builder() -> builder::PresetProfileNext {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -66,14 +76,14 @@ pub mod builder {
     impl ::std::default::Default for PresetProfileNext {
         fn default() -> Self {
             Self {
-                branches: Ok(Default::default()),
-                default: Ok(Default::default()),
-                go: Ok(Default::default()),
+                branches: Ok(::std::default::Default::default()),
+                default: Ok(::std::default::Default::default()),
+                go: Ok(::std::default::Default::default()),
                 kind: Err("no value supplied for kind".to_string()),
-                labeled: Ok(Default::default()),
-                nogo: Ok(Default::default()),
-                rules: Ok(Default::default()),
-                target: Ok(Default::default()),
+                labeled: Ok(::std::default::Default::default()),
+                nogo: Ok(::std::default::Default::default()),
+                rules: Ok(::std::default::Default::default()),
+                target: Ok(::std::default::Default::default()),
             }
         }
     }

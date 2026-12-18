@@ -41,6 +41,22 @@ pub enum NexusWorldKbRelationshipKind {
     #[serde(rename = "custom")]
     Custom,
 }
+impl ::std::convert::TryFrom<&str> for NexusWorldKbRelationshipKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusWorldKbRelationshipKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusWorldKbRelationshipKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -81,37 +97,21 @@ impl ::std::str::FromStr for NexusWorldKbRelationshipKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusWorldKbRelationshipKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusWorldKbRelationshipKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Author-editable payload for a World KB relationship (V1.74; V1.76 adds optional needs_review for promotion). Supplied inside WorldKbPatchRelationshipRequest for add/update actions.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WorldKbRelationshipInput {
     ///Optional author/assertion confidence, display-only in V1.74.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub confidence: ::std::option::Option<f64>,
     ///Required narrative label when relation_type is `custom`; ignored for core enum values.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub custom_label: ::std::option::Option<WorldKbRelationshipInputCustomLabel>,
     ///Optional opaque JSON metadata.
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub metadata: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     ///V1.76: optional. When omitted on add, defaults to false (author-confirmed). When provided on update, sets the needs_review gate (false = promote/confirm the suggestion).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub needs_review: ::std::option::Option<bool>,
     ///Core taxonomy value; `custom` requires `custom_label`.
     pub relation_type: NexusWorldKbRelationshipKind,
@@ -127,7 +127,7 @@ pub struct WorldKbRelationshipInput {
 }
 impl WorldKbRelationshipInput {
     pub fn builder() -> builder::WorldKbRelationshipInput {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Required narrative label when relation_type is `custom`; ignored for core enum values.
@@ -136,7 +136,7 @@ impl WorldKbRelationshipInput {
 pub struct WorldKbRelationshipInputCustomLabel(::std::string::String);
 impl ::std::ops::Deref for WorldKbRelationshipInputCustomLabel {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -144,14 +144,6 @@ impl ::std::convert::From<WorldKbRelationshipInputCustomLabel>
 for ::std::string::String {
     fn from(value: WorldKbRelationshipInputCustomLabel) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldKbRelationshipInputCustomLabel {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldKbRelationshipInputCustomLabel {
@@ -172,6 +164,19 @@ for WorldKbRelationshipInputCustomLabel {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for WorldKbRelationshipInputCustomLabel {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for WorldKbRelationshipInputCustomLabel {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldKbRelationshipInputCustomLabel {
@@ -228,12 +233,12 @@ pub mod builder {
     impl ::std::default::Default for WorldKbRelationshipInput {
         fn default() -> Self {
             Self {
-                confidence: Ok(Default::default()),
-                custom_label: Ok(Default::default()),
-                metadata: Ok(Default::default()),
-                needs_review: Ok(Default::default()),
+                confidence: Ok(::std::default::Default::default()),
+                custom_label: Ok(::std::default::Default::default()),
+                metadata: Ok(::std::default::Default::default()),
+                needs_review: Ok(::std::default::Default::default()),
                 relation_type: Err("no value supplied for relation_type".to_string()),
-                source_anchor_ids: Ok(Default::default()),
+                source_anchor_ids: Ok(::std::default::Default::default()),
                 source_entity_id: Err(
                     "no value supplied for source_entity_id".to_string(),
                 ),

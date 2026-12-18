@@ -389,6 +389,33 @@ fn inject_tri_state_deserializers(rust: &str, type_name: &str, fields: &[String]
         let Some(at) = body.find(&needle) else {
             continue;
         };
+        // typify 0.11 already emits a serde attribute carrying
+        // `::json_serde::deserialize_some` for optional non-container fields.
+        // Rewrite that helper in place: inserting a second serde attribute
+        // duplicates `default`/`deserialize_with` and serde rejects it.
+        let trimmed_end = body[..at].trim_end().len();
+        let attr_segment = if body[..trimmed_end].ends_with(']') {
+            ["# [serde", "#[serde"]
+                .iter()
+                .filter_map(|opener| body[..trimmed_end].rfind(opener))
+                .max()
+                .map(|start| (start, trimmed_end))
+        } else {
+            None
+        };
+        if let Some((start, end)) = attr_segment {
+            let attr = body[start..end].to_string();
+            if attr.contains("\"::json_serde::deserialize_some\"") {
+                body.replace_range(
+                    start..end,
+                    &attr.replace(
+                        "\"::json_serde::deserialize_some\"",
+                        "\"crate::tristate::deserialize_presence\"",
+                    ),
+                );
+                continue;
+            }
+        }
         let Some(attr_at) = body[..at].rfind("# [") else {
             continue;
         };
@@ -1104,6 +1131,93 @@ fn restore_primitive_newtype_try_from(file: &mut syn::File) -> Result<(), String
     Ok(())
 }
 
+/// typify 0.11 renders every optional non-container field with
+/// `deserialize_with = "::json_serde::deserialize_some"`, rejecting explicit
+/// `null` where the pre-0.11 wire contract accepted it as absent (pinned by
+/// `nexus-contracts` tri-state tests: `governance_fields_have_no_null_state`).
+/// Drop that helper so the generated types keep the existing `Option`
+/// semantics and do not require the `json-serde` dependency. Tri-state fields
+/// already carry `crate::tristate::deserialize_presence`, which is untouched.
+fn strip_json_serde_deserialize_some(file: &mut syn::File) {
+    fn is_json_serde_deserialize_with(meta: &syn::Meta) -> bool {
+        let syn::Meta::NameValue(nv) = meta else {
+            return false;
+        };
+        if !nv.path.is_ident("deserialize_with") {
+            return false;
+        }
+        matches!(
+            &nv.value,
+            syn::Expr::Lit(expr_lit)
+                if matches!(
+                    &expr_lit.lit,
+                    syn::Lit::Str(lit) if lit.value() == "::json_serde::deserialize_some"
+                )
+        )
+    }
+
+    fn strip_attrs(attrs: &mut Vec<syn::Attribute>) {
+        let mut kept_attrs = Vec::with_capacity(attrs.len());
+        for attr in attrs.drain(..) {
+            if attr.path().is_ident("serde") {
+                if let Ok(metas) = attr.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                ) {
+                    if metas.iter().any(is_json_serde_deserialize_with) {
+                        let kept: syn::punctuated::Punctuated<syn::Meta, syn::Token![,]> = metas
+                            .into_iter()
+                            .filter(|meta| !is_json_serde_deserialize_with(meta))
+                            .collect();
+                        if !kept.is_empty() {
+                            kept_attrs.push(syn::parse_quote!(#[serde(#kept)]));
+                        }
+                        continue;
+                    }
+                }
+            }
+            kept_attrs.push(attr);
+        }
+        *attrs = kept_attrs;
+    }
+
+    fn strip_fields(fields: &mut syn::Fields) {
+        match fields {
+            syn::Fields::Named(named) => {
+                for field in &mut named.named {
+                    strip_attrs(&mut field.attrs);
+                }
+            }
+            syn::Fields::Unnamed(unnamed) => {
+                for field in &mut unnamed.unnamed {
+                    strip_attrs(&mut field.attrs);
+                }
+            }
+            syn::Fields::Unit => {}
+        }
+    }
+
+    fn strip_items(items: &mut Vec<syn::Item>) {
+        for item in items {
+            match item {
+                syn::Item::Struct(item_struct) => strip_fields(&mut item_struct.fields),
+                syn::Item::Enum(item_enum) => {
+                    for variant in &mut item_enum.variants {
+                        strip_fields(&mut variant.fields);
+                    }
+                }
+                syn::Item::Mod(item_mod) => {
+                    if let Some((_, items)) = &mut item_mod.content {
+                        strip_items(items);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    strip_items(&mut file.items);
+}
+
 /// Formatting pass: render a module as pretty Rust after removing any
 /// `$ref`-target duplicate.
 fn render_module_body(
@@ -1113,6 +1227,7 @@ fn render_module_body(
 ) -> Result<String, String> {
     inject_character_display_name_trim(file)?;
     restore_primitive_newtype_try_from(file)?;
+    strip_json_serde_deserialize_some(file);
     dedupe_ref_targets(file, self_module, index)?;
     hoist_items_before_statements(file);
     Ok(prettyplease::unparse(file))

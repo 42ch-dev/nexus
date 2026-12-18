@@ -27,6 +27,22 @@ pub enum NexusChapterStatus {
     #[serde(rename = "published")]
     Published,
 }
+impl ::std::convert::TryFrom<&str> for NexusChapterStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusChapterStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusChapterStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -53,51 +69,46 @@ impl ::std::str::FromStr for NexusChapterStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusChapterStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusChapterStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Request body for PATCH /v1/daemon/works/{work_id}/chapters/{n} (V1.65 P0). All fields optional. `title` is rejected because it is display-only until P0 materializes a title column.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(deny_unknown_fields)]
 pub struct PatchChapterRequest {
     ///Must be true for any non-automatic status transition, or when mutating the structure (slug, word counts, volume, status) of a finalized chapter.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub confirm_structural_edit: ::std::option::Option<bool>,
     ///Target word count for the chapter.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub planned_word_count: ::std::option::Option<u64>,
     ///URL-safe chapter slug. Changing a published chapter slug is blocked.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub slug: ::std::option::Option<PatchChapterRequestSlug>,
     ///Status transition. Only `not_started -> outlined` is allowed automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<NexusChapterStatus>,
     ///Rejected in V1.65 — display-only until a title column is materialized.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<::std::string::String>,
     ///Required for explicit reverse/terminal transitions when implemented.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub transition_reason: ::std::option::Option<::std::string::String>,
     ///Volume the chapter belongs to. Must preserve (work_id, volume, chapter) uniqueness.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub volume: ::std::option::Option<::std::num::NonZeroU64>,
 }
 impl PatchChapterRequest {
     pub fn builder() -> builder::PatchChapterRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///URL-safe chapter slug. Changing a published chapter slug is blocked.
@@ -106,21 +117,13 @@ impl PatchChapterRequest {
 pub struct PatchChapterRequestSlug(::std::string::String);
 impl ::std::ops::Deref for PatchChapterRequestSlug {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PatchChapterRequestSlug> for ::std::string::String {
     fn from(value: PatchChapterRequestSlug) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PatchChapterRequestSlug {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PatchChapterRequestSlug {
@@ -140,6 +143,19 @@ impl ::std::convert::TryFrom<::std::string::String> for PatchChapterRequestSlug 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for PatchChapterRequestSlug {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for PatchChapterRequestSlug {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for PatchChapterRequestSlug {
@@ -191,13 +207,13 @@ pub mod builder {
     impl ::std::default::Default for PatchChapterRequest {
         fn default() -> Self {
             Self {
-                confirm_structural_edit: Ok(Default::default()),
-                planned_word_count: Ok(Default::default()),
-                slug: Ok(Default::default()),
-                status: Ok(Default::default()),
-                title: Ok(Default::default()),
-                transition_reason: Ok(Default::default()),
-                volume: Ok(Default::default()),
+                confirm_structural_edit: Ok(::std::default::Default::default()),
+                planned_word_count: Ok(::std::default::Default::default()),
+                slug: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
+                title: Ok(::std::default::Default::default()),
+                transition_reason: Ok(::std::default::Default::default()),
+                volume: Ok(::std::default::Default::default()),
             }
         }
     }

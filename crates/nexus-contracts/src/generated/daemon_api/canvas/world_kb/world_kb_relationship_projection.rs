@@ -41,6 +41,22 @@ pub enum NexusWorldKbRelationshipKind {
     #[serde(rename = "custom")]
     Custom,
 }
+impl ::std::convert::TryFrom<&str> for NexusWorldKbRelationshipKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusWorldKbRelationshipKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusWorldKbRelationshipKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -81,31 +97,15 @@ impl ::std::str::FromStr for NexusWorldKbRelationshipKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusWorldKbRelationshipKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusWorldKbRelationshipKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Canonical wire projection of a World KB relationship row (V1.74; V1.76 adds needs_review + source). One stored row may yield two projections when symmetric=true: the stored direction and a derived symmetric_reverse direction.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WorldKbRelationshipProjection {
     ///Display-only confidence when present.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub confidence: ::std::option::Option<f64>,
     ///Narrative label when relation_type is `custom`.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub custom_label: ::std::option::Option<::std::string::String>,
     ///Opaque JSON metadata when present.
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
@@ -137,7 +137,7 @@ pub struct WorldKbRelationshipProjection {
 }
 impl WorldKbRelationshipProjection {
     pub fn builder() -> builder::WorldKbRelationshipProjection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///stored = the row's authored direction; symmetric_reverse = derived reverse edge for symmetric rows.
@@ -159,6 +159,23 @@ pub enum WorldKbRelationshipProjectionProjectionDirection {
     #[serde(rename = "symmetric_reverse")]
     SymmetricReverse,
 }
+impl ::std::convert::TryFrom<&str> for WorldKbRelationshipProjectionProjectionDirection {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for WorldKbRelationshipProjectionProjectionDirection {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorldKbRelationshipProjectionProjectionDirection {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -177,23 +194,6 @@ impl ::std::str::FromStr for WorldKbRelationshipProjectionProjectionDirection {
             "symmetric_reverse" => Ok(Self::SymmetricReverse),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for WorldKbRelationshipProjectionProjectionDirection {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for WorldKbRelationshipProjectionProjectionDirection {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///V1.76: provenance. 'manual' = author-created via patch route; 'extraction' = proposed by nexus.llm.extract. Read-only.
@@ -215,6 +215,23 @@ pub enum WorldKbRelationshipProjectionSource {
     #[serde(rename = "extraction")]
     Extraction,
 }
+impl ::std::convert::TryFrom<&str> for WorldKbRelationshipProjectionSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for WorldKbRelationshipProjectionSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorldKbRelationshipProjectionSource {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -233,23 +250,6 @@ impl ::std::str::FromStr for WorldKbRelationshipProjectionSource {
             "extraction" => Ok(Self::Extraction),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for WorldKbRelationshipProjectionSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for WorldKbRelationshipProjectionSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -305,9 +305,9 @@ pub mod builder {
     impl ::std::default::Default for WorldKbRelationshipProjection {
         fn default() -> Self {
             Self {
-                confidence: Ok(Default::default()),
-                custom_label: Ok(Default::default()),
-                metadata: Ok(Default::default()),
+                confidence: Ok(::std::default::Default::default()),
+                custom_label: Ok(::std::default::Default::default()),
+                metadata: Ok(::std::default::Default::default()),
                 needs_review: Err("no value supplied for needs_review".to_string()),
                 projection_direction: Err(
                     "no value supplied for projection_direction".to_string(),

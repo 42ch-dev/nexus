@@ -8,21 +8,13 @@
 pub struct CharacterActorRefActorKind(::std::string::String);
 impl ::std::ops::Deref for CharacterActorRefActorKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CharacterActorRefActorKind> for ::std::string::String {
     fn from(value: CharacterActorRefActorKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterActorRefActorKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterActorRefActorKind {
@@ -46,6 +38,19 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterActorRefActorKi
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for CharacterActorRefActorKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for CharacterActorRefActorKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterActorRefActorKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -65,21 +70,13 @@ impl<'de> ::serde::Deserialize<'de> for CharacterActorRefActorKind {
 pub struct CharacterActorRefCharacterId(::std::string::String);
 impl ::std::ops::Deref for CharacterActorRefCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CharacterActorRefCharacterId> for ::std::string::String {
     fn from(value: CharacterActorRefCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterActorRefCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterActorRefCharacterId {
@@ -103,6 +100,19 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterActorRefCharact
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for CharacterActorRefCharacterId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for CharacterActorRefCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterActorRefCharacterId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -122,21 +132,13 @@ impl<'de> ::serde::Deserialize<'de> for CharacterActorRefCharacterId {
 pub struct CreatorActorRefActorKind(::std::string::String);
 impl ::std::ops::Deref for CreatorActorRefActorKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CreatorActorRefActorKind> for ::std::string::String {
     fn from(value: CreatorActorRefActorKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorActorRefActorKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CreatorActorRefActorKind {
@@ -160,6 +162,19 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorActorRefActorKind
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for CreatorActorRefActorKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for CreatorActorRefActorKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CreatorActorRefActorKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -179,21 +194,13 @@ impl<'de> ::serde::Deserialize<'de> for CreatorActorRefActorKind {
 pub struct CreatorActorRefCreatorId(::std::string::String);
 impl ::std::ops::Deref for CreatorActorRefCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CreatorActorRefCreatorId> for ::std::string::String {
     fn from(value: CreatorActorRefCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorActorRefCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CreatorActorRefCreatorId {
@@ -217,6 +224,19 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorActorRefCreatorId
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for CreatorActorRefCreatorId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for CreatorActorRefCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CreatorActorRefCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -231,7 +251,17 @@ impl<'de> ::serde::Deserialize<'de> for CreatorActorRefCreatorId {
     }
 }
 ///Closed v1 Actor identity sum: Creator | Character. No unknown kinds; a payload cannot carry both bearer ids.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum NexusActorRef {
     CreatorActorRef {
@@ -248,25 +278,35 @@ pub enum NexusActorRef {
     },
 }
 ///Request body for POST /v1/daemon/actor-knowledge/view. actor_ref is admitted from stored owners; payload claims never establish scope. Character views require binding_id. The read policy is server-chosen from that admitted context (management review versus holder-filtered ActorView): this body has no client-selectable policy, holder id or viewpoint, and none of them can widen the selection.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(deny_unknown_fields)]
 pub struct ViewRequest {
     ///Closed v1 Actor identity sum: Creator | Character. No unknown kinds; a payload cannot carry both bearer ids.
     pub actor_ref: NexusActorRef,
     ///Required for Character actor_ref; must be the active binding of that Character in world_id.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<ViewRequestBindingId>,
     ///Opaque two-field keyset cursor from a previous page.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
     ///World ID (prefix: 'wld_')
     pub world_id: ViewRequestWorldId,
 }
 impl ViewRequest {
     pub fn builder() -> builder::ViewRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Required for Character actor_ref; must be the active binding of that Character in world_id.
@@ -275,21 +315,13 @@ impl ViewRequest {
 pub struct ViewRequestBindingId(::std::string::String);
 impl ::std::ops::Deref for ViewRequestBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ViewRequestBindingId> for ::std::string::String {
     fn from(value: ViewRequestBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ViewRequestBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ViewRequestBindingId {
@@ -313,6 +345,19 @@ impl ::std::convert::TryFrom<::std::string::String> for ViewRequestBindingId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for ViewRequestBindingId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for ViewRequestBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ViewRequestBindingId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -332,21 +377,13 @@ impl<'de> ::serde::Deserialize<'de> for ViewRequestBindingId {
 pub struct ViewRequestWorldId(::std::string::String);
 impl ::std::ops::Deref for ViewRequestWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ViewRequestWorldId> for ::std::string::String {
     fn from(value: ViewRequestWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ViewRequestWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ViewRequestWorldId {
@@ -368,6 +405,19 @@ impl ::std::convert::TryFrom<::std::string::String> for ViewRequestWorldId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for ViewRequestWorldId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for ViewRequestWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ViewRequestWorldId {
@@ -406,9 +456,9 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 actor_ref: Err("no value supplied for actor_ref".to_string()),
-                binding_id: Ok(Default::default()),
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

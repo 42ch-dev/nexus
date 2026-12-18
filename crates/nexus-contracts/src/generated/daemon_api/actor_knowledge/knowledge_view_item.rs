@@ -8,21 +8,13 @@
 pub struct BindingKnowledgeOwnerId(::std::string::String);
 impl ::std::ops::Deref for BindingKnowledgeOwnerId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BindingKnowledgeOwnerId> for ::std::string::String {
     fn from(value: BindingKnowledgeOwnerId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BindingKnowledgeOwnerId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BindingKnowledgeOwnerId {
@@ -46,6 +38,19 @@ impl ::std::convert::TryFrom<::std::string::String> for BindingKnowledgeOwnerId 
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for BindingKnowledgeOwnerId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for BindingKnowledgeOwnerId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for BindingKnowledgeOwnerId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -65,21 +70,13 @@ impl<'de> ::serde::Deserialize<'de> for BindingKnowledgeOwnerId {
 pub struct BindingKnowledgeOwnerKind(::std::string::String);
 impl ::std::ops::Deref for BindingKnowledgeOwnerKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BindingKnowledgeOwnerKind> for ::std::string::String {
     fn from(value: BindingKnowledgeOwnerKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BindingKnowledgeOwnerKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BindingKnowledgeOwnerKind {
@@ -103,6 +100,19 @@ impl ::std::convert::TryFrom<::std::string::String> for BindingKnowledgeOwnerKin
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for BindingKnowledgeOwnerKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for BindingKnowledgeOwnerKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for BindingKnowledgeOwnerKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -122,21 +132,13 @@ impl<'de> ::serde::Deserialize<'de> for BindingKnowledgeOwnerKind {
 pub struct CharacterKnowledgeOwnerId(::std::string::String);
 impl ::std::ops::Deref for CharacterKnowledgeOwnerId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CharacterKnowledgeOwnerId> for ::std::string::String {
     fn from(value: CharacterKnowledgeOwnerId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterKnowledgeOwnerId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterKnowledgeOwnerId {
@@ -160,6 +162,19 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterKnowledgeOwnerI
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for CharacterKnowledgeOwnerId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for CharacterKnowledgeOwnerId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterKnowledgeOwnerId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -179,21 +194,13 @@ impl<'de> ::serde::Deserialize<'de> for CharacterKnowledgeOwnerId {
 pub struct CharacterKnowledgeOwnerKind(::std::string::String);
 impl ::std::ops::Deref for CharacterKnowledgeOwnerKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CharacterKnowledgeOwnerKind> for ::std::string::String {
     fn from(value: CharacterKnowledgeOwnerKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterKnowledgeOwnerKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterKnowledgeOwnerKind {
@@ -217,6 +224,19 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterKnowledgeOwnerK
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for CharacterKnowledgeOwnerKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for CharacterKnowledgeOwnerKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterKnowledgeOwnerKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -231,7 +251,17 @@ impl<'de> ::serde::Deserialize<'de> for CharacterKnowledgeOwnerKind {
     }
 }
 ///One KnowledgeEntry in an Actor KnowledgeView or Character knowledge list, with deterministic stored-owner metadata and the native holder-governance projection. `owner` stays the narrative KnowledgeOwnerRef container; holder_entry_id and disclosure are the governance columns and are both absent for an in-scope shared entry. The legacy creator_only boolean is not part of this projection.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(deny_unknown_fields)]
 pub struct KnowledgeViewItem {
     ///KnowledgeEntry content type (data-model-v1.md §5.5). V1.54 P1: added game-bible variants (species, faction, magic_system, technology, deity, level, economy_tier). V1.55 P3: added script variants (dialogue, beat, act). V1.123 P1: added era (cross-profile world-shape marker for Brief layer).
@@ -240,11 +270,11 @@ pub struct KnowledgeViewItem {
     ///ISO 8601 / RFC 3339 UTC datetime string
     pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
     ///Stored disclosure vocabulary; the core knows only owner-private. Absent for an in-scope shared entry — shared is the absence of disclosure, never the string "shared".
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub disclosure: ::std::option::Option<KnowledgeViewItemDisclosure>,
     pub entry_id: KnowledgeViewItemEntryId,
     ///Resolved holder KnowledgeEntry id of the disclosure-restricted row (`hld_` namespace). Absent for an in-scope shared entry or an adopted row whose holder is unspecified. Service-resolved only: never accepted from a request body.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub holder_entry_id: ::std::option::Option<KnowledgeViewItemHolderEntryId>,
     ///Closed canonical KnowledgeEntry owner union: World | Character | ActorWorldBinding. Wire shape matches the domain KnowledgeOwnerRef (kind + id).
     pub owner: NexusKnowledgeOwnerRef,
@@ -255,7 +285,7 @@ pub struct KnowledgeViewItem {
 }
 impl KnowledgeViewItem {
     pub fn builder() -> builder::KnowledgeViewItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///KnowledgeEntry content type (data-model-v1.md §5.5). V1.54 P1: added game-bible variants (species, faction, magic_system, technology, deity, level, economy_tier). V1.55 P3: added script variants (dialogue, beat, act). V1.123 P1: added era (cross-profile world-shape marker for Brief layer).
@@ -311,6 +341,22 @@ pub enum KnowledgeViewItemBlockType {
     #[serde(rename = "era")]
     Era,
 }
+impl ::std::convert::TryFrom<&str> for KnowledgeViewItemBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for KnowledgeViewItemBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for KnowledgeViewItemBlockType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -365,29 +411,13 @@ impl ::std::str::FromStr for KnowledgeViewItemBlockType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for KnowledgeViewItemBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for KnowledgeViewItemBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`KnowledgeViewItemCanonicalName`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct KnowledgeViewItemCanonicalName(::std::string::String);
 impl ::std::ops::Deref for KnowledgeViewItemCanonicalName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -396,24 +426,16 @@ impl ::std::convert::From<KnowledgeViewItemCanonicalName> for ::std::string::Str
         value.0
     }
 }
-impl ::std::str::FromStr for KnowledgeViewItemCanonicalName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for KnowledgeViewItemCanonicalName {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 256usize {
-            return Err("longer than 256 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -424,6 +446,19 @@ impl ::std::convert::TryFrom<::std::string::String> for KnowledgeViewItemCanonic
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for KnowledgeViewItemCanonicalName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for KnowledgeViewItemCanonicalName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for KnowledgeViewItemCanonicalName {
@@ -456,6 +491,22 @@ pub enum KnowledgeViewItemDisclosure {
     #[serde(rename = "owner-private")]
     OwnerPrivate,
 }
+impl ::std::convert::TryFrom<&str> for KnowledgeViewItemDisclosure {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for KnowledgeViewItemDisclosure {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for KnowledgeViewItemDisclosure {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -474,29 +525,13 @@ impl ::std::str::FromStr for KnowledgeViewItemDisclosure {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for KnowledgeViewItemDisclosure {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for KnowledgeViewItemDisclosure {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`KnowledgeViewItemEntryId`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct KnowledgeViewItemEntryId(::std::string::String);
 impl ::std::ops::Deref for KnowledgeViewItemEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -505,24 +540,16 @@ impl ::std::convert::From<KnowledgeViewItemEntryId> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for KnowledgeViewItemEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for KnowledgeViewItemEntryId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -533,6 +560,19 @@ impl ::std::convert::TryFrom<::std::string::String> for KnowledgeViewItemEntryId
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for KnowledgeViewItemEntryId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for KnowledgeViewItemEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for KnowledgeViewItemEntryId {
@@ -554,21 +594,13 @@ impl<'de> ::serde::Deserialize<'de> for KnowledgeViewItemEntryId {
 pub struct KnowledgeViewItemHolderEntryId(::std::string::String);
 impl ::std::ops::Deref for KnowledgeViewItemHolderEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<KnowledgeViewItemHolderEntryId> for ::std::string::String {
     fn from(value: KnowledgeViewItemHolderEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for KnowledgeViewItemHolderEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for KnowledgeViewItemHolderEntryId {
@@ -590,6 +622,19 @@ impl ::std::convert::TryFrom<::std::string::String> for KnowledgeViewItemHolderE
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for KnowledgeViewItemHolderEntryId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for KnowledgeViewItemHolderEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for KnowledgeViewItemHolderEntryId {
@@ -630,6 +675,22 @@ pub enum KnowledgeViewItemStatus {
     #[serde(rename = "deleted")]
     Deleted,
 }
+impl ::std::convert::TryFrom<&str> for KnowledgeViewItemStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for KnowledgeViewItemStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for KnowledgeViewItemStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -656,24 +717,18 @@ impl ::std::str::FromStr for KnowledgeViewItemStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for KnowledgeViewItemStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for KnowledgeViewItemStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Closed canonical KnowledgeEntry owner union: World | Character | ActorWorldBinding. Wire shape matches the domain KnowledgeOwnerRef (kind + id).
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum NexusKnowledgeOwnerRef {
     WorldKnowledgeOwner {
@@ -701,21 +756,13 @@ pub enum NexusKnowledgeOwnerRef {
 pub struct WorldKnowledgeOwnerId(::std::string::String);
 impl ::std::ops::Deref for WorldKnowledgeOwnerId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldKnowledgeOwnerId> for ::std::string::String {
     fn from(value: WorldKnowledgeOwnerId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldKnowledgeOwnerId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldKnowledgeOwnerId {
@@ -739,6 +786,19 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldKnowledgeOwnerId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for WorldKnowledgeOwnerId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for WorldKnowledgeOwnerId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldKnowledgeOwnerId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -758,21 +818,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldKnowledgeOwnerId {
 pub struct WorldKnowledgeOwnerKind(::std::string::String);
 impl ::std::ops::Deref for WorldKnowledgeOwnerKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldKnowledgeOwnerKind> for ::std::string::String {
     fn from(value: WorldKnowledgeOwnerKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldKnowledgeOwnerKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldKnowledgeOwnerKind {
@@ -794,6 +846,19 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldKnowledgeOwnerKind 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for WorldKnowledgeOwnerKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for WorldKnowledgeOwnerKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldKnowledgeOwnerKind {
@@ -853,9 +918,9 @@ pub mod builder {
                 block_type: Err("no value supplied for block_type".to_string()),
                 canonical_name: Err("no value supplied for canonical_name".to_string()),
                 created_at: Err("no value supplied for created_at".to_string()),
-                disclosure: Ok(Default::default()),
+                disclosure: Ok(::std::default::Default::default()),
                 entry_id: Err("no value supplied for entry_id".to_string()),
-                holder_entry_id: Ok(Default::default()),
+                holder_entry_id: Ok(::std::default::Default::default()),
                 owner: Err("no value supplied for owner".to_string()),
                 revision: Err("no value supplied for revision".to_string()),
                 status: Err("no value supplied for status".to_string()),

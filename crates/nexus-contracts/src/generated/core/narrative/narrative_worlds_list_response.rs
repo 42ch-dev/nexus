@@ -4,14 +4,24 @@
 
 use crate::generated::core::narrative::narrative_world_state::NarrativeWorldState;
 ///Response for `GET /v1/daemon/narrative/worlds` (empty list when no Worlds are seeded).
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(deny_unknown_fields)]
 pub struct NarrativeWorldsListResponse {
     pub worlds: ::std::vec::Vec<NarrativeWorldState>,
 }
 impl NarrativeWorldsListResponse {
     pub fn builder() -> builder::NarrativeWorldsListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

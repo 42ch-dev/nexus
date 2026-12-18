@@ -4,7 +4,17 @@
 
 use crate::generated::core::works::work_inspiration_item::WorkInspirationItem;
 ///Offset-paginated inspiration page for `GET /v1/daemon/works/pool/inspiration`.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(deny_unknown_fields)]
 pub struct WorkInspirationListResponse {
     pub items: ::std::vec::Vec<WorkInspirationItem>,
@@ -14,7 +24,7 @@ pub struct WorkInspirationListResponse {
 }
 impl WorkInspirationListResponse {
     pub fn builder() -> builder::WorkInspirationListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

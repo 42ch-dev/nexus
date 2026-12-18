@@ -41,6 +41,22 @@ pub enum NexusWorldKbRelationshipKind {
     #[serde(rename = "custom")]
     Custom,
 }
+impl ::std::convert::TryFrom<&str> for NexusWorldKbRelationshipKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusWorldKbRelationshipKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusWorldKbRelationshipKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -81,31 +97,15 @@ impl ::std::str::FromStr for NexusWorldKbRelationshipKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusWorldKbRelationshipKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusWorldKbRelationshipKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Canonical projection of the row after the patch. Null/absent for remove.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NexusWorldKbRelationshipProjection {
     ///Display-only confidence when present.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub confidence: ::std::option::Option<f64>,
     ///Narrative label when relation_type is `custom`.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub custom_label: ::std::option::Option<::std::string::String>,
     ///Opaque JSON metadata when present.
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
@@ -137,7 +137,7 @@ pub struct NexusWorldKbRelationshipProjection {
 }
 impl NexusWorldKbRelationshipProjection {
     pub fn builder() -> builder::NexusWorldKbRelationshipProjection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///stored = the row's authored direction; symmetric_reverse = derived reverse edge for symmetric rows.
@@ -159,6 +159,24 @@ pub enum NexusWorldKbRelationshipProjectionProjectionDirection {
     #[serde(rename = "symmetric_reverse")]
     SymmetricReverse,
 }
+impl ::std::convert::TryFrom<&str>
+for NexusWorldKbRelationshipProjectionProjectionDirection {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusWorldKbRelationshipProjectionProjectionDirection {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusWorldKbRelationshipProjectionProjectionDirection {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -177,24 +195,6 @@ impl ::std::str::FromStr for NexusWorldKbRelationshipProjectionProjectionDirecti
             "symmetric_reverse" => Ok(Self::SymmetricReverse),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str>
-for NexusWorldKbRelationshipProjectionProjectionDirection {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusWorldKbRelationshipProjectionProjectionDirection {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///V1.76: provenance. 'manual' = author-created via patch route; 'extraction' = proposed by nexus.llm.extract. Read-only.
@@ -216,6 +216,23 @@ pub enum NexusWorldKbRelationshipProjectionSource {
     #[serde(rename = "extraction")]
     Extraction,
 }
+impl ::std::convert::TryFrom<&str> for NexusWorldKbRelationshipProjectionSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusWorldKbRelationshipProjectionSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusWorldKbRelationshipProjectionSource {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -236,28 +253,11 @@ impl ::std::str::FromStr for NexusWorldKbRelationshipProjectionSource {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusWorldKbRelationshipProjectionSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusWorldKbRelationshipProjectionSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Success response for POST /v1/daemon/worlds/{world_id}/kb/patch-relationship (V1.74). Returns the committed relationship projection (absent on remove), the new per-row version, and validation diagnostics.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WorldKbPatchRelationshipResponse {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub relationship: ::std::option::Option<NexusWorldKbRelationshipProjection>,
     pub validation_summary: WorldKbPatchRelationshipResponseValidationSummary,
     ///New per-row version after the patch was persisted.
@@ -265,11 +265,21 @@ pub struct WorldKbPatchRelationshipResponse {
 }
 impl WorldKbPatchRelationshipResponse {
     pub fn builder() -> builder::WorldKbPatchRelationshipResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`WorldKbPatchRelationshipResponseValidationSummary`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(deny_unknown_fields)]
 pub struct WorldKbPatchRelationshipResponseValidationSummary {
     pub errors: ::std::vec::Vec<::std::string::String>,
@@ -277,7 +287,7 @@ pub struct WorldKbPatchRelationshipResponseValidationSummary {
 }
 impl WorldKbPatchRelationshipResponseValidationSummary {
     pub fn builder() -> builder::WorldKbPatchRelationshipResponseValidationSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -333,9 +343,9 @@ pub mod builder {
     impl ::std::default::Default for NexusWorldKbRelationshipProjection {
         fn default() -> Self {
             Self {
-                confidence: Ok(Default::default()),
-                custom_label: Ok(Default::default()),
-                metadata: Ok(Default::default()),
+                confidence: Ok(::std::default::Default::default()),
+                custom_label: Ok(::std::default::Default::default()),
+                metadata: Ok(::std::default::Default::default()),
                 needs_review: Err("no value supplied for needs_review".to_string()),
                 projection_direction: Err(
                     "no value supplied for projection_direction".to_string(),
@@ -609,7 +619,7 @@ pub mod builder {
     impl ::std::default::Default for WorldKbPatchRelationshipResponse {
         fn default() -> Self {
             Self {
-                relationship: Ok(Default::default()),
+                relationship: Ok(::std::default::Default::default()),
                 validation_summary: Err(
                     "no value supplied for validation_summary".to_string(),
                 ),

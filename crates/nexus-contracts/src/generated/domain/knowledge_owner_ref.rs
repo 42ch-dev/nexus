@@ -8,21 +8,13 @@
 pub struct BindingKnowledgeOwnerId(::std::string::String);
 impl ::std::ops::Deref for BindingKnowledgeOwnerId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BindingKnowledgeOwnerId> for ::std::string::String {
     fn from(value: BindingKnowledgeOwnerId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BindingKnowledgeOwnerId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BindingKnowledgeOwnerId {
@@ -46,6 +38,19 @@ impl ::std::convert::TryFrom<::std::string::String> for BindingKnowledgeOwnerId 
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for BindingKnowledgeOwnerId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for BindingKnowledgeOwnerId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for BindingKnowledgeOwnerId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -65,21 +70,13 @@ impl<'de> ::serde::Deserialize<'de> for BindingKnowledgeOwnerId {
 pub struct BindingKnowledgeOwnerKind(::std::string::String);
 impl ::std::ops::Deref for BindingKnowledgeOwnerKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BindingKnowledgeOwnerKind> for ::std::string::String {
     fn from(value: BindingKnowledgeOwnerKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BindingKnowledgeOwnerKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BindingKnowledgeOwnerKind {
@@ -103,6 +100,19 @@ impl ::std::convert::TryFrom<::std::string::String> for BindingKnowledgeOwnerKin
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for BindingKnowledgeOwnerKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for BindingKnowledgeOwnerKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for BindingKnowledgeOwnerKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -122,21 +132,13 @@ impl<'de> ::serde::Deserialize<'de> for BindingKnowledgeOwnerKind {
 pub struct CharacterKnowledgeOwnerId(::std::string::String);
 impl ::std::ops::Deref for CharacterKnowledgeOwnerId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CharacterKnowledgeOwnerId> for ::std::string::String {
     fn from(value: CharacterKnowledgeOwnerId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterKnowledgeOwnerId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterKnowledgeOwnerId {
@@ -160,6 +162,19 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterKnowledgeOwnerI
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for CharacterKnowledgeOwnerId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for CharacterKnowledgeOwnerId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterKnowledgeOwnerId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -179,21 +194,13 @@ impl<'de> ::serde::Deserialize<'de> for CharacterKnowledgeOwnerId {
 pub struct CharacterKnowledgeOwnerKind(::std::string::String);
 impl ::std::ops::Deref for CharacterKnowledgeOwnerKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CharacterKnowledgeOwnerKind> for ::std::string::String {
     fn from(value: CharacterKnowledgeOwnerKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterKnowledgeOwnerKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterKnowledgeOwnerKind {
@@ -217,6 +224,19 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterKnowledgeOwnerK
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for CharacterKnowledgeOwnerKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for CharacterKnowledgeOwnerKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterKnowledgeOwnerKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -231,7 +251,17 @@ impl<'de> ::serde::Deserialize<'de> for CharacterKnowledgeOwnerKind {
     }
 }
 ///Closed canonical KnowledgeEntry owner union: World | Character | ActorWorldBinding. Wire shape matches the domain KnowledgeOwnerRef (kind + id).
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum KnowledgeOwnerRef {
     WorldKnowledgeOwner {
@@ -259,21 +289,13 @@ pub enum KnowledgeOwnerRef {
 pub struct WorldKnowledgeOwnerId(::std::string::String);
 impl ::std::ops::Deref for WorldKnowledgeOwnerId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldKnowledgeOwnerId> for ::std::string::String {
     fn from(value: WorldKnowledgeOwnerId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldKnowledgeOwnerId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldKnowledgeOwnerId {
@@ -297,6 +319,19 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldKnowledgeOwnerId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::fmt::Display for WorldKnowledgeOwnerId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for WorldKnowledgeOwnerId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldKnowledgeOwnerId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -316,21 +351,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldKnowledgeOwnerId {
 pub struct WorldKnowledgeOwnerKind(::std::string::String);
 impl ::std::ops::Deref for WorldKnowledgeOwnerKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldKnowledgeOwnerKind> for ::std::string::String {
     fn from(value: WorldKnowledgeOwnerKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldKnowledgeOwnerKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldKnowledgeOwnerKind {
@@ -352,6 +379,19 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldKnowledgeOwnerKind 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for WorldKnowledgeOwnerKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for WorldKnowledgeOwnerKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldKnowledgeOwnerKind {
