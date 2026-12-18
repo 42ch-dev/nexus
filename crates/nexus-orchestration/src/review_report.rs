@@ -67,7 +67,7 @@ pub fn map_severity(report_token: &str) -> &'static str {
 /// Returns `None` for tokens that are not in [`KNOWN_FINDING_KINDS`]; the
 /// caller applies the `craft` fallback per spec §1.2.
 #[must_use]
-pub fn map_kind(report_token: &str) -> Option<&'static str> {
+pub(crate) fn map_kind(report_token: &str) -> Option<&'static str> {
     let normalized = report_token.trim().to_ascii_lowercase();
     KNOWN_FINDING_KINDS
         .iter()
@@ -81,7 +81,7 @@ pub fn map_kind(report_token: &str) -> Option<&'static str> {
 /// else `brainstorm`. When the report names a known executor explicitly, that
 /// wins.
 #[must_use]
-pub fn map_target_executor(report_token: &str, fallback_kind: &str) -> &'static str {
+pub(crate) fn map_target_executor(report_token: &str, fallback_kind: &str) -> &'static str {
     let normalized = report_token.trim().to_ascii_lowercase();
     if let Some(matched) = KNOWN_TARGET_EXECUTORS
         .iter()
@@ -143,7 +143,7 @@ pub struct ParsedReviewReport {
 /// Malformed individual bullets are skipped — the parse is best-effort per
 /// spec §1.3 (a partially-parsed report MUST still yield the rows that did
 /// parse, plus the caller's documented fallback for the rest).
-pub fn parse_review_report(content: &str) -> Result<ParsedReviewReport, ParseError> {
+pub(crate) fn parse_review_report(content: &str) -> Result<ParsedReviewReport, ParseError> {
     if content.trim().is_empty() {
         return Err(ParseError::Empty);
     }
@@ -168,7 +168,7 @@ pub fn parse_review_report(content: &str) -> Result<ParsedReviewReport, ParseErr
     })
 }
 
-/// Parse failures for [`parse_review_report`].
+/// Parse failures for `parse_review_report`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
     /// Input was empty or whitespace-only.
