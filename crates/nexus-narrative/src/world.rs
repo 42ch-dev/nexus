@@ -98,7 +98,6 @@ impl World {
         self.updated_at = Some(chrono::Utc::now().to_rfc3339());
         Ok(())
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Fork this world.
@@ -138,10 +137,6 @@ impl World {
 
         Ok((child_world, fork))
     }
-    ///
-    /// # Errors
-    /// Returns `Err(NarrativeError::...)` if validation fails.
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Update visibility.

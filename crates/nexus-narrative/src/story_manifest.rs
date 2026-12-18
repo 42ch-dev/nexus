@@ -178,7 +178,6 @@ impl StoryManifest {
         self.updated_at = Some(chrono::Utc::now().to_rfc3339());
         Ok(())
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Stage for publishing.
@@ -199,7 +198,6 @@ impl StoryManifest {
         self.updated_at = Some(chrono::Utc::now().to_rfc3339());
         Ok(())
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Mark as published.
@@ -215,7 +213,6 @@ impl StoryManifest {
         self.updated_at = Some(chrono::Utc::now().to_rfc3339());
         Ok(())
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Archive this manifest.
@@ -227,10 +224,6 @@ impl StoryManifest {
         self.updated_at = Some(chrono::Utc::now().to_rfc3339());
         Ok(())
     }
-    ///
-    /// # Errors
-    /// Returns `Err(NarrativeError::...)` if validation fails.
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Validate storage configuration consistency.

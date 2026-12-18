@@ -107,7 +107,6 @@ impl ForkBranch {
         self.verification_status = VerificationStatus::Requested.as_str().to_string();
         Ok(())
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Verify this fork (admin/policy action).
@@ -121,7 +120,6 @@ impl ForkBranch {
         self.verification_status = VerificationStatus::Verified.as_str().to_string();
         Ok(())
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Reject this fork verification.
@@ -135,7 +133,6 @@ impl ForkBranch {
         self.verification_status = VerificationStatus::Rejected.as_str().to_string();
         Ok(())
     }
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Archive this fork branch.
@@ -146,10 +143,6 @@ impl ForkBranch {
         self.status = ForkBranchStatus::Archived.as_str().to_string();
         Ok(())
     }
-    ///
-    /// # Errors
-    /// Returns `Err(NarrativeError::...)` if validation fails.
-    ///
     /// # Errors
     /// Returns `Err(NarrativeError::...)` if validation fails.
     /// Validate that structured writes only go to child world/branch.

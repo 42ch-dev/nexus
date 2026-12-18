@@ -43,7 +43,6 @@ pub fn validate_envelope_integrity(
     }
     Ok(())
 }
-///
 /// # Errors
 /// Returns `Err(NarrativeError::...)` if validation fails.
 /// Validate global hard invariant G4: Schema and enum closure.
@@ -69,7 +68,6 @@ pub fn validate_memory_type(memory_type: &str) -> Result<(), NarrativeError> {
         ))),
     }
 }
-///
 /// # Errors
 /// Returns `Err(NarrativeError::...)` if validation fails.
 /// Validate manuscript phase enum closure.
@@ -82,7 +80,6 @@ pub fn validate_manuscript_phase(phase: &str) -> Result<(), NarrativeError> {
         ))),
     }
 }
-///
 /// # Errors
 /// Returns `Err(NarrativeError::...)` if validation fails.
 /// Validate global hard invariant G6: Sync boundary — excerpt length.
@@ -95,7 +92,6 @@ pub const fn validate_excerpt_length(excerpt: &str) -> Result<(), NarrativeError
     }
     Ok(())
 }
-///
 /// # Errors
 /// Returns `Err(NarrativeError::...)` if validation fails.
 /// Validate `KnowledgeEntryRecord` provisional → confirmed gate (consistency-rules-v1.md §3.2).
@@ -129,10 +125,6 @@ pub fn validate_kb_confirm_gate(
     }
     Ok(())
 }
-///
-/// # Errors
-/// Returns `Err(NarrativeError::...)` if validation fails.
-///
 /// # Errors
 /// Returns `Err(NarrativeError::...)` if validation fails.
 /// Validate `TimelineEvent` provisional → canon gate (consistency-rules-v1.md §3.3).
@@ -153,7 +145,6 @@ pub fn validate_timeline_promote_gate(
     }
     Ok(())
 }
-///
 /// # Errors
 /// Returns `Err(NarrativeError::...)` if validation fails.
 /// Validate Fork creation (consistency-rules-v1.md §3.4).
@@ -179,10 +170,6 @@ pub fn validate_fork_creation(
     }
     Ok(())
 }
-///
-/// # Errors
-/// Returns `Err(NarrativeError::...)` if validation fails.
-///
 /// # Errors
 /// Returns `Err(NarrativeError::...)` if validation fails.
 /// Validate Memory scope (consistency-rules-v1.md §3.6).
