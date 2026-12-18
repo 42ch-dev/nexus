@@ -11,22 +11,12 @@
  * (default `baseUrl: ''`), so they work unchanged against msw's `http.get`/
  * `http.post` path matchers.
  */
-import type { ErrorResponse, PaginationInfo } from '@42ch/nexus-contracts';
+import type { PaginationInfo } from '@42ch/nexus-contracts';
 import { http, HttpResponse, type RequestHandler } from 'msw';
 
 /** Shared cursor-pagination block the daemon emits on every list endpoint. */
 export function pagination(over: Partial<PaginationInfo> = {}): PaginationInfo {
   return { limit: 20, has_more: false, ...over };
-}
-
-/**
- * Canonical daemon error envelope (F-E1 / `ApiErrorResponse`):
- * `{ success: false, error: ErrorResponse }`. Screens parse this via
- * `NexusClientError.fromBody`, so every error fixture must round-trip through
- * this shape rather than a bare `{ code, message }`.
- */
-export function errorEnvelope(status: number, error: ErrorResponse) {
-  return HttpResponse.json({ success: false, error }, { status });
 }
 
 
@@ -46,32 +36,6 @@ export function healthOk(version = '0.1.0'): RequestHandler {
   );
 }
 
-
-/**
- * Canonical `NarrativeWorldState` fixture — the read-model projection the
- * Work-create World selectors consume (F-01 W1). Fields outside the create
- * path default to empty/NULL-ish values; override what a test asserts on.
- */
-export function narrativeWorld(over: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    world_id: 'world-1',
-    title: 'Ashen Gate',
-    slug: 'ashen-gate',
-    status: 'active',
-    is_fork: false,
-    created_at: '2026-06-25T00:00:00Z',
-    ...over,
-  };
-}
-
-/** `GET /v1/daemon/narrative/worlds` → 200 `{ worlds }` (empty list default). */
-export function narrativeWorldsList(
-  worlds: Array<Record<string, unknown>> = [],
-): RequestHandler {
-  return http.get('/v1/daemon/narrative/worlds', () =>
-    HttpResponse.json({ worlds }),
-  );
-}
 
 /** `GET /v1/daemon/works` → 200 `{ items, pagination }` (F-P3 canonical `items` key). */
 export function worksList(
@@ -172,21 +136,6 @@ export function chapterOutline(
       ...over,
     }),
   );
-}
-
-/** `PATCH /v1/daemon/works/:workId/chapters/:n` → 200 `ChapterDetail`. */
-export function chapterPatched(): RequestHandler {
-  return http.patch('/v1/daemon/works/:workId/chapters/:n', async ({ params, request }) => {
-    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    return HttpResponse.json({
-      ...chapterSummary(Number(params.n)),
-      ...body,
-      can_edit_outline: true,
-      can_edit_structure: true,
-      body_read_only: true,
-      protection: { level: 'none', reason: '' },
-    });
-  });
 }
 
 /** `GET /v1/daemon/works/:workId/chapters/:n/body` → 200 `ChapterBody`. */
