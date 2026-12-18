@@ -5,7 +5,7 @@
 //! `docs/specs/contracts/canonical-hash.md`. Unit test `golden_alignment_vector_matches_documented_digest`
 //! locks the ADR §3.3 golden vector. Other stacks must match these bytes for interop.
 //!
-//! Wire format: `sha256:` + 64 lowercase hex digits (see [`is_well_formed_canonical_hash`]).
+//! Wire format: `sha256:` + 64 lowercase hex digits (see `is_well_formed_canonical_hash`).
 //! Same delta sequence and contents produce the same hash for a fixed serialization.
 
 use crate::errors::{SyncError, SyncResult};
@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 /// Returns true if `s` is `sha256:` followed by 64 lowercase hex digits.
 #[must_use]
-pub fn is_well_formed_canonical_hash(s: &str) -> bool {
+pub(crate) fn is_well_formed_canonical_hash(s: &str) -> bool {
     let rest = s.strip_prefix("sha256:");
     let Some(hex_digits) = rest else {
         return false;
@@ -29,7 +29,7 @@ pub fn is_well_formed_canonical_hash(s: &str) -> bool {
 ///
 /// # Errors
 /// Returns the specific error type if the operation fails.
-pub fn canonical_hash_for_deltas(deltas: &[Delta]) -> SyncResult<String> {
+pub(crate) fn canonical_hash_for_deltas(deltas: &[Delta]) -> SyncResult<String> {
     let payload = serde_json::to_vec(deltas).map_err(SyncError::from)?;
     let mut hasher = Sha256::new();
     hasher.update(&payload);
