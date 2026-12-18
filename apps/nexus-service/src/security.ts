@@ -21,7 +21,7 @@ interface AuthFailure {
 
 type AuthResult = AuthDecision | AuthFailure;
 
-export function authMode(config: ResolvedServiceConfig): AuthMode {
+function authMode(config: ResolvedServiceConfig): AuthMode {
   return config.apiKey ? 'keyed_all' : 'keyless_localhost';
 }
 

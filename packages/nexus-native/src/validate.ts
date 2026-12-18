@@ -144,7 +144,7 @@ function checkField(value: unknown, spec: FieldSpec, path: string): void {
 }
 
 /** Enforce required fields, reject unknown/malformed fields, recurse into nested shapes. */
-export function assertShape(value: unknown, shape: Shape, path: string): void {
+function assertShape(value: unknown, shape: Shape, path: string): void {
   if (!isPlainObject(value)) throw new Error(`invalid ${path}: expected an object`);
   const present = Object.keys(value).filter((key) => value[key] !== undefined);
   if (shape.minProperties !== undefined && present.length < shape.minProperties) {
@@ -166,7 +166,7 @@ export function assertShape(value: unknown, shape: Shape, path: string): void {
 }
 
 /** Numeric policy: no integer-valued Number outside the exactly representable range. */
-export function assertSafeNumbers(value: unknown, path: string): void {
+function assertSafeNumbers(value: unknown, path: string): void {
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new Error(`invalid ${path}: non-finite number`);
     if (Number.isInteger(value) && !Number.isSafeInteger(value)) {

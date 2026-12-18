@@ -45,7 +45,7 @@ export function getComputeModule(service: ServiceCore, moduleId: string) {
 }
 
 /** `POST /v1/daemon/compute/run` — invoke a module against an owned World (C3). */
-export function runCompute(service: ServiceCore, body: unknown) {
+function runCompute(service: ServiceCore, body: unknown) {
   const request = wirePayload<RunRequest>(body, 'request');
   return withPrincipal(service, (principal) => service.core.computeRun(principal, request));
 }

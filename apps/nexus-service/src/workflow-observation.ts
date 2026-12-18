@@ -48,7 +48,7 @@ const CONTROL_EVENTS: Record<string, true> = { gap: true, history_unavailable: t
  * listener covers a disconnect that lands while a pull is blocked, and the
  * `finally` covers every other path.
  */
-export async function streamWorkflowEvents(
+async function streamWorkflowEvents(
   service: ServiceCore,
   runId: string,
   lastEventId: string | undefined,
