@@ -89,7 +89,7 @@ impl RunEventSink {
     /// bounded ring, not the Host event vocabulary, so the daemon passes its
     /// `HostEvent` and core names no Host type. Encoding is unchanged —
     /// `host_event` is inlined exactly as the concrete payload serializes.
-    pub(crate) fn publish_host_event<T: Serialize + ?Sized>(
+    pub fn publish_host_event<T: Serialize + ?Sized>(
         &self,
         step_id: &str,
         attempt_id: &str,
