@@ -63,7 +63,6 @@ export class OperationEventHub {
   private dataFrameBytes = 0;
   private evictionWatermarkSeq = 0;
   private terminalSlot: StoredFrame | null = null;
-  private terminalRejected = false;
   private gapSlot: StoredFrame | null = null;
   private closed = false;
 
@@ -113,7 +112,6 @@ export class OperationEventHub {
 
   failClosed(): StoredFrame | null {
     this.closed = true;
-    this.terminalRejected = true;
     this.recordGap({
       reason: 'interrupted',
       operation_id: this.operationId,
