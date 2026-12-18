@@ -22,18 +22,17 @@ crate keeps transport only.
 | `legacy-sync` | off | Enables outbox, sync_client, platform_client, pull_apply, pool, partial_apply modules |
 
 When `legacy-sync` is off, the following modules are available:
-- `canonical_hash`, `command`, `conflict`, `delta_bundle`, `device_flow_client`, `device_id`, `errors`, `precheck`
+- `canonical_hash`, `command`, `conflict`, `delta_bundle`, `device_flow_client`, `device_id`, `errors`
 
 ## Architecture
 
-- **canonical_hash**: BLAKE3-based canonical hashing for delta bundles
+- **canonical_hash**: SHA-256-based canonical hashing for delta bundles
 - **command**: Sync command types built on generated `SyncCommand`
 - **conflict**: Conflict resolution strategies
 - **delta_bundle**: Bundle builder with metadata fields
 - **device_flow_client**: RFC 8628 Device Authorization Grant client
 - **device_id**: Stable machine identifier (UUID v4)
 - **errors**: Sync-layer error types
-- **precheck**: Local validation before HTTP upload
 
 ### Legacy modules (require `legacy-sync`)
 

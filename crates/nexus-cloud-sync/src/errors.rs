@@ -1,7 +1,7 @@
 //! Nexus Sync Errors
 //!
 //! Sync-layer error types for outbox, bundle building, sync client,
-//! conflict resolution, and precheck operations.
+//! and conflict resolution.
 //! Uses `thiserror` following the domain layer pattern.
 //!
 //! # Error Code Strategy (DEBT-X3)
@@ -101,21 +101,6 @@ pub enum SyncError {
         total_count: usize,
     },
 
-    #[error("precheck failed: {0}")]
-    PrecheckFailed(String),
-
-    /// Precheck detected a version mismatch with local state.
-    #[error("precheck version mismatch: expected revision {expected}, got {actual}")]
-    PrecheckVersionMismatch { expected: u64, actual: u64 },
-
-    /// Precheck detected inconsistent commands.
-    #[error("precheck command inconsistency: {0}")]
-    PrecheckCommandInconsistency(String),
-
-    /// Precheck detected schema non-compliance.
-    #[error("precheck schema violation: {0}")]
-    PrecheckSchemaViolation(String),
-
     #[error("serialization error: {0}")]
     Serialization(String),
 }
@@ -152,11 +137,6 @@ impl SyncError {
 
             Self::PartialApplyStateError(_) => "PARTIAL_APPLY_STATE_ERROR",
             Self::AllDeltasFailed { .. } => "ALL_DELTAS_FAILED",
-
-            Self::PrecheckFailed(_) => "PRECHECK_FAILED",
-            Self::PrecheckVersionMismatch { .. } => "PRECHECK_VERSION_MISMATCH",
-            Self::PrecheckCommandInconsistency(_) => "PRECHECK_COMMAND_INCONSISTENCY",
-            Self::PrecheckSchemaViolation(_) => "PRECHECK_SCHEMA_VIOLATION",
 
             Self::Serialization(_) => "SERIALIZATION_ERROR",
         }

@@ -17,14 +17,12 @@
 //! - **`SyncClient`**: HTTP client for platform API interactions
 //! - **`ConflictResolution`**: Optimistic locking with conflict detection
 //! - **`PartialApply`**: Handles Phase A/B partial success semantics
-//! - **Precheck**: Local validation before HTTP upload to save round-trips
 //!
 //! # Modules
 //!
 //! - [`command`]: Sync command types built on generated `SyncCommand`
 //! - [`delta_bundle`]: Bundle builder with metadata fields
 //! - [`conflict`]: Conflict resolution strategies
-//! - [`precheck`]: Local precheck validation stage
 //! - [`errors`]: Sync error types
 //!
 //! ## Legacy sync modules (require `legacy-sync` feature)
@@ -43,7 +41,6 @@ pub mod delta_bundle;
 pub mod device_flow_client;
 pub mod device_id;
 pub mod errors;
-pub mod precheck;
 
 #[cfg(feature = "legacy-sync")]
 pub mod outbox;
