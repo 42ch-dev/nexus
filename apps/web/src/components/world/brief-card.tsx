@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 
 import { formatRelative } from '@/lib/format';
 
-export interface BriefCardProps {
+interface BriefCardProps {
   text: string;
   updatedAt?: string;
   /** Canonical title — rendered as a heading when it differs from the summary. */

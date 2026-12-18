@@ -42,7 +42,7 @@ function useErrorToast() {
  * Structured detail carried inside the canonical ErrorResponse `details` field
  * when a World KB patch is rejected because `expected_version` is stale (409).
  */
-export interface WorldKbConflictDetails {
+interface WorldKbConflictDetails {
   current_version: number;
   entity_id: string;
   conflicting_path: string;

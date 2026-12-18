@@ -18,7 +18,7 @@ import { applyTrajectoryOverlay } from './simulation-overlay';
 import { type EditForm, type Section, templateRefOf } from './state-machine';
 
 /** Live session overlay data attached to the graph payload. */
-export interface ActiveSession {
+interface ActiveSession {
   current_task_id?: string;
   status: string;
 }

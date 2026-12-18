@@ -27,7 +27,7 @@ import {
   formatConfidence,
 } from './relationship-confidence';
 
-export interface PromoteAllResult {
+interface PromoteAllResult {
   succeeded: number;
   failed: number;
 }

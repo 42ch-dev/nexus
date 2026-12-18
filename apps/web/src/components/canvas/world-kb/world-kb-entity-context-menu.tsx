@@ -8,7 +8,7 @@ import { Link2 } from 'lucide-react';
 
 import { MenuItem } from '@/components/ui';
 
-export interface WorldKbEntityContextMenuProps {
+interface WorldKbEntityContextMenuProps {
   position: { x: number; y: number };
   entityName: string;
   onClose: () => void;

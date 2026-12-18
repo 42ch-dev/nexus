@@ -227,7 +227,7 @@ export type WorkTimelineCanvasAdapter = CanvasSurfaceAdapter<
  * `DF-V1123-MOMENT-WIRE`), this default may flip to Moment at that time
  * without breaking the adapter contract.
  */
-export interface WorkTimelineLayerAdapter extends WorkTimelineCanvasAdapter {
+interface WorkTimelineLayerAdapter extends WorkTimelineCanvasAdapter {
   surfaceKind: 'work-timeline';
   /** Default layer on Work Timeline entry. Architect-locked: 'narrative' (§7.3). */
   defaultLayer: 'narrative';

@@ -22,7 +22,7 @@ import type { MemoryFragmentInfo } from '@42ch/nexus-contracts';
  */
 export const LOW_DATA_MAX = 20;
 
-export type SoulDensity = 'empty' | 'low-data' | 'rich';
+type SoulDensity = 'empty' | 'low-data' | 'rich';
 
 /** Resolve the density state from the live fragment count. */
 export function densityFor(count: number): SoulDensity {
@@ -178,9 +178,9 @@ export const GROWTH_RICH_FRAGMENT_THRESHOLD = 10;
 export const GROWTH_RICH_DAY_THRESHOLD = 5;
 export const GROWTH_LOW_DATA_MAX_FRAGMENT = 9;
 
-export type GrowthDensity = 'empty' | 'low-data' | 'rich';
+type GrowthDensity = 'empty' | 'low-data' | 'rich';
 
-export interface GrowthDensityInput {
+interface GrowthDensityInput {
   /** Total fragment count (stamped + unstamped). */
   fragmentCount: number;
   /** Distinct calendar days among fragments that carry a parseable timestamp. */
@@ -211,7 +211,7 @@ export interface GrowthPoint {
   cumulative: number;
 }
 
-export interface GrowthSeries {
+interface GrowthSeries {
   /** One cumulative point per distinct day, in chronological order. */
   points: GrowthPoint[];
   /** Distinct calendar days among parseable timestamps. */

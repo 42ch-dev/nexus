@@ -33,7 +33,7 @@ export interface WorldKbEntityConflictDraft {
   draftValues: Partial<Record<WorldKbEntityField, string>>;
 }
 
-export interface WorldKbEntityConflictModalProps {
+interface WorldKbEntityConflictModalProps {
   open: boolean;
   draft: WorldKbEntityConflictDraft;
   currentVersion: number;
@@ -117,7 +117,7 @@ export interface WorldKbPromoteConflictDraft {
   mergeTargetLabel?: string;
 }
 
-export interface WorldKbPromoteConflictModalProps {
+interface WorldKbPromoteConflictModalProps {
   open: boolean;
   draft: WorldKbPromoteConflictDraft;
   currentVersion: number;

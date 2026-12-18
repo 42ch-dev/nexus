@@ -65,7 +65,7 @@ interface PresetInnerGraph {
 }
 
 /** The typed subset of `preset.yaml` the canvas reads. */
-export interface PresetManifest {
+interface PresetManifest {
   preset: {
     id: string;
     version?: number;

@@ -11,7 +11,7 @@ import { useSearchParams } from 'react-router';
 
 import { cn } from '@/lib/utils';
 
-export type WorldLayer = 'brief' | 'narrative' | 'moment';
+type WorldLayer = 'brief' | 'narrative' | 'moment';
 
 const WORLD_LAYERS: readonly WorldLayer[] = ['brief', 'narrative', 'moment'];
 

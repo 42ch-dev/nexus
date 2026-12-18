@@ -10,7 +10,7 @@
 import type { CSSProperties } from 'react';
 
 /** The three stepped confidence bands. */
-export type ConfidenceBand = 'low' | 'mid' | 'high';
+type ConfidenceBand = 'low' | 'mid' | 'high';
 
 /** Low band threshold: confidence strictly below this is `low`. */
 export const CONFIDENCE_LOW_CEIL = 0.4;

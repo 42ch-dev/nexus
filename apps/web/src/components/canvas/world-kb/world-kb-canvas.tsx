@@ -47,7 +47,7 @@ export { patchFromForm } from './world-kb-canvas-utils';
 
 const PROMOTE_BATCH_SIZE = 5;
 
-export interface WorldKbCanvasProps {
+interface WorldKbCanvasProps {
   worldId: string;
   watchCoreChanges?: boolean;
 }

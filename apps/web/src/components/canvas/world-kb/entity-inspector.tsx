@@ -654,7 +654,7 @@ function BeliefReadOnlySection({ beliefs }: { beliefs: Array<Record<string, unkn
   );
 }
 
-export interface EntityInspectorProps {
+interface EntityInspectorProps {
   worldId: string;
   node: WorldKbNodeData;
   entity: WorldKbEntityProjection;

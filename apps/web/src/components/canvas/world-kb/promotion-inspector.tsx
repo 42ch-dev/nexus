@@ -17,7 +17,7 @@ import type { WorldKbCandidateProjection, WorldKbEntityProjection } from '@42ch/
 import type { WorldKbPromoteAction, WorldKbCanonicalStatus } from './world-kb-conflict-modal';
 import { BLOCK_TYPE_LABELS, type WorldKbNodeData } from './types';
 
-export interface PromotionInspectorProps {
+interface PromotionInspectorProps {
   worldId: string;
   node: WorldKbNodeData;
   candidate: WorldKbCandidateProjection;

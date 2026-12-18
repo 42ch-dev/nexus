@@ -31,13 +31,13 @@ import { queryKeys } from '@/lib/nexus/query-keys';
 import type { NexusClient } from '@/lib/nexus';
 import type { WorldKbPatchEntityResponse } from '@42ch/nexus-contracts';
 
-export interface SaveBriefInput {
+interface SaveBriefInput {
   text: string;
   /** Observed entity for an edit; omit to create. */
   entity?: { entityId: string; version: number; body?: Record<string, unknown> };
 }
 
-export interface UseSaveBriefOptions {
+interface UseSaveBriefOptions {
   onFirstUnlock?: () => void;
 }
 

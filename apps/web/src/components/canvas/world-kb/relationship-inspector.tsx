@@ -38,7 +38,7 @@ import {
 export type { RelationshipForm } from './relationship-inspector-logic';
 export { entityName } from './relationship-inspector-logic';
 
-export interface RelationshipInspectorProps {
+interface RelationshipInspectorProps {
   worldId: string;
   relationship?: WorldKbRelationshipProjection;
   initialSourceEntityId?: string;
