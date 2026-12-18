@@ -11,12 +11,12 @@
 use crate::CapabilityError;
 
 /// Maximum slug length (matches typical filesystem path budget).
-pub const SLUG_MAX_LEN: usize = 64;
+const SLUG_MAX_LEN: usize = 64;
 
 /// Minimum `total_planned_chapters` (worldless or world-bound).
-pub const MIN_CHAPTERS: i32 = 1;
+const MIN_CHAPTERS: i32 = 1;
 /// Maximum `total_planned_chapters` (matches `init-chapters.md` prompt range).
-pub const MAX_CHAPTERS: i32 = 100;
+const MAX_CHAPTERS: i32 = 100;
 
 /// Validate a user-supplied `work_ref` slug.
 ///
@@ -29,7 +29,7 @@ pub const MAX_CHAPTERS: i32 = 100;
 ///
 /// Returns `CapabilityError::InputInvalid` with a precise reason on any
 /// validation failure.
-pub fn validate_work_ref(s: &str) -> Result<String, CapabilityError> {
+pub(super) fn validate_work_ref(s: &str) -> Result<String, CapabilityError> {
     validate_slug_inner(s, "work_ref")
 }
 
@@ -84,7 +84,7 @@ fn validate_slug_inner(s: &str, label: &str) -> Result<String, CapabilityError> 
 /// # Errors
 ///
 /// Returns `CapabilityError::InputInvalid` if the count is out of range.
-pub fn validate_total_chapters(n: i32) -> Result<u32, CapabilityError> {
+pub(super) fn validate_total_chapters(n: i32) -> Result<u32, CapabilityError> {
     if !(MIN_CHAPTERS..=MAX_CHAPTERS).contains(&n) {
         return Err(CapabilityError::InputInvalid(format!(
             "total_planned_chapters must be {MIN_CHAPTERS}..={MAX_CHAPTERS} (got {n})"

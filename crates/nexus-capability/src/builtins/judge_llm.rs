@@ -168,7 +168,7 @@ impl Capability for JudgeLlm {
 /// Returns `(result, reason)` where result is true for GO, false for NOGO
 /// or ambiguous. Ambiguous responses default to NOGO (safe default) with a
 /// warning log.
-pub fn parse_judge_response(text: &str) -> (bool, String) {
+fn parse_judge_response(text: &str) -> (bool, String) {
     let lower = text.trim().to_lowercase();
 
     let first_token = lower

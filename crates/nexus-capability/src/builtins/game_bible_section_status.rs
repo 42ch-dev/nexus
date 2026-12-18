@@ -68,7 +68,7 @@ const VALID_STATUSES: &[&str] = &["draft", "reviewed", "accepted"];
 /// Validate that `from → to` is a legal transition.
 ///
 /// V1.67 P2 (R-V160P1-QC1-W001): shared with `script.section_status.update`.
-pub fn validate_transition(from: &str, to: &str) -> Result<&'static str, CapabilityError> {
+pub(super) fn validate_transition(from: &str, to: &str) -> Result<&'static str, CapabilityError> {
     if !VALID_STATUSES.contains(&from) {
         return Err(CapabilityError::InputInvalid(format!(
             "unknown from_status '{from}'; allowed: draft, reviewed, accepted"
@@ -137,7 +137,7 @@ fn line_ending(line: &str) -> &'static str {
 /// Preserves all other frontmatter fields and body content.
 ///
 /// V1.67 P2 (R-V160P1-QC1-W001): shared with `script.section_status.update`.
-pub fn replace_frontmatter_field(
+pub(super) fn replace_frontmatter_field(
     content: &str,
     key: &str,
     new_value: &str,
@@ -356,7 +356,10 @@ impl Capability for GameBibleSectionStatusUpdate {
 /// Extract a frontmatter field value from YAML frontmatter content.
 ///
 /// V1.67 P2 (R-V160P1-QC1-W001): shared with `script.section_status.update`.
-pub fn extract_frontmatter_field(content: &str, key: &str) -> Result<String, CapabilityError> {
+pub(super) fn extract_frontmatter_field(
+    content: &str,
+    key: &str,
+) -> Result<String, CapabilityError> {
     let parsed = parse_frontmatter(content)?;
     let fm_lines = parsed.0;
 

@@ -70,7 +70,7 @@ pub async fn ensure_world_owned(
 /// Returns `Forbidden` for a foreign/missing World and for a missing/corrupt
 /// holder registry row (the stable `holder_state_invalid` code is named in the
 /// message), and `Internal` on database failure.
-pub async fn admitted_creator_view_scope(
+pub(super) async fn admitted_creator_view_scope(
     pool: &sqlx::SqlitePool,
     creator_id: &str,
     world_id: &str,

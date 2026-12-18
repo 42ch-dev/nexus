@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 /// Valid `state_delta.op` variants recognized by merge operations.
-pub const VALID_OPS: &[&str] = &["add", "sub", "set"];
+const VALID_OPS: &[&str] = &["add", "sub", "set"];
 
 /// Map the generated enum to a wire string.
 #[must_use]
