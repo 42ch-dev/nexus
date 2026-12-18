@@ -73,7 +73,7 @@ impl RunningSet {
 
     /// Returns `true` if no schedules are running for the given creator.
     #[must_use]
-    pub fn is_empty_for_creator(&self, creator_id: &str) -> bool {
+    fn is_empty_for_creator(&self, creator_id: &str) -> bool {
         self.by_creator
             .get(creator_id)
             .is_none_or(std::collections::HashSet::is_empty)

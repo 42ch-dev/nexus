@@ -24,10 +24,10 @@ use nexus_session_storage::run_state::WorkflowStateStore;
 
 /// `creator_schedules.execution_policy` value for a new admission that IS
 /// driven by the daemon coordinator (`WorkflowRunCoordinator::admit_schedule`).
-pub const EXECUTION_POLICY_DRIVEN_V1: &str = "driven_v1";
+const EXECUTION_POLICY_DRIVEN_V1: &str = "driven_v1";
 /// `creator_schedules.execution_policy` value for `_system.*` internal
 /// presets (e.g. `_system.maintenance`) — never driven, never user work.
-pub const EXECUTION_POLICY_SYSTEM_INERT: &str = "system_inert";
+const EXECUTION_POLICY_SYSTEM_INERT: &str = "system_inert";
 
 /// Host-free daemon admission callback (A3).
 ///
@@ -1324,7 +1324,7 @@ impl ScheduleSupervisor {
     ///
     /// # Errors
     /// Returns [`SupervisorError`] if database insertion fails.
-    pub async fn insert_pending_with_descriptor(
+    async fn insert_pending_with_descriptor(
         &self,
         schedule: Schedule,
         execution_descriptor: Option<&[u8]>,
