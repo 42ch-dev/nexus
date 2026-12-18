@@ -38,8 +38,9 @@ pub fn exists(home: &Path, bearer: MemoryBearerRef<'_>) -> bool {
 ///
 /// # Errors
 ///
-/// Returns [`MemoryError::SoulNotFound`] when the file is absent and
-/// [`MemoryError::Io`]/[`MemoryError::Yaml`] on read or parse failure.
+/// Returns [`MemoryError::InvalidIdFormat`] for an invalid bearer and
+/// [`MemoryError::SoulNotFound`] when the file is absent; read and parse
+/// failures are mapped to [`MemoryError::ValidationError`].
 pub fn load(home: &Path, bearer: MemoryBearerRef<'_>) -> Result<SoulDocument, MemoryError> {
     bearer.validate()?;
     let path = soul_path(home, bearer);
@@ -56,9 +57,12 @@ pub fn load(home: &Path, bearer: MemoryBearerRef<'_>) -> Result<SoulDocument, Me
     doc.source_path = Some(path);
     Ok(doc)
 }
+/// Create a new SOUL.md file for a bearer.
 ///
 /// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
+///
+/// Returns [`MemoryError`] when the bearer is invalid, the file already exists,
+/// or the directory or file cannot be created, written, or reloaded.
 pub fn create(home: &Path, bearer: MemoryBearerRef<'_>) -> Result<SoulDocument, MemoryError> {
     bearer.validate()?;
     let path = soul_path(home, bearer);
@@ -80,9 +84,12 @@ pub fn create(home: &Path, bearer: MemoryBearerRef<'_>) -> Result<SoulDocument, 
     loaded_doc.source_path = Some(path);
     Ok(loaded_doc)
 }
+/// Overwrite the SOUL.md file for a bearer with the rendered document.
 ///
 /// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
+///
+/// Returns [`MemoryError`] when the bearer is invalid, the SOUL.md file is
+/// absent, or the file cannot be written.
 pub fn save(
     home: &Path,
     bearer: MemoryBearerRef<'_>,
@@ -101,18 +108,24 @@ pub fn save(
         .map_err(|e| MemoryError::ValidationError(format!("cannot write SOUL.md: {e}")))?;
     Ok(())
 }
+/// Load a SOUL.md file and validate its required sections.
 ///
 /// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
+///
+/// Returns [`MemoryError`] when the bearer is invalid, the file is absent or
+/// unreadable, or a required section is missing.
 pub fn validate(home: &Path, bearer: MemoryBearerRef<'_>) -> Result<SoulDocument, MemoryError> {
     bearer.validate()?;
     let doc = load(home, bearer)?;
     doc.validate()?;
     Ok(doc)
 }
+/// Delete the SOUL.md file for a bearer.
 ///
 /// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
+///
+/// Returns [`MemoryError`] when the bearer is invalid, the SOUL.md file is
+/// absent, or the file cannot be deleted.
 pub fn delete(home: &Path, bearer: MemoryBearerRef<'_>) -> Result<(), MemoryError> {
     bearer.validate()?;
     let path = soul_path(home, bearer);

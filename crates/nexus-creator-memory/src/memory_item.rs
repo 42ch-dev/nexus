@@ -209,10 +209,12 @@ impl MemoryItem {
         self.updated_at = Some(chrono::Utc::now().to_rfc3339());
         Ok(())
     }
+    /// Archive this memory item.
     ///
     /// # Errors
-    /// Returns `Err(MemoryError::...)` if validation fails.
-    /// Archive this memory item.
+    ///
+    /// Returns [`MemoryError::AlreadyInState`] when the memory is already
+    /// archived.
     pub fn archive(&mut self) -> Result<(), MemoryError> {
         if self.status == MemoryStatus::Archived.as_str() {
             return Err(MemoryError::AlreadyInState("archived".to_string()));
@@ -221,9 +223,6 @@ impl MemoryItem {
         self.updated_at = Some(chrono::Utc::now().to_rfc3339());
         Ok(())
     }
-    ///
-    /// # Errors
-    /// Returns `Err(MemoryError::...)` if validation fails.
     /// Record access for decay/reinforcement weighting.
     pub fn record_access(&mut self) {
         self.last_accessed_at = Some(chrono::Utc::now().to_rfc3339());
@@ -244,11 +243,12 @@ impl MemoryItem {
             });
         }
     }
-    ///
-    /// # Errors
-    /// Returns `Err(MemoryError::...)` if validation fails.
     /// Validate creator/world scope and quota.
     /// Per consistency-rules-v1.md §3.6.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MemoryError::ValidationError`] when the memory is archived.
     pub fn validate_scope(&self, _creator_quota: &CreatorQuota) -> Result<(), MemoryError> {
         if self.status == MemoryStatus::Archived.as_str() {
             return Err(MemoryError::ValidationError(

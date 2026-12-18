@@ -94,9 +94,12 @@ pub fn list_memories(home: &Path, bearer: MemoryBearerRef<'_>) -> Result<Vec<Str
     slugs.sort();
     Ok(slugs)
 }
+/// Load and parse a long-term memory file by slug.
 ///
 /// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
+///
+/// Returns [`MemoryError`] when the bearer or slug is invalid, the memory file
+/// is absent, or the file cannot be read or parsed.
 pub fn load_memory(
     home: &Path,
     bearer: MemoryBearerRef<'_>,
@@ -112,7 +115,9 @@ pub fn load_memory(
 /// one read it parsed instead of reading the file twice.
 ///
 /// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
+///
+/// Returns [`MemoryError`] when the bearer or slug is invalid, the memory file
+/// is absent, or the file cannot be read or parsed.
 pub fn load_memory_source(
     home: &Path,
     bearer: MemoryBearerRef<'_>,
@@ -138,9 +143,6 @@ pub fn load_memory_source(
     memory.source_path = Some(path);
     Ok((memory, content))
 }
-///
-/// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
 /// Save a long-term memory file to disk.
 ///
 /// Creates the memory directory if it doesn't exist. Serializes the
@@ -149,6 +151,11 @@ pub fn load_memory_source(
 ///
 /// Uses atomic write (write to `.tmp` then rename) to prevent corruption
 /// on crash or disk-full (R-V133P4-05).
+///
+/// # Errors
+///
+/// Returns [`MemoryError`] when the bearer or slug is invalid, the memory
+/// directory cannot be created, or rendering or writing the file fails.
 pub fn save_memory(
     home: &Path,
     bearer: MemoryBearerRef<'_>,
@@ -174,9 +181,12 @@ pub fn save_memory(
     })?;
     Ok(())
 }
+/// Delete a long-term memory file by slug.
 ///
 /// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
+///
+/// Returns [`MemoryError`] when the bearer or slug is invalid, the memory file
+/// is absent, or the file cannot be deleted.
 pub fn delete_memory(
     home: &Path,
     bearer: MemoryBearerRef<'_>,
@@ -207,9 +217,12 @@ pub fn delete_memory(
 pub fn slug_is_safe(slug: &str) -> bool {
     crate::long_term_memory::slug_is_safe(slug)
 }
+/// Ensure the long-term memory directory exists for a bearer.
 ///
 /// # Errors
-/// Returns `Err(MemoryError::...)` if validation fails.
+///
+/// Returns [`MemoryError`] when the bearer is invalid or the directory cannot
+/// be created.
 pub fn ensure_memory_dir(home: &Path, bearer: MemoryBearerRef<'_>) -> Result<(), MemoryError> {
     bearer.validate()?;
     let dir = memory_dir(home, bearer);
