@@ -505,8 +505,11 @@ mod tests {
     ) -> rmcp::service::RunningService<rmcp::RoleClient, ClientConfig> {
         let (client_io, server_io) = tokio::io::duplex(4096);
         tokio::spawn(async move {
-            let service = serve_server(handler, server_io).await.expect("server init");
-            let _ = service.waiting().await;
+            let _ = serve_server(handler, server_io)
+                .await
+                .expect("server init")
+                .waiting()
+                .await;
         });
         serve_client(ClientConfig::default(), client_io)
             .await
@@ -535,6 +538,7 @@ mod tests {
         })
         .await;
         let result = running.list_tools(None).await.expect("tools/list succeeds");
+        drop(running);
         let wire = serde_json::to_value(&result).expect("ListToolsResult serializes");
         assert_eq!(
             wire,
@@ -576,6 +580,7 @@ mod tests {
             )
             .await
             .expect("call succeeds");
+        drop(running);
         assert_eq!(result.is_error, Some(false));
         assert_eq!(
             result.structured_content,
@@ -609,6 +614,7 @@ mod tests {
         })
         .await;
         let result = running.list_tools(None).await.expect("tools/list succeeds");
+        drop(running);
         let wire = serde_json::to_value(&result).expect("ListToolsResult serializes");
         assert_eq!(
             wire,
@@ -637,6 +643,7 @@ mod tests {
             .call_tool(CallToolRequestParams::new("tools.t5.echo"))
             .await
             .expect_err("hidden tool -> protocol error");
+        drop(running);
         let ServiceError::McpError(data) = err else {
             panic!("expected McpError, got {err:?}");
         };
@@ -860,8 +867,11 @@ mod tests {
         };
         let (client_io, server_io) = tokio::io::duplex(4096);
         tokio::spawn(async move {
-            let service = serve_server(handler, server_io).await.expect("server init");
-            let _ = service.waiting().await;
+            let _ = serve_server(handler, server_io)
+                .await
+                .expect("server init")
+                .waiting()
+                .await;
         });
         let (read_half, mut write) = tokio::io::split(client_io);
         let mut lines = tokio::io::BufReader::new(read_half).lines();
@@ -940,8 +950,11 @@ mod tests {
         };
         let (client_io, server_io) = tokio::io::duplex(4096);
         tokio::spawn(async move {
-            let service = serve_server(handler, server_io).await.expect("server init");
-            let _ = service.waiting().await;
+            let _ = serve_server(handler, server_io)
+                .await
+                .expect("server init")
+                .waiting()
+                .await;
         });
 
         let (read_half, mut write_half) = tokio::io::split(client_io);
