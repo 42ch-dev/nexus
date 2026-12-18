@@ -19,7 +19,6 @@ pub mod review_report;
 pub mod schedule;
 pub mod skill_sync;
 pub mod stage_gates;
-pub mod sync_module;
 pub mod system_preset;
 pub mod tasks;
 

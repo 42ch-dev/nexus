@@ -113,7 +113,6 @@ The corpus is organized by subject area under `docs/specs/<class>/`. Every page 
 | [`novel-writing/manuscript-audit.md`](novel-writing/manuscript-audit.md) | Novel Manuscript Audit — Normative Specification v1 |
 | [`novel-writing/multi-work-lifecycle.md`](novel-writing/multi-work-lifecycle.md) | Novel Multi-Work Lifecycle — Normative Specification v1 |
 | [`novel-writing/quality-loop.md`](novel-writing/quality-loop.md) | Novel Quality Loop — Normative Specification v1 |
-| [`novel-writing/sync-contract.md`](novel-writing/sync-contract.md) | Novel-Writing Sync Module Contract |
 | [`novel-writing/work-pool.md`](novel-writing/work-pool.md) | Novel Work Pool — Normative Specification v1 |
 | [`novel-writing/workflow-profile.md`](novel-writing/workflow-profile.md) | Novel Workflow Profile — Normative Specification v1 |
 

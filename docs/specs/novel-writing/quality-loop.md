@@ -161,7 +161,7 @@ Write discipline:
 
 1. Logs are process evidence — not canonical正文, World KB, or SOUL.
 2. Promotion to findings, rules, or KB must be explicit.
-3. `Logs/**` is **not** scanned by the chapter sync module ([sync-contract.md](sync-contract.md); [workflow-profile.md](workflow-profile.md) §7).
+3. `Logs/**` is **not** canonical chapter prose and is **not** scanned by chapter discovery ([workflow-profile.md](workflow-profile.md) §7).
 
 #### 5.5 Missing-KB detection at finalize
 

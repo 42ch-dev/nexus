@@ -16,7 +16,6 @@ work_profile: novel` on generic **Work** — artifact layout under `Works/<work_
 - [work-experience-model.md](../creator/work-experience-model.md) — generic Work entity
 - [creator-workflow.md](../creator/creator-workflow.md) — FL-E `produce` stage
 - [cli-spec.md](../cli/cli-spec.md) — workspace layout §13.1
-- [sync-contract.md](sync-contract.md) — chapter discovery
 - [orchestration-engine.md](../orchestration/orchestration-engine.md) — `novel-writing` preset
 - [entity-scope-model.md](../architecture/entity-scope-model.md) — World entity + World KB (`work_profile: novel` binds Work to World; world content is cross-Work, lives in World KB, NOT in per-Work `Worldbuilding/` subtree)
 
@@ -255,7 +254,7 @@ CREATE INDEX work_chapters_by_status ON work_chapters(status);
 
 ##### 4.1.2 Truth model (DB vs frontmatter)
 
-- **`work_chapters` is the queryable SSOT** for `creator works status`, completion evaluation (§6), and sync module (if it needs per-chapter metadata).
+- **`work_chapters` is the queryable SSOT** for `creator works status`, completion evaluation (§6), and per-chapter metadata queries.
 - **Chapter .md frontmatter `status` is the human/LLM read-end**: the orchestration engine updates **both** on transition; the frontmatter flip is the visible "I'm now finalized" signal to the next prompt.
 - **Reconciliation**: a manual `creator works reconcile-chapters <work_id>` walks `Works/<work_ref>/Stories/` and rebuilds `work_chapters` rows from filesystem for missing rows/files . For status disagreements, the DB row is the source of truth and the next run re-syncs chapter frontmatter via a single transition (§4.5.3). This is a manual command, not an automatic job.
 
@@ -268,7 +267,7 @@ CREATE INDEX work_chapters_by_status ON work_chapters(status);
 - For **World-bound** Works (§3.5): a one-liner like `world_id: <uuid>` and links to World KB items the Work uses most
 - Optional F### / E### anchors to `Outlines/foreshadowing.md` / `Outlines/event-index.md`
 
-`README.md` is **not** scanned by the sync module (§3.2).
+`README.md` is **not** a chapter candidate (§3.2).
 
 #### 4.2 Chapter outline (`Outlines/chapters/ch<nn>-outline.md`)
 
@@ -368,7 +367,7 @@ volumes:
 ---
 ```
 
-The sync module (per [sync-contract.md](sync-contract.md)) does **not** validate `volume-outline.md` cross-references.
+`volume-outline.md` cross-references are **not** validated.
 
 World continuity remains World-scoped: when `world_id != NULL` and a chapter references a World KB item, the reference lives in the chapter frontmatter `world_refs` field (§4.3), not in `Outlines/volume-outline.md`. `volume-outline.md` organizes chronology; it is not a World KB index.
 
@@ -400,11 +399,11 @@ The DR-67 acceptance tests pin the following invariants (**Durable roadmap:** DR
 
 | Path | SSOT | Notes |
 | --- | --- | --- |
-| `Works/<work_ref>/Outlines/foreshadowing.md` | **File** | F### rows; not scanned as chapter by sync module |
+| `Works/<work_ref>/Outlines/foreshadowing.md` | **File** | F### rows; not a chapter candidate |
 | `Works/<work_ref>/Outlines/event-index.md` | **File** | E### rows; P1 read-only + stub writer |
 | `work_chapters` table | DB | Unchanged; no index mirror table |
 
-`sync_module.rs` `SKIP_FILES` must continue to exclude index files from chapter discovery.
+Chapter discovery takes only `*.md` under `Stories/`; `README.md`, `foreshadowing.md`, and `event-index.md` are not chapter candidates.
 
 ##### 4.6.2 F### row schema (5-column — ground truth)
 
@@ -776,8 +775,6 @@ Multi-volume PK: §4.5.4.
 ---
 
 ### 7. Sync contract overlay
-
-Extends [sync-contract.md](sync-contract.md):
 
 - **Scan root**: `Works/<work_ref>/Stories/` only
 - **Exclude**: `outline.md` at Stories root (removed); outlines live under `Outlines/`
