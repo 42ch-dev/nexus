@@ -81,7 +81,7 @@ jobs:
 
       - name: Restore native artifact cache
         id: native-artifacts
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ matrix.cache_paths }}
           key: nexus-native-v1-${{ matrix.slug }}-${{ steps.native-key.outputs.hash }}
@@ -136,7 +136,7 @@ jobs:
         run: echo "hash=$(node scripts/native-artifact-key.mjs)" >> "$GITHUB_OUTPUT"
 
       - name: Restore darwin-arm64 native artifacts
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
             packages/nexus-native/native
