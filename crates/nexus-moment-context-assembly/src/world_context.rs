@@ -46,7 +46,7 @@ impl CharacterViewInput {
 
     /// Entries the moment assembly may render (never a World-wide scan).
     #[must_use]
-    pub fn admitted_entries(&self) -> &[KnowledgeEntryRecord] {
+    pub(crate) fn admitted_entries(&self) -> &[KnowledgeEntryRecord] {
         &self.entries
     }
 }
@@ -119,7 +119,7 @@ impl WorldContextBlock {
     /// Display (`{}`) was tried but breaks YAML parsing when user strings contain
     /// colons, quotes, or other YAML metacharacters.
     #[must_use]
-    pub fn to_yaml(&self) -> String {
+    fn to_yaml(&self) -> String {
         let mut lines = Vec::new();
         lines.push(format!("world_id: {}", self.world_id));
         lines.push(format!("world_name: {:?}", self.world_name));
@@ -200,7 +200,7 @@ pub struct WorldKbQueryBuilder;
 impl WorldKbQueryBuilder {
     /// Rows of one `block_type` in `(created_at, entry_id)` snapshot order.
     #[must_use]
-    pub fn of_block_type(
+    fn of_block_type(
         entries: &[KnowledgeEntryRecord],
         block_type: BlockType,
     ) -> Vec<&KnowledgeEntryRecord> {
@@ -217,7 +217,7 @@ impl WorldKbQueryBuilder {
     /// `canonical_name` by exact equality, so this is an exact-match find
     /// over admitted rows in snapshot order.
     #[must_use]
-    pub fn by_canonical_name<'a>(
+    fn by_canonical_name<'a>(
         entries: &'a [KnowledgeEntryRecord],
         canonical_name: &str,
         block_type: BlockType,

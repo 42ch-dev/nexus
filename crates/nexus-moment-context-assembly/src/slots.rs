@@ -300,7 +300,7 @@ fn is_safe_outlet_name(name: &str) -> bool {
 /// Returns `None` when every slot is empty (caller omits the whole World-KB
 /// section — same as V1.149).
 #[must_use]
-pub fn render_slots(routing: &SlotRouting) -> Option<String> {
+pub(crate) fn render_slots(routing: &SlotRouting) -> Option<String> {
     let mut blocks: Vec<String> = Vec::new();
 
     if !routing.before.is_empty() {

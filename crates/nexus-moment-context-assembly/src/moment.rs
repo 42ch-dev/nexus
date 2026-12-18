@@ -82,9 +82,9 @@ pub const CHARACTER_MIND_MAX_MEMORY_ENTRIES: usize = 20;
 /// Max Unicode scalar chars per projected memory line.
 pub const CHARACTER_MIND_MAX_ENTRY_CHARS: usize = 280;
 /// Max L1/L2 `ToM` lines projected into each `## Character ToM` slot.
-pub const CHARACTER_MIND_MAX_TOM_ENTRIES: usize = 20;
+const CHARACTER_MIND_MAX_TOM_ENTRIES: usize = 20;
 /// Max Unicode scalar chars per projected `ToM` line.
-pub const CHARACTER_MIND_MAX_TOM_CHARS: usize = 280;
+const CHARACTER_MIND_MAX_TOM_CHARS: usize = 280;
 
 impl CharacterMindInput {
     /// Build a bounded, deterministic mind input.
