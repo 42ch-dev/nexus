@@ -155,10 +155,10 @@ pub fn digest_from_admitted(outcome: &ScanOutcome) -> DigestPoll {
 
 /// Rebuild a fresh registry for hot reload (AR-92 #3/#5).
 ///
-/// Builtins come from the SAME boot constructor family
-/// (`with_runtime_deps[_and_wasm]`), and the user arm runs the SAME
-/// `scan_user_capabilities` — one admission implementation, two callers
-/// (boot + the watcher). The watcher's last-good merge
+/// Builtins use the engine-less [`CapabilityRegistry::with_runtime_deps`] arm
+/// and the user arm runs `scan_user_capabilities` without wasm executor
+/// handles; hot reload does not carry wasm-backed daemon boot wiring. The
+/// watcher's last-good merge
 /// (`merge_user_caps`) runs between the scan and the append so a failed
 /// hot admission keeps the previous admission for that name (PL-9) and a
 /// deleted directory drops the name (AR-94).
@@ -172,49 +172,10 @@ pub fn rebuild_registry_with_merge(
     scan_dir: &Path,
     mirror: &[UserCapability],
 ) -> (CapabilityRegistry, ScanOutcome) {
-    #[cfg(feature = "wasm")]
-    {
-        rebuild_registry_inner(
-            CapabilityRegistry::with_runtime_deps(deps),
-            scan_dir,
-            mirror,
-            None,
-        )
-    }
-    #[cfg(not(feature = "wasm"))]
-    {
-        rebuild_registry_inner(
-            CapabilityRegistry::with_runtime_deps(deps),
-            scan_dir,
-            mirror,
-            (),
-        )
-    }
-}
-
-/// Engine boot arm of [`rebuild_registry_with_merge`] (feature `wasm`).
-///
-/// Rebuilds the builtins through
-/// [`CapabilityRegistry::with_runtime_deps_and_wasm`] and forwards the
-/// daemon-wide executor handles into the scan (AR-37).
-#[must_use]
-#[cfg(feature = "wasm")]
-pub fn rebuild_registry_with_merge_with_executor(
-    deps: &CapabilityRuntimeDeps,
-    engine: &std::sync::Arc<nexus_wasm_host::WasmEngine>,
-    module_cache: &std::sync::Arc<nexus_wasm_host::ModuleCache>,
-    scan_dir: &Path,
-    mirror: &[UserCapability],
-) -> (CapabilityRegistry, ScanOutcome) {
     rebuild_registry_inner(
-        CapabilityRegistry::with_runtime_deps_and_wasm(
-            deps,
-            std::sync::Arc::clone(engine),
-            std::sync::Arc::clone(module_cache),
-        ),
+        CapabilityRegistry::with_runtime_deps(deps),
         scan_dir,
         mirror,
-        Some((engine, module_cache)),
     )
 }
 
@@ -223,24 +184,8 @@ fn rebuild_registry_inner(
     mut reg: CapabilityRegistry,
     scan_dir: &Path,
     mirror: &[UserCapability],
-    #[cfg(feature = "wasm")] executor: Option<(
-        &std::sync::Arc<nexus_wasm_host::WasmEngine>,
-        &std::sync::Arc<nexus_wasm_host::ModuleCache>,
-    )>,
-    #[cfg(not(feature = "wasm"))] _executor: (),
 ) -> (CapabilityRegistry, ScanOutcome) {
     let builtin_names: HashSet<&str> = nexus_preset::capability_catalog::builtin_names().collect();
-    #[cfg(feature = "wasm")]
-    let scan = match executor {
-        Some((engine, module_cache)) => scan::scan_user_capabilities_with_executor(
-            scan_dir,
-            &builtin_names,
-            Some(engine),
-            Some(module_cache),
-        ),
-        None => scan::scan_user_capabilities(scan_dir, &builtin_names),
-    };
-    #[cfg(not(feature = "wasm"))]
     let scan = scan::scan_user_capabilities(scan_dir, &builtin_names);
     let merged = merge_user_caps(&scan, mirror);
     let outcome = ScanOutcome {
