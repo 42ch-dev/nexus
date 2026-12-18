@@ -268,7 +268,8 @@ fn apply_single_delta(
 /// Returns `CapabilityError::InputInvalid` when the state is not a JSON object,
 /// the state key is missing, nested segments are missing for `add`/`sub` ops,
 /// or a target field is not numeric for `add`/`sub`.
-pub fn apply_json_delta(
+#[allow(clippy::ref_option)]
+pub(crate) fn apply_json_delta(
     state: &mut Value,
     state_key: &str,
     rest_path: &[&str],
@@ -332,7 +333,7 @@ pub fn apply_json_delta(
 /// Returns `CapabilityError::InputInvalid` when the field is not numeric for
 /// `add`/`sub` ops, or when the op is unknown.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-pub fn apply_op_to_field(
+pub(crate) fn apply_op_to_field(
     obj: &mut serde_json::Map<String, Value>,
     target_key: &str,
     op: &str,

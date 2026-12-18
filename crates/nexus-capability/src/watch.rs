@@ -159,7 +159,7 @@ pub fn digest_from_admitted(outcome: &ScanOutcome) -> DigestPoll {
 /// (`with_runtime_deps[_and_wasm]`), and the user arm runs the SAME
 /// `scan_user_capabilities` — one admission implementation, two callers
 /// (boot + the watcher). The watcher's last-good merge
-/// ([`merge_user_caps`]) runs between the scan and the append so a failed
+/// (`merge_user_caps`) runs between the scan and the append so a failed
 /// hot admission keeps the previous admission for that name (PL-9) and a
 /// deleted directory drops the name (AR-94).
 ///
@@ -270,7 +270,10 @@ fn rebuild_registry_inner(
 /// mirror order — deterministic across ticks (mirror order is itself
 /// deterministic).
 #[must_use]
-pub fn merge_user_caps(scan: &ScanOutcome, mirror: &[UserCapability]) -> Vec<UserCapability> {
+pub(crate) fn merge_user_caps(
+    scan: &ScanOutcome,
+    mirror: &[UserCapability],
+) -> Vec<UserCapability> {
     let mut merged: Vec<UserCapability> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::with_capacity(scan.admitted.len());
     for cap in &scan.admitted {
