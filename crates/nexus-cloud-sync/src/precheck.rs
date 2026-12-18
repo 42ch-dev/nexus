@@ -251,7 +251,7 @@ impl LocalState {
 /// 5. Command consistency (no conflicting delta operations)
 /// 6. Schema compliance
 ///
-/// This overload skips auth match validation. Use [`precheck_bundle_with_auth`]
+/// This overload skips auth match validation. Use `precheck_bundle_with_auth`
 /// for multi-creator worlds.
 #[must_use]
 pub fn precheck_bundle(bundle: &Bundle, local_state: &LocalState) -> PrecheckResult {
@@ -270,7 +270,7 @@ pub fn precheck_bundle(bundle: &Bundle, local_state: &LocalState) -> PrecheckRes
 /// 7. Auth match (SYNC-R6): `submitting_creator_id` matches authenticated identity
 ///
 /// In single-creator worlds or when no auth context is provided, step 7 is skipped.
-pub fn precheck_bundle_with_auth(
+pub(crate) fn precheck_bundle_with_auth(
     bundle: &Bundle,
     local_state: &LocalState,
     auth_context: &AuthContext,
