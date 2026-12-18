@@ -32,7 +32,7 @@ use std::collections::HashMap;
 /// kind token is not in this set. Kept in lockstep with the DB enum — both
 /// were expanded together in V1.48 P0 T4 to include `plot_hole` and
 /// `world_inconsistency` per `novel-writing/quality-loop.md` §2.1.
-pub const KNOWN_FINDING_KINDS: &[&str] = &[
+const KNOWN_FINDING_KINDS: &[&str] = &[
     "craft",
     "continuity",
     "pacing",
@@ -42,7 +42,7 @@ pub const KNOWN_FINDING_KINDS: &[&str] = &[
 ];
 
 /// Finding `target_executor` vocabulary (spec §2.2).
-pub const KNOWN_TARGET_EXECUTORS: &[&str] = &["write", "brainstorm", "none", "master"];
+const KNOWN_TARGET_EXECUTORS: &[&str] = &["write", "brainstorm", "none", "master"];
 
 /// Map report-side severity tokens → finding-side severity enum.
 ///

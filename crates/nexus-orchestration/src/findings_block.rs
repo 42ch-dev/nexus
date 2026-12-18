@@ -42,14 +42,14 @@ pub const ACTIONABLE_FINDING_STATUSES: &[&str] =
     nexus_local_db::findings::ACTIONABLE_FINDING_STATUSES;
 
 /// Overlay §2.2 — max number of findings listed in the block.
-pub const MAX_FINDINGS: usize = 8;
+const MAX_FINDINGS: usize = 8;
 
 /// Overlay §2.2 — max `body` chars per finding.
-pub const MAX_BODY_CHARS: usize = 400;
+const MAX_BODY_CHARS: usize = 400;
 
 /// Overlay §2.2 — max total block chars. The builder stops appending
 /// once the rendered block would exceed this size.
-pub const MAX_TOTAL_BLOCK_CHARS: usize = 3200;
+const MAX_TOTAL_BLOCK_CHARS: usize = 3200;
 
 /// Overlay §2.1 — map severity to a numeric rank for ordering
 /// (blocker > major > minor > info). Unknown severities sort lowest.

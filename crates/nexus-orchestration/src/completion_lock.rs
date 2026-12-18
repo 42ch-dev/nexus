@@ -70,7 +70,7 @@ pub fn completion_lock_path(workspace_dir: &Path, work_ref: &str) -> std::path::
 ///
 /// Returns `std::io::Error` when the lock JSON cannot be serialized, the
 /// injected executor is missing, or the port refuses the commit.
-pub async fn write_completion_lock(
+pub(crate) async fn write_completion_lock(
     workspace_dir: &Path,
     work_ref: &str,
     lock: &CompletionLock,
