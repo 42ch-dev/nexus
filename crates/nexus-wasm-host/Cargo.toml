@@ -31,8 +31,8 @@ wasmtime = { version = "51", default-features = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 # Content-based manifest↔wasm pairing (Greptile P1): `ModuleManifest::verify_wasm_sha256`
-# hashes loaded wasm bytes against the manifest's `wasm_sha256` field.
-sha2 = { workspace = true }
+# lives in `nexus-module-manifest` (which carries `sha2 = "0.11"`); this crate
+# delegates injection/verification and does not hash wasm bytes directly.
 thiserror = { workspace = true }
 tracing = { workspace = true }
 # Embeds compiled .wasm artifacts at compile time (compass Q10; mirrors the
