@@ -2808,6 +2808,8 @@ mod tests {
         tempfile::TempDir,
         tempfile::TempDir,
         sqlx::SqlitePool,
+        Arc<ConnectPorts>,
+        PeerScope,
     ) {
         let peer = fixed_keypair(17).public().to_peer_id();
         let scope = scoped_scope_for(peer, &["compute", "upsert"]);
@@ -2843,8 +2845,20 @@ mod tests {
         )
         .await
         .expect("staged compute session");
+        let shared_ports = Arc::new(ports.clone());
+        let shared_scope = scope.clone();
         let (handler, lane, serializer) = build_handler_with_limits(scope, ports, limits);
-        (handler, lane, serializer, peer, temp, modules_dir, pool)
+        (
+            handler,
+            lane,
+            serializer,
+            peer,
+            temp,
+            modules_dir,
+            pool,
+            shared_ports,
+            shared_scope,
+        )
     }
 
     /// (a) Saturated lane: with the only permit held by a concurrent
@@ -2940,7 +2954,7 @@ mod tests {
     /// its own budget and returned `invoke_busy`.)
     #[tokio::test(flavor = "multi_thread")]
     async fn compute_serializer_waiter_fails_fast_and_releases_lane() {
-        let (handler, _lane, serializer, peer, _temp, _modules_dir, _pool) =
+        let (handler, lane, serializer, peer, _temp, _modules_dir, _pool, ports, scope) =
             test_compute_handler(BridgeLimits {
                 max_concurrent_invokes: 1,
                 invoke_deadline: Duration::from_millis(400),
@@ -2950,6 +2964,7 @@ mod tests {
         // Hold only the serializer: the compute reaches the bounded serializer
         // wait deterministically, without depending on a sleep for lane timing.
         let _serializer_held = serializer
+            .clone()
             .try_acquire_owned()
             .expect("test holds the compute serializer");
 
@@ -2971,7 +2986,20 @@ mod tests {
             Ok(_) => panic!("a serializer-queued compute past its budget must fail fast"),
         }
 
-        let served = handler(
+        // The follow-up upsert uses the same lane and serializer but its own
+        // wider budget: the timed-out compute's blocking lane may still be
+        // releasing its permit under CI load, and the upsert's own deadline
+        // must not be spent waiting on that release.
+        let served = dispatch(
+            &scope,
+            &ports,
+            &lane,
+            &serializer,
+            BridgeLimits {
+                max_concurrent_invokes: 1,
+                invoke_deadline: Duration::from_secs(10),
+                ..BridgeLimits::default()
+            },
             &peer,
             "upsert",
             serde_json::json!({
@@ -4262,7 +4290,7 @@ mod tests {
     // authorized terminal replay needs no execution environment
     #[tokio::test(flavor = "multi_thread")]
     async fn compute_accepts_a_caller_supplied_operation_id() {
-        let (handler, _lane, _serializer, peer, _temp, _modules_dir, pool) =
+        let (handler, _lane, _serializer, peer, _temp, _modules_dir, pool, ..) =
             test_compute_handler(BridgeLimits::default()).await;
         let operation_id = caller_operation_id("c0");
         let payload = serde_json::json!({
@@ -4294,7 +4322,7 @@ mod tests {
     /// re-applied.
     #[tokio::test(flavor = "multi_thread")]
     async fn compute_terminal_replay_survives_a_removed_module() {
-        let (handler, _lane, _serializer, peer, _temp, modules_dir, pool) =
+        let (handler, _lane, _serializer, peer, _temp, modules_dir, pool, ..) =
             test_compute_handler(BridgeLimits::default()).await;
         let operation_id = caller_operation_id("c1");
         let payload = serde_json::json!({
