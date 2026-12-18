@@ -38,11 +38,6 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterActorRefActorKi
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for CharacterActorRefActorKind {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for CharacterActorRefActorKind {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -100,11 +95,6 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterActorRefCharact
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for CharacterActorRefCharacterId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for CharacterActorRefCharacterId {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -127,18 +117,7 @@ impl<'de> ::serde::Deserialize<'de> for CharacterActorRefCharacterId {
     }
 }
 ///Host query response envelope with optional typed branches.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Default,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct CoreHostQueryResponse {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -160,17 +139,7 @@ impl CoreHostQueryResponse {
     }
 }
 ///`CoreHostQueryResponseCatalog`
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CoreHostQueryResponseCatalog {
     pub providers: ::std::vec::Vec<CoreHostQueryResponseCatalogProvidersItem>,
@@ -181,17 +150,7 @@ impl CoreHostQueryResponseCatalog {
     }
 }
 ///`CoreHostQueryResponseCatalogProvidersItem`
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CoreHostQueryResponseCatalogProvidersItem {
     pub display_name: ::std::string::String,
@@ -204,18 +163,7 @@ impl CoreHostQueryResponseCatalogProvidersItem {
     }
 }
 ///`CoreHostQueryResponseHealth`
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CoreHostQueryResponseHealth {
     pub active_operations: u64,
@@ -228,17 +176,7 @@ impl CoreHostQueryResponseHealth {
     }
 }
 ///`CoreHostQueryResponseScan`
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CoreHostQueryResponseScan {
     pub entries: ::std::vec::Vec<NexusAgentScanEntry>,
@@ -282,11 +220,6 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorActorRefActorKind
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for CreatorActorRefActorKind {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for CreatorActorRefActorKind {
@@ -346,11 +279,6 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorActorRefCreatorId
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for CreatorActorRefCreatorId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for CreatorActorRefCreatorId {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -373,17 +301,7 @@ impl<'de> ::serde::Deserialize<'de> for CreatorActorRefCreatorId {
     }
 }
 ///Closed v1 Actor identity sum: Creator | Character. No unknown kinds; a payload cannot carry both bearer ids.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum NexusActorRef {
     CreatorActorRef {
@@ -400,17 +318,7 @@ pub enum NexusActorRef {
     },
 }
 ///Response for POST /v1/daemon/agent-host/sessions/{session_id}/operations.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusAgentHostOperationResponse {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -425,17 +333,7 @@ impl NexusAgentHostOperationResponse {
     }
 }
 ///Paginated list for GET /v1/daemon/agent-host/sessions.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusAgentHostSessionListResponse {
     pub items: ::std::vec::Vec<NexusAgentHostSessionResponse>,
@@ -447,17 +345,7 @@ impl NexusAgentHostSessionListResponse {
     }
 }
 ///Agent-host session summary. Optional actor_ref and viewpoint are omitted for legacy sessions.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusAgentHostSessionResponse {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -479,17 +367,7 @@ impl NexusAgentHostSessionResponse {
     }
 }
 ///A single ACP agent entry annotated with local PATH-install availability. Returned by POST /v1/daemon/agent-host/scan. Each entry maps to one registry agent (or a custom wizard-supplied launch command) with install status and best-effort version.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusAgentScanEntry {
     ///Agent description from the ACP registry. Null when no registry entry exists (custom wizard entries).
@@ -579,17 +457,7 @@ impl ::std::str::FromStr for NexusAgentScanEntryProtocolKind {
     }
 }
 ///Initial capture observation for Character prompts; omitted on legacy/Creator operations.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusCharacterRunCaptureOutcome {
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
@@ -718,11 +586,6 @@ for NexusCharacterRunCaptureOutcomePendingId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for NexusCharacterRunCaptureOutcomePendingId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for NexusCharacterRunCaptureOutcomePendingId {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -813,17 +676,7 @@ impl ::std::str::FromStr for NexusCharacterRunCaptureOutcomeStatus {
     }
 }
 ///Cursor-based pagination metadata.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusPaginationInfo {
     ///True when the client may request another page (equivalent to `next_cursor` being non-null).
@@ -839,17 +692,7 @@ impl NexusPaginationInfo {
     }
 }
 ///Viewpoint for an Actor-mode agent-host session. Contains World plus optional binding/branch/event. Never carries an Actor id.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusSessionViewpoint {
     ///Required for Character actor_ref; must be omitted for Creator.
@@ -903,11 +746,6 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusSessionViewpointBin
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for NexusSessionViewpointBindingId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for NexusSessionViewpointBindingId {
@@ -973,11 +811,6 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusSessionViewpointBra
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for NexusSessionViewpointBranchId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for NexusSessionViewpointBranchId {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -1035,11 +868,6 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusSessionViewpointEve
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for NexusSessionViewpointEventId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for NexusSessionViewpointEventId {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -1095,11 +923,6 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusSessionViewpointWor
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for NexusSessionViewpointWorldId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for NexusSessionViewpointWorldId {

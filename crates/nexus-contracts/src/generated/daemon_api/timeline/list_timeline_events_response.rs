@@ -4,7 +4,7 @@
 
 use crate::generated::daemon_api::timeline::timeline_event_info::TimelineEventInfo;
 ///Response for GET /v1/daemon/worlds/:world_id/timeline/events — cursor-paginated list of timeline events for a world (branch/status/event_type filters, keyset cursor on (branch_id, sequence_no)).
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Eq, PartialEq)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ListTimelineEventsResponse {
     ///True when another page exists (equivalent to next_cursor being non-null).

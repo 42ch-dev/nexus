@@ -101,3 +101,41 @@ impl Default for generated::daemon_api::compute::compute_input::ComputeInput {
         }
     }
 }
+
+// `Display` for the string-newtype IDs that consumers embed directly in
+// `format!` / `tracing::%` / comparison contexts. typify only emits `Deref` /
+// `From<NewType> for String` for these, not `Display`; deref coercion covers
+// `.to_string()` but NOT trait-bound positions like `format!("{}", id)`. Each
+// impl delegates to the inner `String` via `Deref`, so the rendered text is
+// exactly the wire value — no behavior change.
+macro_rules! impl_display_via_deref {
+    ($($t:path),* $(,)?) => {
+        $(
+            impl std::fmt::Display for $t {
+                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    std::fmt::Display::fmt(&**self, f)
+                }
+            }
+        )*
+    };
+}
+impl_display_via_deref! {
+    // V1.139 P0 T4: `KeyBlockKeyBlockId` and `KeyBlockWorldId` (from the deleted
+    // `key-block.schema.json`) removed — their newtypes no longer exist.
+    generated::domain::world::WorldWorldId,
+    generated::domain::creator::CreatorCreatorId,
+    generated::platform::sync::bundle::BundleBundleId,
+    generated::platform::sync::bundle::BundleWorldId,
+    generated::platform::sync::bundle::BundleCreatorId,
+    generated::platform::sync::bundle::BundleSubmittingCreatorId,
+    generated::platform::sync::bundle::BundleWorkspaceId,
+    generated::platform::sync::bundle::BundleIdempotencyKey,
+    generated::platform::sync::sync_command::SyncCommandCommandId,
+    generated::platform::sync::sync_command::SyncCommandWorldId,
+    generated::platform::sync::sync_command::SyncCommandCreatorId,
+    generated::platform::sync::sync_command::SyncCommandWorkspaceId,
+    generated::platform::sync::sync_command::SyncCommandRequestedBy,
+    generated::platform::sync::sync_pull_request::SyncPullRequestWorldId,
+    generated::platform::http_bff::publish_story_request::PublishStoryRequestWorldId,
+    generated::platform::http_bff::world_snapshot_request::WorldSnapshotRequestWorldId,
+}

@@ -4,17 +4,7 @@
 
 use crate::generated::core::works::work_inspiration_item::WorkInspirationItem;
 ///Offset-paginated inspiration page for `GET /v1/daemon/works/pool/inspiration`.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorkInspirationListResponse {
     pub items: ::std::vec::Vec<WorkInspirationItem>,

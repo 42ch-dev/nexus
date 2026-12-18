@@ -38,11 +38,6 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterActorRefActorKi
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for CharacterActorRefActorKind {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for CharacterActorRefActorKind {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -98,11 +93,6 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterActorRefCharact
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for CharacterActorRefCharacterId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for CharacterActorRefCharacterId {
@@ -162,11 +152,6 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorActorRefActorKind
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for CreatorActorRefActorKind {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for CreatorActorRefActorKind {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -224,11 +209,6 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorActorRefCreatorId
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for CreatorActorRefCreatorId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for CreatorActorRefCreatorId {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -251,17 +231,7 @@ impl<'de> ::serde::Deserialize<'de> for CreatorActorRefCreatorId {
     }
 }
 ///Closed v1 Actor identity sum: Creator | Character. No unknown kinds; a payload cannot carry both bearer ids.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum NexusActorRef {
     CreatorActorRef {
@@ -278,17 +248,7 @@ pub enum NexusActorRef {
     },
 }
 ///Request body for POST /v1/daemon/actor-knowledge/view. actor_ref is admitted from stored owners; payload claims never establish scope. Character views require binding_id. The read policy is server-chosen from that admitted context (management review versus holder-filtered ActorView): this body has no client-selectable policy, holder id or viewpoint, and none of them can widen the selection.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ViewRequest {
     ///Closed v1 Actor identity sum: Creator | Character. No unknown kinds; a payload cannot carry both bearer ids.
@@ -343,11 +303,6 @@ impl ::std::convert::TryFrom<::std::string::String> for ViewRequestBindingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for ViewRequestBindingId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for ViewRequestBindingId {
@@ -405,11 +360,6 @@ impl ::std::convert::TryFrom<::std::string::String> for ViewRequestWorldId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for ViewRequestWorldId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for ViewRequestWorldId {

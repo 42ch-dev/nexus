@@ -98,7 +98,7 @@ impl ::std::str::FromStr for NexusWorldKbRelationshipKind {
     }
 }
 ///Canonical wire projection of a World KB relationship row (V1.74; V1.76 adds needs_review + source). One stored row may yield two projections when symmetric=true: the stored direction and a derived symmetric_reverse direction.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorldKbRelationshipProjection {
     ///Display-only confidence when present.

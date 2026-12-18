@@ -98,7 +98,7 @@ impl ::std::str::FromStr for NexusWorldKbRelationshipKind {
     }
 }
 ///Author-editable payload for a World KB relationship (V1.74; V1.76 adds optional needs_review for promotion). Supplied inside WorldKbPatchRelationshipRequest for add/update actions.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorldKbRelationshipInput {
     ///Optional author/assertion confidence, display-only in V1.74.
@@ -164,11 +164,6 @@ for WorldKbRelationshipInputCustomLabel {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for WorldKbRelationshipInputCustomLabel {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for WorldKbRelationshipInputCustomLabel {

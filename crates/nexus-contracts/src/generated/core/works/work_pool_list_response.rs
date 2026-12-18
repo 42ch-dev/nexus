@@ -4,17 +4,7 @@
 
 use crate::generated::core::works::work_pool_entry::WorkPoolEntry;
 ///Offset-paginated authoring-pool page for `GET /v1/daemon/works/pool` (legacy `list_pool` envelope).
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorkPoolListResponse {
     pub entries: ::std::vec::Vec<WorkPoolEntry>,

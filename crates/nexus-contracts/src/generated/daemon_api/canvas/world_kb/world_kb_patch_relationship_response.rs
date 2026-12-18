@@ -98,7 +98,7 @@ impl ::std::str::FromStr for NexusWorldKbRelationshipKind {
     }
 }
 ///Canonical projection of the row after the patch. Null/absent for remove.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusWorldKbRelationshipProjection {
     ///Display-only confidence when present.
@@ -254,7 +254,7 @@ impl ::std::str::FromStr for NexusWorldKbRelationshipProjectionSource {
     }
 }
 ///Success response for POST /v1/daemon/worlds/{world_id}/kb/patch-relationship (V1.74). Returns the committed relationship projection (absent on remove), the new per-row version, and validation diagnostics.
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, PartialEq)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorldKbPatchRelationshipResponse {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -269,17 +269,7 @@ impl WorldKbPatchRelationshipResponse {
     }
 }
 ///`WorldKbPatchRelationshipResponseValidationSummary`
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorldKbPatchRelationshipResponseValidationSummary {
     pub errors: ::std::vec::Vec<::std::string::String>,

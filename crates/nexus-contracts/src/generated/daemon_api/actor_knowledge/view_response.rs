@@ -38,11 +38,6 @@ impl ::std::convert::TryFrom<::std::string::String> for BindingKnowledgeOwnerId 
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for BindingKnowledgeOwnerId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for BindingKnowledgeOwnerId {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -98,11 +93,6 @@ impl ::std::convert::TryFrom<::std::string::String> for BindingKnowledgeOwnerKin
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for BindingKnowledgeOwnerKind {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for BindingKnowledgeOwnerKind {
@@ -162,11 +152,6 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterKnowledgeOwnerI
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for CharacterKnowledgeOwnerId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for CharacterKnowledgeOwnerId {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -224,11 +209,6 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterKnowledgeOwnerK
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for CharacterKnowledgeOwnerKind {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for CharacterKnowledgeOwnerKind {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -251,17 +231,7 @@ impl<'de> ::serde::Deserialize<'de> for CharacterKnowledgeOwnerKind {
     }
 }
 ///One KnowledgeEntry in an Actor KnowledgeView or Character knowledge list, with deterministic stored-owner metadata and the native holder-governance projection. `owner` stays the narrative KnowledgeOwnerRef container; holder_entry_id and disclosure are the governance columns and are both absent for an in-scope shared entry. The legacy creator_only boolean is not part of this projection.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusActorKnowledgeViewItem {
     ///KnowledgeEntry content type (data-model-v1.md §5.5). V1.54 P1: added game-bible variants (species, faction, magic_system, technology, deity, level, economy_tier). V1.55 P3: added script variants (dialogue, beat, act). V1.123 P1: added era (cross-profile world-shape marker for Brief layer).
@@ -451,11 +421,6 @@ for NexusActorKnowledgeViewItemCanonicalName {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for NexusActorKnowledgeViewItemCanonicalName {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for NexusActorKnowledgeViewItemCanonicalName {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -567,11 +532,6 @@ for NexusActorKnowledgeViewItemEntryId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
-impl ::std::fmt::Display for NexusActorKnowledgeViewItemEntryId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 impl ::std::str::FromStr for NexusActorKnowledgeViewItemEntryId {
     type Err = self::error::ConversionError;
     fn from_str(
@@ -629,11 +589,6 @@ for NexusActorKnowledgeViewItemHolderEntryId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for NexusActorKnowledgeViewItemHolderEntryId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for NexusActorKnowledgeViewItemHolderEntryId {
@@ -726,17 +681,7 @@ impl ::std::str::FromStr for NexusActorKnowledgeViewItemStatus {
     }
 }
 ///Closed canonical KnowledgeEntry owner union: World | Character | ActorWorldBinding. Wire shape matches the domain KnowledgeOwnerRef (kind + id).
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum NexusKnowledgeOwnerRef {
     WorldKnowledgeOwner {
@@ -759,17 +704,7 @@ pub enum NexusKnowledgeOwnerRef {
     },
 }
 ///Cursor-based pagination metadata.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusPaginationInfo {
     ///True when the client may request another page (equivalent to `next_cursor` being non-null).
@@ -785,17 +720,7 @@ impl NexusPaginationInfo {
     }
 }
 ///Response for POST /v1/daemon/actor-knowledge/view. All-or-error: never a partial page. Every item is already selected under the server-chosen read policy and carries the native holder_entry_id/disclosure projection.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ViewResponse {
     pub items: ::std::vec::Vec<NexusActorKnowledgeViewItem>,
@@ -840,11 +765,6 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldKnowledgeOwnerId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for WorldKnowledgeOwnerId {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for WorldKnowledgeOwnerId {
@@ -902,11 +822,6 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldKnowledgeOwnerKind 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for WorldKnowledgeOwnerKind {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for WorldKnowledgeOwnerKind {

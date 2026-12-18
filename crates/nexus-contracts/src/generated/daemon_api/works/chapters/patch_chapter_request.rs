@@ -70,18 +70,7 @@ impl ::std::str::FromStr for NexusChapterStatus {
     }
 }
 ///Request body for PATCH /v1/daemon/works/{work_id}/chapters/{n} (V1.65 P0). All fields optional. `title` is rejected because it is display-only until P0 materializes a title column.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Default,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct PatchChapterRequest {
     ///Must be true for any non-automatic status transition, or when mutating the structure (slug, word counts, volume, status) of a finalized chapter.
@@ -143,11 +132,6 @@ impl ::std::convert::TryFrom<::std::string::String> for PatchChapterRequestSlug 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
-    }
-}
-impl ::std::fmt::Display for PatchChapterRequestSlug {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for PatchChapterRequestSlug {

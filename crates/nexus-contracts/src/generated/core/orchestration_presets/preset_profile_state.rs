@@ -6,17 +6,7 @@ use crate::generated::core::orchestration_presets::preset_profile_enter_action::
 use crate::generated::core::orchestration_presets::preset_profile_exit_when::PresetProfileExitWhen;
 use crate::generated::core::orchestration_presets::preset_profile_next::PresetProfileNext;
 ///One state of the outer state machine; `exitWhen`/`next` are absent for terminal states.
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PresetProfileState {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]

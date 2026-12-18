@@ -7,17 +7,7 @@ use crate::generated::core::orchestration_presets::preset_profile_role::PresetPr
 use crate::generated::core::orchestration_presets::preset_profile_signal::PresetProfileSignal;
 use crate::generated::core::orchestration_presets::preset_profile_state::PresetProfileState;
 ///Response body for `GET /v1/daemon/orchestration/presets/{id}/profile` (AR-20..23): manifest-derived profile; manifest fields the preset does not carry serialize absent (AR-21).
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PresetProfileResponse {
     pub id: ::std::string::String,

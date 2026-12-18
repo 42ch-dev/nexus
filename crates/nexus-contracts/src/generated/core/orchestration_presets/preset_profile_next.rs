@@ -5,17 +5,7 @@
 use crate::generated::core::orchestration_presets::preset_profile_conditional_rule::PresetProfileConditionalRule;
 use crate::generated::core::orchestration_presets::preset_profile_labeled_next::PresetProfileLabeledNext;
 ///Next transition form (`linear` / `goNogo` / `labeled` / `conditional` / `branches`).
-#[derive(
-    ::serde::Deserialize,
-    ::serde::Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd
-)]
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PresetProfileNext {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
