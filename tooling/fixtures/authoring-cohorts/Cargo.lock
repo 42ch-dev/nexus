@@ -419,7 +419,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1186,6 +1186,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2",
  "sqlx",
  "thiserror",
@@ -1265,6 +1266,7 @@ dependencies = [
  "nexus-config-metadata",
  "nexus-connect",
  "nexus-contracts",
+ "nexus-creator",
  "nexus-creator-memory",
  "nexus-execution",
  "nexus-home-layout",
@@ -1282,6 +1284,7 @@ dependencies = [
  "nexus-workflow-ir",
  "nexus-workflow-simulate",
  "nix",
+ "rustix",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -1361,6 +1364,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "nexus-config-metadata",
+ "nexus-contracts",
  "serde",
  "serde_json",
  "thiserror",
@@ -1477,23 +1481,18 @@ dependencies = [
  "futures-util",
  "graph-flow",
  "handlebars",
- "hex",
  "include_dir",
  "nexus-capability",
  "nexus-contracts",
- "nexus-creator-memory",
  "nexus-home-layout",
  "nexus-knowledge",
  "nexus-local-db",
- "nexus-narrative",
  "nexus-preset",
  "nexus-session-storage",
  "regex",
- "reqwest",
  "serde",
  "serde_json",
  "serde_yaml",
- "sha2",
  "sqlx",
  "thiserror",
  "tokio",
@@ -1508,6 +1507,7 @@ version = "0.1.0"
 dependencies = [
  "nexus-contracts",
  "nexus-workflow-ir",
+ "rustix",
  "serde_json",
  "thiserror",
  "toml",
@@ -2314,9 +2314,9 @@ dependencies = [
 
 [[package]]
 name = "spoke-operations"
-version = "0.19.1"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94edfcbdc7d9824da358b4e1f04cb99d7c3a04a8f88ecb50539fecb3173c3ec1"
+checksum = "3dc5fd5806277d1c53a5fcdded1538a4b3512626d9b0edd68fb41f489cad0c38"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2330,9 +2330,9 @@ dependencies = [
 
 [[package]]
 name = "spoke-schemas"
-version = "0.19.1"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d657c75e033525a0f15b6e060be80de824a3b6dfb4530df40301b7ccadb2ac6"
+checksum = "771d6b79417264aed6442f6f989358722a591156899488610d31bb9f2caec1f1"
 dependencies = [
  "chrono",
  "regress",

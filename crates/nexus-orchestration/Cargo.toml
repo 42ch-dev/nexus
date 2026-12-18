@@ -41,10 +41,6 @@ nexus-session-storage = { path = "../nexus-session-storage" }
 nexus-home-layout = { path = "../nexus-home-layout" }
 nexus-knowledge = { path = "../nexus-knowledge" }
 nexus-local-db = { path = "../nexus-local-db" }
-# V1.60 P0: DF-46 — world.state.query uses the NarrativeGateway trait for
-# world/timeline reads via SqliteNarrativeGateway.
-nexus-narrative = { path = "../nexus-narrative" }
-nexus-creator-memory = { path = "../nexus-creator-memory" }
 # V249 C3: the compute binding lives in nexus-capability (its `wasm` feature)
 # and the conversion/clamp seams in nexus-capability/nexus-spoke-adapter — the
 # engine no longer carries direct WASM/spoke/compute-policy paths. Tests that
@@ -59,15 +55,10 @@ chrono-tz = { workspace = true }
 # V1.50 T-B P1: review-time KB candidate extraction heuristic (quality_loop).
 regex = { workspace = true }
 blake3 = { workspace = true }
-sha2 = { workspace = true }
-# sha2 0.11 (#272): digest output no longer implements LowerHex;
-# `hex::encode` reproduces the frozen lowercase 64-char encoding byte-identically.
-hex = "0.4"
 include_dir = "0.7"
 handlebars = { workspace = true }
 anyhow = { workspace = true }
 uuid = { workspace = true }
-reqwest = { workspace = true, features = ["stream"] }
 
 [dev-dependencies]
 # The trajectory targets walk real preset IR through the private pure simulator;
