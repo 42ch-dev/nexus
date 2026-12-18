@@ -195,7 +195,7 @@ pub struct ChapterKbBlockParams {
 /// `canonical_name`, `novel_category`) in memory over admitted rows, so both
 /// the chapter KB block and the Moment assembly consume one already-filtered
 /// snapshot instead of issuing a World query per prompt.
-pub struct WorldKbQueryBuilder;
+struct WorldKbQueryBuilder;
 
 impl WorldKbQueryBuilder {
     /// Rows of one `block_type` in `(created_at, entry_id)` snapshot order.
