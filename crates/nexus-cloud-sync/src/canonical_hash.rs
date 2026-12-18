@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 ///
 /// # Errors
 /// Returns the specific error type if the operation fails.
-pub(crate) fn canonical_hash_for_deltas(deltas: &[Delta]) -> SyncResult<String> {
+pub fn canonical_hash_for_deltas(deltas: &[Delta]) -> SyncResult<String> {
     let payload = serde_json::to_vec(deltas).map_err(SyncError::from)?;
     let mut hasher = Sha256::new();
     hasher.update(&payload);

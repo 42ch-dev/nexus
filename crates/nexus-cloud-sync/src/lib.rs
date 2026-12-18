@@ -34,7 +34,7 @@
 //! - [`pool`]: `SQLite` connection pool for outbox
 //! - [`partial_apply`]: Partial apply semantics (Phase A/B)
 
-pub mod canonical_hash;
+mod canonical_hash;
 pub mod command;
 pub mod conflict;
 pub mod delta_bundle;
