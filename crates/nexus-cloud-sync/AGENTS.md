@@ -22,7 +22,7 @@ crate keeps transport only.
 | `legacy-sync` | off | Enables outbox, sync_client, platform_client, pull_apply, pool, partial_apply modules |
 
 When `legacy-sync` is off, the following modules are available:
-- `canonical_hash`, `command`, `conflict`, `delta_bundle`, `device_flow_client`, `device_id`, `errors`
+- `command`, `conflict`, `delta_bundle`, `device_flow_client`, `device_id`, `errors`
 
 ## Architecture
 
