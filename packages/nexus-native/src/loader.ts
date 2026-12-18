@@ -436,7 +436,7 @@ export interface RuntimeExpectations {
   napi_minimum?: number;
 }
 
-export function detectLinuxLibc(): 'glibc' | 'musl' {
+function detectLinuxLibc(): 'glibc' | 'musl' {
   try {
     const report = process.report?.getReport?.() as
       | { header?: { glibcVersionRuntime?: string } }

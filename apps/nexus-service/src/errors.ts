@@ -146,7 +146,7 @@ export function mapNativeError(error: unknown): HttpError {
  * truthful degraded readiness, not a client fault — so this category, never the
  * human message, is the stable discriminator for the absent-host state.
  */
-export const HOST_NOT_STARTED_CATEGORY = 'host_not_started';
+const HOST_NOT_STARTED_CATEGORY = 'host_not_started';
 
 /**
  * Whether a native rejection reports the absent embedded Host authority.

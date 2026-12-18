@@ -245,7 +245,7 @@ export function strategyApplied(
  * exactly `newest_approval`. Rows are read, never written: applying a superseded approval appends
  * a new apply row and leaves this list untouched.
  */
-export function listStrategyApprovals(
+function listStrategyApprovals(
   service: ServiceCore,
   strategyId: string,
 ): Promise<StrategyApprovals> {
