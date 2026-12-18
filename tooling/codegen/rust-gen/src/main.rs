@@ -395,14 +395,20 @@ fn inject_tri_state_deserializers(rust: &str, type_name: &str, fields: &[String]
         // duplicates `default`/`deserialize_with` and serde rejects it.
         let trimmed_end = body[..at].trim_end().len();
         let attr_segment = if body[..trimmed_end].ends_with(']') {
-            ["# [serde", "#[serde"]
+            ["# [", "#["]
                 .iter()
                 .filter_map(|opener| body[..trimmed_end].rfind(opener))
                 .max()
                 .map(|start| (start, trimmed_end))
         } else {
             None
-        };
+        }
+        .filter(|(start, end)| {
+            let attr = &body[*start..*end];
+            (attr.starts_with("# [serde") || attr.starts_with("#[serde"))
+                && !attr[..attr.len() - 1].contains(']')
+                && !attr.contains(" pub ")
+        });
         if let Some((start, end)) = attr_segment {
             let attr = body[start..end].to_string();
             if attr.contains("\"::json_serde::deserialize_some\"") {
@@ -416,14 +422,11 @@ fn inject_tri_state_deserializers(rust: &str, type_name: &str, fields: &[String]
                 continue;
             }
         }
-        let Some(attr_at) = body[..at].rfind("# [") else {
-            continue;
-        };
         let attribute = concat!(
             "# [serde (default , deserialize_with = ",
             "\"crate :: tristate :: deserialize_presence\")] ",
         );
-        body.insert_str(attr_at, attribute);
+        body.insert_str(at, attribute);
     }
     format!("{head}{body}{tail}")
 }

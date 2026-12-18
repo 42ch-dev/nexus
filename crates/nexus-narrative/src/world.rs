@@ -164,7 +164,7 @@ impl From<nexus_contracts::World> for World {
             current_time_pointer: c.current_time_pointer.map(|id| id.to_string()),
             root_fork_branch_id: c.root_fork_branch_id,
             world_rules: c.world_rules.map(|r| {
-                serde_json::from_value(serde_json::to_value(&r).unwrap_or_default())
+                serde_json::from_value(serde_json::to_value(r).unwrap_or_default())
                     .unwrap_or_default()
             }),
             created_at: c.created_at.to_rfc3339(),

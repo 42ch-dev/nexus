@@ -165,7 +165,7 @@ impl From<nexus_contracts::WorldMembership> for WorldMembership {
             membership_status: c.membership_status.as_str().to_string(),
             joined_at: c.joined_at.to_rfc3339(),
             permissions: c.permissions.map(|v| {
-                serde_json::from_value(serde_json::to_value(&v).unwrap_or_default())
+                serde_json::from_value(serde_json::to_value(v).unwrap_or_default())
                     .unwrap_or_default()
             }),
         }
