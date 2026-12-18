@@ -11,9 +11,8 @@
 #   3. no file outside the owner combines `starts_with("ctr_")` with an
 #      alphanumeric scan — that pair is the shape rule.
 #
-# `crates/nexus-cloud-sync/src/precheck.rs` checks only the `ctr_` prefix; that
-# is the deliberately wider wire precheck, not this rule, so assertions 2 and 3
-# do not match it.
+# Assertions 2 and 3 match only the full alphanumeric shape rule; a prefix-only
+# check elsewhere is deliberately outside this gate and does not match them.
 #
 # One lexer pass per file emits TWO projections of the same source:
 #   - the declaration projection blanks comments AND string/char contents, so a
