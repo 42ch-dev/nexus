@@ -416,21 +416,6 @@ impl DegradationGuard {
         }
     }
 
-    /// Record a health check result directly.
-    /// Updates the last health check and may trigger degradation.
-    pub fn record_health_check(&mut self, result: HealthCheckResult) {
-        let is_healthy = result.is_healthy;
-        self.last_health_check = Some(result);
-        if is_healthy {
-            self.failure_timestamps.clear();
-        } else {
-            self.failure_timestamps.push(chrono::Utc::now());
-            if self.should_degrade() {
-                self.degrade();
-            }
-        }
-    }
-
     /// Check if we should degrade based on failure threshold within the window.
     ///
     /// Prunes timestamps older than `failure_window_secs`, then checks if

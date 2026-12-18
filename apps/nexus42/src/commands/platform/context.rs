@@ -10,23 +10,25 @@ use crate::config::CliConfig;
 use crate::core::{map_core_error, with_read_only_core};
 use crate::errors::Result;
 use clap::Subcommand;
-use nexus_contracts::local::domain::RuntimeMode;
 use nexus_core::RetainedRecord;
 use nexus_creator_memory::soul::SoulDocument;
-use nexus_moment_context_assembly::cloud_stage::AssembleResponse;
 use nexus_moment_context_assembly::{
     assemble_moment_with_directive, build_inspector_packet, GenerationStage, MomentContext,
-    MomentRequest, Stage0Assembly, TwoStageAssembly,
+    MomentRequest, Stage0Assembly,
 };
 
-use crate::domain::{DegradationGuard, DomainRuntimeMode};
+use crate::domain::DegradationGuard;
 
 #[cfg(test)]
-use crate::domain::DegradationPolicy;
+use crate::domain::{DegradationPolicy, DomainRuntimeMode};
+#[cfg(test)]
+use nexus_contracts::local::domain::RuntimeMode;
 #[cfg(test)]
 use nexus_moment_context_assembly::cloud_stage::{
-    AssembleMetadata, MemoryItemRef, TimelineEventRef,
+    AssembleMetadata, AssembleResponse, MemoryItemRef, TimelineEventRef,
 };
+#[cfg(test)]
+use nexus_moment_context_assembly::TwoStageAssembly;
 
 /// Stage-0 keyword read uses the retained fragment-list page bound (50).
 const FRAGMENT_KEYWORD_LIMIT: usize = 50;
@@ -212,61 +214,6 @@ pub fn create_degradation_guard(config: &CliConfig) -> DegradationGuard {
     DegradationGuard::with_defaults(mode)
 }
 
-/// Core routing function for context assembly.
-///
-/// Dispatches to the appropriate assembly strategy based on the current
-/// runtime mode (which may have been downgraded by the degradation guard).
-/// In non-local-only modes, attempts a platform call and falls back to
-/// `Stage0Assembly` if the platform is unavailable.
-///
-/// # Errors
-///
-/// Returns an error if:
-/// - Local file scanning or reading fails during Stage-0 assembly
-/// - Configuration cannot be accessed
-/// - Degradation guard state cannot be persisted
-pub async fn assemble_context(
-    config: &CliConfig,
-    guard: &mut DegradationGuard,
-    hint: Option<&str>,
-    max_tokens: Option<usize>,
-    include_fragments: bool,
-) -> Result<String> {
-    let mode = *guard.current_mode();
-
-    match mode.inner() {
-        RuntimeMode::LocalOnly => {
-            let stage0 =
-                build_stage0_from_local(config, hint, max_tokens, include_fragments).await?;
-            Ok(if max_tokens.is_some() {
-                stage0.assemble_with_truncation()
-            } else {
-                stage0.assemble()
-            })
-        }
-        RuntimeMode::LocalFirst | RuntimeMode::CloudEnhanced => {
-            let platform_result = try_platform_assemble(config, hint);
-
-            if let Some(response) = platform_result {
-                guard.record_platform_result(true, None);
-                let stage0 =
-                    build_stage0_from_local(config, hint, max_tokens, include_fragments).await?;
-                let two_stage = build_two_stage_from_local(&stage0, response, mode);
-                Ok(two_stage.assemble())
-            } else {
-                guard.record_platform_result(false, Some("assemble unavailable".to_string()));
-                let stage0 =
-                    build_stage0_from_local(config, hint, max_tokens, include_fragments).await?;
-                Ok(if max_tokens.is_some() {
-                    stage0.assemble_with_truncation()
-                } else {
-                    stage0.assemble()
-                })
-            }
-        }
-    }
-}
-
 /// Build a `Stage0Assembly` from local sources (SOUL.md, memories, fragments).
 async fn build_stage0_from_local(
     config: &CliConfig,
@@ -363,24 +310,8 @@ fn stage0_memories(records: Vec<RetainedRecord>) -> Vec<RetainedRecord> {
         .collect()
 }
 
-/// Try to obtain a platform assemble response (best-effort).
-///
-/// KCA-002 B2: The daemon context-assemble proxy route is retired.
-/// This function is a placeholder for future direct platform API integration.
-/// Currently always returns `None`, causing the caller to fall back to
-/// in-process `Stage0Assembly`.
-///
-/// When the direct platform context API becomes available, this function
-/// should be updated to call it directly (not via daemon proxy).
-fn try_platform_assemble(_config: &CliConfig, _hint: Option<&str>) -> Option<AssembleResponse> {
-    // Future: call platform context API directly when available.
-    tracing::debug!(
-        "Platform context API not yet wired for direct call; using in-process Stage0 assembly"
-    );
-    None
-}
-
 /// Build a `TwoStageAssembly` from local context data and a platform response.
+#[cfg(test)]
 fn build_two_stage_from_local(
     local: &Stage0Assembly,
     platform_response: AssembleResponse,

@@ -94,14 +94,6 @@ pub async fn rotate_credentials(config: &CliConfig, creator_id: &str) -> Result<
     ))
 }
 
-/// Credentials response from platform
-#[derive(Debug, serde::Deserialize)]
-pub struct CredentialsResponse {
-    pub access_token: String,
-    pub token_type: String,
-    pub expires_in: u64,
-}
-
 /// Validate cached Creator token, refresh if expired
 ///
 /// # Errors
