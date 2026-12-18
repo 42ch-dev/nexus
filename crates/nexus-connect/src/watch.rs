@@ -27,7 +27,7 @@
 //!   `catalog_watch_loop_inner` / `watch_loop_inner` precedent) so
 //!   failure/panic injection is test-only — no prod-code test hooks.
 //! - The boot baseline seeds the digest WITHOUT emitting an initial event;
-//!   two identical polls produce at most one [`ConfigEvent::Changed`].
+//!   two identical polls produce at most one `ConfigEvent::Changed`.
 //!
 //! Reload scope (GC #7, architect-locked): a successful reload adopts
 //! **admission-affecting fields only** — `tool_allowlist`, `peer_ids`,
@@ -70,7 +70,7 @@ pub const PEER_CONFIG_WATCH_INTERVAL: Duration = Duration::from_secs(2);
 /// admission sees the new snapshot — in-flight sessions keep
 /// grant-at-establish (AR-67 reconnect=replace, no mid-call yank).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigEvent {
+enum ConfigEvent {
     /// A validated reload swapped a fresh snapshot into the holder.
     Changed,
 }
@@ -270,7 +270,7 @@ pub(crate) fn reload_peer_config(
 /// Counters returned by the watch loop (test evidence; the production
 /// wrapper ignores them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct PeerConfigWatchStats {
+struct PeerConfigWatchStats {
     /// Validated reloads applied (swaps into the holder).
     pub applied: usize,
     /// Warn lines emitted — poll-unreadable transitions + reload
@@ -305,7 +305,7 @@ pub struct PeerConfigWatchStats {
 /// Returns the [`PeerConfigWatchStats`]. `should_stop` is a test-only
 /// seam: production always passes `|| false` — the loop is cancelled via
 /// the shutdown-notify `select!` in [`spawn_peer_config_watch`].
-pub async fn peer_config_watch_loop_inner<PF, AF, P, A>(
+async fn peer_config_watch_loop_inner<PF, AF, P, A>(
     interval: Duration,
     initial_digest: DigestPoll,
     mut poll: P,
@@ -416,7 +416,7 @@ pub fn spawn_peer_config_watch(
 /// throughout.
 ///
 /// Returns a [`PeerConfigWatchSupervision`] outcome (test evidence; the
-/// production spawner discards it, mirroring [`PeerConfigWatchStats`]).
+/// production spawner discards it, mirroring `PeerConfigWatchStats`).
 pub async fn supervise_peer_config_watch(
     watch: tokio::task::JoinHandle<()>,
 ) -> PeerConfigWatchSupervision {
