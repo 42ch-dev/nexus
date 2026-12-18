@@ -37,7 +37,7 @@ import { RFT_NATIVE_PROOF_MARKER } from './rft-native-proof-marker';
 type CoreStreamGap = NonNullable<ProviderEventBatch['gap']>;
 
 /** One structured proof record. The runner also reads these over CDP. */
-export interface RftProofEvidenceRecord {
+interface RftProofEvidenceRecord {
   kind: string;
   at: string;
   detail: unknown;
@@ -47,7 +47,7 @@ export interface RftProofEvidenceRecord {
  * The stable driver contract the CDP runner consumes. Every method delegates to
  * the real {@link BrowserClient}; nothing here fabricates a wire shape.
  */
-export interface RftNativeProofHandle {
+interface RftNativeProofHandle {
   ready: true;
   worldId: string;
   client: NexusClient;

@@ -94,7 +94,7 @@ import { BriefTimeBands } from './brief-time-bands';
 
 
 /** Single graph source — no wrapper, no join. */
-export type TimelineGraph = WorldKbGraphResponse;
+type TimelineGraph = WorldKbGraphResponse;
 
 /**
  * V1.123 layer kind on the World Timeline surface.
@@ -187,7 +187,7 @@ export interface TimelineNodeData extends WorldKbEntityProjection {
 }
 
 /** Verbatim reuse of the V1.74 World KB relationship edge payload. */
-export type TimelineEdgeData = WorldKbEdgeData;
+type TimelineEdgeData = WorldKbEdgeData;
 
 /**
  * Patchable fields on a `WorldKbEntityProjection` (V1.73 `WorldKbEntityPatch`).

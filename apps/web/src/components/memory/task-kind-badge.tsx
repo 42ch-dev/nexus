@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from 'react-i18next';
 
 /** Known `task_kind` values the daemon defaults and capture pipeline emit. */
-export type KnownTaskKind = 'brainstorm' | 'outline' | 'chapter' | 'research' | 'unknown';
+type KnownTaskKind = 'brainstorm' | 'outline' | 'chapter' | 'research' | 'unknown';
 
 const KNOWN_TASK_KINDS: readonly KnownTaskKind[] = [
   'brainstorm',

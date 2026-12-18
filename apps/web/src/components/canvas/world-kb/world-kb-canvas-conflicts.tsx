@@ -18,7 +18,7 @@ import type {
   Selection,
 } from './world-kb-canvas-types';
 
-export interface WorldKbCanvasConflictsProps {
+interface WorldKbCanvasConflictsProps {
   entityConflict: EntityConflictState | null;
   promoteConflict: PromoteConflictState | null;
   relationshipConflict: RelationshipConflictState | null;

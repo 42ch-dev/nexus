@@ -322,7 +322,7 @@ export function useUpdateWorldRule(worldId: string) {
   });
 }
 
-export interface PresetGroups {
+interface PresetGroups {
   embedded: PresetSummary[];
   system: PresetSummary[];
   user: PresetSummary[];
@@ -497,7 +497,7 @@ export function useCreateWorld() {
   });
 }
 
-export interface CreateScheduleArgs {
+interface CreateScheduleArgs {
   creatorId: string;
   presetId: string;
   label?: string;
@@ -911,7 +911,7 @@ export function useShutdownAgentHostSession() {
 }
 
 /** Saved agent profile snapshot shape (desktop `getAgentProfile` payload). */
-export type AgentProfileSnapshot = { name: string; launchCommand?: string };
+type AgentProfileSnapshot = { name: string; launchCommand?: string };
 
 /** Browser-snapshot storage key prefix owned by onboarding (T3). */
 const BROWSER_AGENT_PROFILE_PREFIX = 'nexus-agent-profile:';
@@ -980,7 +980,7 @@ async function readServiceAgentProfile(
 }
 
 /** Saved-profile resolution state — the one seam the topnav and Hub share. */
-export interface SavedAgentProfileState {
+interface SavedAgentProfileState {
   /** The daemon-global profile from the service (desktop: the IPC profile). */
   profile: AgentProfileSnapshot | null;
   /** True only while the profile read is fetching. */
@@ -1534,7 +1534,7 @@ export function useComputeModule(moduleId: string) {
 
 
 /** Filter for the runs history list (cursor + page size are hook-managed). */
-export type ComputeRunsFilter = Omit<ListRunsQuery, 'cursor' | 'limit'>;
+type ComputeRunsFilter = Omit<ListRunsQuery, 'cursor' | 'limit'>;
 
 /**
  * Cursor-paginated compute run history (newest-first). Pages map to the shared
@@ -1684,7 +1684,7 @@ export function useClearRuns() {
  * `block_type=event` rows) must introduce a separate hook/type — see
  * `ListTimelineEventsQuery` (the broad wire query) on `NexusClient`.
  */
-export interface WorldTimelineComputeEventsQuery {
+interface WorldTimelineComputeEventsQuery {
   branch_id?: string;
 }
 

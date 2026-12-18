@@ -24,7 +24,7 @@ import { formatUpdated } from './world-kb-canvas-utils';
 
 const ROW_HEIGHT = 44;
 
-export interface WorldKbRelationshipTableProps {
+interface WorldKbRelationshipTableProps {
   relationships: WorldKbRelationshipProjection[];
   entities: WorldKbEntityProjection[];
   selectedId: string | null;

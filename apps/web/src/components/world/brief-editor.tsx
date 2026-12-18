@@ -31,7 +31,7 @@ function extractValidationErrors(err: unknown): string[] {
   return errors.filter((e): e is string => typeof e === 'string');
 }
 
-export interface BriefEditorProps {
+interface BriefEditorProps {
   worldId: string;
   /** Prefill when editing an existing Brief-era entity. */
   initialText?: string;

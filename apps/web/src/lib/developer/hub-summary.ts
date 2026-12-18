@@ -31,7 +31,7 @@ export interface HubSectionState<T> {
 }
 
 
-export interface ServiceSummary {
+interface ServiceSummary {
   version: string;
   /** The URL the active client is pointed at (the service entry point). */
   entryUrl: string;
@@ -80,7 +80,7 @@ export function useServiceSummary(): HubSectionState<ServiceSummary> {
 }
 
 
-export interface AgentSummary {
+interface AgentSummary {
   /** `null` when no agent profile is saved yet. */
   displayName: string | null;
   version: string | null;
@@ -110,7 +110,7 @@ export function useAgentSummary(): HubSectionState<AgentSummary> {
 }
 
 
-export interface HarnessSummary {
+interface HarnessSummary {
   presetCount: number;
   runningSessions: number;
   /** True when the session walk hit its page cap — the count is a lower bound. */
@@ -203,7 +203,7 @@ export function useHarnessSummary(): HubSectionState<HarnessSummary> {
 }
 
 
-export interface ModulesSummary {
+interface ModulesSummary {
   count: number;
   names: string[];
 }

@@ -41,10 +41,10 @@ export const ENTRY_FIELDS = ['body.summary', 'body.tags'] as const;
 
 /** Core severity vocabulary the picker sends (omitted → evaluation defaults warning, PD-1). */
 export const SEVERITY_OPTIONS = ['info', 'warning', 'error'] as const;
-export type SeverityOption = (typeof SEVERITY_OPTIONS)[number];
+type SeverityOption = (typeof SEVERITY_OPTIONS)[number];
 
 /** The closed write status vocabulary (AR-2: draft | active | deprecated). */
-export type RuleStatus = 'active' | 'draft' | 'deprecated';
+type RuleStatus = 'active' | 'draft' | 'deprecated';
 
 /** Create statuses: default `active` (auto-include), optional `draft`. */
 export const RULE_STATUS_OPTIONS: RuleStatus[] = ['active', 'draft'];
@@ -126,7 +126,7 @@ export type RuleFormErrorKey =
   | 'patch';
 
 /** Validation result: AR-2 field → error code (component maps codes → copy). */
-export type RuleFormErrorCode =
+type RuleFormErrorCode =
   | 'familyRequired'
   | 'nameRequired'
   | 'statementRequired'

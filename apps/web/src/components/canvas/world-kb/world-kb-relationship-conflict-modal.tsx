@@ -14,14 +14,14 @@ import {
 import type { RelationshipForm } from './relationship-inspector';
 import { RELATIONSHIP_KIND_LABELS } from './relationship-projection';
 
-export interface WorldKbRelationshipConflictDraft {
+interface WorldKbRelationshipConflictDraft {
   relationshipId: string;
   sourceName: string;
   targetName: string;
   form: RelationshipForm;
 }
 
-export interface WorldKbRelationshipConflictModalProps {
+interface WorldKbRelationshipConflictModalProps {
   open: boolean;
   draft: WorldKbRelationshipConflictDraft;
   currentVersion: number;

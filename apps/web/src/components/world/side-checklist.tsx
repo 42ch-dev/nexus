@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
-export interface SideChecklistProps {
+interface SideChecklistProps {
   /** Step ① done — the world has a saved Brief (era KnowledgeEntry with summary). */
   briefDone: boolean;
 }

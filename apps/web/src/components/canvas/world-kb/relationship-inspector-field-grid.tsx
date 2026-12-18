@@ -10,7 +10,7 @@ import { Field } from './inspector-field';
 import { RelationshipAnchorPicker } from './relationship-anchor-picker';
 import type { RelationshipForm, RelationshipFormErrors } from './relationship-inspector-logic';
 
-export interface RelationshipFieldGridProps {
+interface RelationshipFieldGridProps {
   form: RelationshipForm;
   errors: RelationshipFormErrors;
   anchors: WorldKbSourceAnchorProjection[];

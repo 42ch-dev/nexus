@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
-export interface BriefEmptyProps {
+interface BriefEmptyProps {
   onCreate: () => void;
 }
 

@@ -23,7 +23,7 @@ import type { WorldKbNodeData } from './types';
 
 type Tab = 'entities' | 'relationships' | 'suggested';
 
-export interface WorldKbAltViewProps {
+interface WorldKbAltViewProps {
   nodes: WorldKbNodeData[];
   relationships: WorldKbRelationshipProjection[];
   entities: WorldKbEntityProjection[];

@@ -31,7 +31,7 @@ export type PresetRunningState =
   | { status: 'loading' }
   | { status: 'error' };
 
-export interface PresetCardProps {
+interface PresetCardProps {
   preset: PresetSummary;
   profile: PresetProfileQuery;
   running: PresetRunningState;

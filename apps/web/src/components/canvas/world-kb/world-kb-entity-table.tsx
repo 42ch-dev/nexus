@@ -38,7 +38,7 @@ const COLUMN_LABEL_KEYS: Record<SortKey, string> = {
   updated: 'worldKb.entityTable.column.updated',
 };
 
-export interface WorldKbEntityTableProps {
+interface WorldKbEntityTableProps {
   nodes: WorldKbNodeData[];
   selectedId: string | null;
   onSelect: (node: WorldKbNodeData) => void;
