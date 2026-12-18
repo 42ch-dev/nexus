@@ -82,7 +82,7 @@ V1.148 P4 dogfood caught **F-1 (medium)**: `get_or_create_device_id(home)` joins
 ## Examples
 
 - V1.148 P4 F-1 fix: `crates/nexus-home-layout/src/device_id.rs` (`device_id_path(home)` joins `.nexus42`; doc contract), `apps/nexus42/src/main.rs`, `crates/nexus-spoke-adapter/src/adapter/host_manifest_port.rs`, `apps/nexus42/src/commands/connect/mod.rs` all pass raw `dirs::home_dir()`.
-- Sibling helpers that already follow the convention: `connect_dir(home)`, `tls_key_path(home)`, `user_modules_dir(home)`, `user_capabilities_dir(home)` (canonical `$HOME/.nexus42/...` output). Layout test: `user_capabilities_dir_layout` pins `/fake/home/.nexus42/capabilities`.
+- Sibling helpers that already follow the convention: `connect_dir(home)`, `user_modules_dir(home)`, `user_capabilities_dir(home)` (canonical `$HOME/.nexus42/...` output). Layout test: `user_capabilities_dir_layout` pins `/fake/home/.nexus42/capabilities`.
 - Capability scan/install: `ops_capability_registry` uses `nexus_home().parent()` (`apps/nexus42/src/commands/ops.rs:682-706`); CLI `cmd_install` uses `user_capabilities_dir(&dirs::home_dir()?)` (`apps/nexus42/src/commands/capability.rs:200-217`). Passing `state.nexus_home()` would scan `~/.nexus42/.nexus42/capabilities` and miss every install.
 - V1.174 peer-tools lane: `connect_daemon_config_path` /
   `connect_peer_keys_path` / `daemon_identity_key_path` with raw-home

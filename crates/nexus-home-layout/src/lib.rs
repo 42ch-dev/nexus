@@ -203,28 +203,6 @@ pub fn creator_inspiration_dir(home: &Path, creator_id: &str, workspace_slug: &s
         .join("Ideas")
 }
 
-/// `$HOME/.nexus42/tls/` — directory for persistent TLS certificate + key.
-///
-/// The daemon creates this directory with mode `0o700` on first boot.
-/// Cert and key files are written with `0o600` (owner-only read).
-/// Fingerprint is SHA-256 of the DER-encoded certificate, colon-hex.
-#[must_use]
-pub fn tls_dir(home: &Path) -> PathBuf {
-    nexus_root_from_home(home).join("tls")
-}
-
-/// `$HOME/.nexus42/tls/cert.pem` — persistent self-signed TLS certificate.
-#[must_use]
-pub fn tls_cert_path(home: &Path) -> PathBuf {
-    tls_dir(home).join("cert.pem")
-}
-
-/// `$HOME/.nexus42/tls/key.pem` — persistent TLS private key.
-#[must_use]
-pub fn tls_key_path(home: &Path) -> PathBuf {
-    tls_dir(home).join("key.pem")
-}
-
 /// `$HOME/.nexus42/device-id` — persistent machine identifier (`UUID` v4).
 #[must_use]
 pub fn device_id_path(home: &Path) -> PathBuf {
@@ -521,16 +499,6 @@ pub fn work_novel_rules_path(workspace_dir: &Path, work_ref: &str) -> PathBuf {
         .join(work_ref)
         .join("Rules")
         .join("novel-rules.md")
-}
-
-/// Workspace-relative: `Works/<work_ref>/Rules/novel-rules-history.md` (Layer 3 audit trail).
-#[must_use]
-pub fn work_novel_rules_history_path(workspace_dir: &Path, work_ref: &str) -> PathBuf {
-    workspace_dir
-        .join("Works")
-        .join(work_ref)
-        .join("Rules")
-        .join("novel-rules-history.md")
 }
 
 /// Workspace-relative: `Works/<work_ref>/Logs/<subdir>/` (DF-66).
@@ -871,30 +839,6 @@ mod tests {
     }
 
     #[test]
-    fn tls_dir_layout() {
-        let home = PathBuf::from("/fake/home");
-        assert_eq!(tls_dir(&home), PathBuf::from("/fake/home/.nexus42/tls"));
-    }
-
-    #[test]
-    fn tls_cert_path_layout() {
-        let home = PathBuf::from("/fake/home");
-        assert_eq!(
-            tls_cert_path(&home),
-            PathBuf::from("/fake/home/.nexus42/tls/cert.pem")
-        );
-    }
-
-    #[test]
-    fn tls_key_path_layout() {
-        let home = PathBuf::from("/fake/home");
-        assert_eq!(
-            tls_key_path(&home),
-            PathBuf::from("/fake/home/.nexus42/tls/key.pem")
-        );
-    }
-
-    #[test]
     fn soul_md_path_layout() {
         let home = PathBuf::from("/h");
         assert_eq!(
@@ -1175,15 +1119,6 @@ mod tests {
         assert_eq!(
             work_agents_md_path(&ws, "my-novel"),
             PathBuf::from("/ws/Works/my-novel/AGENTS.md")
-        );
-    }
-
-    #[test]
-    fn work_novel_rules_history_path_layout() {
-        let ws = PathBuf::from("/ws");
-        assert_eq!(
-            work_novel_rules_history_path(&ws, "my-novel"),
-            PathBuf::from("/ws/Works/my-novel/Rules/novel-rules-history.md")
         );
     }
 
