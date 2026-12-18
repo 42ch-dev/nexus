@@ -58,7 +58,7 @@ pub const MAX_TOTAL_BLOCK_CHARS: usize = 3200;
 /// (e.g. the CLI, which lists via the Daemon API) can re-sort
 /// client-side without duplicating the rank ladder.
 #[must_use]
-pub fn severity_rank(severity: &str) -> i32 {
+pub(crate) fn severity_rank(severity: &str) -> i32 {
     match severity {
         "blocker" => 4,
         "major" => 3,

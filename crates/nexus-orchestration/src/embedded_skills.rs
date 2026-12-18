@@ -73,7 +73,7 @@ struct SkillManifestEntry {
 /// to deserialize.  These are compile-time invariant violations (the file is
 /// embedded) and should never occur in a correctly built binary.
 #[must_use]
-pub fn list_embedded_skills() -> Vec<EmbeddedSkillEntry> {
+pub(crate) fn list_embedded_skills() -> Vec<EmbeddedSkillEntry> {
     let manifest_raw = EMBEDDED_SKILLS
         .get_file("SKILL_MANIFEST.json")
         .expect("SKILL_MANIFEST.json must exist in embedded-skills/")

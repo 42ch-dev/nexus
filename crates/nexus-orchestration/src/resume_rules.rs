@@ -147,7 +147,7 @@ pub const fn classify_recovery(
 /// Non-terminal status set — the recovery filter at
 /// `storage/sqlite.rs::list_non_terminal_sessions` (rule 1).
 #[must_use]
-pub fn is_non_terminal_status(status: &str) -> bool {
+pub(crate) fn is_non_terminal_status(status: &str) -> bool {
     matches!(status, "running" | "paused" | "waiting_for_input")
 }
 

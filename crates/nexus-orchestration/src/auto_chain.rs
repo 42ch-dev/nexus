@@ -116,7 +116,7 @@ pub async fn find_work_for_driver(
 ///    and `work_ref` (for the report path).
 /// 4. **V1.48 P0 T2**: when `workspace_dir` is `Some`, reads
 ///    `Works/<work_ref>/Logs/review/review-report.md` and parses it via
-///    [`crate::review_report::parse_review_report`]. When ≥1 finding parses,
+///    `crate::review_report::parse_review_report`. When ≥1 finding parses,
 ///    each row is persisted via [`findings::create_finding_from_review_tx`]
 ///    inside a single transaction with the parsed `kind` / `severity` /
 ///    `body` / optional `rule_suggestion`

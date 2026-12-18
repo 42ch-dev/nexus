@@ -237,7 +237,7 @@ impl std::fmt::Display for IrTemplateSource {
 /// at all, and reading the embedded tree for it could serve a colliding preset's
 /// bytes — [`IrTemplateSource::OwnSource`] refuses every template instead.
 #[must_use]
-pub fn ir_template_source(loaded: Option<&nexus_preset::LoadedPreset>) -> IrTemplateSource {
+pub(crate) fn ir_template_source(loaded: Option<&nexus_preset::LoadedPreset>) -> IrTemplateSource {
     match loaded.and_then(|loaded| loaded.source_identity.as_ref()) {
         Some(nexus_preset::source_identity::PresetSourceIdentity::Embedded { .. }) => {
             IrTemplateSource::Embedded

@@ -223,7 +223,9 @@ pub struct EventRow {
 /// zero-based data-row index and the rejected value so the caller can point
 /// the author at the offending line. Rows decoded before the error are
 /// discarded (the whole table is rejected atomically on any invalid status).
-pub fn parse_foreshadowing_index(content: &str) -> Result<Vec<ForeshadowingRow>, IndexParseError> {
+pub(crate) fn parse_foreshadowing_index(
+    content: &str,
+) -> Result<Vec<ForeshadowingRow>, IndexParseError> {
     let table = parse_table(content, FORESHADOWING_COL_COUNT);
     let mut rows = Vec::with_capacity(table.len());
     for (row_index, cells) in table.into_iter().enumerate() {
@@ -370,7 +372,7 @@ fn description_is_table_safe(description: &str) -> bool {
 /// emits just the header + separator + a single empty placeholder row so the
 /// file stays a valid table ready for manual editing.
 #[must_use]
-pub fn serialize_foreshadowing_index(rows: &[ForeshadowingRow]) -> String {
+pub(crate) fn serialize_foreshadowing_index(rows: &[ForeshadowingRow]) -> String {
     let mut lines: Vec<String> = vec![
         "# Foreshadowing Index".to_string(),
         String::new(),
@@ -448,7 +450,7 @@ pub struct FDeclaration {
 /// section is absent. Used by the promotion hook to feed
 /// [`promote_outline_to_index`].
 #[must_use]
-pub fn extract_foreshadowing_section(outline_content: &str) -> Option<String> {
+pub(crate) fn extract_foreshadowing_section(outline_content: &str) -> Option<String> {
     let mut lines = outline_content.lines();
     // Advance to the section header.
     let header = lines.find(|line| {
@@ -495,7 +497,7 @@ pub fn extract_foreshadowing_section(outline_content: &str) -> Option<String> {
 /// The "No foreshadowing items touched …" sentinel emitted by the prompt when
 /// nothing is touched is skipped (never treated as a declaration).
 #[must_use]
-pub fn extract_inline_f_declarations(outline_section: &str) -> Vec<FDeclaration> {
+pub(crate) fn extract_inline_f_declarations(outline_section: &str) -> Vec<FDeclaration> {
     outline_section
         .lines()
         .map(str::trim_start)
@@ -607,7 +609,7 @@ pub struct OutlinePromotion {
 ///   the row).
 ///
 /// **W-2 policy**: only bullets containing an explicit `F###` token are
-/// eligible for promotion (see [`extract_inline_f_declarations`]). Notes,
+/// eligible for promotion (see `extract_inline_f_declarations`). Notes,
 /// TODOs, and prose without the `F###` marker are ignored — they are NOT
 /// allocated a new id.
 ///

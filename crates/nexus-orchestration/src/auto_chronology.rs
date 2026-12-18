@@ -130,7 +130,7 @@ pub enum AdvanceOutcome {
 /// `{{name}}` convention and are substituted with simple `replace` (the
 /// template is small and fixed; a templating engine would be over-engineering).
 #[must_use]
-pub fn render_volume_outline(
+pub(crate) fn render_volume_outline(
     work_id: &str,
     work_ref: &str,
     title: &str,
@@ -171,7 +171,7 @@ pub fn outline_path(workspace_dir: &Path, work_ref: &str, volume: i32) -> PathBu
 ///
 /// Returns `std::io::Error` if the parent directory does not exist, the temp
 /// write/sync fails, or the rename fails.
-pub fn write_outline_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+pub(crate) fn write_outline_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     let tmp_path = path.with_extension("md.tmp");
     let result = (|| -> std::io::Result<()> {
         let mut file = std::fs::File::create(&tmp_path)?;
@@ -190,7 +190,7 @@ pub fn write_outline_atomic(path: &Path, content: &str) -> std::io::Result<()> {
 /// Path to the advance log file:
 /// `Works/<work_ref>/Logs/chronology/<YYYY-MM-DD>-advance-vol<N>.md`.
 #[must_use]
-pub fn advance_log_path(
+pub(crate) fn advance_log_path(
     workspace_dir: &Path,
     work_ref: &str,
     date_utc: &str,
@@ -213,7 +213,7 @@ pub fn advance_log_path(
 /// # Errors
 ///
 /// Returns `std::io::Error` if directory creation or the append write fails.
-pub fn write_advance_log(
+pub(crate) fn write_advance_log(
     workspace_dir: &Path,
     work_ref: &str,
     next_volume: i32,
