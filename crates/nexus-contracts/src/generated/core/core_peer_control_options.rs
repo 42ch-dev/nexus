@@ -13,7 +13,7 @@ pub struct CorePeerControlOptions {
 }
 impl CorePeerControlOptions {
     pub fn builder() -> builder::CorePeerControlOptions {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CorePeerControlOptionsAllowedOperationsItem`
@@ -22,7 +22,7 @@ impl CorePeerControlOptions {
 pub struct CorePeerControlOptionsAllowedOperationsItem(::std::string::String);
 impl ::std::ops::Deref for CorePeerControlOptionsAllowedOperationsItem {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -30,14 +30,6 @@ impl ::std::convert::From<CorePeerControlOptionsAllowedOperationsItem>
 for ::std::string::String {
     fn from(value: CorePeerControlOptionsAllowedOperationsItem) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CorePeerControlOptionsAllowedOperationsItem {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CorePeerControlOptionsAllowedOperationsItem {
@@ -58,6 +50,14 @@ for CorePeerControlOptionsAllowedOperationsItem {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CorePeerControlOptionsAllowedOperationsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CorePeerControlOptionsAllowedOperationsItem {
@@ -86,7 +86,7 @@ pub mod builder {
     impl ::std::default::Default for CorePeerControlOptions {
         fn default() -> Self {
             Self {
-                allowed_operations: Ok(Default::default()),
+                allowed_operations: Ok(::std::default::Default::default()),
                 enabled: Err("no value supplied for enabled".to_string()),
             }
         }

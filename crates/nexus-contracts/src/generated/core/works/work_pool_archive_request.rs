@@ -10,7 +10,7 @@ pub struct WorkPoolArchiveRequest {
 }
 impl WorkPoolArchiveRequest {
     pub fn builder() -> builder::WorkPoolArchiveRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`WorkPoolArchiveRequestEntryId`
@@ -19,21 +19,13 @@ impl WorkPoolArchiveRequest {
 pub struct WorkPoolArchiveRequestEntryId(::std::string::String);
 impl ::std::ops::Deref for WorkPoolArchiveRequestEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorkPoolArchiveRequestEntryId> for ::std::string::String {
     fn from(value: WorkPoolArchiveRequestEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorkPoolArchiveRequestEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorkPoolArchiveRequestEntryId {
@@ -53,6 +45,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorkPoolArchiveRequestEn
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorkPoolArchiveRequestEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorkPoolArchiveRequestEntryId {

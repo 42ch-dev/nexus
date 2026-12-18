@@ -15,7 +15,7 @@ pub struct PatternSlot {
 }
 impl PatternSlot {
     pub fn builder() -> builder::PatternSlot {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///What a binding supplies for this slot: a string value, an asset id, or a capability id.
@@ -39,6 +39,22 @@ pub enum PatternSlotKind {
     #[serde(rename = "capability")]
     Capability,
 }
+impl ::std::convert::TryFrom<&str> for PatternSlotKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PatternSlotKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for PatternSlotKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -61,43 +77,19 @@ impl ::std::str::FromStr for PatternSlotKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for PatternSlotKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for PatternSlotKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Slot name. Non-empty; unique within one package manifest.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct PatternSlotName(::std::string::String);
 impl ::std::ops::Deref for PatternSlotName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PatternSlotName> for ::std::string::String {
     fn from(value: PatternSlotName) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PatternSlotName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PatternSlotName {
@@ -117,6 +109,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PatternSlotName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for PatternSlotName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for PatternSlotName {

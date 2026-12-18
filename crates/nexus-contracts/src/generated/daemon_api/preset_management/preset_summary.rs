@@ -13,7 +13,7 @@ pub struct PresetSummary {
 }
 impl PresetSummary {
     pub fn builder() -> builder::PresetSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`PresetSummarySource`
@@ -37,6 +37,22 @@ pub enum PresetSummarySource {
     #[serde(rename = "user")]
     User,
 }
+impl ::std::convert::TryFrom<&str> for PresetSummarySource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PresetSummarySource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for PresetSummarySource {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -59,22 +75,6 @@ impl ::std::str::FromStr for PresetSummarySource {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for PresetSummarySource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for PresetSummarySource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -90,7 +90,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 id: Err("no value supplied for id".to_string()),
-                run_intents: Ok(Default::default()),
+                run_intents: Ok(::std::default::Default::default()),
                 source: Err("no value supplied for source".to_string()),
             }
         }

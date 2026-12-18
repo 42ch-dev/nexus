@@ -11,7 +11,7 @@ pub struct CreateWorldRequest {
 }
 impl CreateWorldRequest {
     pub fn builder() -> builder::CreateWorldRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Human-readable World title. Trimmed and validated server-side (1-200 chars after trim).
@@ -20,7 +20,7 @@ impl CreateWorldRequest {
 pub struct CreateWorldRequestTitle(::std::string::String);
 impl ::std::ops::Deref for CreateWorldRequestTitle {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -29,24 +29,16 @@ impl ::std::convert::From<CreateWorldRequestTitle> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for CreateWorldRequestTitle {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for CreateWorldRequestTitle {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 200usize {
-            return Err("longer than 200 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 200usize {
+            return Err("longer than 200 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -57,6 +49,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CreateWorldRequestTitle 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CreateWorldRequestTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CreateWorldRequestTitle {

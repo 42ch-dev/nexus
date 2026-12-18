@@ -8,7 +8,7 @@
 pub struct GetPresetResponse {
     pub id: ::std::string::String,
     ///Absolute filesystem path for system/user presets; empty for embedded presets.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub path: ::std::option::Option<::std::string::String>,
     pub source: GetPresetResponseSource,
     ///Raw preset.yaml content.
@@ -16,7 +16,7 @@ pub struct GetPresetResponse {
 }
 impl GetPresetResponse {
     pub fn builder() -> builder::GetPresetResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`GetPresetResponseSource`
@@ -40,6 +40,22 @@ pub enum GetPresetResponseSource {
     #[serde(rename = "user")]
     User,
 }
+impl ::std::convert::TryFrom<&str> for GetPresetResponseSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for GetPresetResponseSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for GetPresetResponseSource {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -62,22 +78,6 @@ impl ::std::str::FromStr for GetPresetResponseSource {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for GetPresetResponseSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for GetPresetResponseSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -97,7 +97,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 id: Err("no value supplied for id".to_string()),
-                path: Ok(Default::default()),
+                path: Ok(::std::default::Default::default()),
                 source: Err("no value supplied for source".to_string()),
                 yaml: Err("no value supplied for yaml".to_string()),
             }

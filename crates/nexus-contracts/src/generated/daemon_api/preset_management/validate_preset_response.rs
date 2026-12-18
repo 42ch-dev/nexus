@@ -7,19 +7,19 @@
 #[serde(deny_unknown_fields)]
 pub struct ValidatePresetResponse {
     pub errors: ::std::vec::Vec<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub id: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub state_count: ::std::option::Option<i64>,
     pub valid: bool,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub version: ::std::option::Option<i64>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
 impl ValidatePresetResponse {
     pub fn builder() -> builder::ValidatePresetResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -52,11 +52,11 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 errors: Err("no value supplied for errors".to_string()),
-                id: Ok(Default::default()),
-                state_count: Ok(Default::default()),
+                id: Ok(::std::default::Default::default()),
+                state_count: Ok(::std::default::Default::default()),
                 valid: Err("no value supplied for valid".to_string()),
-                version: Ok(Default::default()),
-                warnings: Ok(Default::default()),
+                version: Ok(::std::default::Default::default()),
+                warnings: Ok(::std::default::Default::default()),
             }
         }
     }

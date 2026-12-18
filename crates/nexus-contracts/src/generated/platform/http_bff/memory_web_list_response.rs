@@ -8,14 +8,14 @@
 pub struct MemoryWebListResponse {
     pub has_more: bool,
     pub items: ::std::vec::Vec<MemoryWebListResponseItemsItem>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
 }
 impl MemoryWebListResponse {
     pub fn builder() -> builder::MemoryWebListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`MemoryWebListResponseItemsItem`
@@ -29,24 +29,24 @@ pub struct MemoryWebListResponseItemsItem {
     ///MemoryItem id
     pub memory_item_id: MemoryWebListResponseItemsItemMemoryItemId,
     ///Same values as common MemoryKind
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub memory_kind: ::std::option::Option<MemoryWebListResponseItemsItemMemoryKind>,
     ///Same values as common MemoryType (inline for TS inline-object codegen imports)
     pub memory_type: MemoryWebListResponseItemsItemMemoryType,
     ///Same values as common MemoryStatus
     pub status: MemoryWebListResponseItemsItemStatus,
     ///Summary text when exposed
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub summary: ::std::option::Option<::std::string::String>,
     ///ISO 8601 / RFC 3339 UTC datetime string
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///World ID (prefix: 'wld_')
     pub world_id: MemoryWebListResponseItemsItemWorldId,
 }
 impl MemoryWebListResponseItemsItem {
     pub fn builder() -> builder::MemoryWebListResponseItemsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Creator ID (prefix: 'ctr_')
@@ -55,7 +55,7 @@ impl MemoryWebListResponseItemsItem {
 pub struct MemoryWebListResponseItemsItemCreatorId(::std::string::String);
 impl ::std::ops::Deref for MemoryWebListResponseItemsItemCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -63,14 +63,6 @@ impl ::std::convert::From<MemoryWebListResponseItemsItemCreatorId>
 for ::std::string::String {
     fn from(value: MemoryWebListResponseItemsItemCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for MemoryWebListResponseItemsItemCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for MemoryWebListResponseItemsItemCreatorId {
@@ -95,6 +87,14 @@ for MemoryWebListResponseItemsItemCreatorId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for MemoryWebListResponseItemsItemCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for MemoryWebListResponseItemsItemCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -114,7 +114,7 @@ impl<'de> ::serde::Deserialize<'de> for MemoryWebListResponseItemsItemCreatorId 
 pub struct MemoryWebListResponseItemsItemMemoryItemId(::std::string::String);
 impl ::std::ops::Deref for MemoryWebListResponseItemsItemMemoryItemId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -122,14 +122,6 @@ impl ::std::convert::From<MemoryWebListResponseItemsItemMemoryItemId>
 for ::std::string::String {
     fn from(value: MemoryWebListResponseItemsItemMemoryItemId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for MemoryWebListResponseItemsItemMemoryItemId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for MemoryWebListResponseItemsItemMemoryItemId {
@@ -152,6 +144,14 @@ for MemoryWebListResponseItemsItemMemoryItemId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for MemoryWebListResponseItemsItemMemoryItemId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for MemoryWebListResponseItemsItemMemoryItemId {
@@ -198,6 +198,23 @@ pub enum MemoryWebListResponseItemsItemMemoryKind {
     #[serde(rename = "custom")]
     Custom,
 }
+impl ::std::convert::TryFrom<&str> for MemoryWebListResponseItemsItemMemoryKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for MemoryWebListResponseItemsItemMemoryKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for MemoryWebListResponseItemsItemMemoryKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -230,23 +247,6 @@ impl ::std::str::FromStr for MemoryWebListResponseItemsItemMemoryKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for MemoryWebListResponseItemsItemMemoryKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for MemoryWebListResponseItemsItemMemoryKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Same values as common MemoryType (inline for TS inline-object codegen imports)
 #[derive(
     ::serde::Deserialize,
@@ -267,6 +267,23 @@ pub enum MemoryWebListResponseItemsItemMemoryType {
     Working,
     #[serde(rename = "experience")]
     Experience,
+}
+impl ::std::convert::TryFrom<&str> for MemoryWebListResponseItemsItemMemoryType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for MemoryWebListResponseItemsItemMemoryType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for MemoryWebListResponseItemsItemMemoryType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -290,23 +307,6 @@ impl ::std::str::FromStr for MemoryWebListResponseItemsItemMemoryType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for MemoryWebListResponseItemsItemMemoryType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for MemoryWebListResponseItemsItemMemoryType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Same values as common MemoryStatus
 #[derive(
     ::serde::Deserialize,
@@ -327,6 +327,23 @@ pub enum MemoryWebListResponseItemsItemStatus {
     Superseded,
     #[serde(rename = "archived")]
     Archived,
+}
+impl ::std::convert::TryFrom<&str> for MemoryWebListResponseItemsItemStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for MemoryWebListResponseItemsItemStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for MemoryWebListResponseItemsItemStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -350,30 +367,13 @@ impl ::std::str::FromStr for MemoryWebListResponseItemsItemStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for MemoryWebListResponseItemsItemStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for MemoryWebListResponseItemsItemStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///World ID (prefix: 'wld_')
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct MemoryWebListResponseItemsItemWorldId(::std::string::String);
 impl ::std::ops::Deref for MemoryWebListResponseItemsItemWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -381,14 +381,6 @@ impl ::std::convert::From<MemoryWebListResponseItemsItemWorldId>
 for ::std::string::String {
     fn from(value: MemoryWebListResponseItemsItemWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for MemoryWebListResponseItemsItemWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for MemoryWebListResponseItemsItemWorldId {
@@ -411,6 +403,14 @@ for MemoryWebListResponseItemsItemWorldId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for MemoryWebListResponseItemsItemWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for MemoryWebListResponseItemsItemWorldId {
@@ -449,7 +449,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 items: Err("no value supplied for items".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }
         }
@@ -573,11 +573,11 @@ pub mod builder {
                 created_at: Err("no value supplied for created_at".to_string()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
                 memory_item_id: Err("no value supplied for memory_item_id".to_string()),
-                memory_kind: Ok(Default::default()),
+                memory_kind: Ok(::std::default::Default::default()),
                 memory_type: Err("no value supplied for memory_type".to_string()),
                 status: Err("no value supplied for status".to_string()),
-                summary: Ok(Default::default()),
-                updated_at: Ok(Default::default()),
+                summary: Ok(::std::default::Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

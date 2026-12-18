@@ -7,18 +7,18 @@
 #[serde(deny_unknown_fields)]
 pub struct ListCharacterMemoryFragmentsQuery {
     ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<ListCharacterMemoryFragmentsQueryBindingId>,
     ///Opaque offset cursor from a previous page's `pagination.next_cursor`.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
     ///Page size; defaults to 50, clamped to 1..=100.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
 }
 impl ListCharacterMemoryFragmentsQuery {
     pub fn builder() -> builder::ListCharacterMemoryFragmentsQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
@@ -27,7 +27,7 @@ impl ListCharacterMemoryFragmentsQuery {
 pub struct ListCharacterMemoryFragmentsQueryBindingId(::std::string::String);
 impl ::std::ops::Deref for ListCharacterMemoryFragmentsQueryBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -35,14 +35,6 @@ impl ::std::convert::From<ListCharacterMemoryFragmentsQueryBindingId>
 for ::std::string::String {
     fn from(value: ListCharacterMemoryFragmentsQueryBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ListCharacterMemoryFragmentsQueryBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ListCharacterMemoryFragmentsQueryBindingId {
@@ -65,6 +57,14 @@ for ListCharacterMemoryFragmentsQueryBindingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ListCharacterMemoryFragmentsQueryBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ListCharacterMemoryFragmentsQueryBindingId {
@@ -97,9 +97,9 @@ pub mod builder {
     impl ::std::default::Default for ListCharacterMemoryFragmentsQuery {
         fn default() -> Self {
             Self {
-                binding_id: Ok(Default::default()),
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
             }
         }
     }

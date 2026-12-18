@@ -11,7 +11,7 @@ pub struct EditCoreContextResponse {
 }
 impl EditCoreContextResponse {
     pub fn builder() -> builder::EditCoreContextResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

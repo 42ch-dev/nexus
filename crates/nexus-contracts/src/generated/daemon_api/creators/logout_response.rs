@@ -11,7 +11,7 @@ pub struct LogoutResponse {
 }
 impl LogoutResponse {
     pub fn builder() -> builder::LogoutResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

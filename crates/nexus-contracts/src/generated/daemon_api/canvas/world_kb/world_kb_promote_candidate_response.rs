@@ -17,10 +17,10 @@ pub struct NexusWorldKbEntityProjection {
     ///Display title / canonical name.
     pub canonical_name: NexusWorldKbEntityProjectionCanonicalName,
     ///Stored disclosure vocabulary; the core knows only owner-private. Absent for an in-scope shared row — shared is the absence of disclosure, never the string "shared".
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub disclosure: ::std::option::Option<NexusWorldKbEntityProjectionDisclosure>,
     ///Resolved holder KnowledgeEntry id (`hld_` namespace) when the row is disclosure-restricted. Absent for an in-scope shared row. Service-resolved only: never accepted from a patch body.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub holder_entry_id: ::std::option::Option<
         NexusWorldKbEntityProjectionHolderEntryId,
     >,
@@ -30,12 +30,12 @@ pub struct NexusWorldKbEntityProjection {
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub modules: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     ///Number of source-anchor provenance edges referencing this entity.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub source_anchor_count: ::std::option::Option<u64>,
     ///Promotion lifecycle state: pending | confirmed | rejected | merged | manual | deleted (entity-scope-model §5.5).
     pub status: ::std::string::String,
     ///ISO-8601 timestamp of last mutation.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::std::string::String>,
     ///Per-row OCC revision (kb_key_blocks.revision, NULL normalized to 0).
     pub version: u64,
@@ -44,7 +44,7 @@ pub struct NexusWorldKbEntityProjection {
 }
 impl NexusWorldKbEntityProjection {
     pub fn builder() -> builder::NexusWorldKbEntityProjection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Entity content type (entity-scope-model §5.1.1).
@@ -100,6 +100,23 @@ pub enum NexusWorldKbEntityProjectionBlockType {
     #[serde(rename = "era")]
     Era,
 }
+impl ::std::convert::TryFrom<&str> for NexusWorldKbEntityProjectionBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusWorldKbEntityProjectionBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusWorldKbEntityProjectionBlockType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -154,30 +171,13 @@ impl ::std::str::FromStr for NexusWorldKbEntityProjectionBlockType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusWorldKbEntityProjectionBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusWorldKbEntityProjectionBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Display title / canonical name.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusWorldKbEntityProjectionCanonicalName(::std::string::String);
 impl ::std::ops::Deref for NexusWorldKbEntityProjectionCanonicalName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -185,14 +185,6 @@ impl ::std::convert::From<NexusWorldKbEntityProjectionCanonicalName>
 for ::std::string::String {
     fn from(value: NexusWorldKbEntityProjectionCanonicalName) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusWorldKbEntityProjectionCanonicalName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusWorldKbEntityProjectionCanonicalName {
@@ -213,6 +205,14 @@ for NexusWorldKbEntityProjectionCanonicalName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusWorldKbEntityProjectionCanonicalName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusWorldKbEntityProjectionCanonicalName {
@@ -245,6 +245,23 @@ pub enum NexusWorldKbEntityProjectionDisclosure {
     #[serde(rename = "owner-private")]
     OwnerPrivate,
 }
+impl ::std::convert::TryFrom<&str> for NexusWorldKbEntityProjectionDisclosure {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusWorldKbEntityProjectionDisclosure {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusWorldKbEntityProjectionDisclosure {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -263,30 +280,13 @@ impl ::std::str::FromStr for NexusWorldKbEntityProjectionDisclosure {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusWorldKbEntityProjectionDisclosure {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusWorldKbEntityProjectionDisclosure {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Resolved holder KnowledgeEntry id (`hld_` namespace) when the row is disclosure-restricted. Absent for an in-scope shared row. Service-resolved only: never accepted from a patch body.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusWorldKbEntityProjectionHolderEntryId(::std::string::String);
 impl ::std::ops::Deref for NexusWorldKbEntityProjectionHolderEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -294,14 +294,6 @@ impl ::std::convert::From<NexusWorldKbEntityProjectionHolderEntryId>
 for ::std::string::String {
     fn from(value: NexusWorldKbEntityProjectionHolderEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusWorldKbEntityProjectionHolderEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusWorldKbEntityProjectionHolderEntryId {
@@ -324,6 +316,14 @@ for NexusWorldKbEntityProjectionHolderEntryId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusWorldKbEntityProjectionHolderEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusWorldKbEntityProjectionHolderEntryId {
@@ -350,7 +350,7 @@ pub struct NexusWorldKbExtractJobProjection {
     pub job_id: ::std::string::String,
     ///Job lifecycle status.
     pub status: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::std::string::String>,
     ///Per-row OCC version (kb_extract_jobs.version).
     pub version: u64,
@@ -358,14 +358,14 @@ pub struct NexusWorldKbExtractJobProjection {
 }
 impl NexusWorldKbExtractJobProjection {
     pub fn builder() -> builder::NexusWorldKbExtractJobProjection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Success response for POST /v1/daemon/worlds/{world_id}/kb/promote-candidate (V1.73). `entity` is the resulting (or null for reject) KnowledgeEntry; `job` is the updated extract-job projection; `version` is the new per-row version.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorldKbPromoteCandidateResponse {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub entity: ::std::option::Option<NexusWorldKbEntityProjection>,
     pub job: NexusWorldKbExtractJobProjection,
     pub validation_summary: WorldKbPromoteCandidateResponseValidationSummary,
@@ -374,7 +374,7 @@ pub struct WorldKbPromoteCandidateResponse {
 }
 impl WorldKbPromoteCandidateResponse {
     pub fn builder() -> builder::WorldKbPromoteCandidateResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`WorldKbPromoteCandidateResponseValidationSummary`
@@ -386,7 +386,7 @@ pub struct WorldKbPromoteCandidateResponseValidationSummary {
 }
 impl WorldKbPromoteCandidateResponseValidationSummary {
     pub fn builder() -> builder::WorldKbPromoteCandidateResponseValidationSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -440,17 +440,17 @@ pub mod builder {
     impl ::std::default::Default for NexusWorldKbEntityProjection {
         fn default() -> Self {
             Self {
-                aliases: Ok(Default::default()),
+                aliases: Ok(::std::default::Default::default()),
                 block_type: Err("no value supplied for block_type".to_string()),
-                body: Ok(Default::default()),
+                body: Ok(::std::default::Default::default()),
                 canonical_name: Err("no value supplied for canonical_name".to_string()),
-                disclosure: Ok(Default::default()),
-                holder_entry_id: Ok(Default::default()),
+                disclosure: Ok(::std::default::Default::default()),
+                holder_entry_id: Ok(::std::default::Default::default()),
                 key_block_id: Err("no value supplied for key_block_id".to_string()),
-                modules: Ok(Default::default()),
-                source_anchor_count: Ok(Default::default()),
+                modules: Ok(::std::default::Default::default()),
+                source_anchor_count: Ok(::std::default::Default::default()),
                 status: Err("no value supplied for status".to_string()),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
                 version: Err("no value supplied for version".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
@@ -681,10 +681,10 @@ pub mod builder {
     impl ::std::default::Default for NexusWorldKbExtractJobProjection {
         fn default() -> Self {
             Self {
-                candidate_ids: Ok(Default::default()),
+                candidate_ids: Ok(::std::default::Default::default()),
                 job_id: Err("no value supplied for job_id".to_string()),
                 status: Err("no value supplied for status".to_string()),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
                 version: Err("no value supplied for version".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
@@ -808,7 +808,7 @@ pub mod builder {
     impl ::std::default::Default for WorldKbPromoteCandidateResponse {
         fn default() -> Self {
             Self {
-                entity: Ok(Default::default()),
+                entity: Ok(::std::default::Default::default()),
                 job: Err("no value supplied for job".to_string()),
                 validation_summary: Err(
                     "no value supplied for validation_summary".to_string(),

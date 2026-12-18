@@ -7,30 +7,30 @@
 #[serde(deny_unknown_fields)]
 pub struct NexusOutlinePatchChapterSet {
     ///Actual word count for the chapter, if known.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub actual_word_count: ::std::option::Option<u64>,
     ///Chapter outline prose notes — the rich-text outline content for this chapter (V1.75 canvas-pivot parity-close). Replaces the V1.65 whole-document editor's per-chapter outline content. Persisted to the chapter's outline_path markdown file under the same outline_revision CAS; MUST NOT mutate body_path.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub content: ::std::option::Option<NexusOutlinePatchChapterSetContent>,
     ///Planned word count for the chapter.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub planned_word_count: ::std::option::Option<u64>,
     ///Filename slug for the chapter.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub slug: ::std::option::Option<::std::string::String>,
     ///Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<NexusOutlinePatchChapterSetStatus>,
     ///Display title for the chapter (UI-only; persisted in the work outline frontmatter).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<::std::string::String>,
     ///Volume binding for the chapter.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub volume: ::std::option::Option<::std::num::NonZeroU64>,
 }
 impl NexusOutlinePatchChapterSet {
     pub fn builder() -> builder::NexusOutlinePatchChapterSet {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Chapter outline prose notes — the rich-text outline content for this chapter (V1.75 canvas-pivot parity-close). Replaces the V1.65 whole-document editor's per-chapter outline content. Persisted to the chapter's outline_path markdown file under the same outline_revision CAS; MUST NOT mutate body_path.
@@ -39,21 +39,13 @@ impl NexusOutlinePatchChapterSet {
 pub struct NexusOutlinePatchChapterSetContent(::std::string::String);
 impl ::std::ops::Deref for NexusOutlinePatchChapterSetContent {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusOutlinePatchChapterSetContent> for ::std::string::String {
     fn from(value: NexusOutlinePatchChapterSetContent) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusOutlinePatchChapterSetContent {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusOutlinePatchChapterSetContent {
@@ -74,6 +66,14 @@ for NexusOutlinePatchChapterSetContent {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusOutlinePatchChapterSetContent {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusOutlinePatchChapterSetContent {
@@ -114,6 +114,23 @@ pub enum NexusOutlinePatchChapterSetStatus {
     #[serde(rename = "published")]
     Published,
 }
+impl ::std::convert::TryFrom<&str> for NexusOutlinePatchChapterSetStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusOutlinePatchChapterSetStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusOutlinePatchChapterSetStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -140,23 +157,6 @@ impl ::std::str::FromStr for NexusOutlinePatchChapterSetStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusOutlinePatchChapterSetStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusOutlinePatchChapterSetStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Request body for POST /v1/daemon/works/{work_id}/chapters/{chapter_id}/patch (V1.72). Edits chapter-level metadata exposed on the outline canvas.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -166,7 +166,7 @@ pub struct OutlinePatchChapterRequest {
     ///Chapter number from the URL path. Must match the path parameter.
     pub chapter_id: ::std::num::NonZeroU64,
     ///Must be true when mutating the structure (slug, word counts, volume, status) of a finalized chapter. Prose and title edits of a finalized chapter do not require it.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub confirm_structural_edit: ::std::option::Option<bool>,
     pub set: NexusOutlinePatchChapterSet,
     ///Work identifier from the URL path. Must match the path parameter.
@@ -174,7 +174,7 @@ pub struct OutlinePatchChapterRequest {
 }
 impl OutlinePatchChapterRequest {
     pub fn builder() -> builder::OutlinePatchChapterRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -213,13 +213,13 @@ pub mod builder {
     impl ::std::default::Default for NexusOutlinePatchChapterSet {
         fn default() -> Self {
             Self {
-                actual_word_count: Ok(Default::default()),
-                content: Ok(Default::default()),
-                planned_word_count: Ok(Default::default()),
-                slug: Ok(Default::default()),
-                status: Ok(Default::default()),
-                title: Ok(Default::default()),
-                volume: Ok(Default::default()),
+                actual_word_count: Ok(::std::default::Default::default()),
+                content: Ok(::std::default::Default::default()),
+                planned_word_count: Ok(::std::default::Default::default()),
+                slug: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
+                title: Ok(::std::default::Default::default()),
+                volume: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -357,7 +357,7 @@ pub mod builder {
             Self {
                 base_revision: Err("no value supplied for base_revision".to_string()),
                 chapter_id: Err("no value supplied for chapter_id".to_string()),
-                confirm_structural_edit: Ok(Default::default()),
+                confirm_structural_edit: Ok(::std::default::Default::default()),
                 set: Err("no value supplied for set".to_string()),
                 work_id: Err("no value supplied for work_id".to_string()),
             }

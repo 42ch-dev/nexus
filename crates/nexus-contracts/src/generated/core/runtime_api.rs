@@ -11,7 +11,7 @@ pub struct RuntimeApi {
 }
 impl RuntimeApi {
     pub fn builder() -> builder::RuntimeApi {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`stopped`: cleanup is confirmed and the discovery record was removed by the owning service. `stopping`: the stop was accepted and the service is draining; poll runtime health for liveness.
@@ -33,6 +33,22 @@ pub enum RuntimeApiStatus {
     #[serde(rename = "stopping")]
     Stopping,
 }
+impl ::std::convert::TryFrom<&str> for RuntimeApiStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RuntimeApiStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for RuntimeApiStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -51,22 +67,6 @@ impl ::std::str::FromStr for RuntimeApiStatus {
             "stopping" => Ok(Self::Stopping),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for RuntimeApiStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for RuntimeApiStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.

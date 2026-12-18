@@ -7,28 +7,28 @@
 #[serde(deny_unknown_fields)]
 pub struct AddKnowledgeEntryRequest {
     ///Closed author audience for holder governance. Omitted means in-scope shared (no holder, no disclosure); explicit "shared" is the same. A private audience resolves against the admitted identity: the author never supplies a holder id or a management flag.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub audience: ::std::option::Option<AddKnowledgeEntryRequestAudience>,
     ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<AddKnowledgeEntryRequestBindingId>,
     ///KnowledgeEntry content type (data-model-v1.md §5.5). V1.54 P1: added game-bible variants (species, faction, magic_system, technology, deity, level, economy_tier). V1.55 P3: added script variants (dialogue, beat, act). V1.123 P1: added era (cross-profile world-shape marker for Brief layer).
     pub block_type: AddKnowledgeEntryRequestBlockType,
     pub canonical_name: AddKnowledgeEntryRequestCanonicalName,
     ///Character ID (lowercase prefix chr_ and exactly 32 hex characters)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub character_id: ::std::option::Option<AddKnowledgeEntryRequestCharacterId>,
     pub owner_kind: AddKnowledgeEntryRequestOwnerKind,
     ///Optional authored summary for Character/binding owners; writes body.summary atomically. Rejected on World-owned create.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub summary: ::std::option::Option<AddKnowledgeEntryRequestSummary>,
     ///World ID (prefix: 'wld_')
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_id: ::std::option::Option<AddKnowledgeEntryRequestWorldId>,
 }
 impl AddKnowledgeEntryRequest {
     pub fn builder() -> builder::AddKnowledgeEntryRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Closed author audience for holder governance. Omitted means in-scope shared (no holder, no disclosure); explicit "shared" is the same. A private audience resolves against the admitted identity: the author never supplies a holder id or a management flag.
@@ -57,7 +57,7 @@ for AddKnowledgeEntryRequestAudience {
 pub struct AddKnowledgeEntryRequestAudienceCharacterPrivate(::std::string::String);
 impl ::std::ops::Deref for AddKnowledgeEntryRequestAudienceCharacterPrivate {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -65,14 +65,6 @@ impl ::std::convert::From<AddKnowledgeEntryRequestAudienceCharacterPrivate>
 for ::std::string::String {
     fn from(value: AddKnowledgeEntryRequestAudienceCharacterPrivate) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for AddKnowledgeEntryRequestAudienceCharacterPrivate {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for AddKnowledgeEntryRequestAudienceCharacterPrivate {
@@ -97,6 +89,14 @@ for AddKnowledgeEntryRequestAudienceCharacterPrivate {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for AddKnowledgeEntryRequestAudienceCharacterPrivate {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de>
 for AddKnowledgeEntryRequestAudienceCharacterPrivate {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
@@ -117,21 +117,13 @@ for AddKnowledgeEntryRequestAudienceCharacterPrivate {
 pub struct AddKnowledgeEntryRequestBindingId(::std::string::String);
 impl ::std::ops::Deref for AddKnowledgeEntryRequestBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<AddKnowledgeEntryRequestBindingId> for ::std::string::String {
     fn from(value: AddKnowledgeEntryRequestBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for AddKnowledgeEntryRequestBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for AddKnowledgeEntryRequestBindingId {
@@ -154,6 +146,14 @@ for AddKnowledgeEntryRequestBindingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for AddKnowledgeEntryRequestBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for AddKnowledgeEntryRequestBindingId {
@@ -222,6 +222,23 @@ pub enum AddKnowledgeEntryRequestBlockType {
     #[serde(rename = "era")]
     Era,
 }
+impl ::std::convert::TryFrom<&str> for AddKnowledgeEntryRequestBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for AddKnowledgeEntryRequestBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for AddKnowledgeEntryRequestBlockType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -276,30 +293,13 @@ impl ::std::str::FromStr for AddKnowledgeEntryRequestBlockType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for AddKnowledgeEntryRequestBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for AddKnowledgeEntryRequestBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`AddKnowledgeEntryRequestCanonicalName`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct AddKnowledgeEntryRequestCanonicalName(::std::string::String);
 impl ::std::ops::Deref for AddKnowledgeEntryRequestCanonicalName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -309,24 +309,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for AddKnowledgeEntryRequestCanonicalName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for AddKnowledgeEntryRequestCanonicalName {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 256usize {
-            return Err("longer than 256 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -338,6 +330,14 @@ for AddKnowledgeEntryRequestCanonicalName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for AddKnowledgeEntryRequestCanonicalName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for AddKnowledgeEntryRequestCanonicalName {
@@ -359,7 +359,7 @@ impl<'de> ::serde::Deserialize<'de> for AddKnowledgeEntryRequestCanonicalName {
 pub struct AddKnowledgeEntryRequestCharacterId(::std::string::String);
 impl ::std::ops::Deref for AddKnowledgeEntryRequestCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -367,14 +367,6 @@ impl ::std::convert::From<AddKnowledgeEntryRequestCharacterId>
 for ::std::string::String {
     fn from(value: AddKnowledgeEntryRequestCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for AddKnowledgeEntryRequestCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for AddKnowledgeEntryRequestCharacterId {
@@ -397,6 +389,14 @@ for AddKnowledgeEntryRequestCharacterId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for AddKnowledgeEntryRequestCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for AddKnowledgeEntryRequestCharacterId {
@@ -433,6 +433,23 @@ pub enum AddKnowledgeEntryRequestOwnerKind {
     #[serde(rename = "actor_world_binding")]
     ActorWorldBinding,
 }
+impl ::std::convert::TryFrom<&str> for AddKnowledgeEntryRequestOwnerKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for AddKnowledgeEntryRequestOwnerKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for AddKnowledgeEntryRequestOwnerKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -455,44 +472,19 @@ impl ::std::str::FromStr for AddKnowledgeEntryRequestOwnerKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for AddKnowledgeEntryRequestOwnerKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for AddKnowledgeEntryRequestOwnerKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Optional authored summary for Character/binding owners; writes body.summary atomically. Rejected on World-owned create.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct AddKnowledgeEntryRequestSummary(::std::string::String);
 impl ::std::ops::Deref for AddKnowledgeEntryRequestSummary {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<AddKnowledgeEntryRequestSummary> for ::std::string::String {
     fn from(value: AddKnowledgeEntryRequestSummary) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for AddKnowledgeEntryRequestSummary {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for AddKnowledgeEntryRequestSummary {
@@ -514,6 +506,14 @@ impl ::std::convert::TryFrom<::std::string::String> for AddKnowledgeEntryRequest
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for AddKnowledgeEntryRequestSummary {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for AddKnowledgeEntryRequestSummary {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -533,21 +533,13 @@ impl<'de> ::serde::Deserialize<'de> for AddKnowledgeEntryRequestSummary {
 pub struct AddKnowledgeEntryRequestWorldId(::std::string::String);
 impl ::std::ops::Deref for AddKnowledgeEntryRequestWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<AddKnowledgeEntryRequestWorldId> for ::std::string::String {
     fn from(value: AddKnowledgeEntryRequestWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for AddKnowledgeEntryRequestWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for AddKnowledgeEntryRequestWorldId {
@@ -569,6 +561,14 @@ impl ::std::convert::TryFrom<::std::string::String> for AddKnowledgeEntryRequest
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for AddKnowledgeEntryRequestWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for AddKnowledgeEntryRequestWorldId {
@@ -624,14 +624,14 @@ pub mod builder {
     impl ::std::default::Default for AddKnowledgeEntryRequest {
         fn default() -> Self {
             Self {
-                audience: Ok(Default::default()),
-                binding_id: Ok(Default::default()),
+                audience: Ok(::std::default::Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
                 block_type: Err("no value supplied for block_type".to_string()),
                 canonical_name: Err("no value supplied for canonical_name".to_string()),
-                character_id: Ok(Default::default()),
+                character_id: Ok(::std::default::Default::default()),
                 owner_kind: Err("no value supplied for owner_kind".to_string()),
-                summary: Ok(Default::default()),
-                world_id: Ok(Default::default()),
+                summary: Ok(::std::default::Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

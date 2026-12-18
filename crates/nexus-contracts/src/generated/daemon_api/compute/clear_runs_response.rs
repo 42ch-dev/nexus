@@ -11,7 +11,7 @@ pub struct ClearRunsResponse {
 }
 impl ClearRunsResponse {
     pub fn builder() -> builder::ClearRunsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

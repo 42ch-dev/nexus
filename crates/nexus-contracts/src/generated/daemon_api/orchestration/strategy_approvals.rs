@@ -17,7 +17,7 @@ pub struct StrategyApproval {
 }
 impl StrategyApproval {
     pub fn builder() -> builder::StrategyApproval {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Approval identity; the value a client compares with the current apply's and the newest approval's `approval_id`.
@@ -26,21 +26,13 @@ impl StrategyApproval {
 pub struct StrategyApprovalApprovalId(::std::string::String);
 impl ::std::ops::Deref for StrategyApprovalApprovalId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<StrategyApprovalApprovalId> for ::std::string::String {
     fn from(value: StrategyApprovalApprovalId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for StrategyApprovalApprovalId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for StrategyApprovalApprovalId {
@@ -62,6 +54,14 @@ impl ::std::convert::TryFrom<::std::string::String> for StrategyApprovalApproval
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for StrategyApprovalApprovalId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for StrategyApprovalApprovalId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -81,21 +81,13 @@ impl<'de> ::serde::Deserialize<'de> for StrategyApprovalApprovalId {
 pub struct StrategyApprovalContentHash(::std::string::String);
 impl ::std::ops::Deref for StrategyApprovalContentHash {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<StrategyApprovalContentHash> for ::std::string::String {
     fn from(value: StrategyApprovalContentHash) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for StrategyApprovalContentHash {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for StrategyApprovalContentHash {
@@ -115,6 +107,14 @@ impl ::std::convert::TryFrom<::std::string::String> for StrategyApprovalContentH
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for StrategyApprovalContentHash {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for StrategyApprovalContentHash {
@@ -139,7 +139,7 @@ pub struct StrategyApprovals {
 }
 impl StrategyApprovals {
     pub fn builder() -> builder::StrategyApprovals {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

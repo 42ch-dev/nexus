@@ -25,7 +25,7 @@ pub struct ExecutionProjection {
 }
 impl ExecutionProjection {
     pub fn builder() -> builder::ExecutionProjection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ExecutionProjectionAllowedActionsItem`
@@ -53,6 +53,23 @@ pub enum ExecutionProjectionAllowedActionsItem {
     #[serde(rename = "new_run")]
     NewRun,
 }
+impl ::std::convert::TryFrom<&str> for ExecutionProjectionAllowedActionsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for ExecutionProjectionAllowedActionsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ExecutionProjectionAllowedActionsItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -77,23 +94,6 @@ impl ::std::str::FromStr for ExecutionProjectionAllowedActionsItem {
             "new_run" => Ok(Self::NewRun),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ExecutionProjectionAllowedActionsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for ExecutionProjectionAllowedActionsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Shared A7 recovery classification.
@@ -129,6 +129,23 @@ pub enum ExecutionProjectionRecoveryClass {
     #[serde(rename = "unreadable")]
     Unreadable,
 }
+impl ::std::convert::TryFrom<&str> for ExecutionProjectionRecoveryClass {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for ExecutionProjectionRecoveryClass {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ExecutionProjectionRecoveryClass {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -163,23 +180,6 @@ impl ::std::str::FromStr for ExecutionProjectionRecoveryClass {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ExecutionProjectionRecoveryClass {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for ExecutionProjectionRecoveryClass {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Current durable A4 human wait, if any.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -188,14 +188,14 @@ pub struct ExecutionProjectionWait {
     pub child_session_id: ::std::option::Option<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub child_task_id: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub kind: ::std::option::Option<::std::string::String>,
     pub task_id: ::std::string::String,
     pub wait_id: ::std::string::String,
 }
 impl ExecutionProjectionWait {
     pub fn builder() -> builder::ExecutionProjectionWait {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -233,11 +233,11 @@ pub mod builder {
                 allowed_actions: Err(
                     "no value supplied for allowed_actions".to_string(),
                 ),
-                execution_version: Ok(Default::default()),
-                reason_code: Ok(Default::default()),
+                execution_version: Ok(::std::default::Default::default()),
+                reason_code: Ok(::std::default::Default::default()),
                 recovery_class: Err("no value supplied for recovery_class".to_string()),
-                state_revision: Ok(Default::default()),
-                wait: Ok(Default::default()),
+                state_revision: Ok(::std::default::Default::default()),
+                wait: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -364,9 +364,9 @@ pub mod builder {
     impl ::std::default::Default for ExecutionProjectionWait {
         fn default() -> Self {
             Self {
-                child_session_id: Ok(Default::default()),
-                child_task_id: Ok(Default::default()),
-                kind: Ok(Default::default()),
+                child_session_id: Ok(::std::default::Default::default()),
+                child_task_id: Ok(::std::default::Default::default()),
+                kind: Ok(::std::default::Default::default()),
                 task_id: Err("no value supplied for task_id".to_string()),
                 wait_id: Err("no value supplied for wait_id".to_string()),
             }

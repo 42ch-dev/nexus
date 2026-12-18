@@ -11,7 +11,7 @@ pub struct WorkInspirationPromoteResponse {
 }
 impl WorkInspirationPromoteResponse {
     pub fn builder() -> builder::WorkInspirationPromoteResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

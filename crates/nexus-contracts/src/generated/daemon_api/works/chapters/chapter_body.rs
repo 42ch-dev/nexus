@@ -21,7 +21,7 @@ pub struct ChapterBody {
 }
 impl ChapterBody {
     pub fn builder() -> builder::ChapterBody {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -46,7 +46,7 @@ pub mod builder {
                 body_path: Err("no value supplied for body_path".to_string()),
                 chapter: Err("no value supplied for chapter".to_string()),
                 content: Err("no value supplied for content".to_string()),
-                frontmatter: Ok(Default::default()),
+                frontmatter: Ok(::std::default::Default::default()),
                 read_only: Err("no value supplied for read_only".to_string()),
                 updated_at: Err("no value supplied for updated_at".to_string()),
                 volume: Err("no value supplied for volume".to_string()),

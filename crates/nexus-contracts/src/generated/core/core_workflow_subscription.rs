@@ -11,7 +11,7 @@ pub struct CoreWorkflowSubscription {
 }
 impl CoreWorkflowSubscription {
     pub fn builder() -> builder::CoreWorkflowSubscription {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Opaque environment-local subscription UUID. Release it on disconnect so the run's subscriber permit is freed.
@@ -20,7 +20,7 @@ impl CoreWorkflowSubscription {
 pub struct CoreWorkflowSubscriptionSubscriptionId(::std::string::String);
 impl ::std::ops::Deref for CoreWorkflowSubscriptionSubscriptionId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -28,14 +28,6 @@ impl ::std::convert::From<CoreWorkflowSubscriptionSubscriptionId>
 for ::std::string::String {
     fn from(value: CoreWorkflowSubscriptionSubscriptionId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreWorkflowSubscriptionSubscriptionId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreWorkflowSubscriptionSubscriptionId {
@@ -56,6 +48,14 @@ for CoreWorkflowSubscriptionSubscriptionId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreWorkflowSubscriptionSubscriptionId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreWorkflowSubscriptionSubscriptionId {

@@ -13,7 +13,7 @@ pub struct AddScheduleRequest {
         AddScheduleRequestAgentBindingsValue,
     >,
     ///Concurrency mode for this schedule.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub concurrency: ::std::option::Option<NexusScheduleConcurrencyRequest>,
     ///Creator ID that owns this schedule.
     pub creator_id: ::std::string::String,
@@ -21,42 +21,42 @@ pub struct AddScheduleRequest {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub depends_on: ::std::vec::Vec<::std::string::String>,
     ///When true, bypass preset gate evaluation. Requires reason.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub force_gates: ::std::option::Option<bool>,
     ///Structured input context for the preset (key-value pairs).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub input: ::std::option::Option<::serde_json::Value>,
     ///Human-readable label for this schedule run.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub label: ::std::option::Option<::std::string::String>,
     ///Preset ID to run (e.g. novel-writing, game-bible, script-writing).
     pub preset_id: ::std::string::String,
     ///Audit reason for force_gates (required when force_gates is true).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub reason: ::std::option::Option<::std::string::String>,
     ///Unix timestamp string for deferred execution.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub scheduled_at: ::std::option::Option<::std::string::String>,
     ///Optional seed text for the preset's initial context.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub seed: ::std::option::Option<::std::string::String>,
 }
 impl AddScheduleRequest {
     pub fn builder() -> builder::AddScheduleRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`AddScheduleRequestAgentBindingsValue`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct AddScheduleRequestAgentBindingsValue {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub model: ::std::option::Option<::std::string::String>,
     pub provider_id: ::std::string::String,
 }
 impl AddScheduleRequestAgentBindingsValue {
     pub fn builder() -> builder::AddScheduleRequestAgentBindingsValue {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Concurrency mode for this schedule.
@@ -80,6 +80,22 @@ pub enum NexusScheduleConcurrencyRequest {
     #[serde(rename = "parallel_any")]
     ParallelAny,
 }
+impl ::std::convert::TryFrom<&str> for NexusScheduleConcurrencyRequest {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusScheduleConcurrencyRequest {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusScheduleConcurrencyRequest {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -100,22 +116,6 @@ impl ::std::str::FromStr for NexusScheduleConcurrencyRequest {
             "parallel_any" => Ok(Self::ParallelAny),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for NexusScheduleConcurrencyRequest {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusScheduleConcurrencyRequest {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -167,17 +167,17 @@ pub mod builder {
     impl ::std::default::Default for AddScheduleRequest {
         fn default() -> Self {
             Self {
-                agent_bindings: Ok(Default::default()),
-                concurrency: Ok(Default::default()),
+                agent_bindings: Ok(::std::default::Default::default()),
+                concurrency: Ok(::std::default::Default::default()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
-                depends_on: Ok(Default::default()),
-                force_gates: Ok(Default::default()),
-                input: Ok(Default::default()),
-                label: Ok(Default::default()),
+                depends_on: Ok(::std::default::Default::default()),
+                force_gates: Ok(::std::default::Default::default()),
+                input: Ok(::std::default::Default::default()),
+                label: Ok(::std::default::Default::default()),
                 preset_id: Err("no value supplied for preset_id".to_string()),
-                reason: Ok(Default::default()),
-                scheduled_at: Ok(Default::default()),
-                seed: Ok(Default::default()),
+                reason: Ok(::std::default::Default::default()),
+                scheduled_at: Ok(::std::default::Default::default()),
+                seed: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -362,7 +362,7 @@ pub mod builder {
     impl ::std::default::Default for AddScheduleRequestAgentBindingsValue {
         fn default() -> Self {
             Self {
-                model: Ok(Default::default()),
+                model: Ok(::std::default::Default::default()),
                 provider_id: Err("no value supplied for provider_id".to_string()),
             }
         }

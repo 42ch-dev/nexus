@@ -10,7 +10,7 @@ pub struct WorldKbValidationError {
 }
 impl WorldKbValidationError {
     pub fn builder() -> builder::WorldKbValidationError {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`WorldKbValidationErrorValidationSummary`
@@ -24,7 +24,7 @@ pub struct WorldKbValidationErrorValidationSummary {
 }
 impl WorldKbValidationErrorValidationSummary {
     pub fn builder() -> builder::WorldKbValidationErrorValidationSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

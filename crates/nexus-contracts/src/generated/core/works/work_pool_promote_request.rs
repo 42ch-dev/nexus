@@ -6,13 +6,13 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorkPoolPromoteRequest {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub set_default: ::std::option::Option<bool>,
     pub work_id: WorkPoolPromoteRequestWorkId,
 }
 impl WorkPoolPromoteRequest {
     pub fn builder() -> builder::WorkPoolPromoteRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`WorkPoolPromoteRequestWorkId`
@@ -21,21 +21,13 @@ impl WorkPoolPromoteRequest {
 pub struct WorkPoolPromoteRequestWorkId(::std::string::String);
 impl ::std::ops::Deref for WorkPoolPromoteRequestWorkId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorkPoolPromoteRequestWorkId> for ::std::string::String {
     fn from(value: WorkPoolPromoteRequestWorkId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorkPoolPromoteRequestWorkId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorkPoolPromoteRequestWorkId {
@@ -55,6 +47,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorkPoolPromoteRequestWo
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorkPoolPromoteRequestWorkId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorkPoolPromoteRequestWorkId {
@@ -86,7 +86,7 @@ pub mod builder {
     impl ::std::default::Default for WorkPoolPromoteRequest {
         fn default() -> Self {
             Self {
-                set_default: Ok(Default::default()),
+                set_default: Ok(::std::default::Default::default()),
                 work_id: Err("no value supplied for work_id".to_string()),
             }
         }

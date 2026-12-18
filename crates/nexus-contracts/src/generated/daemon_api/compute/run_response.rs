@@ -20,19 +20,19 @@ pub struct NexusComputeOutputEnvelope {
 }
 impl NexusComputeOutputEnvelope {
     pub fn builder() -> builder::NexusComputeOutputEnvelope {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Module-declared freeform report. kind discriminates the payload; remaining fields are module-specific (combat -> casualties, economy -> market_prices). Kept open (additionalProperties: true) per the V1 envelope decision (compass Q8).
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct NexusComputeOutputEnvelopeBattleReport {
     ///Discriminator identifying the report shape (e.g. 'combat' for casualties, 'economy' for market_prices). Consumers switch on this to interpret the freeform fields.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub kind: ::std::option::Option<NexusComputeOutputEnvelopeBattleReportKind>,
 }
 impl NexusComputeOutputEnvelopeBattleReport {
     pub fn builder() -> builder::NexusComputeOutputEnvelopeBattleReport {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Discriminator identifying the report shape (e.g. 'combat' for casualties, 'economy' for market_prices). Consumers switch on this to interpret the freeform fields.
@@ -41,7 +41,7 @@ impl NexusComputeOutputEnvelopeBattleReport {
 pub struct NexusComputeOutputEnvelopeBattleReportKind(::std::string::String);
 impl ::std::ops::Deref for NexusComputeOutputEnvelopeBattleReportKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -49,14 +49,6 @@ impl ::std::convert::From<NexusComputeOutputEnvelopeBattleReportKind>
 for ::std::string::String {
     fn from(value: NexusComputeOutputEnvelopeBattleReportKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusComputeOutputEnvelopeBattleReportKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusComputeOutputEnvelopeBattleReportKind {
@@ -77,6 +69,14 @@ for NexusComputeOutputEnvelopeBattleReportKind {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusComputeOutputEnvelopeBattleReportKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusComputeOutputEnvelopeBattleReportKind {
@@ -101,15 +101,15 @@ pub struct NexusComputeOutputEnvelopeStateDeltaItem {
     ///Dotted state path within the target KnowledgeEntry body (e.g. 'character.current_hp'). Resolution semantics are finalized in P3 (state delta merge).
     pub path: NexusComputeOutputEnvelopeStateDeltaItemPath,
     ///KnowledgeEntry entry_id the delta applies to (opaque string per spoke knowledge-entry.schema.json). When omitted, the host applies the delta to the entry implied by the capability context.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target_key_block_id: ::std::option::Option<::std::string::String>,
     ///Value for set, or numeric delta for add/sub. Untyped (any JSON) to allow module-declared state shapes.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub value: ::std::option::Option<::serde_json::Value>,
 }
 impl NexusComputeOutputEnvelopeStateDeltaItem {
     pub fn builder() -> builder::NexusComputeOutputEnvelopeStateDeltaItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Delta operation: add (increment numeric), sub (decrement numeric), set (replace value). Applied to nested state paths on computable KnowledgeEntry bodies (compass Q5, e.g. character.current_hp).
@@ -133,6 +133,23 @@ pub enum NexusComputeOutputEnvelopeStateDeltaItemOp {
     #[serde(rename = "set")]
     Set,
 }
+impl ::std::convert::TryFrom<&str> for NexusComputeOutputEnvelopeStateDeltaItemOp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusComputeOutputEnvelopeStateDeltaItemOp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusComputeOutputEnvelopeStateDeltaItemOp {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -155,30 +172,13 @@ impl ::std::str::FromStr for NexusComputeOutputEnvelopeStateDeltaItemOp {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusComputeOutputEnvelopeStateDeltaItemOp {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusComputeOutputEnvelopeStateDeltaItemOp {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Dotted state path within the target KnowledgeEntry body (e.g. 'character.current_hp'). Resolution semantics are finalized in P3 (state delta merge).
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusComputeOutputEnvelopeStateDeltaItemPath(::std::string::String);
 impl ::std::ops::Deref for NexusComputeOutputEnvelopeStateDeltaItemPath {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -186,14 +186,6 @@ impl ::std::convert::From<NexusComputeOutputEnvelopeStateDeltaItemPath>
 for ::std::string::String {
     fn from(value: NexusComputeOutputEnvelopeStateDeltaItemPath) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusComputeOutputEnvelopeStateDeltaItemPath {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusComputeOutputEnvelopeStateDeltaItemPath {
@@ -214,6 +206,14 @@ for NexusComputeOutputEnvelopeStateDeltaItemPath {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusComputeOutputEnvelopeStateDeltaItemPath {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusComputeOutputEnvelopeStateDeltaItemPath {
@@ -243,7 +243,7 @@ pub struct NexusErrorResponse {
 }
 impl NexusErrorResponse {
     pub fn builder() -> builder::NexusErrorResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///TimelineEvent - a canonical event on the world timeline with causality and sequence. Aligned with data-model-v1.md §5.6.
@@ -267,24 +267,24 @@ pub struct NexusTimelineEvent {
     ///Sequence number within the branch
     pub sequence_no: u64,
     ///SyncCommand that triggered this event
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub source_command_id: ::std::option::Option<NexusTimelineEventSourceCommandId>,
     ///Event status
     pub status: NexusTimelineEventStatus,
     ///Event summary
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub summary: ::std::option::Option<::std::string::String>,
     ///Unique TimelineEvent identifier
     pub timeline_event_id: NexusTimelineEventTimelineEventId,
     ///Event title
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<NexusTimelineEventTitle>,
     ///World this event belongs to
     pub world_id: NexusTimelineEventWorldId,
 }
 impl NexusTimelineEvent {
     pub fn builder() -> builder::NexusTimelineEvent {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///TimelineEvent ID (prefix: 'evt_')
@@ -293,7 +293,7 @@ impl NexusTimelineEvent {
 pub struct NexusTimelineEventCausedByEventIdsItem(::std::string::String);
 impl ::std::ops::Deref for NexusTimelineEventCausedByEventIdsItem {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -301,14 +301,6 @@ impl ::std::convert::From<NexusTimelineEventCausedByEventIdsItem>
 for ::std::string::String {
     fn from(value: NexusTimelineEventCausedByEventIdsItem) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusTimelineEventCausedByEventIdsItem {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusTimelineEventCausedByEventIdsItem {
@@ -331,6 +323,14 @@ for NexusTimelineEventCausedByEventIdsItem {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusTimelineEventCausedByEventIdsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusTimelineEventCausedByEventIdsItem {
@@ -371,6 +371,22 @@ pub enum NexusTimelineEventEventType {
     #[serde(rename = "publish_marker")]
     PublishMarker,
 }
+impl ::std::convert::TryFrom<&str> for NexusTimelineEventEventType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusTimelineEventEventType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusTimelineEventEventType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -397,43 +413,19 @@ impl ::std::str::FromStr for NexusTimelineEventEventType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusTimelineEventEventType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusTimelineEventEventType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///SyncCommand that triggered this event
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusTimelineEventSourceCommandId(::std::string::String);
 impl ::std::ops::Deref for NexusTimelineEventSourceCommandId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusTimelineEventSourceCommandId> for ::std::string::String {
     fn from(value: NexusTimelineEventSourceCommandId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusTimelineEventSourceCommandId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusTimelineEventSourceCommandId {
@@ -456,6 +448,14 @@ for NexusTimelineEventSourceCommandId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusTimelineEventSourceCommandId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusTimelineEventSourceCommandId {
@@ -492,6 +492,22 @@ pub enum NexusTimelineEventStatus {
     #[serde(rename = "rejected")]
     Rejected,
 }
+impl ::std::convert::TryFrom<&str> for NexusTimelineEventStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusTimelineEventStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusTimelineEventStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -514,43 +530,19 @@ impl ::std::str::FromStr for NexusTimelineEventStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusTimelineEventStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusTimelineEventStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Unique TimelineEvent identifier
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusTimelineEventTimelineEventId(::std::string::String);
 impl ::std::ops::Deref for NexusTimelineEventTimelineEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusTimelineEventTimelineEventId> for ::std::string::String {
     fn from(value: NexusTimelineEventTimelineEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusTimelineEventTimelineEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusTimelineEventTimelineEventId {
@@ -575,6 +567,14 @@ for NexusTimelineEventTimelineEventId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusTimelineEventTimelineEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusTimelineEventTimelineEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -594,7 +594,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusTimelineEventTimelineEventId {
 pub struct NexusTimelineEventTitle(::std::string::String);
 impl ::std::ops::Deref for NexusTimelineEventTitle {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -603,24 +603,16 @@ impl ::std::convert::From<NexusTimelineEventTitle> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for NexusTimelineEventTitle {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for NexusTimelineEventTitle {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 200usize {
-            return Err("longer than 200 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 200usize {
+            return Err("longer than 200 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -631,6 +623,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusTimelineEventTitle 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusTimelineEventTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusTimelineEventTitle {
@@ -652,21 +652,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusTimelineEventTitle {
 pub struct NexusTimelineEventWorldId(::std::string::String);
 impl ::std::ops::Deref for NexusTimelineEventWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusTimelineEventWorldId> for ::std::string::String {
     fn from(value: NexusTimelineEventWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusTimelineEventWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusTimelineEventWorldId {
@@ -690,6 +682,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusTimelineEventWorldI
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusTimelineEventWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusTimelineEventWorldId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -709,13 +709,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusTimelineEventWorldId {
 pub struct RunResponse {
     ///ISO 8601 UTC timestamp of run creation.
     pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub error: ::std::option::Option<NexusErrorResponse>,
     ///Module that was invoked.
     pub module_id: ::std::string::String,
     ///Version of the module at invocation time.
     pub module_version: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub proposals: ::std::option::Option<NexusComputeOutputEnvelope>,
     ///Unique run identifier (run_<uuid>) for subsequent Accept/Discard/detail operations.
     pub run_id: ::std::string::String,
@@ -727,7 +727,7 @@ pub struct RunResponse {
 }
 impl RunResponse {
     pub fn builder() -> builder::RunResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Run outcome: succeeded (proposals available for review) or failed (error populated).
@@ -749,6 +749,22 @@ pub enum RunResponseStatus {
     #[serde(rename = "failed")]
     Failed,
 }
+impl ::std::convert::TryFrom<&str> for RunResponseStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RunResponseStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for RunResponseStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -767,22 +783,6 @@ impl ::std::str::FromStr for RunResponseStatus {
             "failed" => Ok(Self::Failed),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for RunResponseStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for RunResponseStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -928,7 +928,7 @@ pub mod builder {
     impl ::std::default::Default for NexusComputeOutputEnvelopeBattleReport {
         fn default() -> Self {
             Self {
-                kind: Ok(Default::default()),
+                kind: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -985,8 +985,8 @@ pub mod builder {
             Self {
                 op: Err("no value supplied for op".to_string()),
                 path: Err("no value supplied for path".to_string()),
-                target_key_block_id: Ok(Default::default()),
-                value: Ok(Default::default()),
+                target_key_block_id: Ok(::std::default::Default::default()),
+                value: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -1078,7 +1078,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 code: Err("no value supplied for code".to_string()),
-                details: Ok(Default::default()),
+                details: Ok(::std::default::Default::default()),
                 message: Err("no value supplied for message".to_string()),
             }
         }
@@ -1194,20 +1194,20 @@ pub mod builder {
     impl ::std::default::Default for NexusTimelineEvent {
         fn default() -> Self {
             Self {
-                affected_key_block_ids: Ok(Default::default()),
+                affected_key_block_ids: Ok(::std::default::Default::default()),
                 branch_id: Err("no value supplied for branch_id".to_string()),
-                caused_by_event_ids: Ok(Default::default()),
+                caused_by_event_ids: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 event_type: Err("no value supplied for event_type".to_string()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 sequence_no: Err("no value supplied for sequence_no".to_string()),
-                source_command_id: Ok(Default::default()),
+                source_command_id: Ok(::std::default::Default::default()),
                 status: Err("no value supplied for status".to_string()),
-                summary: Ok(Default::default()),
+                summary: Ok(::std::default::Default::default()),
                 timeline_event_id: Err(
                     "no value supplied for timeline_event_id".to_string(),
                 ),
-                title: Ok(Default::default()),
+                title: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }
@@ -1444,13 +1444,13 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 created_at: Err("no value supplied for created_at".to_string()),
-                error: Ok(Default::default()),
+                error: Ok(::std::default::Default::default()),
                 module_id: Err("no value supplied for module_id".to_string()),
                 module_version: Err("no value supplied for module_version".to_string()),
-                proposals: Ok(Default::default()),
+                proposals: Ok(::std::default::Default::default()),
                 run_id: Err("no value supplied for run_id".to_string()),
                 status: Err("no value supplied for status".to_string()),
-                truncated: Ok(Default::default()),
+                truncated: Ok(::std::default::Default::default()),
             }
         }
     }

@@ -9,14 +9,14 @@ pub struct CreateForkRequest {
     ///The event on the parent branch that is the fork point (branch head after which the new branch diverges).
     pub forked_from_event_id: ::std::string::String,
     ///Optional human-readable label for the new fork branch (1-200 chars when present).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub label: ::std::option::Option<CreateForkRequestLabel>,
     ///The branch the new fork diverges from (the world's root branch or an existing fork branch).
     pub parent_branch_id: ::std::string::String,
 }
 impl CreateForkRequest {
     pub fn builder() -> builder::CreateForkRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Optional human-readable label for the new fork branch (1-200 chars when present).
@@ -25,7 +25,7 @@ impl CreateForkRequest {
 pub struct CreateForkRequestLabel(::std::string::String);
 impl ::std::ops::Deref for CreateForkRequestLabel {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -34,24 +34,16 @@ impl ::std::convert::From<CreateForkRequestLabel> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for CreateForkRequestLabel {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for CreateForkRequestLabel {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 200usize {
-            return Err("longer than 200 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 200usize {
+            return Err("longer than 200 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -62,6 +54,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CreateForkRequestLabel {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CreateForkRequestLabel {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CreateForkRequestLabel {
@@ -100,7 +100,7 @@ pub mod builder {
                 forked_from_event_id: Err(
                     "no value supplied for forked_from_event_id".to_string(),
                 ),
-                label: Ok(Default::default()),
+                label: Ok(::std::default::Default::default()),
                 parent_branch_id: Err(
                     "no value supplied for parent_branch_id".to_string(),
                 ),

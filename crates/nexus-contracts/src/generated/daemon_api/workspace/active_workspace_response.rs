@@ -6,7 +6,7 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ActiveWorkspaceResponse {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub creative_root: ::std::option::Option<::std::string::String>,
     pub creator_id: ::std::string::String,
     pub operational_dir: ::std::string::String,
@@ -14,7 +14,7 @@ pub struct ActiveWorkspaceResponse {
 }
 impl ActiveWorkspaceResponse {
     pub fn builder() -> builder::ActiveWorkspaceResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -38,7 +38,7 @@ pub mod builder {
     impl ::std::default::Default for ActiveWorkspaceResponse {
         fn default() -> Self {
             Self {
-                creative_root: Ok(Default::default()),
+                creative_root: Ok(::std::default::Default::default()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
                 operational_dir: Err(
                     "no value supplied for operational_dir".to_string(),

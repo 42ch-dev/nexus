@@ -6,7 +6,7 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateCharacterRequest {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub display_name: ::std::option::Option<UpdateCharacterRequestDisplayName>,
     pub expected_revision: i64,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -18,7 +18,7 @@ pub struct UpdateCharacterRequest {
 }
 impl UpdateCharacterRequest {
     pub fn builder() -> builder::UpdateCharacterRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`UpdateCharacterRequestDisplayName`
@@ -27,21 +27,13 @@ impl UpdateCharacterRequest {
 pub struct UpdateCharacterRequestDisplayName(::std::string::String);
 impl ::std::ops::Deref for UpdateCharacterRequestDisplayName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UpdateCharacterRequestDisplayName> for ::std::string::String {
     fn from(value: UpdateCharacterRequestDisplayName) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UpdateCharacterRequestDisplayName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UpdateCharacterRequestDisplayName {
@@ -60,11 +52,11 @@ impl ::std::convert::TryFrom<&str> for UpdateCharacterRequestDisplayName {
         if value.trim() != value {
             return Err("must be trimmed".into());
         }
-        if value.chars().count() > 120usize {
-            return Err("longer than 120 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 120usize {
+            return Err("longer than 120 characters".into());
         }
         if PATTERN.find(value).is_none() {
             return Err(
@@ -82,6 +74,14 @@ for UpdateCharacterRequestDisplayName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for UpdateCharacterRequestDisplayName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UpdateCharacterRequestDisplayName {
@@ -103,21 +103,13 @@ impl<'de> ::serde::Deserialize<'de> for UpdateCharacterRequestDisplayName {
 pub struct UpdateCharacterRequestImageUri(::std::string::String);
 impl ::std::ops::Deref for UpdateCharacterRequestImageUri {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UpdateCharacterRequestImageUri> for ::std::string::String {
     fn from(value: UpdateCharacterRequestImageUri) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UpdateCharacterRequestImageUri {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UpdateCharacterRequestImageUri {
@@ -137,6 +129,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UpdateCharacterRequestIm
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for UpdateCharacterRequestImageUri {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UpdateCharacterRequestImageUri {
@@ -175,12 +175,12 @@ pub mod builder {
     impl ::std::default::Default for UpdateCharacterRequest {
         fn default() -> Self {
             Self {
-                display_name: Ok(Default::default()),
+                display_name: Ok(::std::default::Default::default()),
                 expected_revision: Err(
                     "no value supplied for expected_revision".to_string(),
                 ),
-                image_uri: Ok(Default::default()),
-                persona: Ok(Default::default()),
+                image_uri: Ok(::std::default::Default::default()),
+                persona: Ok(::std::default::Default::default()),
             }
         }
     }

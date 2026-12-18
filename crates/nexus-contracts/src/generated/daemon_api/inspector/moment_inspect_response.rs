@@ -17,7 +17,7 @@ pub struct MomentInspectResponse {
 }
 impl MomentInspectResponse {
     pub fn builder() -> builder::MomentInspectResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Activation token-budget accounting (chars/4 estimates).
@@ -37,7 +37,7 @@ pub struct MomentInspectResponseBudget {
 }
 impl MomentInspectResponseBudget {
     pub fn builder() -> builder::MomentInspectResponseBudget {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`MomentInspectResponseHygieneItem`
@@ -55,7 +55,7 @@ pub struct MomentInspectResponseHygieneItem {
 }
 impl MomentInspectResponseHygieneItem {
     pub fn builder() -> builder::MomentInspectResponseHygieneItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Spoke assemble-module recipe (unchanged, AC-I3).
@@ -71,7 +71,7 @@ pub struct MomentInspectResponseModules {
 }
 impl MomentInspectResponseModules {
     pub fn builder() -> builder::MomentInspectResponseModules {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`MomentInspectResponseModulesActivationTraceItem`
@@ -89,7 +89,7 @@ pub struct MomentInspectResponseModulesActivationTraceItem {
 }
 impl MomentInspectResponseModulesActivationTraceItem {
     pub fn builder() -> builder::MomentInspectResponseModulesActivationTraceItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`MomentInspectResponseModulesPlacementItem`
@@ -105,7 +105,7 @@ pub struct MomentInspectResponseModulesPlacementItem {
 }
 impl MomentInspectResponseModulesPlacementItem {
     pub fn builder() -> builder::MomentInspectResponseModulesPlacementItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Status/metadata only — the directive body is excluded by construction (AC-I3); "none" + nulls when no directive injected.
@@ -134,7 +134,7 @@ pub struct MomentInspectResponseMomentDirective {
 }
 impl MomentInspectResponseMomentDirective {
     pub fn builder() -> builder::MomentInspectResponseMomentDirective {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`MomentInspectResponseSlotMapItem`
@@ -148,7 +148,7 @@ pub struct MomentInspectResponseSlotMapItem {
 }
 impl MomentInspectResponseSlotMapItem {
     pub fn builder() -> builder::MomentInspectResponseSlotMapItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -180,7 +180,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 budget: Err("no value supplied for budget".to_string()),
-                hygiene: Ok(Default::default()),
+                hygiene: Ok(::std::default::Default::default()),
                 modules: Err("no value supplied for modules".to_string()),
                 moment_directive: Err(
                     "no value supplied for moment_directive".to_string(),

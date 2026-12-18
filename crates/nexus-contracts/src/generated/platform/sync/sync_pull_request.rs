@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct SyncPullRequest {
     ///Return bundles with server delta sequence strictly greater than this cursor (incremental pull).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub after_confirmed_delta_sequence: ::std::option::Option<u64>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
@@ -16,7 +16,7 @@ pub struct SyncPullRequest {
 }
 impl SyncPullRequest {
     pub fn builder() -> builder::SyncPullRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///World ID (prefix: 'wld_')
@@ -25,21 +25,13 @@ impl SyncPullRequest {
 pub struct SyncPullRequestWorldId(::std::string::String);
 impl ::std::ops::Deref for SyncPullRequestWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SyncPullRequestWorldId> for ::std::string::String {
     fn from(value: SyncPullRequestWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SyncPullRequestWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SyncPullRequestWorldId {
@@ -61,6 +53,14 @@ impl ::std::convert::TryFrom<::std::string::String> for SyncPullRequestWorldId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for SyncPullRequestWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SyncPullRequestWorldId {
@@ -96,7 +96,7 @@ pub mod builder {
     impl ::std::default::Default for SyncPullRequest {
         fn default() -> Self {
             Self {
-                after_confirmed_delta_sequence: Ok(Default::default()),
+                after_confirmed_delta_sequence: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }

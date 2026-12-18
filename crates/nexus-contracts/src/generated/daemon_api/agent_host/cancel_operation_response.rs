@@ -11,7 +11,7 @@ pub struct CancelOperationResponse {
 }
 impl CancelOperationResponse {
     pub fn builder() -> builder::CancelOperationResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

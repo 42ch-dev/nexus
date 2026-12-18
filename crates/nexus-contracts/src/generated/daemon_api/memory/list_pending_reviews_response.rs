@@ -11,7 +11,7 @@ pub struct ListPendingReviewsResponse {
 }
 impl ListPendingReviewsResponse {
     pub fn builder() -> builder::ListPendingReviewsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Cursor-based pagination metadata.
@@ -22,12 +22,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///A single pending-review row in list/get responses. Mirrors the `memory_pending_review` table projection 1:1. `task_kind` and `created_at` are always present here (defaults are applied server-side on insert), unlike the create-request where they are optional. `world_id` is nullable.
@@ -40,12 +40,12 @@ pub struct NexusPendingReviewInfo {
     pub raw_digest: ::std::string::String,
     pub session_id: ::std::string::String,
     pub task_kind: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_id: ::std::option::Option<::std::string::String>,
 }
 impl NexusPendingReviewInfo {
     pub fn builder() -> builder::NexusPendingReviewInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -128,7 +128,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -211,7 +211,7 @@ pub mod builder {
                 raw_digest: Err("no value supplied for raw_digest".to_string()),
                 session_id: Err("no value supplied for session_id".to_string()),
                 task_kind: Err("no value supplied for task_kind".to_string()),
-                world_id: Ok(Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

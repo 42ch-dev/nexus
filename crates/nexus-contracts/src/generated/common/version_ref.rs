@@ -15,7 +15,7 @@ pub struct VersionRef {
 }
 impl VersionRef {
     pub fn builder() -> builder::VersionRef {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

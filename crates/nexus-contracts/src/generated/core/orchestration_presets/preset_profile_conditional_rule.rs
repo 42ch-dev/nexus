@@ -11,7 +11,7 @@ pub struct PresetProfileConditionalRule {
 }
 impl PresetProfileConditionalRule {
     pub fn builder() -> builder::PresetProfileConditionalRule {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

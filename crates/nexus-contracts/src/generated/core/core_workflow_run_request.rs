@@ -12,12 +12,12 @@ pub struct CoreWorkflowRunRequest {
     ///Preset identifier to execute.
     pub preset_id: CoreWorkflowRunRequestPresetId,
     ///Optional owning Work id (schedule/chain origin).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub work_id: ::std::option::Option<::std::string::String>,
 }
 impl CoreWorkflowRunRequest {
     pub fn builder() -> builder::CoreWorkflowRunRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Preset identifier to execute.
@@ -26,21 +26,13 @@ impl CoreWorkflowRunRequest {
 pub struct CoreWorkflowRunRequestPresetId(::std::string::String);
 impl ::std::ops::Deref for CoreWorkflowRunRequestPresetId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreWorkflowRunRequestPresetId> for ::std::string::String {
     fn from(value: CoreWorkflowRunRequestPresetId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreWorkflowRunRequestPresetId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreWorkflowRunRequestPresetId {
@@ -60,6 +52,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreWorkflowRunRequestPr
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreWorkflowRunRequestPresetId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreWorkflowRunRequestPresetId {
@@ -95,9 +95,9 @@ pub mod builder {
     impl ::std::default::Default for CoreWorkflowRunRequest {
         fn default() -> Self {
             Self {
-                input: Ok(Default::default()),
+                input: Ok(::std::default::Default::default()),
                 preset_id: Err("no value supplied for preset_id".to_string()),
-                work_id: Ok(Default::default()),
+                work_id: Ok(::std::default::Default::default()),
             }
         }
     }

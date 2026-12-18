@@ -12,7 +12,7 @@ pub struct CoreToolExecuteResponse {
 }
 impl CoreToolExecuteResponse {
     pub fn builder() -> builder::CoreToolExecuteResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

@@ -34,7 +34,7 @@ pub struct CoreOperationReceipt {
 }
 impl CoreOperationReceipt {
     pub fn builder() -> builder::CoreOperationReceipt {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///The consumer lane that owns this receipt (compute Run or Connect invoke).
@@ -56,6 +56,22 @@ pub enum CoreOperationReceiptConsumer {
     #[serde(rename = "connect_invoke")]
     ConnectInvoke,
 }
+impl ::std::convert::TryFrom<&str> for CoreOperationReceiptConsumer {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CoreOperationReceiptConsumer {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreOperationReceiptConsumer {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -76,43 +92,19 @@ impl ::std::str::FromStr for CoreOperationReceiptConsumer {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for CoreOperationReceiptConsumer {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CoreOperationReceiptConsumer {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Durable operation id: `op_` prefix and exactly 32 lowercase hex characters.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct CoreOperationReceiptOperationId(::std::string::String);
 impl ::std::ops::Deref for CoreOperationReceiptOperationId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreOperationReceiptOperationId> for ::std::string::String {
     fn from(value: CoreOperationReceiptOperationId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreOperationReceiptOperationId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreOperationReceiptOperationId {
@@ -136,6 +128,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreOperationReceiptOper
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreOperationReceiptOperationId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreOperationReceiptOperationId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -155,7 +155,7 @@ impl<'de> ::serde::Deserialize<'de> for CoreOperationReceiptOperationId {
 pub struct CoreOperationReceiptRequestFingerprint(::std::string::String);
 impl ::std::ops::Deref for CoreOperationReceiptRequestFingerprint {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -163,14 +163,6 @@ impl ::std::convert::From<CoreOperationReceiptRequestFingerprint>
 for ::std::string::String {
     fn from(value: CoreOperationReceiptRequestFingerprint) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreOperationReceiptRequestFingerprint {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreOperationReceiptRequestFingerprint {
@@ -191,6 +183,14 @@ for CoreOperationReceiptRequestFingerprint {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreOperationReceiptRequestFingerprint {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreOperationReceiptRequestFingerprint {
@@ -231,6 +231,22 @@ pub enum CoreOperationReceiptStatus {
     #[serde(rename = "interrupted")]
     Interrupted,
 }
+impl ::std::convert::TryFrom<&str> for CoreOperationReceiptStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CoreOperationReceiptStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreOperationReceiptStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -257,43 +273,19 @@ impl ::std::str::FromStr for CoreOperationReceiptStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for CoreOperationReceiptStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CoreOperationReceiptStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Consumer-scoped subject: compute Run `run_id`; Connect `<peer_session_id>/<op>`.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct CoreOperationReceiptSubjectId(::std::string::String);
 impl ::std::ops::Deref for CoreOperationReceiptSubjectId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreOperationReceiptSubjectId> for ::std::string::String {
     fn from(value: CoreOperationReceiptSubjectId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreOperationReceiptSubjectId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreOperationReceiptSubjectId {
@@ -313,6 +305,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreOperationReceiptSubj
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreOperationReceiptSubjectId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreOperationReceiptSubjectId {
@@ -379,16 +379,16 @@ pub mod builder {
             Self {
                 consumer: Err("no value supplied for consumer".to_string()),
                 created_at: Err("no value supplied for created_at".to_string()),
-                error_json: Ok(Default::default()),
+                error_json: Ok(::std::default::Default::default()),
                 operation_id: Err("no value supplied for operation_id".to_string()),
                 request_fingerprint: Err(
                     "no value supplied for request_fingerprint".to_string(),
                 ),
-                result_json: Ok(Default::default()),
+                result_json: Ok(::std::default::Default::default()),
                 sequence: Err("no value supplied for sequence".to_string()),
                 status: Err("no value supplied for status".to_string()),
                 subject_id: Err("no value supplied for subject_id".to_string()),
-                terminal_at: Ok(Default::default()),
+                terminal_at: Ok(::std::default::Default::default()),
                 updated_at: Err("no value supplied for updated_at".to_string()),
             }
         }

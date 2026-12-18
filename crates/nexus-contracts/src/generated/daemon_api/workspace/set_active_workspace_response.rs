@@ -11,7 +11,7 @@ pub struct SetActiveWorkspaceResponse {
 }
 impl SetActiveWorkspaceResponse {
     pub fn builder() -> builder::SetActiveWorkspaceResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

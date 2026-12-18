@@ -29,7 +29,7 @@ pub struct PresetProfileResponse {
 }
 impl PresetProfileResponse {
     pub fn builder() -> builder::PresetProfileResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -62,9 +62,9 @@ pub mod builder {
             Self {
                 id: Err("no value supplied for id".to_string()),
                 lanes: Err("no value supplied for lanes".to_string()),
-                required_capabilities: Ok(Default::default()),
-                roles: Ok(Default::default()),
-                signals: Ok(Default::default()),
+                required_capabilities: Ok(::std::default::Default::default()),
+                roles: Ok(::std::default::Default::default()),
+                signals: Ok(::std::default::Default::default()),
                 source_hash: Err("no value supplied for source_hash".to_string()),
                 states: Err("no value supplied for states".to_string()),
                 version: Err("no value supplied for version".to_string()),

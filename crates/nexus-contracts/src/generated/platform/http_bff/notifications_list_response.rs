@@ -8,36 +8,36 @@
 pub struct NotificationsListResponse {
     pub has_more: bool,
     pub items: ::std::vec::Vec<NotificationsListResponseItemsItem>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
 }
 impl NotificationsListResponse {
     pub fn builder() -> builder::NotificationsListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NotificationsListResponseItemsItem`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NotificationsListResponseItemsItem {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub body: ::std::option::Option<NotificationsListResponseItemsItemBody>,
     ///ISO 8601 / RFC 3339 UTC datetime string
     pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
     pub kind: NotificationsListResponseItemsItemKind,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub link_url: ::std::option::Option<NotificationsListResponseItemsItemLinkUrl>,
     pub notification_id: NotificationsListResponseItemsItemNotificationId,
     ///ISO 8601 / RFC 3339 UTC datetime string
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub read_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub title: NotificationsListResponseItemsItemTitle,
 }
 impl NotificationsListResponseItemsItem {
     pub fn builder() -> builder::NotificationsListResponseItemsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NotificationsListResponseItemsItemBody`
@@ -46,7 +46,7 @@ impl NotificationsListResponseItemsItem {
 pub struct NotificationsListResponseItemsItemBody(::std::string::String);
 impl ::std::ops::Deref for NotificationsListResponseItemsItemBody {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -54,14 +54,6 @@ impl ::std::convert::From<NotificationsListResponseItemsItemBody>
 for ::std::string::String {
     fn from(value: NotificationsListResponseItemsItemBody) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NotificationsListResponseItemsItemBody {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NotificationsListResponseItemsItemBody {
@@ -82,6 +74,14 @@ for NotificationsListResponseItemsItemBody {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NotificationsListResponseItemsItemBody {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NotificationsListResponseItemsItemBody {
@@ -122,6 +122,23 @@ pub enum NotificationsListResponseItemsItemKind {
     #[serde(rename = "other")]
     Other,
 }
+impl ::std::convert::TryFrom<&str> for NotificationsListResponseItemsItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NotificationsListResponseItemsItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NotificationsListResponseItemsItemKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -148,30 +165,13 @@ impl ::std::str::FromStr for NotificationsListResponseItemsItemKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NotificationsListResponseItemsItemKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NotificationsListResponseItemsItemKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`NotificationsListResponseItemsItemLinkUrl`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NotificationsListResponseItemsItemLinkUrl(::std::string::String);
 impl ::std::ops::Deref for NotificationsListResponseItemsItemLinkUrl {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -179,14 +179,6 @@ impl ::std::convert::From<NotificationsListResponseItemsItemLinkUrl>
 for ::std::string::String {
     fn from(value: NotificationsListResponseItemsItemLinkUrl) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NotificationsListResponseItemsItemLinkUrl {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NotificationsListResponseItemsItemLinkUrl {
@@ -209,6 +201,14 @@ for NotificationsListResponseItemsItemLinkUrl {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NotificationsListResponseItemsItemLinkUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NotificationsListResponseItemsItemLinkUrl {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -228,7 +228,7 @@ impl<'de> ::serde::Deserialize<'de> for NotificationsListResponseItemsItemLinkUr
 pub struct NotificationsListResponseItemsItemNotificationId(::std::string::String);
 impl ::std::ops::Deref for NotificationsListResponseItemsItemNotificationId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -236,14 +236,6 @@ impl ::std::convert::From<NotificationsListResponseItemsItemNotificationId>
 for ::std::string::String {
     fn from(value: NotificationsListResponseItemsItemNotificationId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NotificationsListResponseItemsItemNotificationId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NotificationsListResponseItemsItemNotificationId {
@@ -268,6 +260,14 @@ for NotificationsListResponseItemsItemNotificationId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NotificationsListResponseItemsItemNotificationId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de>
 for NotificationsListResponseItemsItemNotificationId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
@@ -288,7 +288,7 @@ for NotificationsListResponseItemsItemNotificationId {
 pub struct NotificationsListResponseItemsItemTitle(::std::string::String);
 impl ::std::ops::Deref for NotificationsListResponseItemsItemTitle {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -296,14 +296,6 @@ impl ::std::convert::From<NotificationsListResponseItemsItemTitle>
 for ::std::string::String {
     fn from(value: NotificationsListResponseItemsItemTitle) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NotificationsListResponseItemsItemTitle {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NotificationsListResponseItemsItemTitle {
@@ -324,6 +316,14 @@ for NotificationsListResponseItemsItemTitle {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NotificationsListResponseItemsItemTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NotificationsListResponseItemsItemTitle {
@@ -362,7 +362,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 items: Err("no value supplied for items".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }
         }
@@ -476,14 +476,14 @@ pub mod builder {
     impl ::std::default::Default for NotificationsListResponseItemsItem {
         fn default() -> Self {
             Self {
-                body: Ok(Default::default()),
+                body: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 kind: Err("no value supplied for kind".to_string()),
-                link_url: Ok(Default::default()),
+                link_url: Ok(::std::default::Default::default()),
                 notification_id: Err(
                     "no value supplied for notification_id".to_string(),
                 ),
-                read_at: Ok(Default::default()),
+                read_at: Ok(::std::default::Default::default()),
                 title: Err("no value supplied for title".to_string()),
             }
         }

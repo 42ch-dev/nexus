@@ -6,42 +6,48 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct PatchWorkRequest {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub auto_chain_interrupted: ::std::option::Option<bool>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub auto_review_master_on_timeout: ::std::option::Option<bool>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub creative_brief: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub current_stage: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub force: ::std::option::Option<bool>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub intake_status: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub long_term_goal: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub primary_preset_id: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub stage_status: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<::std::string::String>,
     ///Tri-state story reference patch: omitted = keep the stored reference, null = clear it to SQL NULL, string = set it. Deliberately unrestricted so the generated carrier cannot flatten omission and null; the Rust/TS boundary parser owns the three-state grammar and rejects every other value before any stored effect.
-    #[serde(default, deserialize_with = "crate :: tristate :: deserialize_presence")]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::tristate::deserialize_presence",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub story_ref: ::std::option::Option<::serde_json::Value>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub work_profile: ::std::option::Option<::std::string::String>,
     ///Tri-state World binding patch: omitted = keep the stored binding, null = clear it to SQL NULL, string = set it. Deliberately unrestricted so the generated carrier cannot flatten omission and null; the Rust/TS boundary parser owns the three-state grammar and rejects every other value before any stored effect.
-    #[serde(default, deserialize_with = "crate :: tristate :: deserialize_presence")]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::tristate::deserialize_presence",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub world_id: ::std::option::Option<::serde_json::Value>,
 }
 impl PatchWorkRequest {
     pub fn builder() -> builder::PatchWorkRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -105,20 +111,20 @@ pub mod builder {
     impl ::std::default::Default for PatchWorkRequest {
         fn default() -> Self {
             Self {
-                auto_chain_interrupted: Ok(Default::default()),
-                auto_review_master_on_timeout: Ok(Default::default()),
-                creative_brief: Ok(Default::default()),
-                current_stage: Ok(Default::default()),
-                force: Ok(Default::default()),
-                intake_status: Ok(Default::default()),
-                long_term_goal: Ok(Default::default()),
-                primary_preset_id: Ok(Default::default()),
-                stage_status: Ok(Default::default()),
-                status: Ok(Default::default()),
-                story_ref: Ok(Default::default()),
-                title: Ok(Default::default()),
-                work_profile: Ok(Default::default()),
-                world_id: Ok(Default::default()),
+                auto_chain_interrupted: Ok(::std::default::Default::default()),
+                auto_review_master_on_timeout: Ok(::std::default::Default::default()),
+                creative_brief: Ok(::std::default::Default::default()),
+                current_stage: Ok(::std::default::Default::default()),
+                force: Ok(::std::default::Default::default()),
+                intake_status: Ok(::std::default::Default::default()),
+                long_term_goal: Ok(::std::default::Default::default()),
+                primary_preset_id: Ok(::std::default::Default::default()),
+                stage_status: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
+                story_ref: Ok(::std::default::Default::default()),
+                title: Ok(::std::default::Default::default()),
+                work_profile: Ok(::std::default::Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

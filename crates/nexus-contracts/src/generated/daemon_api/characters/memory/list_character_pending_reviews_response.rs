@@ -11,7 +11,7 @@ pub struct ListCharacterPendingReviewsResponse {
 }
 impl ListCharacterPendingReviewsResponse {
     pub fn builder() -> builder::ListCharacterPendingReviewsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///One Character pending-review queue row. `binding_id` is the binding-local provenance (one World life); absent means shared Character scope. Rows are only ever read or written under the owning active Character; the server resolves the owner from stored state.
@@ -19,7 +19,7 @@ impl ListCharacterPendingReviewsResponse {
 #[serde(deny_unknown_fields)]
 pub struct NexusCharacterPendingReviewInfo {
     ///Binding-local provenance; omitted for shared Character scope.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<NexusCharacterPendingReviewInfoBindingId>,
     ///Character ID (lowercase prefix chr_ and exactly 32 hex characters)
     pub character_id: NexusCharacterPendingReviewInfoCharacterId,
@@ -37,7 +37,7 @@ pub struct NexusCharacterPendingReviewInfo {
 }
 impl NexusCharacterPendingReviewInfo {
     pub fn builder() -> builder::NexusCharacterPendingReviewInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Binding-local provenance; omitted for shared Character scope.
@@ -46,7 +46,7 @@ impl NexusCharacterPendingReviewInfo {
 pub struct NexusCharacterPendingReviewInfoBindingId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterPendingReviewInfoBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -54,14 +54,6 @@ impl ::std::convert::From<NexusCharacterPendingReviewInfoBindingId>
 for ::std::string::String {
     fn from(value: NexusCharacterPendingReviewInfoBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusCharacterPendingReviewInfoBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusCharacterPendingReviewInfoBindingId {
@@ -86,6 +78,14 @@ for NexusCharacterPendingReviewInfoBindingId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusCharacterPendingReviewInfoBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoBindingId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -105,7 +105,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoBindingId
 pub struct NexusCharacterPendingReviewInfoCharacterId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterPendingReviewInfoCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -113,14 +113,6 @@ impl ::std::convert::From<NexusCharacterPendingReviewInfoCharacterId>
 for ::std::string::String {
     fn from(value: NexusCharacterPendingReviewInfoCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusCharacterPendingReviewInfoCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusCharacterPendingReviewInfoCharacterId {
@@ -145,6 +137,14 @@ for NexusCharacterPendingReviewInfoCharacterId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusCharacterPendingReviewInfoCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoCharacterId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -164,7 +164,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoCharacter
 pub struct NexusCharacterPendingReviewInfoPendingId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterPendingReviewInfoPendingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -174,24 +174,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for NexusCharacterPendingReviewInfoPendingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for NexusCharacterPendingReviewInfoPendingId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -203,6 +195,14 @@ for NexusCharacterPendingReviewInfoPendingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterPendingReviewInfoPendingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoPendingId {
@@ -224,7 +224,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoPendingId
 pub struct NexusCharacterPendingReviewInfoRawDigest(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterPendingReviewInfoRawDigest {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -234,24 +234,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for NexusCharacterPendingReviewInfoRawDigest {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for NexusCharacterPendingReviewInfoRawDigest {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 65536usize {
-            return Err("longer than 65536 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 65536usize {
+            return Err("longer than 65536 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -263,6 +255,14 @@ for NexusCharacterPendingReviewInfoRawDigest {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterPendingReviewInfoRawDigest {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoRawDigest {
@@ -284,7 +284,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoRawDigest
 pub struct NexusCharacterPendingReviewInfoSessionId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterPendingReviewInfoSessionId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -294,24 +294,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for NexusCharacterPendingReviewInfoSessionId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for NexusCharacterPendingReviewInfoSessionId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -323,6 +315,14 @@ for NexusCharacterPendingReviewInfoSessionId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterPendingReviewInfoSessionId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoSessionId {
@@ -344,7 +344,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoSessionId
 pub struct NexusCharacterPendingReviewInfoSourceOperationId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterPendingReviewInfoSourceOperationId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -354,24 +354,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for NexusCharacterPendingReviewInfoSourceOperationId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for NexusCharacterPendingReviewInfoSourceOperationId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -383,6 +375,14 @@ for NexusCharacterPendingReviewInfoSourceOperationId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterPendingReviewInfoSourceOperationId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de>
@@ -405,7 +405,7 @@ for NexusCharacterPendingReviewInfoSourceOperationId {
 pub struct NexusCharacterPendingReviewInfoTaskKind(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterPendingReviewInfoTaskKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -413,14 +413,6 @@ impl ::std::convert::From<NexusCharacterPendingReviewInfoTaskKind>
 for ::std::string::String {
     fn from(value: NexusCharacterPendingReviewInfoTaskKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusCharacterPendingReviewInfoTaskKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusCharacterPendingReviewInfoTaskKind {
@@ -441,6 +433,14 @@ for NexusCharacterPendingReviewInfoTaskKind {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterPendingReviewInfoTaskKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterPendingReviewInfoTaskKind {
@@ -464,12 +464,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -580,7 +580,7 @@ pub mod builder {
     impl ::std::default::Default for NexusCharacterPendingReviewInfo {
         fn default() -> Self {
             Self {
-                binding_id: Ok(Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
                 character_id: Err("no value supplied for character_id".to_string()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 pending_id: Err("no value supplied for pending_id".to_string()),
@@ -748,7 +748,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }

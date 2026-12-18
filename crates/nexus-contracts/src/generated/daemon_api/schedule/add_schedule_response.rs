@@ -15,7 +15,7 @@ pub struct AddScheduleResponse {
 }
 impl AddScheduleResponse {
     pub fn builder() -> builder::AddScheduleResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

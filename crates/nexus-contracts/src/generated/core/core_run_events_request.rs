@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct CoreRunEventsRequest {
     ///Non-negative decimal string sequence cursor (exclusive lower bound).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub after_sequence: ::std::option::Option<CoreRunEventsRequestAfterSequence>,
     ///Maximum events in this page.
     #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 64>")]
@@ -16,7 +16,7 @@ pub struct CoreRunEventsRequest {
 }
 impl CoreRunEventsRequest {
     pub fn builder() -> builder::CoreRunEventsRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Non-negative decimal string sequence cursor (exclusive lower bound).
@@ -25,21 +25,13 @@ impl CoreRunEventsRequest {
 pub struct CoreRunEventsRequestAfterSequence(::std::string::String);
 impl ::std::ops::Deref for CoreRunEventsRequestAfterSequence {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreRunEventsRequestAfterSequence> for ::std::string::String {
     fn from(value: CoreRunEventsRequestAfterSequence) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreRunEventsRequestAfterSequence {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreRunEventsRequestAfterSequence {
@@ -64,6 +56,14 @@ for CoreRunEventsRequestAfterSequence {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreRunEventsRequestAfterSequence {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreRunEventsRequestAfterSequence {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -83,21 +83,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreRunEventsRequestAfterSequence {
 pub struct CoreRunEventsRequestRunId(::std::string::String);
 impl ::std::ops::Deref for CoreRunEventsRequestRunId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreRunEventsRequestRunId> for ::std::string::String {
     fn from(value: CoreRunEventsRequestRunId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreRunEventsRequestRunId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreRunEventsRequestRunId {
@@ -117,6 +109,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreRunEventsRequestRunI
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreRunEventsRequestRunId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreRunEventsRequestRunId {
@@ -149,7 +149,7 @@ pub mod builder {
     impl ::std::default::Default for CoreRunEventsRequest {
         fn default() -> Self {
             Self {
-                after_sequence: Ok(Default::default()),
+                after_sequence: Ok(::std::default::Default::default()),
                 limit: Ok(
                     super::defaults::default_nzu64::<::std::num::NonZeroU64, 64>(),
                 ),

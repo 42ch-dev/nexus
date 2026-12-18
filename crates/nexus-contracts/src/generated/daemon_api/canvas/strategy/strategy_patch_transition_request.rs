@@ -9,13 +9,13 @@ pub struct StrategyPatchTransitionRequest {
     ///Revision observed by the client on the last canonical read.
     pub base_revision: u64,
     ///For conditional / labeled branches, identifies the branch to update or create.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub condition: ::std::option::Option<::std::string::String>,
     ///New target state identifier. Required when op is 'create', optional when op is 'update'.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub new_target: ::std::option::Option<::std::string::String>,
     ///Current target state identifier of the transition to replace. Required when op is 'update' (default).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub old_target: ::std::option::Option<::std::string::String>,
     ///Operation to perform: 'create' adds a new outgoing transition, 'update' (default) rewires an existing transition.
     #[serde(default = "defaults::strategy_patch_transition_request_op")]
@@ -25,14 +25,14 @@ pub struct StrategyPatchTransitionRequest {
     ///Preset / Strategy identifier from the URL path. Must match the path parameter.
     pub strategy_id: ::std::string::String,
     ///Optional disambiguator for the transition form being edited.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub transition_kind: ::std::option::Option<
         StrategyPatchTransitionRequestTransitionKind,
     >,
 }
 impl StrategyPatchTransitionRequest {
     pub fn builder() -> builder::StrategyPatchTransitionRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Operation to perform: 'create' adds a new outgoing transition, 'update' (default) rewires an existing transition.
@@ -42,6 +42,7 @@ impl StrategyPatchTransitionRequest {
     Clone,
     Copy,
     Debug,
+    Default,
     Eq,
     Hash,
     Ord,
@@ -52,7 +53,25 @@ pub enum StrategyPatchTransitionRequestOp {
     #[serde(rename = "create")]
     Create,
     #[serde(rename = "update")]
+    #[default]
     Update,
+}
+impl ::std::convert::TryFrom<&str> for StrategyPatchTransitionRequestOp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for StrategyPatchTransitionRequestOp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for StrategyPatchTransitionRequestOp {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -72,28 +91,6 @@ impl ::std::str::FromStr for StrategyPatchTransitionRequestOp {
             "update" => Ok(Self::Update),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for StrategyPatchTransitionRequestOp {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for StrategyPatchTransitionRequestOp {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::default::Default for StrategyPatchTransitionRequestOp {
-    fn default() -> Self {
-        StrategyPatchTransitionRequestOp::Update
     }
 }
 ///Optional disambiguator for the transition form being edited.
@@ -117,6 +114,23 @@ pub enum StrategyPatchTransitionRequestTransitionKind {
     #[serde(rename = "default")]
     Default,
 }
+impl ::std::convert::TryFrom<&str> for StrategyPatchTransitionRequestTransitionKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for StrategyPatchTransitionRequestTransitionKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for StrategyPatchTransitionRequestTransitionKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -137,23 +151,6 @@ impl ::std::str::FromStr for StrategyPatchTransitionRequestTransitionKind {
             "default" => Ok(Self::Default),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for StrategyPatchTransitionRequestTransitionKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for StrategyPatchTransitionRequestTransitionKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -191,15 +188,15 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 base_revision: Err("no value supplied for base_revision".to_string()),
-                condition: Ok(Default::default()),
-                new_target: Ok(Default::default()),
-                old_target: Ok(Default::default()),
+                condition: Ok(::std::default::Default::default()),
+                new_target: Ok(::std::default::Default::default()),
+                old_target: Ok(::std::default::Default::default()),
                 op: Ok(super::defaults::strategy_patch_transition_request_op()),
                 source_state_id: Err(
                     "no value supplied for source_state_id".to_string(),
                 ),
                 strategy_id: Err("no value supplied for strategy_id".to_string()),
-                transition_kind: Ok(Default::default()),
+                transition_kind: Ok(::std::default::Default::default()),
             }
         }
     }

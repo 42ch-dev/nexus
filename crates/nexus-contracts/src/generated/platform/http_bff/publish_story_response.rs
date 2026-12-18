@@ -7,22 +7,22 @@
 #[serde(deny_unknown_fields)]
 pub struct PublishStoryResponse {
     ///Stable machine code when outcome is rejected or invalid_state
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub error_code: ::std::option::Option<::std::string::String>,
     ///Human-readable detail (validation errors, server notes)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub message: ::std::option::Option<::std::string::String>,
     ///Publish result
     pub outcome: PublishStoryResponseOutcome,
     ///Platform artifact id when published
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub published_artifact_id: ::std::option::Option<::std::string::String>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
 }
 impl PublishStoryResponse {
     pub fn builder() -> builder::PublishStoryResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Publish result
@@ -48,6 +48,22 @@ pub enum PublishStoryResponseOutcome {
     #[serde(rename = "invalid_state")]
     InvalidState,
 }
+impl ::std::convert::TryFrom<&str> for PublishStoryResponseOutcome {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PublishStoryResponseOutcome {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for PublishStoryResponseOutcome {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -70,22 +86,6 @@ impl ::std::str::FromStr for PublishStoryResponseOutcome {
             "invalid_state" => Ok(Self::InvalidState),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for PublishStoryResponseOutcome {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for PublishStoryResponseOutcome {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -116,10 +116,10 @@ pub mod builder {
     impl ::std::default::Default for PublishStoryResponse {
         fn default() -> Self {
             Self {
-                error_code: Ok(Default::default()),
-                message: Ok(Default::default()),
+                error_code: Ok(::std::default::Default::default()),
+                message: Ok(::std::default::Default::default()),
                 outcome: Err("no value supplied for outcome".to_string()),
-                published_artifact_id: Ok(Default::default()),
+                published_artifact_id: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }
         }

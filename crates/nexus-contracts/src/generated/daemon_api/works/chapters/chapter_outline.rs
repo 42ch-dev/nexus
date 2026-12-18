@@ -16,7 +16,7 @@ pub struct ChapterOutline {
 }
 impl ChapterOutline {
     pub fn builder() -> builder::ChapterOutline {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

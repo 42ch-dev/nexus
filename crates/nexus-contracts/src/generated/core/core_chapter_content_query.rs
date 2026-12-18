@@ -7,12 +7,12 @@
 #[serde(deny_unknown_fields)]
 pub struct CoreChapterContentQuery {
     ///Volume number; defaults to 1 for single-volume Works.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub volume: ::std::option::Option<::std::num::NonZeroU64>,
 }
 impl CoreChapterContentQuery {
     pub fn builder() -> builder::CoreChapterContentQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -27,7 +27,7 @@ pub mod builder {
     impl ::std::default::Default for CoreChapterContentQuery {
         fn default() -> Self {
             Self {
-                volume: Ok(Default::default()),
+                volume: Ok(::std::default::Default::default()),
             }
         }
     }

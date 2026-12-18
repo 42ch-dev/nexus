@@ -11,7 +11,7 @@ pub struct CoreContextHistoryResponse {
 }
 impl CoreContextHistoryResponse {
     pub fn builder() -> builder::CoreContextHistoryResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Single entry in core context version history.
@@ -19,7 +19,7 @@ impl CoreContextHistoryResponse {
 #[serde(deny_unknown_fields)]
 pub struct NexusCoreContextHistoryEntry {
     ///Core context content at this version.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub content: ::std::option::Option<::serde_json::Value>,
     ///ISO-8601 creation timestamp.
     pub created_at: ::std::string::String,
@@ -32,7 +32,7 @@ pub struct NexusCoreContextHistoryEntry {
 }
 impl NexusCoreContextHistoryEntry {
     pub fn builder() -> builder::NexusCoreContextHistoryEntry {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -102,7 +102,7 @@ pub mod builder {
     impl ::std::default::Default for NexusCoreContextHistoryEntry {
         fn default() -> Self {
             Self {
-                content: Ok(Default::default()),
+                content: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 derivation_kind: Err(
                     "no value supplied for derivation_kind".to_string(),

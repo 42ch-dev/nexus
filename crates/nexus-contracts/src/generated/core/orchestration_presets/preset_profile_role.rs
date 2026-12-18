@@ -19,7 +19,7 @@ pub struct PresetProfileRole {
 }
 impl PresetProfileRole {
     pub fn builder() -> builder::PresetProfileRole {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -42,7 +42,7 @@ pub mod builder {
             Self {
                 description: Err("no value supplied for description".to_string()),
                 id: Err("no value supplied for id".to_string()),
-                recommended_skills: Ok(Default::default()),
+                recommended_skills: Ok(::std::default::Default::default()),
                 system_prompt_file: Err(
                     "no value supplied for system_prompt_file".to_string(),
                 ),

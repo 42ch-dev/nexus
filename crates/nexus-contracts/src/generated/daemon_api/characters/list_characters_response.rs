@@ -11,7 +11,7 @@ pub struct ListCharactersResponse {
 }
 impl ListCharactersResponse {
     pub fn builder() -> builder::ListCharactersResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Durable Creator-owned Character bearer. Clients never send owner_creator_id on create; the field is stored/read only.
@@ -25,10 +25,10 @@ pub struct NexusCharacter {
     ///Character display name. Trimmed non-empty; at most 120 Unicode scalars.
     pub display_name: NexusCharacterDisplayName,
     ///Read-only service-managed holder KnowledgeEntry id for this Character (`hld_` namespace). Never accepted from create/bind request bodies; there is no holder CRUD route behind this field.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub holder_entry_id: ::std::option::Option<NexusCharacterHolderEntryId>,
     ///Optional Character-owned image URI (metadata only; at most 2048 bytes).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub image_uri: ::std::option::Option<NexusCharacterImageUri>,
     ///Owning Creator ID (`CreatorId`). Never accepted from create/bind request bodies.
     pub owner_creator_id: NexusCharacterOwnerCreatorId,
@@ -45,7 +45,7 @@ pub struct NexusCharacter {
 }
 impl NexusCharacter {
     pub fn builder() -> builder::NexusCharacter {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Character ID (lowercase prefix chr_ and exactly 32 hex characters)
@@ -54,21 +54,13 @@ impl NexusCharacter {
 pub struct NexusCharacterCharacterId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusCharacterCharacterId> for ::std::string::String {
     fn from(value: NexusCharacterCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusCharacterCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusCharacterCharacterId {
@@ -92,6 +84,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusCharacterCharacterI
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusCharacterCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterCharacterId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -111,21 +111,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterCharacterId {
 pub struct NexusCharacterDisplayName(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterDisplayName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusCharacterDisplayName> for ::std::string::String {
     fn from(value: NexusCharacterDisplayName) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusCharacterDisplayName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusCharacterDisplayName {
@@ -144,11 +136,11 @@ impl ::std::convert::TryFrom<&str> for NexusCharacterDisplayName {
         if value.trim() != value {
             return Err("must be trimmed".into());
         }
-        if value.chars().count() > 120usize {
-            return Err("longer than 120 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 120usize {
+            return Err("longer than 120 characters".into());
         }
         if PATTERN.find(value).is_none() {
             return Err(
@@ -165,6 +157,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusCharacterDisplayNam
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterDisplayName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterDisplayName {
@@ -186,21 +186,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterDisplayName {
 pub struct NexusCharacterHolderEntryId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterHolderEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusCharacterHolderEntryId> for ::std::string::String {
     fn from(value: NexusCharacterHolderEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusCharacterHolderEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusCharacterHolderEntryId {
@@ -224,6 +216,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusCharacterHolderEntr
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusCharacterHolderEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterHolderEntryId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -243,21 +243,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterHolderEntryId {
 pub struct NexusCharacterImageUri(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterImageUri {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusCharacterImageUri> for ::std::string::String {
     fn from(value: NexusCharacterImageUri) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusCharacterImageUri {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusCharacterImageUri {
@@ -279,6 +271,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusCharacterImageUri {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusCharacterImageUri {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterImageUri {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -298,21 +298,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterImageUri {
 pub struct NexusCharacterOwnerCreatorId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterOwnerCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusCharacterOwnerCreatorId> for ::std::string::String {
     fn from(value: NexusCharacterOwnerCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusCharacterOwnerCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusCharacterOwnerCreatorId {
@@ -334,6 +326,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusCharacterOwnerCreat
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterOwnerCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterOwnerCreatorId {
@@ -368,6 +368,22 @@ pub enum NexusCharacterStatus {
     #[serde(rename = "archived")]
     Archived,
 }
+impl ::std::convert::TryFrom<&str> for NexusCharacterStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusCharacterStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusCharacterStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -388,22 +404,6 @@ impl ::std::str::FromStr for NexusCharacterStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusCharacterStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusCharacterStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Cursor-based pagination metadata.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -412,12 +412,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -535,8 +535,8 @@ pub mod builder {
                 character_id: Err("no value supplied for character_id".to_string()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 display_name: Err("no value supplied for display_name".to_string()),
-                holder_entry_id: Ok(Default::default()),
-                image_uri: Ok(Default::default()),
+                holder_entry_id: Ok(::std::default::Default::default()),
+                image_uri: Ok(::std::default::Default::default()),
                 owner_creator_id: Err(
                     "no value supplied for owner_creator_id".to_string(),
                 ),
@@ -737,7 +737,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }

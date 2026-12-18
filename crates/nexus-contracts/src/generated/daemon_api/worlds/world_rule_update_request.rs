@@ -7,22 +7,22 @@
 #[serde(deny_unknown_fields)]
 pub struct WorldRuleUpdateRequest {
     ///Per-field replace (product lock: a mistyped name is not a dead-end). Must be non-empty after trimming (handler-enforced, AR-2).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub canonical_name: ::std::option::Option<::std::string::String>,
     ///Whole-carrier replacement (AR-3): the new carrier is validated first via the spoke-adapter seam (AR-2), then only extensions.nexus.constraint is overwritten — the rest of the extensions bag (other nexus keys + other namespaces) survives. Absent → unchanged.
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub constraint: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     ///Per-field replace. Must be non-empty when present (handler-enforced, AR-2).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub kind: ::std::option::Option<::std::string::String>,
     ///Per-field replace. Must be non-empty when present (handler-enforced, AR-2); cannot be unset once set (AR-3 — read projection stays nullable).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub severity_hint: ::std::option::Option<::std::string::String>,
     ///Per-field replace. Must be non-empty after trimming (handler-enforced, AR-2); cannot be unset (no null-clearing, AR-3).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub statement: ::std::option::Option<::std::string::String>,
     ///Per-field replace. Write vocabulary enforced to draft | active | deprecated | archived (AR-2; V1.198 daemon-api-surface-conventions.md §13). status=archived is the terminal archive transition: from any non-archived status it retains id, content, extensions, ownership and created_at and refreshes updated_at; repeating it on an already-archived row succeeds. An archived row is a read-only tombstone — it accepts only status=archived and refuses any other supplied member and any simulated status exit with the field-level envelope; no restore route exists. status=deprecated remains the Deactivate recovery (product lock — no DELETE route).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<::std::string::String>,
     ///Per-field replace; [] is meaningful (explicit clear to all entry types in check scope, AR-3). NOTE (V1.169 implementer, AR-1/AR-3 resolution): the nullable union is the only typify-0.3 shape that keeps absent distinct from [] on the Rust DTO (optional arrays collapse to empty otherwise) — without it PATCH could never clear the axis (AR-3 product lock). Semantics stay present-or-absent: absent/null → unchanged, [] → clear, members must be non-empty, observer_cardinality combination rejected on the effective pair (AR-2/AR-5). No field can be null-cleared: null means unchanged, exactly like absent.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -32,7 +32,7 @@ pub struct WorldRuleUpdateRequest {
 }
 impl WorldRuleUpdateRequest {
     pub fn builder() -> builder::WorldRuleUpdateRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -71,13 +71,13 @@ pub mod builder {
     impl ::std::default::Default for WorldRuleUpdateRequest {
         fn default() -> Self {
             Self {
-                canonical_name: Ok(Default::default()),
-                constraint: Ok(Default::default()),
-                kind: Ok(Default::default()),
-                severity_hint: Ok(Default::default()),
-                statement: Ok(Default::default()),
-                status: Ok(Default::default()),
-                target_entry_types: Ok(Default::default()),
+                canonical_name: Ok(::std::default::Default::default()),
+                constraint: Ok(::std::default::Default::default()),
+                kind: Ok(::std::default::Default::default()),
+                severity_hint: Ok(::std::default::Default::default()),
+                statement: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
+                target_entry_types: Ok(::std::default::Default::default()),
             }
         }
     }

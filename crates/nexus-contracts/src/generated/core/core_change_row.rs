@@ -18,7 +18,7 @@ pub struct CoreChangeRow {
 }
 impl CoreChangeRow {
     pub fn builder() -> builder::CoreChangeRow {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Nullable decimal-string revision.
@@ -27,21 +27,13 @@ impl CoreChangeRow {
 pub struct CoreChangeRowResourceRevision(::std::string::String);
 impl ::std::ops::Deref for CoreChangeRowResourceRevision {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreChangeRowResourceRevision> for ::std::string::String {
     fn from(value: CoreChangeRowResourceRevision) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreChangeRowResourceRevision {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreChangeRowResourceRevision {
@@ -65,6 +57,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreChangeRowResourceRev
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreChangeRowResourceRevision {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreChangeRowResourceRevision {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -84,21 +84,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreChangeRowResourceRevision {
 pub struct CoreChangeRowSequence(::std::string::String);
 impl ::std::ops::Deref for CoreChangeRowSequence {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreChangeRowSequence> for ::std::string::String {
     fn from(value: CoreChangeRowSequence) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreChangeRowSequence {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreChangeRowSequence {
@@ -120,6 +112,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreChangeRowSequence {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreChangeRowSequence {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreChangeRowSequence {
@@ -162,7 +162,7 @@ pub mod builder {
                 change_kind: Err("no value supplied for change_kind".to_string()),
                 resource_id: Err("no value supplied for resource_id".to_string()),
                 resource_kind: Err("no value supplied for resource_kind".to_string()),
-                resource_revision: Ok(Default::default()),
+                resource_revision: Ok(::std::default::Default::default()),
                 sequence: Err("no value supplied for sequence".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
                 writer_id: Err("no value supplied for writer_id".to_string()),

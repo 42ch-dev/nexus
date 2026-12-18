@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct NotificationsMarkReadResponse {
     ///Error detail when success is false
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub error: ::std::option::Option<::std::string::String>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
@@ -17,7 +17,7 @@ pub struct NotificationsMarkReadResponse {
 }
 impl NotificationsMarkReadResponse {
     pub fn builder() -> builder::NotificationsMarkReadResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -38,7 +38,7 @@ pub mod builder {
     impl ::std::default::Default for NotificationsMarkReadResponse {
         fn default() -> Self {
             Self {
-                error: Ok(Default::default()),
+                error: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 success: Err("no value supplied for success".to_string()),
                 updated_count: Err("no value supplied for updated_count".to_string()),

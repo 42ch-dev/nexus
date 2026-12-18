@@ -7,36 +7,36 @@
 #[serde(deny_unknown_fields)]
 pub struct ExploreCreatorCard {
     ///HTTPS URL to avatar when exposed
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub avatar_url: ::std::option::Option<ExploreCreatorCardAvatarUrl>,
     ///Public bio text when visibility allows
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub bio: ::std::option::Option<ExploreCreatorCardBio>,
     ///Creator registration timestamp ('Member since' display)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub created_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///Creator ID (prefix: 'ctr_')
     pub creator_id: ExploreCreatorCardCreatorId,
     ///Public display name
     pub display_name: ExploreCreatorCardDisplayName,
     ///Denormalized follower count when exposed
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub follower_count: ::std::option::Option<u64>,
     ///Whether this is a platform-hosted creator (drives 'Official' badge)
     #[serde(default)]
     pub is_platform_owned: bool,
     ///Count of public active worlds owned by this creator
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub public_world_count: ::std::option::Option<u64>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
     ///Effective visibility of this card
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub visibility: ::std::option::Option<ExploreCreatorCardVisibility>,
 }
 impl ExploreCreatorCard {
     pub fn builder() -> builder::ExploreCreatorCard {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///HTTPS URL to avatar when exposed
@@ -45,21 +45,13 @@ impl ExploreCreatorCard {
 pub struct ExploreCreatorCardAvatarUrl(::std::string::String);
 impl ::std::ops::Deref for ExploreCreatorCardAvatarUrl {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ExploreCreatorCardAvatarUrl> for ::std::string::String {
     fn from(value: ExploreCreatorCardAvatarUrl) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ExploreCreatorCardAvatarUrl {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ExploreCreatorCardAvatarUrl {
@@ -81,6 +73,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ExploreCreatorCardAvatar
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ExploreCreatorCardAvatarUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ExploreCreatorCardAvatarUrl {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -100,21 +100,13 @@ impl<'de> ::serde::Deserialize<'de> for ExploreCreatorCardAvatarUrl {
 pub struct ExploreCreatorCardBio(::std::string::String);
 impl ::std::ops::Deref for ExploreCreatorCardBio {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ExploreCreatorCardBio> for ::std::string::String {
     fn from(value: ExploreCreatorCardBio) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ExploreCreatorCardBio {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ExploreCreatorCardBio {
@@ -136,6 +128,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ExploreCreatorCardBio {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ExploreCreatorCardBio {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ExploreCreatorCardBio {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -155,21 +155,13 @@ impl<'de> ::serde::Deserialize<'de> for ExploreCreatorCardBio {
 pub struct ExploreCreatorCardCreatorId(::std::string::String);
 impl ::std::ops::Deref for ExploreCreatorCardCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ExploreCreatorCardCreatorId> for ::std::string::String {
     fn from(value: ExploreCreatorCardCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ExploreCreatorCardCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ExploreCreatorCardCreatorId {
@@ -193,6 +185,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ExploreCreatorCardCreato
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ExploreCreatorCardCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ExploreCreatorCardCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -212,7 +212,7 @@ impl<'de> ::serde::Deserialize<'de> for ExploreCreatorCardCreatorId {
 pub struct ExploreCreatorCardDisplayName(::std::string::String);
 impl ::std::ops::Deref for ExploreCreatorCardDisplayName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -221,24 +221,16 @@ impl ::std::convert::From<ExploreCreatorCardDisplayName> for ::std::string::Stri
         value.0
     }
 }
-impl ::std::str::FromStr for ExploreCreatorCardDisplayName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for ExploreCreatorCardDisplayName {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 256usize {
-            return Err("longer than 256 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -249,6 +241,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ExploreCreatorCardDispla
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ExploreCreatorCardDisplayName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ExploreCreatorCardDisplayName {
@@ -285,6 +285,22 @@ pub enum ExploreCreatorCardVisibility {
     #[serde(rename = "public")]
     Public,
 }
+impl ::std::convert::TryFrom<&str> for ExploreCreatorCardVisibility {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ExploreCreatorCardVisibility {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ExploreCreatorCardVisibility {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -305,22 +321,6 @@ impl ::std::str::FromStr for ExploreCreatorCardVisibility {
             "public" => Ok(Self::Public),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ExploreCreatorCardVisibility {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ExploreCreatorCardVisibility {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -368,16 +368,16 @@ pub mod builder {
     impl ::std::default::Default for ExploreCreatorCard {
         fn default() -> Self {
             Self {
-                avatar_url: Ok(Default::default()),
-                bio: Ok(Default::default()),
-                created_at: Ok(Default::default()),
+                avatar_url: Ok(::std::default::Default::default()),
+                bio: Ok(::std::default::Default::default()),
+                created_at: Ok(::std::default::Default::default()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
                 display_name: Err("no value supplied for display_name".to_string()),
-                follower_count: Ok(Default::default()),
-                is_platform_owned: Ok(Default::default()),
-                public_world_count: Ok(Default::default()),
+                follower_count: Ok(::std::default::Default::default()),
+                is_platform_owned: Ok(::std::default::Default::default()),
+                public_world_count: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
-                visibility: Ok(Default::default()),
+                visibility: Ok(::std::default::Default::default()),
             }
         }
     }

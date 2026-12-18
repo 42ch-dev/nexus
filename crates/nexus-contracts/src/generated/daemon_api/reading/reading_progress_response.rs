@@ -15,7 +15,7 @@ pub struct ReadingProgressResponse {
 }
 impl ReadingProgressResponse {
     pub fn builder() -> builder::ReadingProgressResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

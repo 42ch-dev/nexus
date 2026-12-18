@@ -12,7 +12,7 @@ pub struct WorldRuleResponse {
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub constraint: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     ///RFC 3339 UTC datetime string (projected from stored epoch seconds).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub created_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///Longer explanation for integrators or authors. Not mutable on the write surface (product field set); NULL at API create.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -33,12 +33,12 @@ pub struct WorldRuleResponse {
     ///Targeting axis for the three entry families; empty = all entry types in check scope (PD-1). Inapplicable to observer_cardinality (events carry no entry_type — the combination is rejected on write, AR-2).
     pub target_entry_types: ::std::vec::Vec<::std::string::String>,
     ///RFC 3339 UTC datetime string (projected from stored epoch seconds).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
 }
 impl WorldRuleResponse {
     pub fn builder() -> builder::WorldRuleResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -88,18 +88,18 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 canonical_name: Err("no value supplied for canonical_name".to_string()),
-                constraint: Ok(Default::default()),
-                created_at: Ok(Default::default()),
-                description: Ok(Default::default()),
+                constraint: Ok(::std::default::Default::default()),
+                created_at: Ok(::std::default::Default::default()),
+                description: Ok(::std::default::Default::default()),
                 kind: Err("no value supplied for kind".to_string()),
                 rule_id: Err("no value supplied for rule_id".to_string()),
-                severity_hint: Ok(Default::default()),
-                statement: Ok(Default::default()),
-                status: Ok(Default::default()),
+                severity_hint: Ok(::std::default::Default::default()),
+                statement: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
                 target_entry_types: Err(
                     "no value supplied for target_entry_types".to_string(),
                 ),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
             }
         }
     }

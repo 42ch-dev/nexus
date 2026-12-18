@@ -8,21 +8,13 @@
 pub struct CharacterActorRefActorKind(::std::string::String);
 impl ::std::ops::Deref for CharacterActorRefActorKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CharacterActorRefActorKind> for ::std::string::String {
     fn from(value: CharacterActorRefActorKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterActorRefActorKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterActorRefActorKind {
@@ -46,6 +38,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterActorRefActorKi
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CharacterActorRefActorKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterActorRefActorKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -65,21 +65,13 @@ impl<'de> ::serde::Deserialize<'de> for CharacterActorRefActorKind {
 pub struct CharacterActorRefCharacterId(::std::string::String);
 impl ::std::ops::Deref for CharacterActorRefCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CharacterActorRefCharacterId> for ::std::string::String {
     fn from(value: CharacterActorRefCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterActorRefCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterActorRefCharacterId {
@@ -103,6 +95,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterActorRefCharact
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CharacterActorRefCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterActorRefCharacterId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -120,22 +120,22 @@ impl<'de> ::serde::Deserialize<'de> for CharacterActorRefCharacterId {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct CoreHostQueryResponse {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub catalog: ::std::option::Option<CoreHostQueryResponseCatalog>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub health: ::std::option::Option<CoreHostQueryResponseHealth>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub operation: ::std::option::Option<NexusAgentHostOperationResponse>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub scan: ::std::option::Option<CoreHostQueryResponseScan>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub session: ::std::option::Option<NexusAgentHostSessionResponse>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub sessions: ::std::option::Option<NexusAgentHostSessionListResponse>,
 }
 impl CoreHostQueryResponse {
     pub fn builder() -> builder::CoreHostQueryResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreHostQueryResponseCatalog`
@@ -146,7 +146,7 @@ pub struct CoreHostQueryResponseCatalog {
 }
 impl CoreHostQueryResponseCatalog {
     pub fn builder() -> builder::CoreHostQueryResponseCatalog {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreHostQueryResponseCatalogProvidersItem`
@@ -159,7 +159,7 @@ pub struct CoreHostQueryResponseCatalogProvidersItem {
 }
 impl CoreHostQueryResponseCatalogProvidersItem {
     pub fn builder() -> builder::CoreHostQueryResponseCatalogProvidersItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreHostQueryResponseHealth`
@@ -172,7 +172,7 @@ pub struct CoreHostQueryResponseHealth {
 }
 impl CoreHostQueryResponseHealth {
     pub fn builder() -> builder::CoreHostQueryResponseHealth {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreHostQueryResponseScan`
@@ -183,7 +183,7 @@ pub struct CoreHostQueryResponseScan {
 }
 impl CoreHostQueryResponseScan {
     pub fn builder() -> builder::CoreHostQueryResponseScan {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Actor kind discriminant for a Creator bearer.
@@ -192,21 +192,13 @@ impl CoreHostQueryResponseScan {
 pub struct CreatorActorRefActorKind(::std::string::String);
 impl ::std::ops::Deref for CreatorActorRefActorKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CreatorActorRefActorKind> for ::std::string::String {
     fn from(value: CreatorActorRefActorKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorActorRefActorKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CreatorActorRefActorKind {
@@ -230,6 +222,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorActorRefActorKind
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CreatorActorRefActorKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CreatorActorRefActorKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -249,21 +249,13 @@ impl<'de> ::serde::Deserialize<'de> for CreatorActorRefActorKind {
 pub struct CreatorActorRefCreatorId(::std::string::String);
 impl ::std::ops::Deref for CreatorActorRefCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CreatorActorRefCreatorId> for ::std::string::String {
     fn from(value: CreatorActorRefCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorActorRefCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CreatorActorRefCreatorId {
@@ -285,6 +277,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorActorRefCreatorId
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CreatorActorRefCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CreatorActorRefCreatorId {
@@ -321,7 +321,7 @@ pub enum NexusActorRef {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusAgentHostOperationResponse {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub capture: ::std::option::Option<NexusCharacterRunCaptureOutcome>,
     pub operation_id: ::std::string::String,
     pub session_id: ::std::string::String,
@@ -329,7 +329,7 @@ pub struct NexusAgentHostOperationResponse {
 }
 impl NexusAgentHostOperationResponse {
     pub fn builder() -> builder::NexusAgentHostOperationResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Paginated list for GET /v1/daemon/agent-host/sessions.
@@ -341,29 +341,29 @@ pub struct NexusAgentHostSessionListResponse {
 }
 impl NexusAgentHostSessionListResponse {
     pub fn builder() -> builder::NexusAgentHostSessionListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Agent-host session summary. Optional actor_ref and viewpoint are omitted for legacy sessions.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusAgentHostSessionResponse {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub active_op_id: ::std::option::Option<::std::string::String>,
     ///Closed v1 Actor identity sum: Creator | Character. No unknown kinds; a payload cannot carry both bearer ids.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub actor_ref: ::std::option::Option<NexusActorRef>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub model: ::std::option::Option<::std::string::String>,
     pub provider_id: ::std::string::String,
     pub session_id: ::std::string::String,
     pub state: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub viewpoint: ::std::option::Option<NexusSessionViewpoint>,
 }
 impl NexusAgentHostSessionResponse {
     pub fn builder() -> builder::NexusAgentHostSessionResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///A single ACP agent entry annotated with local PATH-install availability. Returned by POST /v1/daemon/agent-host/scan. Each entry maps to one registry agent (or a custom wizard-supplied launch command) with install status and best-effort version.
@@ -398,7 +398,7 @@ pub struct NexusAgentScanEntry {
 }
 impl NexusAgentScanEntry {
     pub fn builder() -> builder::NexusAgentScanEntry {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Wire protocol kind of the candidate (additive, I-000134 F-7). Null for a legacy producer that does not publish it. A provider entry saved from this candidate uses the same kind.
@@ -420,6 +420,22 @@ pub enum NexusAgentScanEntryProtocolKind {
     #[serde(rename = "native_cli")]
     NativeCli,
 }
+impl ::std::convert::TryFrom<&str> for NexusAgentScanEntryProtocolKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusAgentScanEntryProtocolKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusAgentScanEntryProtocolKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -440,22 +456,6 @@ impl ::std::str::FromStr for NexusAgentScanEntryProtocolKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusAgentScanEntryProtocolKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusAgentScanEntryProtocolKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Initial capture observation for Character prompts; omitted on legacy/Creator operations.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -468,7 +468,7 @@ pub struct NexusCharacterRunCaptureOutcome {
 }
 impl NexusCharacterRunCaptureOutcome {
     pub fn builder() -> builder::NexusCharacterRunCaptureOutcome {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NexusCharacterRunCaptureOutcomeCode`
@@ -500,6 +500,23 @@ pub enum NexusCharacterRunCaptureOutcomeCode {
     #[serde(rename = "capture_store_failed")]
     CaptureStoreFailed,
 }
+impl ::std::convert::TryFrom<&str> for NexusCharacterRunCaptureOutcomeCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusCharacterRunCaptureOutcomeCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusCharacterRunCaptureOutcomeCode {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -530,30 +547,13 @@ impl ::std::str::FromStr for NexusCharacterRunCaptureOutcomeCode {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusCharacterRunCaptureOutcomeCode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusCharacterRunCaptureOutcomeCode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`NexusCharacterRunCaptureOutcomePendingId`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusCharacterRunCaptureOutcomePendingId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterRunCaptureOutcomePendingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -563,24 +563,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for NexusCharacterRunCaptureOutcomePendingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for NexusCharacterRunCaptureOutcomePendingId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -592,6 +584,14 @@ for NexusCharacterRunCaptureOutcomePendingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterRunCaptureOutcomePendingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterRunCaptureOutcomePendingId {
@@ -632,6 +632,23 @@ pub enum NexusCharacterRunCaptureOutcomeStatus {
     #[serde(rename = "failed")]
     Failed,
 }
+impl ::std::convert::TryFrom<&str> for NexusCharacterRunCaptureOutcomeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusCharacterRunCaptureOutcomeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusCharacterRunCaptureOutcomeStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -658,23 +675,6 @@ impl ::std::str::FromStr for NexusCharacterRunCaptureOutcomeStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusCharacterRunCaptureOutcomeStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusCharacterRunCaptureOutcomeStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Cursor-based pagination metadata.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -683,12 +683,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Viewpoint for an Actor-mode agent-host session. Contains World plus optional binding/branch/event. Never carries an Actor id.
@@ -696,20 +696,20 @@ impl NexusPaginationInfo {
 #[serde(deny_unknown_fields)]
 pub struct NexusSessionViewpoint {
     ///Required for Character actor_ref; must be omitted for Creator.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<NexusSessionViewpointBindingId>,
     ///Optional ForkBranch id participating in session isolation.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub branch_id: ::std::option::Option<NexusSessionViewpointBranchId>,
     ///Optional rewind/event anchor participating in session isolation.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub event_id: ::std::option::Option<NexusSessionViewpointEventId>,
     ///World ID (prefix: 'wld_')
     pub world_id: NexusSessionViewpointWorldId,
 }
 impl NexusSessionViewpoint {
     pub fn builder() -> builder::NexusSessionViewpoint {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Required for Character actor_ref; must be omitted for Creator.
@@ -718,21 +718,13 @@ impl NexusSessionViewpoint {
 pub struct NexusSessionViewpointBindingId(::std::string::String);
 impl ::std::ops::Deref for NexusSessionViewpointBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusSessionViewpointBindingId> for ::std::string::String {
     fn from(value: NexusSessionViewpointBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusSessionViewpointBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusSessionViewpointBindingId {
@@ -756,6 +748,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusSessionViewpointBin
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusSessionViewpointBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusSessionViewpointBindingId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -775,21 +775,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusSessionViewpointBindingId {
 pub struct NexusSessionViewpointBranchId(::std::string::String);
 impl ::std::ops::Deref for NexusSessionViewpointBranchId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusSessionViewpointBranchId> for ::std::string::String {
     fn from(value: NexusSessionViewpointBranchId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusSessionViewpointBranchId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusSessionViewpointBranchId {
@@ -819,6 +811,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusSessionViewpointBra
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusSessionViewpointBranchId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusSessionViewpointBranchId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -838,21 +838,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusSessionViewpointBranchId {
 pub struct NexusSessionViewpointEventId(::std::string::String);
 impl ::std::ops::Deref for NexusSessionViewpointEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusSessionViewpointEventId> for ::std::string::String {
     fn from(value: NexusSessionViewpointEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusSessionViewpointEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusSessionViewpointEventId {
@@ -876,6 +868,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusSessionViewpointEve
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusSessionViewpointEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusSessionViewpointEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -895,21 +895,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusSessionViewpointEventId {
 pub struct NexusSessionViewpointWorldId(::std::string::String);
 impl ::std::ops::Deref for NexusSessionViewpointWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusSessionViewpointWorldId> for ::std::string::String {
     fn from(value: NexusSessionViewpointWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusSessionViewpointWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusSessionViewpointWorldId {
@@ -931,6 +923,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusSessionViewpointWor
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusSessionViewpointWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusSessionViewpointWorldId {
@@ -978,12 +978,12 @@ pub mod builder {
     impl ::std::default::Default for CoreHostQueryResponse {
         fn default() -> Self {
             Self {
-                catalog: Ok(Default::default()),
-                health: Ok(Default::default()),
-                operation: Ok(Default::default()),
-                scan: Ok(Default::default()),
-                session: Ok(Default::default()),
-                sessions: Ok(Default::default()),
+                catalog: Ok(::std::default::Default::default()),
+                health: Ok(::std::default::Default::default()),
+                operation: Ok(::std::default::Default::default()),
+                scan: Ok(::std::default::Default::default()),
+                session: Ok(::std::default::Default::default()),
+                sessions: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -1367,7 +1367,7 @@ pub mod builder {
     impl ::std::default::Default for NexusAgentHostOperationResponse {
         fn default() -> Self {
             Self {
-                capture: Ok(Default::default()),
+                capture: Ok(::std::default::Default::default()),
                 operation_id: Err("no value supplied for operation_id".to_string()),
                 session_id: Err("no value supplied for session_id".to_string()),
                 status: Err("no value supplied for status".to_string()),
@@ -1540,13 +1540,13 @@ pub mod builder {
     impl ::std::default::Default for NexusAgentHostSessionResponse {
         fn default() -> Self {
             Self {
-                active_op_id: Ok(Default::default()),
-                actor_ref: Ok(Default::default()),
-                model: Ok(Default::default()),
+                active_op_id: Ok(::std::default::Default::default()),
+                actor_ref: Ok(::std::default::Default::default()),
+                model: Ok(::std::default::Default::default()),
                 provider_id: Err("no value supplied for provider_id".to_string()),
                 session_id: Err("no value supplied for session_id".to_string()),
                 state: Err("no value supplied for state".to_string()),
-                viewpoint: Ok(Default::default()),
+                viewpoint: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -1701,15 +1701,15 @@ pub mod builder {
     impl ::std::default::Default for NexusAgentScanEntry {
         fn default() -> Self {
             Self {
-                description: Ok(Default::default()),
-                icon_url: Ok(Default::default()),
+                description: Ok(::std::default::Default::default()),
+                icon_url: Ok(::std::default::Default::default()),
                 installed: Err("no value supplied for installed".to_string()),
-                launch_args: Ok(Default::default()),
-                launch_command: Ok(Default::default()),
+                launch_args: Ok(::std::default::Default::default()),
+                launch_command: Ok(::std::default::Default::default()),
                 name: Err("no value supplied for name".to_string()),
-                protocol_kind: Ok(Default::default()),
-                registry_agent_id: Ok(Default::default()),
-                version: Ok(Default::default()),
+                protocol_kind: Ok(::std::default::Default::default()),
+                registry_agent_id: Ok(::std::default::Default::default()),
+                version: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -1955,7 +1955,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -2038,9 +2038,9 @@ pub mod builder {
     impl ::std::default::Default for NexusSessionViewpoint {
         fn default() -> Self {
             Self {
-                binding_id: Ok(Default::default()),
-                branch_id: Ok(Default::default()),
-                event_id: Ok(Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
+                branch_id: Ok(::std::default::Default::default()),
+                event_id: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

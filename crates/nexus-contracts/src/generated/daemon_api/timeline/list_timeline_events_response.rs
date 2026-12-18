@@ -12,12 +12,12 @@ pub struct ListTimelineEventsResponse {
     ///TimelineEventInfo rows, ordered by (branch_id, sequence_no) ascending within the filtered branch.
     pub items: ::std::vec::Vec<TimelineEventInfo>,
     ///Opaque keyset cursor for the next page. Clients MUST NOT parse it. Non-null only when has_more is true.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl ListTimelineEventsResponse {
     pub fn builder() -> builder::ListTimelineEventsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -39,7 +39,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 items: Err("no value supplied for items".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }

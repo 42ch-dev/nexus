@@ -11,52 +11,52 @@ pub struct WorkDetailResponse {
     pub auto_review_master_on_timeout: bool,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub chapters: ::std::vec::Vec<::serde_json::Value>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub completion_locked_at: ::std::option::Option<::std::string::String>,
     pub created_at: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub creative_brief: ::std::option::Option<::serde_json::Value>,
     pub current_chapter: i64,
     pub current_stage: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub driver_schedule_id: ::std::option::Option<::std::string::String>,
     pub initial_idea: ::std::string::String,
     pub inspiration_log: ::std::vec::Vec<::serde_json::Value>,
     pub intake_status: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub lineage_from_work_id: ::std::option::Option<::std::string::String>,
     pub long_term_goal: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_chapter: ::std::option::Option<i64>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_chapter_volume: ::std::option::Option<i64>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub novel_completion_status: ::std::option::Option<::std::string::String>,
     pub primary_preset_id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub runtime_lock_acquired_at: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub runtime_lock_holder: ::std::option::Option<::std::string::String>,
     pub schedule_ids: ::std::vec::Vec<::std::string::String>,
     pub stage_status: ::std::string::String,
     pub status: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub story_ref: ::std::option::Option<::std::string::String>,
     pub title: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub total_planned_chapters: ::std::option::Option<i64>,
     pub updated_at: ::std::string::String,
     pub work_id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub work_profile: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub work_ref: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_id: ::std::option::Option<::std::string::String>,
 }
 impl WorkDetailResponse {
     pub fn builder() -> builder::WorkDetailResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -180,41 +180,41 @@ pub mod builder {
                 auto_review_master_on_timeout: Err(
                     "no value supplied for auto_review_master_on_timeout".to_string(),
                 ),
-                chapters: Ok(Default::default()),
-                completion_locked_at: Ok(Default::default()),
+                chapters: Ok(::std::default::Default::default()),
+                completion_locked_at: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
-                creative_brief: Ok(Default::default()),
+                creative_brief: Ok(::std::default::Default::default()),
                 current_chapter: Err(
                     "no value supplied for current_chapter".to_string(),
                 ),
                 current_stage: Err("no value supplied for current_stage".to_string()),
-                driver_schedule_id: Ok(Default::default()),
+                driver_schedule_id: Ok(::std::default::Default::default()),
                 initial_idea: Err("no value supplied for initial_idea".to_string()),
                 inspiration_log: Err(
                     "no value supplied for inspiration_log".to_string(),
                 ),
                 intake_status: Err("no value supplied for intake_status".to_string()),
-                lineage_from_work_id: Ok(Default::default()),
+                lineage_from_work_id: Ok(::std::default::Default::default()),
                 long_term_goal: Err("no value supplied for long_term_goal".to_string()),
-                next_chapter: Ok(Default::default()),
-                next_chapter_volume: Ok(Default::default()),
-                novel_completion_status: Ok(Default::default()),
+                next_chapter: Ok(::std::default::Default::default()),
+                next_chapter_volume: Ok(::std::default::Default::default()),
+                novel_completion_status: Ok(::std::default::Default::default()),
                 primary_preset_id: Err(
                     "no value supplied for primary_preset_id".to_string(),
                 ),
-                runtime_lock_acquired_at: Ok(Default::default()),
-                runtime_lock_holder: Ok(Default::default()),
+                runtime_lock_acquired_at: Ok(::std::default::Default::default()),
+                runtime_lock_holder: Ok(::std::default::Default::default()),
                 schedule_ids: Err("no value supplied for schedule_ids".to_string()),
                 stage_status: Err("no value supplied for stage_status".to_string()),
                 status: Err("no value supplied for status".to_string()),
-                story_ref: Ok(Default::default()),
+                story_ref: Ok(::std::default::Default::default()),
                 title: Err("no value supplied for title".to_string()),
-                total_planned_chapters: Ok(Default::default()),
+                total_planned_chapters: Ok(::std::default::Default::default()),
                 updated_at: Err("no value supplied for updated_at".to_string()),
                 work_id: Err("no value supplied for work_id".to_string()),
-                work_profile: Ok(Default::default()),
-                work_ref: Ok(Default::default()),
-                world_id: Ok(Default::default()),
+                work_profile: Ok(::std::default::Default::default()),
+                work_ref: Ok(::std::default::Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

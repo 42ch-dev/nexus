@@ -8,12 +8,12 @@
 pub struct PresetProfileSignal {
     pub action: ::std::string::String,
     pub name: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target: ::std::option::Option<::std::string::String>,
 }
 impl PresetProfileSignal {
     pub fn builder() -> builder::PresetProfileSignal {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -32,7 +32,7 @@ pub mod builder {
             Self {
                 action: Err("no value supplied for action".to_string()),
                 name: Err("no value supplied for name".to_string()),
-                target: Ok(Default::default()),
+                target: Ok(::std::default::Default::default()),
             }
         }
     }

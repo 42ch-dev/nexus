@@ -9,16 +9,16 @@ pub struct ReviewResponse {
     pub dropped: i64,
     pub fragmented: i64,
     ///V1.80 REL-01 additive: when true the pending queue was not fully drained by this call (the bounded fetch found more rows, or the per-call review budget expired mid-batch). The client should re-issue POST /review to drain the remainder. Omitted by pre-V1.80 daemons; consumers treat absent as false.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub has_more: ::std::option::Option<bool>,
     ///V1.80 REL-01 additive: number of pending rows inspected (classified + action attempted) during this call. Used by the client's zero-progress drain guard. Omitted by pre-V1.80 daemons; consumers treat absent as 0.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub processed: ::std::option::Option<i64>,
     pub promoted: i64,
 }
 impl ReviewResponse {
     pub fn builder() -> builder::ReviewResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -42,8 +42,8 @@ pub mod builder {
             Self {
                 dropped: Err("no value supplied for dropped".to_string()),
                 fragmented: Err("no value supplied for fragmented".to_string()),
-                has_more: Ok(Default::default()),
-                processed: Ok(Default::default()),
+                has_more: Ok(::std::default::Default::default()),
+                processed: Ok(::std::default::Default::default()),
                 promoted: Err("no value supplied for promoted".to_string()),
             }
         }

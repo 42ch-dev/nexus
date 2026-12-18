@@ -11,7 +11,7 @@ pub struct ListPatternsResponse {
 }
 impl ListPatternsResponse {
     pub fn builder() -> builder::ListPatternsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Cursor-based pagination metadata.
@@ -22,12 +22,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///One named slot a pattern package declares for compose-time binding. The declaration is data: binding a slot, and checking that every required slot is bound, are runtime compose steps.
@@ -43,7 +43,7 @@ pub struct NexusPatternSlot {
 }
 impl NexusPatternSlot {
     pub fn builder() -> builder::NexusPatternSlot {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///What a binding supplies for this slot: a string value, an asset id, or a capability id.
@@ -67,6 +67,22 @@ pub enum NexusPatternSlotKind {
     #[serde(rename = "capability")]
     Capability,
 }
+impl ::std::convert::TryFrom<&str> for NexusPatternSlotKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusPatternSlotKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusPatternSlotKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -89,43 +105,19 @@ impl ::std::str::FromStr for NexusPatternSlotKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusPatternSlotKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusPatternSlotKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Slot name. Non-empty; unique within one package manifest.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusPatternSlotName(::std::string::String);
 impl ::std::ops::Deref for NexusPatternSlotName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusPatternSlotName> for ::std::string::String {
     fn from(value: NexusPatternSlotName) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusPatternSlotName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusPatternSlotName {
@@ -145,6 +137,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusPatternSlotName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusPatternSlotName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusPatternSlotName {
@@ -193,7 +193,7 @@ pub struct NexusPatternSummary {
 }
 impl NexusPatternSummary {
     pub fn builder() -> builder::NexusPatternSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Declared effect class, which must equal the reader's rollup of the fragment. The vocabulary is the IR document's node `effect_class` set, owned by `nexus_workflow_ir::effect` (that rollup), so a vocabulary change there is a change here. Null when the package was rejected before its manifest was read (a non-UTF-8 directory name, canonicalization or containment failure), or when the manifest itself was unreadable or invalid: a package whose manifest parsed keeps its declared class even when the package is unavailable for another reason.
@@ -219,6 +219,22 @@ pub enum NexusPatternSummaryEffectClass {
     #[serde(rename = "external")]
     External,
 }
+impl ::std::convert::TryFrom<&str> for NexusPatternSummaryEffectClass {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusPatternSummaryEffectClass {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusPatternSummaryEffectClass {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -241,22 +257,6 @@ impl ::std::str::FromStr for NexusPatternSummaryEffectClass {
             "external" => Ok(Self::External),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for NexusPatternSummaryEffectClass {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusPatternSummaryEffectClass {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -337,7 +337,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }

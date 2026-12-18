@@ -9,17 +9,17 @@ pub struct ListCharacterTomQuery {
     ///The viewer Character's selected active binding in world_id.
     pub binding_id: ListCharacterTomQueryBindingId,
     ///Opaque keyset cursor from a previous page. Clients MUST NOT parse it.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
     ///Page size bound (1..=100, default 50).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
     ///Selected owned active World.
     pub world_id: ListCharacterTomQueryWorldId,
 }
 impl ListCharacterTomQuery {
     pub fn builder() -> builder::ListCharacterTomQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///The viewer Character's selected active binding in world_id.
@@ -28,21 +28,13 @@ impl ListCharacterTomQuery {
 pub struct ListCharacterTomQueryBindingId(::std::string::String);
 impl ::std::ops::Deref for ListCharacterTomQueryBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ListCharacterTomQueryBindingId> for ::std::string::String {
     fn from(value: ListCharacterTomQueryBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ListCharacterTomQueryBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ListCharacterTomQueryBindingId {
@@ -66,6 +58,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ListCharacterTomQueryBin
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ListCharacterTomQueryBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ListCharacterTomQueryBindingId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -85,21 +85,13 @@ impl<'de> ::serde::Deserialize<'de> for ListCharacterTomQueryBindingId {
 pub struct ListCharacterTomQueryWorldId(::std::string::String);
 impl ::std::ops::Deref for ListCharacterTomQueryWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ListCharacterTomQueryWorldId> for ::std::string::String {
     fn from(value: ListCharacterTomQueryWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ListCharacterTomQueryWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ListCharacterTomQueryWorldId {
@@ -121,6 +113,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ListCharacterTomQueryWor
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ListCharacterTomQueryWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ListCharacterTomQueryWorldId {
@@ -158,8 +158,8 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 binding_id: Err("no value supplied for binding_id".to_string()),
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

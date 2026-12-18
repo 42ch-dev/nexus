@@ -7,14 +7,14 @@
 #[serde(deny_unknown_fields)]
 pub struct ListPendingReviewsQuery {
     pub creator_id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
 }
 impl ListPendingReviewsQuery {
     pub fn builder() -> builder::ListPendingReviewsQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -32,8 +32,8 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 creator_id: Err("no value supplied for creator_id".to_string()),
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
             }
         }
     }

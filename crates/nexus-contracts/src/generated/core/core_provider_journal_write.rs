@@ -13,7 +13,7 @@ pub struct CoreProviderJournalWrite {
 }
 impl CoreProviderJournalWrite {
     pub fn builder() -> builder::CoreProviderJournalWrite {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreProviderJournalWriteOperationId`
@@ -22,7 +22,7 @@ impl CoreProviderJournalWrite {
 pub struct CoreProviderJournalWriteOperationId(::std::string::String);
 impl ::std::ops::Deref for CoreProviderJournalWriteOperationId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -30,14 +30,6 @@ impl ::std::convert::From<CoreProviderJournalWriteOperationId>
 for ::std::string::String {
     fn from(value: CoreProviderJournalWriteOperationId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreProviderJournalWriteOperationId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreProviderJournalWriteOperationId {
@@ -60,6 +52,14 @@ for CoreProviderJournalWriteOperationId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreProviderJournalWriteOperationId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreProviderJournalWriteOperationId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -79,21 +79,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreProviderJournalWriteOperationId {
 pub struct CoreProviderJournalWriteProviderId(::std::string::String);
 impl ::std::ops::Deref for CoreProviderJournalWriteProviderId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreProviderJournalWriteProviderId> for ::std::string::String {
     fn from(value: CoreProviderJournalWriteProviderId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreProviderJournalWriteProviderId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreProviderJournalWriteProviderId {
@@ -116,6 +108,14 @@ for CoreProviderJournalWriteProviderId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreProviderJournalWriteProviderId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreProviderJournalWriteProviderId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -135,21 +135,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreProviderJournalWriteProviderId {
 pub struct CoreProviderJournalWriteSessionId(::std::string::String);
 impl ::std::ops::Deref for CoreProviderJournalWriteSessionId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreProviderJournalWriteSessionId> for ::std::string::String {
     fn from(value: CoreProviderJournalWriteSessionId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreProviderJournalWriteSessionId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreProviderJournalWriteSessionId {
@@ -170,6 +162,14 @@ for CoreProviderJournalWriteSessionId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreProviderJournalWriteSessionId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreProviderJournalWriteSessionId {
@@ -210,6 +210,22 @@ pub enum CoreProviderJournalWriteStatus {
     #[serde(rename = "cancelled")]
     Cancelled,
 }
+impl ::std::convert::TryFrom<&str> for CoreProviderJournalWriteStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CoreProviderJournalWriteStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreProviderJournalWriteStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -234,22 +250,6 @@ impl ::std::str::FromStr for CoreProviderJournalWriteStatus {
             "cancelled" => Ok(Self::Cancelled),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for CoreProviderJournalWriteStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CoreProviderJournalWriteStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.

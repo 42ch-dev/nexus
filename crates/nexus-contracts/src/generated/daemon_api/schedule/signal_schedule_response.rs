@@ -14,7 +14,7 @@ pub struct SignalScheduleResponse {
 }
 impl SignalScheduleResponse {
     pub fn builder() -> builder::SignalScheduleResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -31,7 +31,7 @@ pub mod builder {
     impl ::std::default::Default for SignalScheduleResponse {
         fn default() -> Self {
             Self {
-                current_wait_id: Ok(Default::default()),
+                current_wait_id: Ok(::std::default::Default::default()),
                 schedule_id: Err("no value supplied for schedule_id".to_string()),
                 status: Err("no value supplied for status".to_string()),
             }

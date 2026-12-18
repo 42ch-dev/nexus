@@ -9,20 +9,24 @@ use crate::generated::core::orchestration_presets::preset_profile_next::PresetPr
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PresetProfileState {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub description: ::std::option::Option<::std::string::String>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub enter: ::std::vec::Vec<PresetProfileEnterAction>,
-    #[serde(rename = "exitWhen", skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        rename = "exitWhen",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub exit_when: ::std::option::Option<PresetProfileExitWhen>,
     pub id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next: ::std::option::Option<PresetProfileNext>,
     pub terminal: bool,
 }
 impl PresetProfileState {
     pub fn builder() -> builder::PresetProfileState {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -51,11 +55,11 @@ pub mod builder {
     impl ::std::default::Default for PresetProfileState {
         fn default() -> Self {
             Self {
-                description: Ok(Default::default()),
-                enter: Ok(Default::default()),
-                exit_when: Ok(Default::default()),
+                description: Ok(::std::default::Default::default()),
+                enter: Ok(::std::default::Default::default()),
+                exit_when: Ok(::std::default::Default::default()),
                 id: Err("no value supplied for id".to_string()),
-                next: Ok(Default::default()),
+                next: Ok(::std::default::Default::default()),
                 terminal: Err("no value supplied for terminal".to_string()),
             }
         }

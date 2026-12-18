@@ -12,7 +12,7 @@ pub struct CoreOutboxResolveRequest {
 }
 impl CoreOutboxResolveRequest {
     pub fn builder() -> builder::CoreOutboxResolveRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///retry re-queues the entry for delivery; discard drops it locally.
@@ -34,6 +34,22 @@ pub enum CoreOutboxResolveRequestAction {
     #[serde(rename = "discard")]
     Discard,
 }
+impl ::std::convert::TryFrom<&str> for CoreOutboxResolveRequestAction {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CoreOutboxResolveRequestAction {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreOutboxResolveRequestAction {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -54,29 +70,13 @@ impl ::std::str::FromStr for CoreOutboxResolveRequestAction {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for CoreOutboxResolveRequestAction {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CoreOutboxResolveRequestAction {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`CoreOutboxResolveRequestOutboxEntryId`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct CoreOutboxResolveRequestOutboxEntryId(::std::string::String);
 impl ::std::ops::Deref for CoreOutboxResolveRequestOutboxEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -84,14 +84,6 @@ impl ::std::convert::From<CoreOutboxResolveRequestOutboxEntryId>
 for ::std::string::String {
     fn from(value: CoreOutboxResolveRequestOutboxEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreOutboxResolveRequestOutboxEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreOutboxResolveRequestOutboxEntryId {
@@ -112,6 +104,14 @@ for CoreOutboxResolveRequestOutboxEntryId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreOutboxResolveRequestOutboxEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreOutboxResolveRequestOutboxEntryId {

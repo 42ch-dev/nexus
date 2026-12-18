@@ -12,7 +12,7 @@ pub struct AgentProfileResponse {
 }
 impl AgentProfileResponse {
     pub fn builder() -> builder::AgentProfileResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Daemon-global agent profile selected in the browser path (I-000064). Persisted in the daemon home `config.toml` under the `agent_profile` table. Also the PUT request body for PUT /v1/daemon/agent-host/profile.
@@ -20,14 +20,14 @@ impl AgentProfileResponse {
 #[serde(deny_unknown_fields)]
 pub struct NexusAgentHostProfile {
     ///Optional launch-command override for the selected agent.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub launch_command: ::std::option::Option<::std::string::String>,
     ///Agent name as reported by the agent-host scan (or the `custom` sentinel for a manual launch command). Blank names are rejected with `invalid_input`.
     pub name: NexusAgentHostProfileName,
 }
 impl NexusAgentHostProfile {
     pub fn builder() -> builder::NexusAgentHostProfile {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Agent name as reported by the agent-host scan (or the `custom` sentinel for a manual launch command). Blank names are rejected with `invalid_input`.
@@ -36,21 +36,13 @@ impl NexusAgentHostProfile {
 pub struct NexusAgentHostProfileName(::std::string::String);
 impl ::std::ops::Deref for NexusAgentHostProfileName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusAgentHostProfileName> for ::std::string::String {
     fn from(value: NexusAgentHostProfileName) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusAgentHostProfileName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusAgentHostProfileName {
@@ -70,6 +62,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusAgentHostProfileNam
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusAgentHostProfileName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusAgentHostProfileName {
@@ -144,7 +144,7 @@ pub mod builder {
     impl ::std::default::Default for NexusAgentHostProfile {
         fn default() -> Self {
             Self {
-                launch_command: Ok(Default::default()),
+                launch_command: Ok(::std::default::Default::default()),
                 name: Err("no value supplied for name".to_string()),
             }
         }

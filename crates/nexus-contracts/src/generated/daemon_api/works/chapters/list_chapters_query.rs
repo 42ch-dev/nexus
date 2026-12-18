@@ -7,18 +7,18 @@
 #[serde(deny_unknown_fields)]
 pub struct ListChaptersQuery {
     ///Opaque pagination cursor returned by the previous response's `pagination.next_cursor`.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
     ///Page size. Default set by handler.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<::std::num::NonZeroU64>,
     ///Filter chapters by status.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<NexusChapterStatus>,
 }
 impl ListChaptersQuery {
     pub fn builder() -> builder::ListChaptersQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Filter chapters by status.
@@ -46,6 +46,22 @@ pub enum NexusChapterStatus {
     #[serde(rename = "published")]
     Published,
 }
+impl ::std::convert::TryFrom<&str> for NexusChapterStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusChapterStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusChapterStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -72,22 +88,6 @@ impl ::std::str::FromStr for NexusChapterStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusChapterStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusChapterStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -108,9 +108,9 @@ pub mod builder {
     impl ::std::default::Default for ListChaptersQuery {
         fn default() -> Self {
             Self {
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
-                status: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
             }
         }
     }

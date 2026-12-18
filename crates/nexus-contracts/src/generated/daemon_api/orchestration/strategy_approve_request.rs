@@ -25,7 +25,7 @@ pub struct NexusSimulationTrajectory {
 }
 impl NexusSimulationTrajectory {
     pub fn builder() -> builder::NexusSimulationTrajectory {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Declared effect summary: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. This is a declared-class estimate of what the walk saw, not an upper bound on the document: effects beyond a collapsed node are excluded. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
@@ -51,6 +51,23 @@ pub enum NexusSimulationTrajectoryEffectSummary {
     #[serde(rename = "external")]
     External,
 }
+impl ::std::convert::TryFrom<&str> for NexusSimulationTrajectoryEffectSummary {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusSimulationTrajectoryEffectSummary {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusSimulationTrajectoryEffectSummary {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -75,47 +92,19 @@ impl ::std::str::FromStr for NexusSimulationTrajectoryEffectSummary {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusSimulationTrajectoryEffectSummary {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusSimulationTrajectoryEffectSummary {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Trajectory contract revision, fixed at 2 for this shape. A structural change bumps it; adding a `simulation_level` value does not.
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(transparent)]
 pub struct NexusSimulationTrajectorySchemaVersion(i64);
 impl ::std::ops::Deref for NexusSimulationTrajectorySchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusSimulationTrajectorySchemaVersion> for i64 {
     fn from(value: NexusSimulationTrajectorySchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusSimulationTrajectorySchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for NexusSimulationTrajectorySchemaVersion {
@@ -128,6 +117,17 @@ impl ::std::convert::TryFrom<i64> for NexusSimulationTrajectorySchemaVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for NexusSimulationTrajectorySchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusSimulationTrajectorySchemaVersion {
@@ -150,7 +150,7 @@ pub struct SimulationPredictedWait {
 }
 impl SimulationPredictedWait {
     pub fn builder() -> builder::SimulationPredictedWait {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Why the walk stops: a manual wait node, or a `pause` signal binding.
@@ -172,6 +172,22 @@ pub enum SimulationPredictedWaitReason {
     #[serde(rename = "signal")]
     Signal,
 }
+impl ::std::convert::TryFrom<&str> for SimulationPredictedWaitReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SimulationPredictedWaitReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for SimulationPredictedWaitReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -192,22 +208,6 @@ impl ::std::str::FromStr for SimulationPredictedWaitReason {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for SimulationPredictedWaitReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for SimulationPredictedWaitReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Body of POST /v1/daemon/strategies/{strategy_id}/approve. Approve freezes the candidate at `base_revision` only when the supplied trajectory equals the deterministic simulation of those exact bytes: the daemon recomputes validation and simulation over the stored candidate and refuses a missing or stale trajectory without writing a snapshot. The path `strategy_id` is authoritative.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -220,7 +220,7 @@ pub struct StrategyApproveRequest {
 }
 impl StrategyApproveRequest {
     pub fn builder() -> builder::StrategyApproveRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

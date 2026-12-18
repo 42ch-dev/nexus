@@ -6,15 +6,15 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorkInspirationPromoteRequest {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub idea: ::std::option::Option<::std::string::String>,
     pub item_id: WorkInspirationPromoteRequestItemId,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub set_default: ::std::option::Option<bool>,
 }
 impl WorkInspirationPromoteRequest {
     pub fn builder() -> builder::WorkInspirationPromoteRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`WorkInspirationPromoteRequestItemId`
@@ -23,7 +23,7 @@ impl WorkInspirationPromoteRequest {
 pub struct WorkInspirationPromoteRequestItemId(::std::string::String);
 impl ::std::ops::Deref for WorkInspirationPromoteRequestItemId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -31,14 +31,6 @@ impl ::std::convert::From<WorkInspirationPromoteRequestItemId>
 for ::std::string::String {
     fn from(value: WorkInspirationPromoteRequestItemId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorkInspirationPromoteRequestItemId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorkInspirationPromoteRequestItemId {
@@ -59,6 +51,14 @@ for WorkInspirationPromoteRequestItemId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorkInspirationPromoteRequestItemId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorkInspirationPromoteRequestItemId {
@@ -94,9 +94,9 @@ pub mod builder {
     impl ::std::default::Default for WorkInspirationPromoteRequest {
         fn default() -> Self {
             Self {
-                idea: Ok(Default::default()),
+                idea: Ok(::std::default::Default::default()),
                 item_id: Err("no value supplied for item_id".to_string()),
-                set_default: Ok(Default::default()),
+                set_default: Ok(::std::default::Default::default()),
             }
         }
     }

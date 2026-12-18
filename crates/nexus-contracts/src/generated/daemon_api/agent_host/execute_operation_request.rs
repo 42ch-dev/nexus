@@ -11,7 +11,7 @@ pub enum ExecuteOperationRequest {
     Prompt {
         content: ::std::string::String,
         ///When true on an admitted stored Character session, opt into explicit run capture after a successful end_turn. Absent or false performs no capture.
-        #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+        #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
         remember: ::std::option::Option<bool>,
     },
     ///SetModel

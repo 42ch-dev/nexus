@@ -10,7 +10,7 @@ pub struct ValidatePresetRequest {
 }
 impl ValidatePresetRequest {
     pub fn builder() -> builder::ValidatePresetRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

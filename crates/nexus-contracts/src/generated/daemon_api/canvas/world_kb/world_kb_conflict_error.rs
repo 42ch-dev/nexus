@@ -17,7 +17,7 @@ pub struct WorldKbConflictError {
 }
 impl WorldKbConflictError {
     pub fn builder() -> builder::WorldKbConflictError {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

@@ -7,13 +7,13 @@
 #[serde(deny_unknown_fields)]
 pub struct WorkPoolSetActiveRequest {
     pub action: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub creator_id: ::std::option::Option<::std::string::String>,
     pub work_id: WorkPoolSetActiveRequestWorkId,
 }
 impl WorkPoolSetActiveRequest {
     pub fn builder() -> builder::WorkPoolSetActiveRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`WorkPoolSetActiveRequestWorkId`
@@ -22,21 +22,13 @@ impl WorkPoolSetActiveRequest {
 pub struct WorkPoolSetActiveRequestWorkId(::std::string::String);
 impl ::std::ops::Deref for WorkPoolSetActiveRequestWorkId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorkPoolSetActiveRequestWorkId> for ::std::string::String {
     fn from(value: WorkPoolSetActiveRequestWorkId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorkPoolSetActiveRequestWorkId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorkPoolSetActiveRequestWorkId {
@@ -56,6 +48,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorkPoolSetActiveRequest
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorkPoolSetActiveRequestWorkId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorkPoolSetActiveRequestWorkId {
@@ -89,7 +89,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 action: Err("no value supplied for action".to_string()),
-                creator_id: Ok(Default::default()),
+                creator_id: Ok(::std::default::Default::default()),
                 work_id: Err("no value supplied for work_id".to_string()),
             }
         }

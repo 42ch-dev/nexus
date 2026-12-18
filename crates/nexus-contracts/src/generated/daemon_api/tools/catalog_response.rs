@@ -10,7 +10,7 @@ pub struct CatalogResponse {
 }
 impl CatalogResponse {
     pub fn builder() -> builder::CatalogResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///One dispatchable tool row in the spine catalog (AR-68 #7): static nexus.* rows, admitted user capabilities, and PeerToolTable entries.
@@ -22,12 +22,12 @@ pub struct NexusCatalogTool {
     pub input_schema: ::std::string::String,
     ///Provenance of the tool: "builtin" (static nexus.* row), "user" (locally-installed capability), "peer" (admitted dialer tool).
     pub origin: NexusCatalogToolOrigin,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub output_schema: ::std::option::Option<::std::string::String>,
 }
 impl NexusCatalogTool {
     pub fn builder() -> builder::NexusCatalogTool {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Provenance of the tool: "builtin" (static nexus.* row), "user" (locally-installed capability), "peer" (admitted dialer tool).
@@ -51,6 +51,22 @@ pub enum NexusCatalogToolOrigin {
     #[serde(rename = "peer")]
     Peer,
 }
+impl ::std::convert::TryFrom<&str> for NexusCatalogToolOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusCatalogToolOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusCatalogToolOrigin {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -71,22 +87,6 @@ impl ::std::str::FromStr for NexusCatalogToolOrigin {
             "peer" => Ok(Self::Peer),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for NexusCatalogToolOrigin {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusCatalogToolOrigin {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -154,7 +154,7 @@ pub mod builder {
                 id: Err("no value supplied for id".to_string()),
                 input_schema: Err("no value supplied for input_schema".to_string()),
                 origin: Err("no value supplied for origin".to_string()),
-                output_schema: Ok(Default::default()),
+                output_schema: Ok(::std::default::Default::default()),
             }
         }
     }

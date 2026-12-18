@@ -11,16 +11,16 @@ pub struct ListModulesResponse {
 }
 impl ListModulesResponse {
     pub fn builder() -> builder::ListModulesResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Summary of an installed compute module surfaced by the registry list endpoint.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusComputeModuleSummary {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub battle_report_kind: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub description: ::std::option::Option<::std::string::String>,
     pub module_id: ::std::string::String,
     pub name: ::std::string::String,
@@ -30,7 +30,7 @@ pub struct NexusComputeModuleSummary {
 }
 impl NexusComputeModuleSummary {
     pub fn builder() -> builder::NexusComputeModuleSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NexusComputeModuleSummaryStatus`
@@ -52,6 +52,22 @@ pub enum NexusComputeModuleSummaryStatus {
     #[serde(rename = "broken")]
     Broken,
 }
+impl ::std::convert::TryFrom<&str> for NexusComputeModuleSummaryStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusComputeModuleSummaryStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusComputeModuleSummaryStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -70,22 +86,6 @@ impl ::std::str::FromStr for NexusComputeModuleSummaryStatus {
             "broken" => Ok(Self::Broken),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for NexusComputeModuleSummaryStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusComputeModuleSummaryStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -176,8 +176,8 @@ pub mod builder {
     impl ::std::default::Default for NexusComputeModuleSummary {
         fn default() -> Self {
             Self {
-                battle_report_kind: Ok(Default::default()),
-                description: Ok(Default::default()),
+                battle_report_kind: Ok(::std::default::Default::default()),
+                description: Ok(::std::default::Default::default()),
                 module_id: Err("no value supplied for module_id".to_string()),
                 name: Err("no value supplied for name".to_string()),
                 required_key_block_types: Err(

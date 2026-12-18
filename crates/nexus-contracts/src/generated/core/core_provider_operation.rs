@@ -15,7 +15,7 @@ pub struct CoreProviderOperation {
 }
 impl CoreProviderOperation {
     pub fn builder() -> builder::CoreProviderOperation {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreProviderOperationOperationId`
@@ -24,21 +24,13 @@ impl CoreProviderOperation {
 pub struct CoreProviderOperationOperationId(::std::string::String);
 impl ::std::ops::Deref for CoreProviderOperationOperationId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreProviderOperationOperationId> for ::std::string::String {
     fn from(value: CoreProviderOperationOperationId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreProviderOperationOperationId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreProviderOperationOperationId {
@@ -61,6 +53,14 @@ for CoreProviderOperationOperationId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreProviderOperationOperationId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreProviderOperationOperationId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -80,21 +80,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreProviderOperationOperationId {
 pub struct CoreProviderOperationProviderId(::std::string::String);
 impl ::std::ops::Deref for CoreProviderOperationProviderId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreProviderOperationProviderId> for ::std::string::String {
     fn from(value: CoreProviderOperationProviderId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreProviderOperationProviderId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreProviderOperationProviderId {
@@ -116,6 +108,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreProviderOperationPro
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreProviderOperationProviderId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreProviderOperationProviderId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -135,21 +135,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreProviderOperationProviderId {
 pub struct CoreProviderOperationSessionId(::std::string::String);
 impl ::std::ops::Deref for CoreProviderOperationSessionId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreProviderOperationSessionId> for ::std::string::String {
     fn from(value: CoreProviderOperationSessionId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreProviderOperationSessionId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreProviderOperationSessionId {
@@ -169,6 +161,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreProviderOperationSes
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreProviderOperationSessionId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreProviderOperationSessionId {
@@ -209,6 +209,22 @@ pub enum CoreProviderOperationStatus {
     #[serde(rename = "cancelled")]
     Cancelled,
 }
+impl ::std::convert::TryFrom<&str> for CoreProviderOperationStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CoreProviderOperationStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreProviderOperationStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -233,22 +249,6 @@ impl ::std::str::FromStr for CoreProviderOperationStatus {
             "cancelled" => Ok(Self::Cancelled),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for CoreProviderOperationStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CoreProviderOperationStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.

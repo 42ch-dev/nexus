@@ -7,43 +7,43 @@
 #[serde(deny_unknown_fields)]
 pub struct TomBeliefItem {
     ///Knowledge Access (handbook closed label).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub access: ::std::option::Option<TomBeliefItemAccess>,
     ///Carrier KnowledgeEntry id holding this row.
     pub carrier_entry_id: ::std::string::String,
     ///Latest derivative MindState timestamp recorded against this carrier, when any. MindState is never treated as a second authority.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub carrier_recorded_at: ::std::option::Option<
         ::chrono::DateTime<::chrono::offset::Utc>,
     >,
     ///Content Type (handbook closed label; slash-containing labels are literal).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub content_type: ::std::option::Option<TomBeliefItemContentType>,
     ///Context (handbook closed label).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub context: ::std::option::Option<TomBeliefItemContext>,
     ///Epistemic subject (chr_*). L1 rows name the viewer; L2 rows name another Character.
     pub holder: TomBeliefItemHolder,
     ///Belief depth: 1 = L1, 2 = L2.
     pub order: i64,
     ///Minimal content being represented.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub proposition: ::std::option::Option<::std::string::String>,
     ///Representation (handbook closed label).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub representation: ::std::option::Option<TomBeliefItemRepresentation>,
     ///Physical zero-based position of the row inside the carrier's modules.belief array.
     pub row_ordinal: u64,
     ///Mental Source (handbook closed label).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub source: ::std::option::Option<TomBeliefItemSource>,
     ///Truth Status (handbook closed label).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub truth: ::std::option::Option<TomBeliefItemTruth>,
 }
 impl TomBeliefItem {
     pub fn builder() -> builder::TomBeliefItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Knowledge Access (handbook closed label).
@@ -63,6 +63,22 @@ pub enum TomBeliefItemAccess {
     Private,
     Shared,
     Public,
+}
+impl ::std::convert::TryFrom<&str> for TomBeliefItemAccess {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemAccess {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for TomBeliefItemAccess {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -84,22 +100,6 @@ impl ::std::str::FromStr for TomBeliefItemAccess {
             "Public" => Ok(Self::Public),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for TomBeliefItemAccess {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemAccess {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Content Type (handbook closed label; slash-containing labels are literal).
@@ -129,6 +129,22 @@ pub enum TomBeliefItemContentType {
     TraitValue,
     #[serde(rename = "Action/Event")]
     ActionEvent,
+}
+impl ::std::convert::TryFrom<&str> for TomBeliefItemContentType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemContentType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for TomBeliefItemContentType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -162,22 +178,6 @@ impl ::std::str::FromStr for TomBeliefItemContentType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for TomBeliefItemContentType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemContentType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Context (handbook closed label).
 #[derive(
     ::serde::Deserialize,
@@ -196,6 +196,22 @@ pub enum TomBeliefItemContext {
     Temporal,
     Counterfactual,
     Neutral,
+}
+impl ::std::convert::TryFrom<&str> for TomBeliefItemContext {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemContext {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for TomBeliefItemContext {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -221,43 +237,19 @@ impl ::std::str::FromStr for TomBeliefItemContext {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for TomBeliefItemContext {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemContext {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Epistemic subject (chr_*). L1 rows name the viewer; L2 rows name another Character.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct TomBeliefItemHolder(::std::string::String);
 impl ::std::ops::Deref for TomBeliefItemHolder {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<TomBeliefItemHolder> for ::std::string::String {
     fn from(value: TomBeliefItemHolder) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for TomBeliefItemHolder {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for TomBeliefItemHolder {
@@ -279,6 +271,14 @@ impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemHolder {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for TomBeliefItemHolder {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for TomBeliefItemHolder {
@@ -311,6 +311,22 @@ pub enum TomBeliefItemRepresentation {
     Explicit,
     Implicit,
 }
+impl ::std::convert::TryFrom<&str> for TomBeliefItemRepresentation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemRepresentation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for TomBeliefItemRepresentation {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -329,22 +345,6 @@ impl ::std::str::FromStr for TomBeliefItemRepresentation {
             "Implicit" => Ok(Self::Implicit),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for TomBeliefItemRepresentation {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemRepresentation {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Mental Source (handbook closed label).
@@ -368,6 +368,22 @@ pub enum TomBeliefItemSource {
     Inference,
     Imagination,
     Unknown,
+}
+impl ::std::convert::TryFrom<&str> for TomBeliefItemSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for TomBeliefItemSource {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -399,22 +415,6 @@ impl ::std::str::FromStr for TomBeliefItemSource {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for TomBeliefItemSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Truth Status (handbook closed label).
 #[derive(
     ::serde::Deserialize,
@@ -432,6 +432,22 @@ pub enum TomBeliefItemTruth {
     True,
     False,
     Unknown,
+}
+impl ::std::convert::TryFrom<&str> for TomBeliefItemTruth {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemTruth {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for TomBeliefItemTruth {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -453,22 +469,6 @@ impl ::std::str::FromStr for TomBeliefItemTruth {
             "Unknown" => Ok(Self::Unknown),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for TomBeliefItemTruth {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for TomBeliefItemTruth {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -518,20 +518,20 @@ pub mod builder {
     impl ::std::default::Default for TomBeliefItem {
         fn default() -> Self {
             Self {
-                access: Ok(Default::default()),
+                access: Ok(::std::default::Default::default()),
                 carrier_entry_id: Err(
                     "no value supplied for carrier_entry_id".to_string(),
                 ),
-                carrier_recorded_at: Ok(Default::default()),
-                content_type: Ok(Default::default()),
-                context: Ok(Default::default()),
+                carrier_recorded_at: Ok(::std::default::Default::default()),
+                content_type: Ok(::std::default::Default::default()),
+                context: Ok(::std::default::Default::default()),
                 holder: Err("no value supplied for holder".to_string()),
                 order: Err("no value supplied for order".to_string()),
-                proposition: Ok(Default::default()),
-                representation: Ok(Default::default()),
+                proposition: Ok(::std::default::Default::default()),
+                representation: Ok(::std::default::Default::default()),
                 row_ordinal: Err("no value supplied for row_ordinal".to_string()),
-                source: Ok(Default::default()),
-                truth: Ok(Default::default()),
+                source: Ok(::std::default::Default::default()),
+                truth: Ok(::std::default::Default::default()),
             }
         }
     }

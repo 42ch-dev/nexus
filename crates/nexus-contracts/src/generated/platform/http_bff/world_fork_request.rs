@@ -7,26 +7,26 @@
 #[serde(deny_unknown_fields)]
 pub struct WorldForkRequest {
     ///Desired child world id when client supplies it; otherwise server-generated
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub child_world_id: ::std::option::Option<WorldForkRequestChildWorldId>,
     ///Creator initiating the fork when not injected from auth
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub created_by_creator_id: ::std::option::Option<WorldForkRequestCreatedByCreatorId>,
     ///Optional human-readable fork label
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub fork_title: ::std::option::Option<WorldForkRequestForkTitle>,
     ///Timeline event that defines the fork point
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub forked_from_event_id: ::std::option::Option<WorldForkRequestForkedFromEventId>,
     ///Source world when not implied by route
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub parent_world_id: ::std::option::Option<WorldForkRequestParentWorldId>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
 }
 impl WorldForkRequest {
     pub fn builder() -> builder::WorldForkRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Desired child world id when client supplies it; otherwise server-generated
@@ -35,21 +35,13 @@ impl WorldForkRequest {
 pub struct WorldForkRequestChildWorldId(::std::string::String);
 impl ::std::ops::Deref for WorldForkRequestChildWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldForkRequestChildWorldId> for ::std::string::String {
     fn from(value: WorldForkRequestChildWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldForkRequestChildWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldForkRequestChildWorldId {
@@ -73,6 +65,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldForkRequestChildWor
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldForkRequestChildWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldForkRequestChildWorldId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -92,21 +92,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldForkRequestChildWorldId {
 pub struct WorldForkRequestCreatedByCreatorId(::std::string::String);
 impl ::std::ops::Deref for WorldForkRequestCreatedByCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldForkRequestCreatedByCreatorId> for ::std::string::String {
     fn from(value: WorldForkRequestCreatedByCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldForkRequestCreatedByCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldForkRequestCreatedByCreatorId {
@@ -131,6 +123,14 @@ for WorldForkRequestCreatedByCreatorId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldForkRequestCreatedByCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldForkRequestCreatedByCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -150,21 +150,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldForkRequestCreatedByCreatorId {
 pub struct WorldForkRequestForkTitle(::std::string::String);
 impl ::std::ops::Deref for WorldForkRequestForkTitle {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldForkRequestForkTitle> for ::std::string::String {
     fn from(value: WorldForkRequestForkTitle) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldForkRequestForkTitle {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldForkRequestForkTitle {
@@ -186,6 +178,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldForkRequestForkTitl
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldForkRequestForkTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldForkRequestForkTitle {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -205,21 +205,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldForkRequestForkTitle {
 pub struct WorldForkRequestForkedFromEventId(::std::string::String);
 impl ::std::ops::Deref for WorldForkRequestForkedFromEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldForkRequestForkedFromEventId> for ::std::string::String {
     fn from(value: WorldForkRequestForkedFromEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldForkRequestForkedFromEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldForkRequestForkedFromEventId {
@@ -244,6 +236,14 @@ for WorldForkRequestForkedFromEventId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldForkRequestForkedFromEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldForkRequestForkedFromEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -263,21 +263,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldForkRequestForkedFromEventId {
 pub struct WorldForkRequestParentWorldId(::std::string::String);
 impl ::std::ops::Deref for WorldForkRequestParentWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldForkRequestParentWorldId> for ::std::string::String {
     fn from(value: WorldForkRequestParentWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldForkRequestParentWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldForkRequestParentWorldId {
@@ -299,6 +291,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldForkRequestParentWo
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldForkRequestParentWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldForkRequestParentWorldId {
@@ -346,11 +346,11 @@ pub mod builder {
     impl ::std::default::Default for WorldForkRequest {
         fn default() -> Self {
             Self {
-                child_world_id: Ok(Default::default()),
-                created_by_creator_id: Ok(Default::default()),
-                fork_title: Ok(Default::default()),
-                forked_from_event_id: Ok(Default::default()),
-                parent_world_id: Ok(Default::default()),
+                child_world_id: Ok(::std::default::Default::default()),
+                created_by_creator_id: Ok(::std::default::Default::default()),
+                fork_title: Ok(::std::default::Default::default()),
+                forked_from_event_id: Ok(::std::default::Default::default()),
+                parent_world_id: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }
         }

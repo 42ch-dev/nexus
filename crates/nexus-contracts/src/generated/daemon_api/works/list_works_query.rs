@@ -7,21 +7,21 @@
 #[serde(deny_unknown_fields)]
 pub struct ListWorksQuery {
     ///Opaque pagination cursor returned by the previous response's `pagination.next_cursor`.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub intake_status: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
     ///Comma-separated sort terms. Allowed keys: `updated_at` (default), `title`, `status`, `intake_status`. Prefix `-` for descending.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub sort: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<::std::string::String>,
 }
 impl ListWorksQuery {
     pub fn builder() -> builder::ListWorksQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -49,11 +49,11 @@ pub mod builder {
     impl ::std::default::Default for ListWorksQuery {
         fn default() -> Self {
             Self {
-                cursor: Ok(Default::default()),
-                intake_status: Ok(Default::default()),
-                limit: Ok(Default::default()),
-                sort: Ok(Default::default()),
-                status: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                intake_status: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
+                sort: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
             }
         }
     }

@@ -11,7 +11,7 @@ pub struct UpdatePresetResponse {
 }
 impl UpdatePresetResponse {
     pub fn builder() -> builder::UpdatePresetResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

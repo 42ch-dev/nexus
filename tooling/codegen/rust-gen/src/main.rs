@@ -389,14 +389,44 @@ fn inject_tri_state_deserializers(rust: &str, type_name: &str, fields: &[String]
         let Some(at) = body.find(&needle) else {
             continue;
         };
-        let Some(attr_at) = body[..at].rfind("# [") else {
-            continue;
-        };
+        // typify 0.11 already emits a serde attribute carrying
+        // `::json_serde::deserialize_some` for optional non-container fields.
+        // Rewrite that helper in place: inserting a second serde attribute
+        // duplicates `default`/`deserialize_with` and serde rejects it.
+        let trimmed_end = body[..at].trim_end().len();
+        let attr_segment = if body[..trimmed_end].ends_with(']') {
+            ["# [", "#["]
+                .iter()
+                .filter_map(|opener| body[..trimmed_end].rfind(opener))
+                .max()
+                .map(|start| (start, trimmed_end))
+        } else {
+            None
+        }
+        .filter(|(start, end)| {
+            let attr = &body[*start..*end];
+            (attr.starts_with("# [serde") || attr.starts_with("#[serde"))
+                && !attr[..attr.len() - 1].contains(']')
+                && !attr.contains(" pub ")
+        });
+        if let Some((start, end)) = attr_segment {
+            let attr = body[start..end].to_string();
+            if attr.contains("\"::json_serde::deserialize_some\"") {
+                body.replace_range(
+                    start..end,
+                    &attr.replace(
+                        "\"::json_serde::deserialize_some\"",
+                        "\"crate::tristate::deserialize_presence\"",
+                    ),
+                );
+                continue;
+            }
+        }
         let attribute = concat!(
             "# [serde (default , deserialize_with = ",
             "\"crate :: tristate :: deserialize_presence\")] ",
         );
-        body.insert_str(attr_at, attribute);
+        body.insert_str(at, attribute);
     }
     format!("{head}{body}{tail}")
 }
@@ -1104,6 +1134,264 @@ fn restore_primitive_newtype_try_from(file: &mut syn::File) -> Result<(), String
     Ok(())
 }
 
+/// typify 0.11 renders every optional non-container field with
+/// `deserialize_with = "::json_serde::deserialize_some"`, rejecting explicit
+/// `null` where the pre-0.11 wire contract accepted it as absent (pinned by
+/// `nexus-contracts` tri-state tests: `governance_fields_have_no_null_state`).
+/// Drop that helper so the generated types keep the existing `Option`
+/// semantics and do not require the `json-serde` dependency. Tri-state fields
+/// already carry `crate::tristate::deserialize_presence`, which is untouched.
+fn strip_json_serde_deserialize_some(file: &mut syn::File) {
+    fn is_json_serde_deserialize_with(meta: &syn::Meta) -> bool {
+        let syn::Meta::NameValue(nv) = meta else {
+            return false;
+        };
+        if !nv.path.is_ident("deserialize_with") {
+            return false;
+        }
+        matches!(
+            &nv.value,
+            syn::Expr::Lit(expr_lit)
+                if matches!(
+                    &expr_lit.lit,
+                    syn::Lit::Str(lit) if lit.value() == "::json_serde::deserialize_some"
+                )
+        )
+    }
+
+    fn strip_attrs(attrs: &mut Vec<syn::Attribute>) {
+        let mut kept_attrs = Vec::with_capacity(attrs.len());
+        for attr in attrs.drain(..) {
+            if attr.path().is_ident("serde") {
+                if let Ok(metas) = attr.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                ) {
+                    if metas.iter().any(is_json_serde_deserialize_with) {
+                        let kept: syn::punctuated::Punctuated<syn::Meta, syn::Token![,]> = metas
+                            .into_iter()
+                            .filter(|meta| !is_json_serde_deserialize_with(meta))
+                            .collect();
+                        if !kept.is_empty() {
+                            kept_attrs.push(syn::parse_quote!(#[serde(#kept)]));
+                        }
+                        continue;
+                    }
+                }
+            }
+            kept_attrs.push(attr);
+        }
+        *attrs = kept_attrs;
+    }
+
+    fn strip_fields(fields: &mut syn::Fields) {
+        match fields {
+            syn::Fields::Named(named) => {
+                for field in &mut named.named {
+                    strip_attrs(&mut field.attrs);
+                }
+            }
+            syn::Fields::Unnamed(unnamed) => {
+                for field in &mut unnamed.unnamed {
+                    strip_attrs(&mut field.attrs);
+                }
+            }
+            syn::Fields::Unit => {}
+        }
+    }
+
+    fn strip_items(items: &mut Vec<syn::Item>) {
+        for item in items {
+            match item {
+                syn::Item::Struct(item_struct) => strip_fields(&mut item_struct.fields),
+                syn::Item::Enum(item_enum) => {
+                    for variant in &mut item_enum.variants {
+                        strip_fields(&mut variant.fields);
+                    }
+                }
+                syn::Item::Mod(item_mod) => {
+                    if let Some((_, items)) = &mut item_mod.content {
+                        strip_items(items);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    strip_items(&mut file.items);
+}
+
+/// typify 0.11 applies its desired comparison/hash/copy traits to named
+/// structs and payload-carrying enums, adding derives the pre-0.11 output
+/// never had (and triggering downstream clippy lints such as
+/// `assert_is_empty` on `Vec<Struct>`). Keep the pre-0.11 derive surface:
+/// fieldless enums and newtypes already carried these traits.
+fn strip_added_struct_derives(file: &mut syn::File) {
+    const STRUCT_EXTRA: &[&str] =
+        &["PartialEq", "Eq", "Hash", "Ord", "PartialOrd", "Copy"];
+    const STRING_NEWTYPE_EXTRA: &[&str] = &["Copy", "Default"];
+    const NON_STRING_NEWTYPE_EXTRA: &[&str] = &[
+        "PartialEq",
+        "Eq",
+        "Hash",
+        "Ord",
+        "PartialOrd",
+        "Copy",
+        "Default",
+    ];
+
+    fn is_string_type(ty: &syn::Type) -> bool {
+        matches!(ty, syn::Type::Path(path) if path_ends_with(&path.path, "String"))
+    }
+
+    fn strip_attrs(attrs: &mut [syn::Attribute], disallowed: &[&str]) {
+        for attr in attrs {
+            if !attr.path().is_ident("derive") {
+                continue;
+            }
+            let Ok(paths) = attr.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated,
+            ) else {
+                continue;
+            };
+            let total = paths.len();
+            let kept: syn::punctuated::Punctuated<syn::Path, syn::Token![,]> = paths
+                .into_iter()
+                .filter(|path| {
+                    !path
+                        .segments
+                        .last()
+                        .is_some_and(|last| disallowed.contains(&last.ident.to_string().as_str()))
+                })
+                .collect();
+            if kept.len() != total {
+                *attr = syn::parse_quote!(#[derive(#kept)]);
+            }
+        }
+    }
+
+    fn strip_items(items: &mut [syn::Item]) {
+        for item in items {
+            match item {
+                syn::Item::Struct(item_struct) => match &item_struct.fields {
+                    syn::Fields::Named(_) => {
+                        strip_attrs(&mut item_struct.attrs, STRUCT_EXTRA);
+                    }
+                    syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+                        let disallowed = if fields
+                            .unnamed
+                            .first()
+                            .is_some_and(|field| is_string_type(&field.ty))
+                        {
+                            STRING_NEWTYPE_EXTRA
+                        } else {
+                            NON_STRING_NEWTYPE_EXTRA
+                        };
+                        strip_attrs(&mut item_struct.attrs, disallowed);
+                    }
+                    _ => {}
+                },
+                syn::Item::Enum(item_enum) => {
+                    if item_enum
+                        .variants
+                        .iter()
+                        .any(|variant| !matches!(variant.fields, syn::Fields::Unit))
+                    {
+                        strip_attrs(&mut item_enum.attrs, STRUCT_EXTRA);
+                    }
+                }
+                syn::Item::Mod(item_mod) => {
+                    if let Some((_, items)) = &mut item_mod.content {
+                        strip_items(items);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    strip_items(&mut file.items);
+}
+
+/// typify 0.11 emits `Display` for every string newtype; pre-0.11 let
+/// `nexus-contracts` add it only to the IDs declared in `lib.rs`. Drop the
+/// generated newtype impls so the crate keeps that exact trait surface and
+/// downstream deref-based `.to_string()` calls (and clippy) stay unchanged.
+fn strip_newtype_display_impls(file: &mut syn::File) {
+    fn collect_newtypes(items: &[syn::Item], names: &mut std::collections::BTreeSet<String>) {
+        for item in items {
+            match item {
+                syn::Item::Struct(item_struct)
+                    if matches!(
+                        &item_struct.fields,
+                        syn::Fields::Unnamed(fields)
+                            if fields.unnamed.len() == 1
+                                && fields.unnamed.first().is_some_and(|field| {
+                                    matches!(
+                                        &field.ty,
+                                        syn::Type::Path(path)
+                                            if path_ends_with(&path.path, "String")
+                                                || path_ends_with(&path.path, "i64")
+                                    )
+                                })
+                    ) && item_struct.attrs.iter().any(|attr| {
+                        if !attr.path().is_ident("derive") {
+                            return false;
+                        }
+                        attr.parse_args_with(
+                            syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated,
+                        )
+                        .is_ok_and(|paths| {
+                            paths
+                                .iter()
+                                .any(|path| path_ends_with(path, "Serialize"))
+                        })
+                    }) =>
+                {
+                    names.insert(item_struct.ident.to_string());
+                }
+                syn::Item::Mod(item_mod) => {
+                    if let Some((_, items)) = &item_mod.content {
+                        collect_newtypes(items, names);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn strip_items(items: &mut Vec<syn::Item>, newtypes: &std::collections::BTreeSet<String>) {
+        items.retain(|item| {
+            let syn::Item::Impl(block) = item else {
+                return true;
+            };
+            let Some((trait_path, _)) = block.trait_.as_ref() else {
+                return true;
+            };
+            if !path_ends_with(trait_path, "Display") {
+                return true;
+            }
+            let Some(name) = local_self_type(&block.self_ty) else {
+                return true;
+            };
+            !newtypes.contains(&name)
+        });
+        for item in items {
+            if let syn::Item::Mod(item_mod) = item {
+                if let Some((_, items)) = &mut item_mod.content {
+                    strip_items(items, newtypes);
+                }
+            }
+        }
+    }
+
+    let mut newtypes = std::collections::BTreeSet::new();
+    collect_newtypes(&file.items, &mut newtypes);
+    if !newtypes.is_empty() {
+        strip_items(&mut file.items, &newtypes);
+    }
+}
+
 /// Formatting pass: render a module as pretty Rust after removing any
 /// `$ref`-target duplicate.
 fn render_module_body(
@@ -1113,6 +1401,9 @@ fn render_module_body(
 ) -> Result<String, String> {
     inject_character_display_name_trim(file)?;
     restore_primitive_newtype_try_from(file)?;
+    strip_json_serde_deserialize_some(file);
+    strip_added_struct_derives(file);
+    strip_newtype_display_impls(file);
     dedupe_ref_targets(file, self_module, index)?;
     hoist_items_before_statements(file);
     Ok(prettyplease::unparse(file))

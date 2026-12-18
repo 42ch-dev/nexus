@@ -15,7 +15,7 @@ pub struct OutlinePatchResponse {
 }
 impl OutlinePatchResponse {
     pub fn builder() -> builder::OutlinePatchResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`OutlinePatchResponseValidationSummary`
@@ -29,7 +29,7 @@ pub struct OutlinePatchResponseValidationSummary {
 }
 impl OutlinePatchResponseValidationSummary {
     pub fn builder() -> builder::OutlinePatchResponseValidationSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -53,7 +53,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 new_revision: Err("no value supplied for new_revision".to_string()),
-                side_effects: Ok(Default::default()),
+                side_effects: Ok(::std::default::Default::default()),
                 validation_summary: Err(
                     "no value supplied for validation_summary".to_string(),
                 ),

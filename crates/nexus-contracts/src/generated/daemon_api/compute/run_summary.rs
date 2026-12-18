@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct RunSummary {
     ///ISO 8601 UTC timestamp when accepted. Present only when status is "applied".
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub accepted_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///ISO 8601 UTC timestamp of run creation.
     pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
@@ -20,14 +20,14 @@ pub struct RunSummary {
     ///Run lifecycle status. Product mapping: succeeded = "Needs review", applied = "Applied", discarded = "Discarded", failed = "Failed".
     pub status: RunSummaryStatus,
     ///ISO 8601 UTC timestamp of last status change (succeeded/failed/applied/discarded).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///World the run targeted.
     pub world_id: ::std::string::String,
 }
 impl RunSummary {
     pub fn builder() -> builder::RunSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Run lifecycle status. Product mapping: succeeded = "Needs review", applied = "Applied", discarded = "Discarded", failed = "Failed".
@@ -55,6 +55,22 @@ pub enum RunSummaryStatus {
     #[serde(rename = "discarded")]
     Discarded,
 }
+impl ::std::convert::TryFrom<&str> for RunSummaryStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RunSummaryStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for RunSummaryStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -79,22 +95,6 @@ impl ::std::str::FromStr for RunSummaryStatus {
             "discarded" => Ok(Self::Discarded),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for RunSummaryStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for RunSummaryStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -125,13 +125,13 @@ pub mod builder {
     impl ::std::default::Default for RunSummary {
         fn default() -> Self {
             Self {
-                accepted_at: Ok(Default::default()),
+                accepted_at: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 module_id: Err("no value supplied for module_id".to_string()),
                 module_version: Err("no value supplied for module_version".to_string()),
                 run_id: Err("no value supplied for run_id".to_string()),
                 status: Err("no value supplied for status".to_string()),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

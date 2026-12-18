@@ -11,14 +11,14 @@ pub struct ListCreatorsResponse {
 }
 impl ListCreatorsResponse {
     pub fn builder() -> builder::ListCreatorsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Creator info row from local identity store.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusCreatorInfo {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cached_at: ::std::option::Option<::std::string::String>,
     pub creator_id: ::std::string::String,
     pub display_name: ::std::string::String,
@@ -26,7 +26,7 @@ pub struct NexusCreatorInfo {
 }
 impl NexusCreatorInfo {
     pub fn builder() -> builder::NexusCreatorInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Cursor-based pagination metadata.
@@ -37,12 +37,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -125,7 +125,7 @@ pub mod builder {
     impl ::std::default::Default for NexusCreatorInfo {
         fn default() -> Self {
             Self {
-                cached_at: Ok(Default::default()),
+                cached_at: Ok(::std::default::Default::default()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
                 display_name: Err("no value supplied for display_name".to_string()),
                 status: Err("no value supplied for status".to_string()),
@@ -217,7 +217,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }

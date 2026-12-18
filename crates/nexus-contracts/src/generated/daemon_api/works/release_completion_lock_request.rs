@@ -10,7 +10,7 @@ pub struct ReleaseCompletionLockRequest {
 }
 impl ReleaseCompletionLockRequest {
     pub fn builder() -> builder::ReleaseCompletionLockRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

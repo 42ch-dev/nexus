@@ -9,7 +9,7 @@ pub struct CreatorRuntimePolicyResponse {
     ///Creator identifier
     pub creator_id: CreatorRuntimePolicyResponseCreatorId,
     ///Remaining embedding quota for local_first creators (null if not applicable or unlimited)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub local_first_embedding_remaining: ::std::option::Option<u64>,
     ///Whether memory structured write is enabled for this Creator (spec §4)
     pub memory_structured_write: bool,
@@ -20,7 +20,7 @@ pub struct CreatorRuntimePolicyResponse {
 }
 impl CreatorRuntimePolicyResponse {
     pub fn builder() -> builder::CreatorRuntimePolicyResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Creator identifier
@@ -29,7 +29,7 @@ impl CreatorRuntimePolicyResponse {
 pub struct CreatorRuntimePolicyResponseCreatorId(::std::string::String);
 impl ::std::ops::Deref for CreatorRuntimePolicyResponseCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -37,14 +37,6 @@ impl ::std::convert::From<CreatorRuntimePolicyResponseCreatorId>
 for ::std::string::String {
     fn from(value: CreatorRuntimePolicyResponseCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorRuntimePolicyResponseCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CreatorRuntimePolicyResponseCreatorId {
@@ -69,6 +61,14 @@ for CreatorRuntimePolicyResponseCreatorId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CreatorRuntimePolicyResponseCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CreatorRuntimePolicyResponseCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -88,24 +88,13 @@ impl<'de> ::serde::Deserialize<'de> for CreatorRuntimePolicyResponseCreatorId {
 pub struct CreatorRuntimePolicyResponseSchemaVersion(i64);
 impl ::std::ops::Deref for CreatorRuntimePolicyResponseSchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CreatorRuntimePolicyResponseSchemaVersion> for i64 {
     fn from(value: CreatorRuntimePolicyResponseSchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorRuntimePolicyResponseSchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for CreatorRuntimePolicyResponseSchemaVersion {
@@ -118,6 +107,17 @@ impl ::std::convert::TryFrom<i64> for CreatorRuntimePolicyResponseSchemaVersion 
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for CreatorRuntimePolicyResponseSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CreatorRuntimePolicyResponseSchemaVersion {
@@ -152,7 +152,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 creator_id: Err("no value supplied for creator_id".to_string()),
-                local_first_embedding_remaining: Ok(Default::default()),
+                local_first_embedding_remaining: Ok(::std::default::Default::default()),
                 memory_structured_write: Err(
                     "no value supplied for memory_structured_write".to_string(),
                 ),

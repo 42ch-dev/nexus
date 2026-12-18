@@ -7,12 +7,12 @@
 #[serde(deny_unknown_fields)]
 pub struct ReviewCharacterMemoryRequest {
     ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<ReviewCharacterMemoryRequestBindingId>,
 }
 impl ReviewCharacterMemoryRequest {
     pub fn builder() -> builder::ReviewCharacterMemoryRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
@@ -21,7 +21,7 @@ impl ReviewCharacterMemoryRequest {
 pub struct ReviewCharacterMemoryRequestBindingId(::std::string::String);
 impl ::std::ops::Deref for ReviewCharacterMemoryRequestBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -29,14 +29,6 @@ impl ::std::convert::From<ReviewCharacterMemoryRequestBindingId>
 for ::std::string::String {
     fn from(value: ReviewCharacterMemoryRequestBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReviewCharacterMemoryRequestBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReviewCharacterMemoryRequestBindingId {
@@ -59,6 +51,14 @@ for ReviewCharacterMemoryRequestBindingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ReviewCharacterMemoryRequestBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ReviewCharacterMemoryRequestBindingId {
@@ -86,7 +86,7 @@ pub mod builder {
     impl ::std::default::Default for ReviewCharacterMemoryRequest {
         fn default() -> Self {
             Self {
-                binding_id: Ok(Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
             }
         }
     }

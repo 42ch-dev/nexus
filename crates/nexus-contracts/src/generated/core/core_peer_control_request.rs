@@ -14,7 +14,7 @@ pub struct CorePeerControlRequest {
 }
 impl CorePeerControlRequest {
     pub fn builder() -> builder::CorePeerControlRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CorePeerControlRequestOperation`
@@ -23,21 +23,13 @@ impl CorePeerControlRequest {
 pub struct CorePeerControlRequestOperation(::std::string::String);
 impl ::std::ops::Deref for CorePeerControlRequestOperation {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CorePeerControlRequestOperation> for ::std::string::String {
     fn from(value: CorePeerControlRequestOperation) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CorePeerControlRequestOperation {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CorePeerControlRequestOperation {
@@ -59,6 +51,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CorePeerControlRequestOp
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CorePeerControlRequestOperation {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CorePeerControlRequestOperation {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -78,21 +78,13 @@ impl<'de> ::serde::Deserialize<'de> for CorePeerControlRequestOperation {
 pub struct CorePeerControlRequestPeerId(::std::string::String);
 impl ::std::ops::Deref for CorePeerControlRequestPeerId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CorePeerControlRequestPeerId> for ::std::string::String {
     fn from(value: CorePeerControlRequestPeerId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CorePeerControlRequestPeerId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CorePeerControlRequestPeerId {
@@ -112,6 +104,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CorePeerControlRequestPe
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CorePeerControlRequestPeerId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CorePeerControlRequestPeerId {

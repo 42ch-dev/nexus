@@ -7,25 +7,25 @@
 #[serde(deny_unknown_fields)]
 pub struct WorldSnapshotRequest {
     ///Optional anchor event; when omitted, platform uses latest head for the world
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub at_event_id: ::std::option::Option<WorldSnapshotRequestAtEventId>,
     ///Optional ForkBranch scope for the snapshot
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub branch_id: ::std::option::Option<WorldSnapshotRequestBranchId>,
     ///Optional cap on knowledge entries included in snapshot payload shaping
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub key_block_limit: ::std::option::Option<::std::num::NonZeroU64>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
     ///Optional cap on timeline events included in snapshot payload shaping
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub timeline_event_limit: ::std::option::Option<::std::num::NonZeroU64>,
     ///World to snapshot
     pub world_id: WorldSnapshotRequestWorldId,
 }
 impl WorldSnapshotRequest {
     pub fn builder() -> builder::WorldSnapshotRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Optional anchor event; when omitted, platform uses latest head for the world
@@ -34,21 +34,13 @@ impl WorldSnapshotRequest {
 pub struct WorldSnapshotRequestAtEventId(::std::string::String);
 impl ::std::ops::Deref for WorldSnapshotRequestAtEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldSnapshotRequestAtEventId> for ::std::string::String {
     fn from(value: WorldSnapshotRequestAtEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldSnapshotRequestAtEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldSnapshotRequestAtEventId {
@@ -72,6 +64,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldSnapshotRequestAtEv
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldSnapshotRequestAtEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldSnapshotRequestAtEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -91,21 +91,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldSnapshotRequestAtEventId {
 pub struct WorldSnapshotRequestBranchId(::std::string::String);
 impl ::std::ops::Deref for WorldSnapshotRequestBranchId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldSnapshotRequestBranchId> for ::std::string::String {
     fn from(value: WorldSnapshotRequestBranchId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldSnapshotRequestBranchId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldSnapshotRequestBranchId {
@@ -135,6 +127,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldSnapshotRequestBran
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldSnapshotRequestBranchId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldSnapshotRequestBranchId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -154,21 +154,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldSnapshotRequestBranchId {
 pub struct WorldSnapshotRequestWorldId(::std::string::String);
 impl ::std::ops::Deref for WorldSnapshotRequestWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldSnapshotRequestWorldId> for ::std::string::String {
     fn from(value: WorldSnapshotRequestWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldSnapshotRequestWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldSnapshotRequestWorldId {
@@ -190,6 +182,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldSnapshotRequestWorl
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldSnapshotRequestWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldSnapshotRequestWorldId {
@@ -237,11 +237,11 @@ pub mod builder {
     impl ::std::default::Default for WorldSnapshotRequest {
         fn default() -> Self {
             Self {
-                at_event_id: Ok(Default::default()),
-                branch_id: Ok(Default::default()),
-                key_block_limit: Ok(Default::default()),
+                at_event_id: Ok(::std::default::Default::default()),
+                branch_id: Ok(::std::default::Default::default()),
+                key_block_limit: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
-                timeline_event_limit: Ok(Default::default()),
+                timeline_event_limit: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

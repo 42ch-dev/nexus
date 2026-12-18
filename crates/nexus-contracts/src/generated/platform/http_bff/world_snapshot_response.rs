@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct WorldSnapshotResponse {
     ///Resolved anchor event for this snapshot
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub at_event_id: ::std::option::Option<WorldSnapshotResponseAtEventId>,
     ///When the snapshot was taken (server clock, RFC 3339)
     pub captured_at: ::chrono::DateTime<::chrono::offset::Utc>,
@@ -20,7 +20,7 @@ pub struct WorldSnapshotResponse {
 }
 impl WorldSnapshotResponse {
     pub fn builder() -> builder::WorldSnapshotResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Resolved anchor event for this snapshot
@@ -29,21 +29,13 @@ impl WorldSnapshotResponse {
 pub struct WorldSnapshotResponseAtEventId(::std::string::String);
 impl ::std::ops::Deref for WorldSnapshotResponseAtEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldSnapshotResponseAtEventId> for ::std::string::String {
     fn from(value: WorldSnapshotResponseAtEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldSnapshotResponseAtEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldSnapshotResponseAtEventId {
@@ -67,6 +59,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldSnapshotResponseAtE
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldSnapshotResponseAtEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldSnapshotResponseAtEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -86,21 +86,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldSnapshotResponseAtEventId {
 pub struct WorldSnapshotResponseWorldId(::std::string::String);
 impl ::std::ops::Deref for WorldSnapshotResponseWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldSnapshotResponseWorldId> for ::std::string::String {
     fn from(value: WorldSnapshotResponseWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldSnapshotResponseWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldSnapshotResponseWorldId {
@@ -122,6 +114,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldSnapshotResponseWor
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldSnapshotResponseWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldSnapshotResponseWorldId {
@@ -162,7 +162,7 @@ pub mod builder {
     impl ::std::default::Default for WorldSnapshotResponse {
         fn default() -> Self {
             Self {
-                at_event_id: Ok(Default::default()),
+                at_event_id: Ok(::std::default::Default::default()),
                 captured_at: Err("no value supplied for captured_at".to_string()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),

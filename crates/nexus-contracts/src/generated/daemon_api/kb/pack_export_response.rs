@@ -24,7 +24,7 @@ pub struct PackExportResponse {
 }
 impl PackExportResponse {
     pub fn builder() -> builder::PackExportResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -60,7 +60,7 @@ pub mod builder {
                 entries: Err("no value supplied for entries".to_string()),
                 modules: Err("no value supplied for modules".to_string()),
                 relations: Err("no value supplied for relations".to_string()),
-                source_anchors: Ok(Default::default()),
+                source_anchors: Ok(::std::default::Default::default()),
             }
         }
     }

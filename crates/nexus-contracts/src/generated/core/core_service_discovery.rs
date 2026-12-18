@@ -76,21 +76,13 @@ pub enum Endpoint {
 pub struct HttpServiceEndpointTransport(::std::string::String);
 impl ::std::ops::Deref for HttpServiceEndpointTransport {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<HttpServiceEndpointTransport> for ::std::string::String {
     fn from(value: HttpServiceEndpointTransport) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for HttpServiceEndpointTransport {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for HttpServiceEndpointTransport {
@@ -114,6 +106,14 @@ impl ::std::convert::TryFrom<::std::string::String> for HttpServiceEndpointTrans
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for HttpServiceEndpointTransport {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for HttpServiceEndpointTransport {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -133,21 +133,13 @@ impl<'de> ::serde::Deserialize<'de> for HttpServiceEndpointTransport {
 pub struct HttpServiceEndpointUrl(::std::string::String);
 impl ::std::ops::Deref for HttpServiceEndpointUrl {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<HttpServiceEndpointUrl> for ::std::string::String {
     fn from(value: HttpServiceEndpointUrl) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for HttpServiceEndpointUrl {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for HttpServiceEndpointUrl {
@@ -171,6 +163,14 @@ impl ::std::convert::TryFrom<::std::string::String> for HttpServiceEndpointUrl {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for HttpServiceEndpointUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for HttpServiceEndpointUrl {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -190,21 +190,13 @@ impl<'de> ::serde::Deserialize<'de> for HttpServiceEndpointUrl {
 pub struct InstanceId(::std::string::String);
 impl ::std::ops::Deref for InstanceId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<InstanceId> for ::std::string::String {
     fn from(value: InstanceId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for InstanceId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for InstanceId {
@@ -226,6 +218,14 @@ impl ::std::convert::TryFrom<::std::string::String> for InstanceId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for InstanceId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for InstanceId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -245,7 +245,7 @@ impl<'de> ::serde::Deserialize<'de> for InstanceId {
 pub struct Pid(pub u64);
 impl ::std::ops::Deref for Pid {
     type Target = u64;
-    fn deref(&self) -> &u64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -288,24 +288,13 @@ impl ::std::convert::TryFrom<String> for Pid {
 pub struct ProtocolVersion(i64);
 impl ::std::ops::Deref for ProtocolVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ProtocolVersion> for i64 {
     fn from(value: ProtocolVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ProtocolVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for ProtocolVersion {
@@ -318,6 +307,17 @@ impl ::std::convert::TryFrom<i64> for ProtocolVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for ProtocolVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ProtocolVersion {
@@ -357,7 +357,7 @@ pub struct Ready {
 }
 impl Ready {
     pub fn builder() -> builder::Ready {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Selected creator id; present on every ready record, null only on the uninitialized shell.
@@ -366,21 +366,13 @@ impl Ready {
 pub struct ReadyCreatorId(::std::string::String);
 impl ::std::ops::Deref for ReadyCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyCreatorId> for ::std::string::String {
     fn from(value: ReadyCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReadyCreatorId {
@@ -400,6 +392,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReadyCreatorId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ReadyCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ReadyCreatorId {
@@ -438,21 +438,13 @@ pub enum ReadyEndpoint {
 pub struct ReadyInstanceId(::std::string::String);
 impl ::std::ops::Deref for ReadyInstanceId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyInstanceId> for ::std::string::String {
     fn from(value: ReadyInstanceId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyInstanceId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReadyInstanceId {
@@ -474,6 +466,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReadyInstanceId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ReadyInstanceId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ReadyInstanceId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -493,24 +493,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyInstanceId {
 pub struct ReadyProtocolVersion(i64);
 impl ::std::ops::Deref for ReadyProtocolVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyProtocolVersion> for i64 {
     fn from(value: ReadyProtocolVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyProtocolVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for ReadyProtocolVersion {
@@ -523,6 +512,17 @@ impl ::std::convert::TryFrom<i64> for ReadyProtocolVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for ReadyProtocolVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ReadyProtocolVersion {
@@ -540,21 +540,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyProtocolVersion {
 pub struct ReadyReadiness(::std::string::String);
 impl ::std::ops::Deref for ReadyReadiness {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyReadiness> for ::std::string::String {
     fn from(value: ReadyReadiness) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyReadiness {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReadyReadiness {
@@ -578,6 +570,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReadyReadiness {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ReadyReadiness {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ReadyReadiness {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -597,24 +597,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyReadiness {
 pub struct ReadySchemaVersion(i64);
 impl ::std::ops::Deref for ReadySchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadySchemaVersion> for i64 {
     fn from(value: ReadySchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadySchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for ReadySchemaVersion {
@@ -627,6 +616,17 @@ impl ::std::convert::TryFrom<i64> for ReadySchemaVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for ReadySchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ReadySchemaVersion {
@@ -644,21 +644,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadySchemaVersion {
 pub struct ReadyServiceDiscoveryCreatorId(::std::string::String);
 impl ::std::ops::Deref for ReadyServiceDiscoveryCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyServiceDiscoveryCreatorId> for ::std::string::String {
     fn from(value: ReadyServiceDiscoveryCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyServiceDiscoveryCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReadyServiceDiscoveryCreatorId {
@@ -678,6 +670,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReadyServiceDiscoveryCre
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ReadyServiceDiscoveryCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryCreatorId {
@@ -716,21 +716,13 @@ pub enum ReadyServiceDiscoveryEndpoint {
 pub struct ReadyServiceDiscoveryInstanceId(::std::string::String);
 impl ::std::ops::Deref for ReadyServiceDiscoveryInstanceId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyServiceDiscoveryInstanceId> for ::std::string::String {
     fn from(value: ReadyServiceDiscoveryInstanceId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyServiceDiscoveryInstanceId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReadyServiceDiscoveryInstanceId {
@@ -752,6 +744,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReadyServiceDiscoveryIns
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ReadyServiceDiscoveryInstanceId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryInstanceId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -771,24 +771,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryInstanceId {
 pub struct ReadyServiceDiscoveryProtocolVersion(i64);
 impl ::std::ops::Deref for ReadyServiceDiscoveryProtocolVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyServiceDiscoveryProtocolVersion> for i64 {
     fn from(value: ReadyServiceDiscoveryProtocolVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyServiceDiscoveryProtocolVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for ReadyServiceDiscoveryProtocolVersion {
@@ -801,6 +790,17 @@ impl ::std::convert::TryFrom<i64> for ReadyServiceDiscoveryProtocolVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for ReadyServiceDiscoveryProtocolVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryProtocolVersion {
@@ -818,21 +818,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryProtocolVersion {
 pub struct ReadyServiceDiscoveryReadiness(::std::string::String);
 impl ::std::ops::Deref for ReadyServiceDiscoveryReadiness {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyServiceDiscoveryReadiness> for ::std::string::String {
     fn from(value: ReadyServiceDiscoveryReadiness) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyServiceDiscoveryReadiness {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReadyServiceDiscoveryReadiness {
@@ -856,6 +848,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReadyServiceDiscoveryRea
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ReadyServiceDiscoveryReadiness {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryReadiness {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -875,24 +875,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryReadiness {
 pub struct ReadyServiceDiscoverySchemaVersion(i64);
 impl ::std::ops::Deref for ReadyServiceDiscoverySchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyServiceDiscoverySchemaVersion> for i64 {
     fn from(value: ReadyServiceDiscoverySchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyServiceDiscoverySchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for ReadyServiceDiscoverySchemaVersion {
@@ -905,6 +894,17 @@ impl ::std::convert::TryFrom<i64> for ReadyServiceDiscoverySchemaVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for ReadyServiceDiscoverySchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoverySchemaVersion {
@@ -922,21 +922,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoverySchemaVersion {
 pub struct ReadyServiceDiscoveryUserHome(::std::string::String);
 impl ::std::ops::Deref for ReadyServiceDiscoveryUserHome {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyServiceDiscoveryUserHome> for ::std::string::String {
     fn from(value: ReadyServiceDiscoveryUserHome) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyServiceDiscoveryUserHome {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReadyServiceDiscoveryUserHome {
@@ -958,6 +950,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReadyServiceDiscoveryUse
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ReadyServiceDiscoveryUserHome {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryUserHome {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -977,21 +977,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryUserHome {
 pub struct ReadyServiceDiscoveryWorkspaceSlug(::std::string::String);
 impl ::std::ops::Deref for ReadyServiceDiscoveryWorkspaceSlug {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyServiceDiscoveryWorkspaceSlug> for ::std::string::String {
     fn from(value: ReadyServiceDiscoveryWorkspaceSlug) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyServiceDiscoveryWorkspaceSlug {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReadyServiceDiscoveryWorkspaceSlug {
@@ -1014,6 +1006,14 @@ for ReadyServiceDiscoveryWorkspaceSlug {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ReadyServiceDiscoveryWorkspaceSlug {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryWorkspaceSlug {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1033,21 +1033,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyServiceDiscoveryWorkspaceSlug {
 pub struct ReadyUserHome(::std::string::String);
 impl ::std::ops::Deref for ReadyUserHome {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyUserHome> for ::std::string::String {
     fn from(value: ReadyUserHome) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyUserHome {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReadyUserHome {
@@ -1069,6 +1061,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReadyUserHome {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ReadyUserHome {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ReadyUserHome {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1088,21 +1088,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyUserHome {
 pub struct ReadyWorkspaceSlug(::std::string::String);
 impl ::std::ops::Deref for ReadyWorkspaceSlug {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReadyWorkspaceSlug> for ::std::string::String {
     fn from(value: ReadyWorkspaceSlug) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReadyWorkspaceSlug {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReadyWorkspaceSlug {
@@ -1124,6 +1116,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReadyWorkspaceSlug {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ReadyWorkspaceSlug {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ReadyWorkspaceSlug {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1143,24 +1143,13 @@ impl<'de> ::serde::Deserialize<'de> for ReadyWorkspaceSlug {
 pub struct SchemaVersion(i64);
 impl ::std::ops::Deref for SchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SchemaVersion> for i64 {
     fn from(value: SchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for SchemaVersion {
@@ -1173,6 +1162,17 @@ impl ::std::convert::TryFrom<i64> for SchemaVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for SchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SchemaVersion {
@@ -1190,7 +1190,7 @@ impl<'de> ::serde::Deserialize<'de> for SchemaVersion {
 pub struct TlsFingerprint(pub ::std::option::Option<::std::string::String>);
 impl ::std::ops::Deref for TlsFingerprint {
     type Target = ::std::option::Option<::std::string::String>;
-    fn deref(&self) -> &::std::option::Option<::std::string::String> {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -1234,7 +1234,7 @@ pub struct Uninitialized {
 }
 impl Uninitialized {
     pub fn builder() -> builder::Uninitialized {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Tagged endpoint: http URL or unix absolute socket path. The closed union rejects ambiguous URL/socket combinations.
@@ -1260,21 +1260,13 @@ pub enum UninitializedEndpoint {
 pub struct UninitializedInstanceId(::std::string::String);
 impl ::std::ops::Deref for UninitializedInstanceId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UninitializedInstanceId> for ::std::string::String {
     fn from(value: UninitializedInstanceId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UninitializedInstanceId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UninitializedInstanceId {
@@ -1296,6 +1288,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UninitializedInstanceId 
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for UninitializedInstanceId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for UninitializedInstanceId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1315,24 +1315,13 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedInstanceId {
 pub struct UninitializedProtocolVersion(i64);
 impl ::std::ops::Deref for UninitializedProtocolVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UninitializedProtocolVersion> for i64 {
     fn from(value: UninitializedProtocolVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UninitializedProtocolVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for UninitializedProtocolVersion {
@@ -1345,6 +1334,17 @@ impl ::std::convert::TryFrom<i64> for UninitializedProtocolVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for UninitializedProtocolVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UninitializedProtocolVersion {
@@ -1362,21 +1362,13 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedProtocolVersion {
 pub struct UninitializedReadiness(::std::string::String);
 impl ::std::ops::Deref for UninitializedReadiness {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UninitializedReadiness> for ::std::string::String {
     fn from(value: UninitializedReadiness) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UninitializedReadiness {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UninitializedReadiness {
@@ -1400,6 +1392,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UninitializedReadiness {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for UninitializedReadiness {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for UninitializedReadiness {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1419,24 +1419,13 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedReadiness {
 pub struct UninitializedSchemaVersion(i64);
 impl ::std::ops::Deref for UninitializedSchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UninitializedSchemaVersion> for i64 {
     fn from(value: UninitializedSchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UninitializedSchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for UninitializedSchemaVersion {
@@ -1449,6 +1438,17 @@ impl ::std::convert::TryFrom<i64> for UninitializedSchemaVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for UninitializedSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UninitializedSchemaVersion {
@@ -1483,7 +1483,7 @@ pub enum UninitializedServiceDiscoveryEndpoint {
 pub struct UninitializedServiceDiscoveryInstanceId(::std::string::String);
 impl ::std::ops::Deref for UninitializedServiceDiscoveryInstanceId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -1491,14 +1491,6 @@ impl ::std::convert::From<UninitializedServiceDiscoveryInstanceId>
 for ::std::string::String {
     fn from(value: UninitializedServiceDiscoveryInstanceId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UninitializedServiceDiscoveryInstanceId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UninitializedServiceDiscoveryInstanceId {
@@ -1521,6 +1513,14 @@ for UninitializedServiceDiscoveryInstanceId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for UninitializedServiceDiscoveryInstanceId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryInstanceId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1540,24 +1540,13 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryInstanceId 
 pub struct UninitializedServiceDiscoveryProtocolVersion(i64);
 impl ::std::ops::Deref for UninitializedServiceDiscoveryProtocolVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UninitializedServiceDiscoveryProtocolVersion> for i64 {
     fn from(value: UninitializedServiceDiscoveryProtocolVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UninitializedServiceDiscoveryProtocolVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for UninitializedServiceDiscoveryProtocolVersion {
@@ -1570,6 +1559,17 @@ impl ::std::convert::TryFrom<i64> for UninitializedServiceDiscoveryProtocolVersi
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for UninitializedServiceDiscoveryProtocolVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryProtocolVersion {
@@ -1587,7 +1587,7 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryProtocolVer
 pub struct UninitializedServiceDiscoveryReadiness(::std::string::String);
 impl ::std::ops::Deref for UninitializedServiceDiscoveryReadiness {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -1595,14 +1595,6 @@ impl ::std::convert::From<UninitializedServiceDiscoveryReadiness>
 for ::std::string::String {
     fn from(value: UninitializedServiceDiscoveryReadiness) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UninitializedServiceDiscoveryReadiness {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UninitializedServiceDiscoveryReadiness {
@@ -1627,6 +1619,14 @@ for UninitializedServiceDiscoveryReadiness {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for UninitializedServiceDiscoveryReadiness {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryReadiness {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1646,24 +1646,13 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryReadiness {
 pub struct UninitializedServiceDiscoverySchemaVersion(i64);
 impl ::std::ops::Deref for UninitializedServiceDiscoverySchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UninitializedServiceDiscoverySchemaVersion> for i64 {
     fn from(value: UninitializedServiceDiscoverySchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UninitializedServiceDiscoverySchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for UninitializedServiceDiscoverySchemaVersion {
@@ -1676,6 +1665,17 @@ impl ::std::convert::TryFrom<i64> for UninitializedServiceDiscoverySchemaVersion
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for UninitializedServiceDiscoverySchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoverySchemaVersion {
@@ -1693,7 +1693,7 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoverySchemaVersi
 pub struct UninitializedServiceDiscoveryUserHome(::std::string::String);
 impl ::std::ops::Deref for UninitializedServiceDiscoveryUserHome {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -1701,14 +1701,6 @@ impl ::std::convert::From<UninitializedServiceDiscoveryUserHome>
 for ::std::string::String {
     fn from(value: UninitializedServiceDiscoveryUserHome) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UninitializedServiceDiscoveryUserHome {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UninitializedServiceDiscoveryUserHome {
@@ -1731,6 +1723,14 @@ for UninitializedServiceDiscoveryUserHome {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for UninitializedServiceDiscoveryUserHome {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryUserHome {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1750,21 +1750,13 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedServiceDiscoveryUserHome {
 pub struct UninitializedUserHome(::std::string::String);
 impl ::std::ops::Deref for UninitializedUserHome {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UninitializedUserHome> for ::std::string::String {
     fn from(value: UninitializedUserHome) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UninitializedUserHome {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UninitializedUserHome {
@@ -1786,6 +1778,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UninitializedUserHome {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for UninitializedUserHome {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for UninitializedUserHome {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1805,21 +1805,13 @@ impl<'de> ::serde::Deserialize<'de> for UninitializedUserHome {
 pub struct UnixSocketServiceEndpointPath(::std::string::String);
 impl ::std::ops::Deref for UnixSocketServiceEndpointPath {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UnixSocketServiceEndpointPath> for ::std::string::String {
     fn from(value: UnixSocketServiceEndpointPath) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UnixSocketServiceEndpointPath {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UnixSocketServiceEndpointPath {
@@ -1843,6 +1835,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UnixSocketServiceEndpoin
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for UnixSocketServiceEndpointPath {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for UnixSocketServiceEndpointPath {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1862,21 +1862,13 @@ impl<'de> ::serde::Deserialize<'de> for UnixSocketServiceEndpointPath {
 pub struct UnixSocketServiceEndpointTransport(::std::string::String);
 impl ::std::ops::Deref for UnixSocketServiceEndpointTransport {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UnixSocketServiceEndpointTransport> for ::std::string::String {
     fn from(value: UnixSocketServiceEndpointTransport) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UnixSocketServiceEndpointTransport {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UnixSocketServiceEndpointTransport {
@@ -1901,6 +1893,14 @@ for UnixSocketServiceEndpointTransport {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for UnixSocketServiceEndpointTransport {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for UnixSocketServiceEndpointTransport {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -1920,21 +1920,13 @@ impl<'de> ::serde::Deserialize<'de> for UnixSocketServiceEndpointTransport {
 pub struct UserHome(::std::string::String);
 impl ::std::ops::Deref for UserHome {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UserHome> for ::std::string::String {
     fn from(value: UserHome) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UserHome {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UserHome {
@@ -1954,6 +1946,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UserHome {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for UserHome {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UserHome {

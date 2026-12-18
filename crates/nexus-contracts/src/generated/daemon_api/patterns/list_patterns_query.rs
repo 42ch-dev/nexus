@@ -7,23 +7,23 @@
 #[serde(deny_unknown_fields)]
 pub struct ListPatternsQuery {
     ///Opaque pagination cursor returned by the previous response's `pagination.next_cursor`. Clients MUST NOT parse it. It addresses one `package_dir` in a listing ordered by that field compared as UTF-8 bytes, which is the order the reader sorts in on every host — never a locale-dependent collation.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
     ///Maximum number of items to return, defaulting to 100. The ceiling is 200: one listing page of local packages that a UI can render as a list. A value outside 1–200 is a typed 400, never a silently clamped page.
     #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 100>")]
     pub limit: ::std::num::NonZeroU64,
 }
+impl ListPatternsQuery {
+    pub fn builder() -> builder::ListPatternsQuery {
+        ::std::default::Default::default()
+    }
+}
 impl ::std::default::Default for ListPatternsQuery {
     fn default() -> Self {
         Self {
-            cursor: Default::default(),
+            cursor: ::std::default::Default::default(),
             limit: defaults::default_nzu64::<::std::num::NonZeroU64, 100>(),
         }
-    }
-}
-impl ListPatternsQuery {
-    pub fn builder() -> builder::ListPatternsQuery {
-        Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -39,7 +39,7 @@ pub mod builder {
     impl ::std::default::Default for ListPatternsQuery {
         fn default() -> Self {
             Self {
-                cursor: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
                 limit: Ok(
                     super::defaults::default_nzu64::<::std::num::NonZeroU64, 100>(),
                 ),

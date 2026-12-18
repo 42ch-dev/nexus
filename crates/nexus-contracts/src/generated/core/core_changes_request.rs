@@ -13,7 +13,7 @@ pub struct CoreChangesRequest {
 }
 impl CoreChangesRequest {
     pub fn builder() -> builder::CoreChangesRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Non-negative decimal string cursor (exclusive lower bound).
@@ -22,21 +22,13 @@ impl CoreChangesRequest {
 pub struct CoreChangesRequestAfterSequence(::std::string::String);
 impl ::std::ops::Deref for CoreChangesRequestAfterSequence {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreChangesRequestAfterSequence> for ::std::string::String {
     fn from(value: CoreChangesRequestAfterSequence) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreChangesRequestAfterSequence {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreChangesRequestAfterSequence {
@@ -58,6 +50,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreChangesRequestAfterS
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreChangesRequestAfterSequence {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreChangesRequestAfterSequence {

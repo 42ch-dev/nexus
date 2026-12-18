@@ -6,23 +6,23 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusPublishHistoryEntry {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub message: ::std::option::Option<::std::string::String>,
     ///When the publish attempt was recorded
     pub occurred_at: ::chrono::DateTime<::chrono::offset::Utc>,
     ///Outcome of a publish-story operation (platform Publish API wire)
     pub outcome: NexusPublishHistoryEntryOutcome,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub published_artifact_id: ::std::option::Option<::std::string::String>,
     ///StoryManifest ID (prefix: 'stm_')
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub story_manifest_id: ::std::option::Option<
         NexusPublishHistoryEntryStoryManifestId,
     >,
 }
 impl NexusPublishHistoryEntry {
     pub fn builder() -> builder::NexusPublishHistoryEntry {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Outcome of a publish-story operation (platform Publish API wire)
@@ -48,6 +48,22 @@ pub enum NexusPublishHistoryEntryOutcome {
     #[serde(rename = "invalid_state")]
     InvalidState,
 }
+impl ::std::convert::TryFrom<&str> for NexusPublishHistoryEntryOutcome {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusPublishHistoryEntryOutcome {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusPublishHistoryEntryOutcome {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -72,29 +88,13 @@ impl ::std::str::FromStr for NexusPublishHistoryEntryOutcome {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusPublishHistoryEntryOutcome {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusPublishHistoryEntryOutcome {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///StoryManifest ID (prefix: 'stm_')
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusPublishHistoryEntryStoryManifestId(::std::string::String);
 impl ::std::ops::Deref for NexusPublishHistoryEntryStoryManifestId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -102,14 +102,6 @@ impl ::std::convert::From<NexusPublishHistoryEntryStoryManifestId>
 for ::std::string::String {
     fn from(value: NexusPublishHistoryEntryStoryManifestId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusPublishHistoryEntryStoryManifestId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusPublishHistoryEntryStoryManifestId {
@@ -134,6 +126,14 @@ for NexusPublishHistoryEntryStoryManifestId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusPublishHistoryEntryStoryManifestId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusPublishHistoryEntryStoryManifestId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -155,14 +155,14 @@ pub struct PublishHistoryResponse {
     ///True when additional pages may exist
     pub has_more: bool,
     ///Opaque cursor for the next page; omit when not available
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
 }
 impl PublishHistoryResponse {
     pub fn builder() -> builder::PublishHistoryResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -193,11 +193,11 @@ pub mod builder {
     impl ::std::default::Default for NexusPublishHistoryEntry {
         fn default() -> Self {
             Self {
-                message: Ok(Default::default()),
+                message: Ok(::std::default::Default::default()),
                 occurred_at: Err("no value supplied for occurred_at".to_string()),
                 outcome: Err("no value supplied for outcome".to_string()),
-                published_artifact_id: Ok(Default::default()),
-                story_manifest_id: Ok(Default::default()),
+                published_artifact_id: Ok(::std::default::Default::default()),
+                story_manifest_id: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -315,7 +315,7 @@ pub mod builder {
             Self {
                 entries: Err("no value supplied for entries".to_string()),
                 has_more: Err("no value supplied for has_more".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }
         }

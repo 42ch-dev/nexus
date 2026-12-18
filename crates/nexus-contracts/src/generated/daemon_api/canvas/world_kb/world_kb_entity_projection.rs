@@ -17,10 +17,10 @@ pub struct WorldKbEntityProjection {
     ///Display title / canonical name.
     pub canonical_name: WorldKbEntityProjectionCanonicalName,
     ///Stored disclosure vocabulary; the core knows only owner-private. Absent for an in-scope shared row — shared is the absence of disclosure, never the string "shared".
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub disclosure: ::std::option::Option<WorldKbEntityProjectionDisclosure>,
     ///Resolved holder KnowledgeEntry id (`hld_` namespace) when the row is disclosure-restricted. Absent for an in-scope shared row. Service-resolved only: never accepted from a patch body.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub holder_entry_id: ::std::option::Option<WorldKbEntityProjectionHolderEntryId>,
     ///KnowledgeEntry identifier.
     pub key_block_id: ::std::string::String,
@@ -28,12 +28,12 @@ pub struct WorldKbEntityProjection {
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub modules: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     ///Number of source-anchor provenance edges referencing this entity.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub source_anchor_count: ::std::option::Option<u64>,
     ///Promotion lifecycle state: pending | confirmed | rejected | merged | manual | deleted (entity-scope-model §5.5).
     pub status: ::std::string::String,
     ///ISO-8601 timestamp of last mutation.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::std::string::String>,
     ///Per-row OCC revision (kb_key_blocks.revision, NULL normalized to 0).
     pub version: u64,
@@ -42,7 +42,7 @@ pub struct WorldKbEntityProjection {
 }
 impl WorldKbEntityProjection {
     pub fn builder() -> builder::WorldKbEntityProjection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Entity content type (entity-scope-model §5.1.1).
@@ -98,6 +98,23 @@ pub enum WorldKbEntityProjectionBlockType {
     #[serde(rename = "era")]
     Era,
 }
+impl ::std::convert::TryFrom<&str> for WorldKbEntityProjectionBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for WorldKbEntityProjectionBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorldKbEntityProjectionBlockType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -152,30 +169,13 @@ impl ::std::str::FromStr for WorldKbEntityProjectionBlockType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorldKbEntityProjectionBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for WorldKbEntityProjectionBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Display title / canonical name.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct WorldKbEntityProjectionCanonicalName(::std::string::String);
 impl ::std::ops::Deref for WorldKbEntityProjectionCanonicalName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -183,14 +183,6 @@ impl ::std::convert::From<WorldKbEntityProjectionCanonicalName>
 for ::std::string::String {
     fn from(value: WorldKbEntityProjectionCanonicalName) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldKbEntityProjectionCanonicalName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldKbEntityProjectionCanonicalName {
@@ -211,6 +203,14 @@ for WorldKbEntityProjectionCanonicalName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldKbEntityProjectionCanonicalName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldKbEntityProjectionCanonicalName {
@@ -243,6 +243,23 @@ pub enum WorldKbEntityProjectionDisclosure {
     #[serde(rename = "owner-private")]
     OwnerPrivate,
 }
+impl ::std::convert::TryFrom<&str> for WorldKbEntityProjectionDisclosure {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for WorldKbEntityProjectionDisclosure {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorldKbEntityProjectionDisclosure {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -261,30 +278,13 @@ impl ::std::str::FromStr for WorldKbEntityProjectionDisclosure {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorldKbEntityProjectionDisclosure {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for WorldKbEntityProjectionDisclosure {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Resolved holder KnowledgeEntry id (`hld_` namespace) when the row is disclosure-restricted. Absent for an in-scope shared row. Service-resolved only: never accepted from a patch body.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct WorldKbEntityProjectionHolderEntryId(::std::string::String);
 impl ::std::ops::Deref for WorldKbEntityProjectionHolderEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -292,14 +292,6 @@ impl ::std::convert::From<WorldKbEntityProjectionHolderEntryId>
 for ::std::string::String {
     fn from(value: WorldKbEntityProjectionHolderEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldKbEntityProjectionHolderEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldKbEntityProjectionHolderEntryId {
@@ -322,6 +314,14 @@ for WorldKbEntityProjectionHolderEntryId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldKbEntityProjectionHolderEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldKbEntityProjectionHolderEntryId {
@@ -388,17 +388,17 @@ pub mod builder {
     impl ::std::default::Default for WorldKbEntityProjection {
         fn default() -> Self {
             Self {
-                aliases: Ok(Default::default()),
+                aliases: Ok(::std::default::Default::default()),
                 block_type: Err("no value supplied for block_type".to_string()),
-                body: Ok(Default::default()),
+                body: Ok(::std::default::Default::default()),
                 canonical_name: Err("no value supplied for canonical_name".to_string()),
-                disclosure: Ok(Default::default()),
-                holder_entry_id: Ok(Default::default()),
+                disclosure: Ok(::std::default::Default::default()),
+                holder_entry_id: Ok(::std::default::Default::default()),
                 key_block_id: Err("no value supplied for key_block_id".to_string()),
-                modules: Ok(Default::default()),
-                source_anchor_count: Ok(Default::default()),
+                modules: Ok(::std::default::Default::default()),
+                source_anchor_count: Ok(::std::default::Default::default()),
                 status: Err("no value supplied for status".to_string()),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
                 version: Err("no value supplied for version".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }

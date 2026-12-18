@@ -7,30 +7,30 @@
 #[serde(deny_unknown_fields)]
 pub struct OutlinePatchChapterSet {
     ///Actual word count for the chapter, if known.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub actual_word_count: ::std::option::Option<u64>,
     ///Chapter outline prose notes — the rich-text outline content for this chapter (V1.75 canvas-pivot parity-close). Replaces the V1.65 whole-document editor's per-chapter outline content. Persisted to the chapter's outline_path markdown file under the same outline_revision CAS; MUST NOT mutate body_path.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub content: ::std::option::Option<OutlinePatchChapterSetContent>,
     ///Planned word count for the chapter.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub planned_word_count: ::std::option::Option<u64>,
     ///Filename slug for the chapter.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub slug: ::std::option::Option<::std::string::String>,
     ///Lifecycle status. Only `not_started -> outlined` advances automatically; any other change requires `confirm_structural_edit: true`. A `published` chapter is protected: no patch route may mutate it, and `published` is never a patch target.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<OutlinePatchChapterSetStatus>,
     ///Display title for the chapter (UI-only; persisted in the work outline frontmatter).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<::std::string::String>,
     ///Volume binding for the chapter.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub volume: ::std::option::Option<::std::num::NonZeroU64>,
 }
 impl OutlinePatchChapterSet {
     pub fn builder() -> builder::OutlinePatchChapterSet {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Chapter outline prose notes — the rich-text outline content for this chapter (V1.75 canvas-pivot parity-close). Replaces the V1.65 whole-document editor's per-chapter outline content. Persisted to the chapter's outline_path markdown file under the same outline_revision CAS; MUST NOT mutate body_path.
@@ -39,21 +39,13 @@ impl OutlinePatchChapterSet {
 pub struct OutlinePatchChapterSetContent(::std::string::String);
 impl ::std::ops::Deref for OutlinePatchChapterSetContent {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<OutlinePatchChapterSetContent> for ::std::string::String {
     fn from(value: OutlinePatchChapterSetContent) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for OutlinePatchChapterSetContent {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for OutlinePatchChapterSetContent {
@@ -73,6 +65,14 @@ impl ::std::convert::TryFrom<::std::string::String> for OutlinePatchChapterSetCo
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for OutlinePatchChapterSetContent {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for OutlinePatchChapterSetContent {
@@ -113,6 +113,22 @@ pub enum OutlinePatchChapterSetStatus {
     #[serde(rename = "published")]
     Published,
 }
+impl ::std::convert::TryFrom<&str> for OutlinePatchChapterSetStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for OutlinePatchChapterSetStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for OutlinePatchChapterSetStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -137,22 +153,6 @@ impl ::std::str::FromStr for OutlinePatchChapterSetStatus {
             "published" => Ok(Self::Published),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for OutlinePatchChapterSetStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for OutlinePatchChapterSetStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -191,13 +191,13 @@ pub mod builder {
     impl ::std::default::Default for OutlinePatchChapterSet {
         fn default() -> Self {
             Self {
-                actual_word_count: Ok(Default::default()),
-                content: Ok(Default::default()),
-                planned_word_count: Ok(Default::default()),
-                slug: Ok(Default::default()),
-                status: Ok(Default::default()),
-                title: Ok(Default::default()),
-                volume: Ok(Default::default()),
+                actual_word_count: Ok(::std::default::Default::default()),
+                content: Ok(::std::default::Default::default()),
+                planned_word_count: Ok(::std::default::Default::default()),
+                slug: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
+                title: Ok(::std::default::Default::default()),
+                volume: Ok(::std::default::Default::default()),
             }
         }
     }

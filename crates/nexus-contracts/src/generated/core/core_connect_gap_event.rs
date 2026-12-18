@@ -23,7 +23,7 @@ pub struct CoreConnectGapEvent {
 }
 impl CoreConnectGapEvent {
     pub fn builder() -> builder::CoreConnectGapEvent {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreConnectGapEventReason`
@@ -51,6 +51,22 @@ pub enum CoreConnectGapEventReason {
     #[serde(rename = "stale_cursor")]
     StaleCursor,
 }
+impl ::std::convert::TryFrom<&str> for CoreConnectGapEventReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CoreConnectGapEventReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreConnectGapEventReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -75,22 +91,6 @@ impl ::std::str::FromStr for CoreConnectGapEventReason {
             "stale_cursor" => Ok(Self::StaleCursor),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for CoreConnectGapEventReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CoreConnectGapEventReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.

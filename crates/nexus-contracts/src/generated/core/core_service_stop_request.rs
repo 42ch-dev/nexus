@@ -14,7 +14,7 @@ pub struct CoreServiceStopRequest {
 }
 impl CoreServiceStopRequest {
     pub fn builder() -> builder::CoreServiceStopRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Instance identity from discovery; stop is refused when it no longer owns the service.
@@ -23,7 +23,7 @@ impl CoreServiceStopRequest {
 pub struct CoreServiceStopRequestExpectedInstanceId(::std::string::String);
 impl ::std::ops::Deref for CoreServiceStopRequestExpectedInstanceId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -31,14 +31,6 @@ impl ::std::convert::From<CoreServiceStopRequestExpectedInstanceId>
 for ::std::string::String {
     fn from(value: CoreServiceStopRequestExpectedInstanceId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreServiceStopRequestExpectedInstanceId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreServiceStopRequestExpectedInstanceId {
@@ -59,6 +51,14 @@ for CoreServiceStopRequestExpectedInstanceId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreServiceStopRequestExpectedInstanceId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreServiceStopRequestExpectedInstanceId {

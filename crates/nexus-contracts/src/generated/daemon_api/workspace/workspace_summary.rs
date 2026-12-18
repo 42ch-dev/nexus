@@ -8,13 +8,13 @@
 pub struct WorkspaceSummary {
     pub creative_root: ::std::string::String,
     pub creator_id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub display_name: ::std::option::Option<::std::string::String>,
     pub workspace_slug: ::std::string::String,
 }
 impl WorkspaceSummary {
     pub fn builder() -> builder::WorkspaceSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -40,7 +40,7 @@ pub mod builder {
             Self {
                 creative_root: Err("no value supplied for creative_root".to_string()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
-                display_name: Ok(Default::default()),
+                display_name: Ok(::std::default::Default::default()),
                 workspace_slug: Err("no value supplied for workspace_slug".to_string()),
             }
         }

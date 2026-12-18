@@ -12,13 +12,13 @@ pub struct SoulNarrativeResponse {
     ///Current whole-Creator fragment count used for stale and insufficient-data decisions.
     pub current_fragment_count: u64,
     ///Fragment-count snapshot persisted with the cached narrative. Present only when a cached narrative exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub fragment_count_at_generation: ::std::option::Option<u64>,
     ///RFC 3339 generation timestamp. Present only when a cached narrative exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub generated_at: ::std::option::Option<::std::string::String>,
     ///RFC 3339 timestamp snapshot of the newest fragment included in generation. Present only when a cached narrative exists and at least one fragment existed at generation time.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub max_fragment_created_at_at_generation: ::std::option::Option<
         ::std::string::String,
     >,
@@ -27,7 +27,7 @@ pub struct SoulNarrativeResponse {
     ///Minimum fragment count required before synthesis is allowed. Exposed so clients can render threshold copy and tests.
     pub min_fragment_count: SoulNarrativeResponseMinFragmentCount,
     ///Cached reflective narrative. Present only for `current` or `stale` rows; omitted for `ungenerated` and `insufficient_data`.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub narrative: ::std::option::Option<::std::string::String>,
     ///True only when a cached narrative exists and current fragment stats differ from the generation snapshot.
     pub stale: bool,
@@ -36,7 +36,7 @@ pub struct SoulNarrativeResponse {
 }
 impl SoulNarrativeResponse {
     pub fn builder() -> builder::SoulNarrativeResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Minimum distinct keyword count required before synthesis is allowed. Exposed so clients can render threshold copy and tests.
@@ -45,24 +45,13 @@ impl SoulNarrativeResponse {
 pub struct SoulNarrativeResponseMinDistinctKeywordCount(i64);
 impl ::std::ops::Deref for SoulNarrativeResponseMinDistinctKeywordCount {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SoulNarrativeResponseMinDistinctKeywordCount> for i64 {
     fn from(value: SoulNarrativeResponseMinDistinctKeywordCount) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SoulNarrativeResponseMinDistinctKeywordCount {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for SoulNarrativeResponseMinDistinctKeywordCount {
@@ -75,6 +64,17 @@ impl ::std::convert::TryFrom<i64> for SoulNarrativeResponseMinDistinctKeywordCou
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for SoulNarrativeResponseMinDistinctKeywordCount {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SoulNarrativeResponseMinDistinctKeywordCount {
@@ -92,24 +92,13 @@ impl<'de> ::serde::Deserialize<'de> for SoulNarrativeResponseMinDistinctKeywordC
 pub struct SoulNarrativeResponseMinFragmentCount(i64);
 impl ::std::ops::Deref for SoulNarrativeResponseMinFragmentCount {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SoulNarrativeResponseMinFragmentCount> for i64 {
     fn from(value: SoulNarrativeResponseMinFragmentCount) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SoulNarrativeResponseMinFragmentCount {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for SoulNarrativeResponseMinFragmentCount {
@@ -122,6 +111,17 @@ impl ::std::convert::TryFrom<i64> for SoulNarrativeResponseMinFragmentCount {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for SoulNarrativeResponseMinFragmentCount {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SoulNarrativeResponseMinFragmentCount {
@@ -156,6 +156,22 @@ pub enum SoulNarrativeResponseState {
     #[serde(rename = "insufficient_data")]
     InsufficientData,
 }
+impl ::std::convert::TryFrom<&str> for SoulNarrativeResponseState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SoulNarrativeResponseState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for SoulNarrativeResponseState {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -178,22 +194,6 @@ impl ::std::str::FromStr for SoulNarrativeResponseState {
             "insufficient_data" => Ok(Self::InsufficientData),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for SoulNarrativeResponseState {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for SoulNarrativeResponseState {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -246,16 +246,18 @@ pub mod builder {
                 current_fragment_count: Err(
                     "no value supplied for current_fragment_count".to_string(),
                 ),
-                fragment_count_at_generation: Ok(Default::default()),
-                generated_at: Ok(Default::default()),
-                max_fragment_created_at_at_generation: Ok(Default::default()),
+                fragment_count_at_generation: Ok(::std::default::Default::default()),
+                generated_at: Ok(::std::default::Default::default()),
+                max_fragment_created_at_at_generation: Ok(
+                    ::std::default::Default::default(),
+                ),
                 min_distinct_keyword_count: Err(
                     "no value supplied for min_distinct_keyword_count".to_string(),
                 ),
                 min_fragment_count: Err(
                     "no value supplied for min_fragment_count".to_string(),
                 ),
-                narrative: Ok(Default::default()),
+                narrative: Ok(::std::default::Default::default()),
                 stale: Err("no value supplied for stale".to_string()),
                 state: Err("no value supplied for state".to_string()),
             }

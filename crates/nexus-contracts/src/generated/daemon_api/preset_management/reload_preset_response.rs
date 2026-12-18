@@ -11,7 +11,7 @@ pub struct ReloadPresetResponse {
 }
 impl ReloadPresetResponse {
     pub fn builder() -> builder::ReloadPresetResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

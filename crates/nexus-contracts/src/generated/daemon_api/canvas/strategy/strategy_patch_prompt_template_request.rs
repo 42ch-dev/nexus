@@ -18,7 +18,7 @@ pub struct StrategyPatchPromptTemplateRequest {
 }
 impl StrategyPatchPromptTemplateRequest {
     pub fn builder() -> builder::StrategyPatchPromptTemplateRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Prompt-template content update.
@@ -30,7 +30,7 @@ pub struct StrategyPatchPromptTemplateRequestSet {
 }
 impl StrategyPatchPromptTemplateRequestSet {
     pub fn builder() -> builder::StrategyPatchPromptTemplateRequestSet {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

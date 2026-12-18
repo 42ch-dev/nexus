@@ -19,7 +19,7 @@ pub struct CoreContextResponse {
 }
 impl CoreContextResponse {
     pub fn builder() -> builder::CoreContextResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

@@ -12,14 +12,14 @@ pub struct ExploreAiAnswerResponse {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub citations: ::std::vec::Vec<ExploreAiAnswerResponseCitationsItem>,
     ///Optional model identifier for debugging / compliance
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub model: ::std::option::Option<::std::string::String>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
 }
 impl ExploreAiAnswerResponse {
     pub fn builder() -> builder::ExploreAiAnswerResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ExploreAiAnswerResponseCitationsItem`
@@ -27,20 +27,20 @@ impl ExploreAiAnswerResponse {
 #[serde(deny_unknown_fields)]
 pub struct ExploreAiAnswerResponseCitationsItem {
     ///Related entity id when citation maps to a Nexus object
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub entity_id: ::std::option::Option<::std::string::String>,
     ///Quoted or summarized excerpt
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub snippet: ::std::option::Option<::std::string::String>,
     ///Opaque source key or stable URI fragment for drill-down
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub source_ref: ::std::option::Option<::std::string::String>,
     ///Citation title or source label
     pub title: ::std::string::String,
 }
 impl ExploreAiAnswerResponseCitationsItem {
     pub fn builder() -> builder::ExploreAiAnswerResponseCitationsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -65,8 +65,8 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 answer: Err("no value supplied for answer".to_string()),
-                citations: Ok(Default::default()),
-                model: Ok(Default::default()),
+                citations: Ok(::std::default::Default::default()),
+                model: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }
         }
@@ -163,9 +163,9 @@ pub mod builder {
     impl ::std::default::Default for ExploreAiAnswerResponseCitationsItem {
         fn default() -> Self {
             Self {
-                entity_id: Ok(Default::default()),
-                snippet: Ok(Default::default()),
-                source_ref: Ok(Default::default()),
+                entity_id: Ok(::std::default::Default::default()),
+                snippet: Ok(::std::default::Default::default()),
+                source_ref: Ok(::std::default::Default::default()),
                 title: Err("no value supplied for title".to_string()),
             }
         }

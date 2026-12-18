@@ -15,7 +15,7 @@ pub struct NexusPatternSlot {
 }
 impl NexusPatternSlot {
     pub fn builder() -> builder::NexusPatternSlot {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///What a binding supplies for this slot: a string value, an asset id, or a capability id.
@@ -39,6 +39,22 @@ pub enum NexusPatternSlotKind {
     #[serde(rename = "capability")]
     Capability,
 }
+impl ::std::convert::TryFrom<&str> for NexusPatternSlotKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusPatternSlotKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusPatternSlotKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -61,43 +77,19 @@ impl ::std::str::FromStr for NexusPatternSlotKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusPatternSlotKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusPatternSlotKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Slot name. Non-empty; unique within one package manifest.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusPatternSlotName(::std::string::String);
 impl ::std::ops::Deref for NexusPatternSlotName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusPatternSlotName> for ::std::string::String {
     fn from(value: NexusPatternSlotName) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusPatternSlotName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusPatternSlotName {
@@ -117,6 +109,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusPatternSlotName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusPatternSlotName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusPatternSlotName {
@@ -143,7 +143,7 @@ pub struct PatternIrCompat {
 }
 impl PatternIrCompat {
     pub fn builder() -> builder::PatternIrCompat {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Declarative manifest of one pattern package directory (`pattern.toml`). A manifest is data, never authority: it records what the package declares. Readability, IR compatibility, effect-rollup agreement, trust and loadability are runtime facts owned by the registry reader, and none of them is claimed here.
@@ -166,7 +166,7 @@ pub struct PatternManifest {
 }
 impl PatternManifest {
     pub fn builder() -> builder::PatternManifest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Non-empty human label shown wherever the package is listed.
@@ -175,21 +175,13 @@ impl PatternManifest {
 pub struct PatternManifestDescription(::std::string::String);
 impl ::std::ops::Deref for PatternManifestDescription {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PatternManifestDescription> for ::std::string::String {
     fn from(value: PatternManifestDescription) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PatternManifestDescription {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PatternManifestDescription {
@@ -209,6 +201,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PatternManifestDescripti
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for PatternManifestDescription {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for PatternManifestDescription {
@@ -247,6 +247,22 @@ pub enum PatternManifestEffectClass {
     #[serde(rename = "external")]
     External,
 }
+impl ::std::convert::TryFrom<&str> for PatternManifestEffectClass {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PatternManifestEffectClass {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for PatternManifestEffectClass {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -271,43 +287,19 @@ impl ::std::str::FromStr for PatternManifestEffectClass {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for PatternManifestEffectClass {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for PatternManifestEffectClass {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Package id. It MUST equal the package directory name; a mismatch is an unavailable package, never an alias.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct PatternManifestId(::std::string::String);
 impl ::std::ops::Deref for PatternManifestId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PatternManifestId> for ::std::string::String {
     fn from(value: PatternManifestId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PatternManifestId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PatternManifestId {
@@ -331,6 +323,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PatternManifestId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for PatternManifestId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for PatternManifestId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -350,7 +350,7 @@ impl<'de> ::serde::Deserialize<'de> for PatternManifestId {
 pub struct PatternManifestRequiresCapabilitiesItem(::std::string::String);
 impl ::std::ops::Deref for PatternManifestRequiresCapabilitiesItem {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -358,14 +358,6 @@ impl ::std::convert::From<PatternManifestRequiresCapabilitiesItem>
 for ::std::string::String {
     fn from(value: PatternManifestRequiresCapabilitiesItem) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PatternManifestRequiresCapabilitiesItem {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PatternManifestRequiresCapabilitiesItem {
@@ -388,6 +380,14 @@ for PatternManifestRequiresCapabilitiesItem {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for PatternManifestRequiresCapabilitiesItem {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for PatternManifestRequiresCapabilitiesItem {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -407,21 +407,13 @@ impl<'de> ::serde::Deserialize<'de> for PatternManifestRequiresCapabilitiesItem 
 pub struct PatternManifestVersion(::std::string::String);
 impl ::std::ops::Deref for PatternManifestVersion {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PatternManifestVersion> for ::std::string::String {
     fn from(value: PatternManifestVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PatternManifestVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PatternManifestVersion {
@@ -452,6 +444,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PatternManifestVersion {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for PatternManifestVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for PatternManifestVersion {

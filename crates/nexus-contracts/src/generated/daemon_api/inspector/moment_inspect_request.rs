@@ -7,17 +7,17 @@
 #[serde(deny_unknown_fields)]
 pub struct MomentInspectRequest {
     ///Generation stage gate. Maps via GenerationStage::as_str/parse; unknown values default to unspecified.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub generation_stage: ::std::option::Option<MomentInspectRequestGenerationStage>,
     ///Optional work id for a work-bound moment (scope resolution of the directive region).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub work_id: ::std::option::Option<::std::string::String>,
     ///World id to assemble the moment over.
     pub world_id: ::std::string::String,
 }
 impl MomentInspectRequest {
     pub fn builder() -> builder::MomentInspectRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Generation stage gate. Maps via GenerationStage::as_str/parse; unknown values default to unspecified.
@@ -51,6 +51,23 @@ pub enum MomentInspectRequestGenerationStage {
     #[serde(rename = "unspecified")]
     Unspecified,
 }
+impl ::std::convert::TryFrom<&str> for MomentInspectRequestGenerationStage {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for MomentInspectRequestGenerationStage {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for MomentInspectRequestGenerationStage {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -83,23 +100,6 @@ impl ::std::str::FromStr for MomentInspectRequestGenerationStage {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for MomentInspectRequestGenerationStage {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for MomentInspectRequestGenerationStage {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -117,8 +117,8 @@ pub mod builder {
     impl ::std::default::Default for MomentInspectRequest {
         fn default() -> Self {
             Self {
-                generation_stage: Ok(Default::default()),
-                work_id: Ok(Default::default()),
+                generation_stage: Ok(::std::default::Default::default()),
+                work_id: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

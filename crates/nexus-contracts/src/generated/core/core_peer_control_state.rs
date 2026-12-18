@@ -12,7 +12,7 @@ pub struct CorePeerControlState {
 }
 impl CorePeerControlState {
     pub fn builder() -> builder::CorePeerControlState {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CorePeerControlStateActivePeersItem`
@@ -21,7 +21,7 @@ impl CorePeerControlState {
 pub struct CorePeerControlStateActivePeersItem(::std::string::String);
 impl ::std::ops::Deref for CorePeerControlStateActivePeersItem {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -29,14 +29,6 @@ impl ::std::convert::From<CorePeerControlStateActivePeersItem>
 for ::std::string::String {
     fn from(value: CorePeerControlStateActivePeersItem) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CorePeerControlStateActivePeersItem {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CorePeerControlStateActivePeersItem {
@@ -57,6 +49,14 @@ for CorePeerControlStateActivePeersItem {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CorePeerControlStateActivePeersItem {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CorePeerControlStateActivePeersItem {

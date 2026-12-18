@@ -13,7 +13,7 @@ pub struct DiscardRunResponse {
 }
 impl DiscardRunResponse {
     pub fn builder() -> builder::DiscardRunResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Always `discarded` on success.
@@ -33,6 +33,22 @@ pub enum DiscardRunResponseStatus {
     #[serde(rename = "discarded")]
     Discarded,
 }
+impl ::std::convert::TryFrom<&str> for DiscardRunResponseStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DiscardRunResponseStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for DiscardRunResponseStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -49,22 +65,6 @@ impl ::std::str::FromStr for DiscardRunResponseStatus {
             "discarded" => Ok(Self::Discarded),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for DiscardRunResponseStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for DiscardRunResponseStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.

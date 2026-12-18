@@ -11,7 +11,7 @@ pub struct UpdatePresetRequest {
 }
 impl UpdatePresetRequest {
     pub fn builder() -> builder::UpdatePresetRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

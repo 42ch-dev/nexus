@@ -16,7 +16,7 @@ pub struct NexusReadingAnnotation {
     ///Character offset where the highlight ends (exclusive). Guaranteed > start_offset.
     pub end_offset: u64,
     ///Optional free-text note. Absent or null when no note has been set.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub note: ::std::option::Option<::std::string::String>,
     ///The highlighted body text captured at creation time.
     pub selected_text: NexusReadingAnnotationSelectedText,
@@ -29,7 +29,7 @@ pub struct NexusReadingAnnotation {
 }
 impl NexusReadingAnnotation {
     pub fn builder() -> builder::NexusReadingAnnotation {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Highlight color. V1.89 enum: {yellow, blue, green, pink}.
@@ -55,6 +55,22 @@ pub enum NexusReadingAnnotationColor {
     #[serde(rename = "pink")]
     Pink,
 }
+impl ::std::convert::TryFrom<&str> for NexusReadingAnnotationColor {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusReadingAnnotationColor {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusReadingAnnotationColor {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -79,43 +95,19 @@ impl ::std::str::FromStr for NexusReadingAnnotationColor {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusReadingAnnotationColor {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusReadingAnnotationColor {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///The highlighted body text captured at creation time.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusReadingAnnotationSelectedText(::std::string::String);
 impl ::std::ops::Deref for NexusReadingAnnotationSelectedText {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusReadingAnnotationSelectedText> for ::std::string::String {
     fn from(value: NexusReadingAnnotationSelectedText) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusReadingAnnotationSelectedText {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusReadingAnnotationSelectedText {
@@ -136,6 +128,14 @@ for NexusReadingAnnotationSelectedText {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusReadingAnnotationSelectedText {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusReadingAnnotationSelectedText {
@@ -159,7 +159,7 @@ pub struct ReadingAnnotationListResponse {
 }
 impl ReadingAnnotationListResponse {
     pub fn builder() -> builder::ReadingAnnotationListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -198,7 +198,7 @@ pub mod builder {
                 color: Err("no value supplied for color".to_string()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 end_offset: Err("no value supplied for end_offset".to_string()),
-                note: Ok(Default::default()),
+                note: Ok(::std::default::Default::default()),
                 selected_text: Err("no value supplied for selected_text".to_string()),
                 start_offset: Err("no value supplied for start_offset".to_string()),
                 updated_at: Err("no value supplied for updated_at".to_string()),

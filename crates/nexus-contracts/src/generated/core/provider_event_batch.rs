@@ -14,7 +14,7 @@ pub struct CoreStreamGap {
 }
 impl CoreStreamGap {
     pub fn builder() -> builder::CoreStreamGap {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreStreamGapReason`
@@ -40,6 +40,22 @@ pub enum CoreStreamGapReason {
     #[serde(rename = "interrupted")]
     Interrupted,
 }
+impl ::std::convert::TryFrom<&str> for CoreStreamGapReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CoreStreamGapReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreStreamGapReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -62,22 +78,6 @@ impl ::std::str::FromStr for CoreStreamGapReason {
             "interrupted" => Ok(Self::Interrupted),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for CoreStreamGapReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CoreStreamGapReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Externally tagged provider host event union promoted from handwritten HostEvent serde.
@@ -143,14 +143,14 @@ pub enum NexusProviderHostEvent {
 #[serde(deny_unknown_fields)]
 pub struct ProviderEventBatch {
     pub events: ::std::vec::Vec<NexusProviderHostEvent>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub gap: ::std::option::Option<ProviderEventBatchGap>,
     pub has_more: bool,
     pub operation_id: ::std::string::String,
 }
 impl ProviderEventBatch {
     pub fn builder() -> builder::ProviderEventBatch {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ProviderEventBatchEventsItemOpFinishedReason`
@@ -178,6 +178,23 @@ pub enum ProviderEventBatchEventsItemOpFinishedReason {
     #[serde(rename = "cancelled")]
     Cancelled,
 }
+impl ::std::convert::TryFrom<&str> for ProviderEventBatchEventsItemOpFinishedReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for ProviderEventBatchEventsItemOpFinishedReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ProviderEventBatchEventsItemOpFinishedReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -204,23 +221,6 @@ impl ::std::str::FromStr for ProviderEventBatchEventsItemOpFinishedReason {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ProviderEventBatchEventsItemOpFinishedReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for ProviderEventBatchEventsItemOpFinishedReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`ProviderEventBatchEventsItemSessionStoppedReason`
 #[derive(
     ::serde::Deserialize,
@@ -243,6 +243,23 @@ pub enum ProviderEventBatchEventsItemSessionStoppedReason {
     Error,
     #[serde(rename = "cancelled")]
     Cancelled,
+}
+impl ::std::convert::TryFrom<&str> for ProviderEventBatchEventsItemSessionStoppedReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for ProviderEventBatchEventsItemSessionStoppedReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for ProviderEventBatchEventsItemSessionStoppedReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -268,23 +285,6 @@ impl ::std::str::FromStr for ProviderEventBatchEventsItemSessionStoppedReason {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ProviderEventBatchEventsItemSessionStoppedReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for ProviderEventBatchEventsItemSessionStoppedReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`ProviderEventBatchEventsItemStatusLevel`
 #[derive(
     ::serde::Deserialize,
@@ -305,6 +305,23 @@ pub enum ProviderEventBatchEventsItemStatusLevel {
     Warning,
     #[serde(rename = "error")]
     Error,
+}
+impl ::std::convert::TryFrom<&str> for ProviderEventBatchEventsItemStatusLevel {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for ProviderEventBatchEventsItemStatusLevel {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for ProviderEventBatchEventsItemStatusLevel {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -328,23 +345,6 @@ impl ::std::str::FromStr for ProviderEventBatchEventsItemStatusLevel {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ProviderEventBatchEventsItemStatusLevel {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for ProviderEventBatchEventsItemStatusLevel {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`ProviderEventBatchGap`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -357,7 +357,7 @@ pub struct ProviderEventBatchGap {
 }
 impl ProviderEventBatchGap {
     pub fn builder() -> builder::ProviderEventBatchGap {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ProviderEventBatchGapReason`
@@ -383,6 +383,22 @@ pub enum ProviderEventBatchGapReason {
     #[serde(rename = "interrupted")]
     Interrupted,
 }
+impl ::std::convert::TryFrom<&str> for ProviderEventBatchGapReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ProviderEventBatchGapReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ProviderEventBatchGapReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -405,22 +421,6 @@ impl ::std::str::FromStr for ProviderEventBatchGapReason {
             "interrupted" => Ok(Self::Interrupted),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ProviderEventBatchGapReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ProviderEventBatchGapReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -536,7 +536,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 events: Err("no value supplied for events".to_string()),
-                gap: Ok(Default::default()),
+                gap: Ok(::std::default::Default::default()),
                 has_more: Err("no value supplied for has_more".to_string()),
                 operation_id: Err("no value supplied for operation_id".to_string()),
             }

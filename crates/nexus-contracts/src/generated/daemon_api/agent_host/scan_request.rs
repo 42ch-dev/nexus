@@ -13,17 +13,17 @@ pub struct ScanRequest {
     #[serde(default)]
     pub registry_refresh: bool,
 }
+impl ScanRequest {
+    pub fn builder() -> builder::ScanRequest {
+        ::std::default::Default::default()
+    }
+}
 impl ::std::default::Default for ScanRequest {
     fn default() -> Self {
         Self {
             filter: defaults::scan_request_filter(),
-            registry_refresh: Default::default(),
+            registry_refresh: ::std::default::Default::default(),
         }
-    }
-}
-impl ScanRequest {
-    pub fn builder() -> builder::ScanRequest {
-        Default::default()
     }
 }
 ///Filter results by install status. 'installed' returns only PATH-available agents; 'all' returns the full registry list annotated with install status.
@@ -33,6 +33,7 @@ impl ScanRequest {
     Clone,
     Copy,
     Debug,
+    Default,
     Eq,
     Hash,
     Ord,
@@ -43,7 +44,24 @@ pub enum ScanRequestFilter {
     #[serde(rename = "installed")]
     Installed,
     #[serde(rename = "all")]
+    #[default]
     All,
+}
+impl ::std::convert::TryFrom<&str> for ScanRequestFilter {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ScanRequestFilter {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for ScanRequestFilter {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -65,27 +83,6 @@ impl ::std::str::FromStr for ScanRequestFilter {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ScanRequestFilter {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ScanRequestFilter {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::default::Default for ScanRequestFilter {
-    fn default() -> Self {
-        ScanRequestFilter::All
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -97,7 +94,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 filter: Ok(super::defaults::scan_request_filter()),
-                registry_refresh: Ok(Default::default()),
+                registry_refresh: Ok(::std::default::Default::default()),
             }
         }
     }

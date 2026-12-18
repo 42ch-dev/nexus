@@ -25,7 +25,7 @@ pub struct NexusExecutionProjection {
 }
 impl NexusExecutionProjection {
     pub fn builder() -> builder::NexusExecutionProjection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NexusExecutionProjectionAllowedActionsItem`
@@ -53,6 +53,23 @@ pub enum NexusExecutionProjectionAllowedActionsItem {
     #[serde(rename = "new_run")]
     NewRun,
 }
+impl ::std::convert::TryFrom<&str> for NexusExecutionProjectionAllowedActionsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusExecutionProjectionAllowedActionsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusExecutionProjectionAllowedActionsItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -77,23 +94,6 @@ impl ::std::str::FromStr for NexusExecutionProjectionAllowedActionsItem {
             "new_run" => Ok(Self::NewRun),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for NexusExecutionProjectionAllowedActionsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusExecutionProjectionAllowedActionsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Shared A7 recovery classification.
@@ -129,6 +129,23 @@ pub enum NexusExecutionProjectionRecoveryClass {
     #[serde(rename = "unreadable")]
     Unreadable,
 }
+impl ::std::convert::TryFrom<&str> for NexusExecutionProjectionRecoveryClass {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusExecutionProjectionRecoveryClass {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusExecutionProjectionRecoveryClass {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -163,23 +180,6 @@ impl ::std::str::FromStr for NexusExecutionProjectionRecoveryClass {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusExecutionProjectionRecoveryClass {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusExecutionProjectionRecoveryClass {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Current durable A4 human wait, if any.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -188,14 +188,14 @@ pub struct NexusExecutionProjectionWait {
     pub child_session_id: ::std::option::Option<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub child_task_id: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub kind: ::std::option::Option<::std::string::String>,
     pub task_id: ::std::string::String,
     pub wait_id: ::std::string::String,
 }
 impl NexusExecutionProjectionWait {
     pub fn builder() -> builder::NexusExecutionProjectionWait {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Summary row for a schedule in list/inspect responses.
@@ -209,14 +209,14 @@ pub struct ScheduleSummary {
     ///Current core context version number.
     pub current_core_context_version: i64,
     ///The owned run session ID, when the schedule has been admitted (A3).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub current_session_id: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub execution: ::std::option::Option<NexusExecutionProjection>,
     ///Execution policy: `legacy_inert`, `driven_v1`, or `system_inert` (A3).
     pub execution_policy: ::std::string::String,
     ///Human-readable label.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub label: ::std::option::Option<::std::string::String>,
     ///Preset ID this schedule runs.
     pub preset_id: ::std::string::String,
@@ -229,7 +229,7 @@ pub struct ScheduleSummary {
 }
 impl ScheduleSummary {
     pub fn builder() -> builder::ScheduleSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -267,11 +267,11 @@ pub mod builder {
                 allowed_actions: Err(
                     "no value supplied for allowed_actions".to_string(),
                 ),
-                execution_version: Ok(Default::default()),
-                reason_code: Ok(Default::default()),
+                execution_version: Ok(::std::default::Default::default()),
+                reason_code: Ok(::std::default::Default::default()),
                 recovery_class: Err("no value supplied for recovery_class".to_string()),
-                state_revision: Ok(Default::default()),
-                wait: Ok(Default::default()),
+                state_revision: Ok(::std::default::Default::default()),
+                wait: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -400,9 +400,9 @@ pub mod builder {
     impl ::std::default::Default for NexusExecutionProjectionWait {
         fn default() -> Self {
             Self {
-                child_session_id: Ok(Default::default()),
-                child_task_id: Ok(Default::default()),
-                kind: Ok(Default::default()),
+                child_session_id: Ok(::std::default::Default::default()),
+                child_task_id: Ok(::std::default::Default::default()),
+                kind: Ok(::std::default::Default::default()),
                 task_id: Err("no value supplied for task_id".to_string()),
                 wait_id: Err("no value supplied for wait_id".to_string()),
             }
@@ -529,12 +529,12 @@ pub mod builder {
                 current_core_context_version: Err(
                     "no value supplied for current_core_context_version".to_string(),
                 ),
-                current_session_id: Ok(Default::default()),
-                execution: Ok(Default::default()),
+                current_session_id: Ok(::std::default::Default::default()),
+                execution: Ok(::std::default::Default::default()),
                 execution_policy: Err(
                     "no value supplied for execution_policy".to_string(),
                 ),
-                label: Ok(Default::default()),
+                label: Ok(::std::default::Default::default()),
                 preset_id: Err("no value supplied for preset_id".to_string()),
                 schedule_id: Err("no value supplied for schedule_id".to_string()),
                 status: Err("no value supplied for status".to_string()),

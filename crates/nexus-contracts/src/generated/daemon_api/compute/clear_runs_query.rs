@@ -7,14 +7,14 @@
 #[serde(deny_unknown_fields)]
 pub struct ClearRunsQuery {
     ///Optional terminal-state filter; absent → every terminal run of the World. Running and succeeded (needs-review) rows are never deleted.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<ClearRunsQueryStatus>,
     ///World whose terminal runs are cleared (must be owned by the active creator).
     pub world_id: ::std::string::String,
 }
 impl ClearRunsQuery {
     pub fn builder() -> builder::ClearRunsQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Optional terminal-state filter; absent → every terminal run of the World. Running and succeeded (needs-review) rows are never deleted.
@@ -38,6 +38,22 @@ pub enum ClearRunsQueryStatus {
     #[serde(rename = "failed")]
     Failed,
 }
+impl ::std::convert::TryFrom<&str> for ClearRunsQueryStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ClearRunsQueryStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ClearRunsQueryStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -60,22 +76,6 @@ impl ::std::str::FromStr for ClearRunsQueryStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ClearRunsQueryStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ClearRunsQueryStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -89,7 +89,7 @@ pub mod builder {
     impl ::std::default::Default for ClearRunsQuery {
         fn default() -> Self {
             Self {
-                status: Ok(Default::default()),
+                status: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

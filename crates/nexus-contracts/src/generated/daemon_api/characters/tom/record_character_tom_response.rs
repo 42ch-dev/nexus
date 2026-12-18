@@ -15,7 +15,7 @@ pub struct RecordCharacterTomResponse {
 }
 impl RecordCharacterTomResponse {
     pub fn builder() -> builder::RecordCharacterTomResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

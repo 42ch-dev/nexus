@@ -11,7 +11,7 @@ pub struct ScaffoldPresetResponse {
 }
 impl ScaffoldPresetResponse {
     pub fn builder() -> builder::ScaffoldPresetResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

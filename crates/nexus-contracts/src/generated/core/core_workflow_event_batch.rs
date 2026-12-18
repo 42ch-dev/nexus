@@ -13,7 +13,7 @@ pub struct CoreWorkflowEventBatch {
 }
 impl CoreWorkflowEventBatch {
     pub fn builder() -> builder::CoreWorkflowEventBatch {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreWorkflowEventBatchEventsItem`
@@ -29,7 +29,7 @@ pub struct CoreWorkflowEventBatchEventsItem {
 }
 impl CoreWorkflowEventBatchEventsItem {
     pub fn builder() -> builder::CoreWorkflowEventBatchEventsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Event name discriminated from the frame payload.
@@ -38,7 +38,7 @@ impl CoreWorkflowEventBatchEventsItem {
 pub struct CoreWorkflowEventBatchEventsItemEvent(::std::string::String);
 impl ::std::ops::Deref for CoreWorkflowEventBatchEventsItemEvent {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -46,14 +46,6 @@ impl ::std::convert::From<CoreWorkflowEventBatchEventsItemEvent>
 for ::std::string::String {
     fn from(value: CoreWorkflowEventBatchEventsItemEvent) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreWorkflowEventBatchEventsItemEvent {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreWorkflowEventBatchEventsItemEvent {
@@ -74,6 +66,14 @@ for CoreWorkflowEventBatchEventsItemEvent {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreWorkflowEventBatchEventsItemEvent {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreWorkflowEventBatchEventsItemEvent {

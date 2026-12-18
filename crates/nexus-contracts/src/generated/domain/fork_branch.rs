@@ -29,7 +29,7 @@ pub struct ForkBranch {
 }
 impl ForkBranch {
     pub fn builder() -> builder::ForkBranch {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Creator who initiated the fork
@@ -38,21 +38,13 @@ impl ForkBranch {
 pub struct ForkBranchCreatedByCreatorId(::std::string::String);
 impl ::std::ops::Deref for ForkBranchCreatedByCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ForkBranchCreatedByCreatorId> for ::std::string::String {
     fn from(value: ForkBranchCreatedByCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ForkBranchCreatedByCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ForkBranchCreatedByCreatorId {
@@ -76,6 +68,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ForkBranchCreatedByCreat
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ForkBranchCreatedByCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ForkBranchCreatedByCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -95,21 +95,13 @@ impl<'de> ::serde::Deserialize<'de> for ForkBranchCreatedByCreatorId {
 pub struct ForkBranchForkBranchId(::std::string::String);
 impl ::std::ops::Deref for ForkBranchForkBranchId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ForkBranchForkBranchId> for ::std::string::String {
     fn from(value: ForkBranchForkBranchId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ForkBranchForkBranchId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ForkBranchForkBranchId {
@@ -133,6 +125,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ForkBranchForkBranchId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ForkBranchForkBranchId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ForkBranchForkBranchId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -152,21 +152,13 @@ impl<'de> ::serde::Deserialize<'de> for ForkBranchForkBranchId {
 pub struct ForkBranchForkedFromEventId(::std::string::String);
 impl ::std::ops::Deref for ForkBranchForkedFromEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ForkBranchForkedFromEventId> for ::std::string::String {
     fn from(value: ForkBranchForkedFromEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ForkBranchForkedFromEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ForkBranchForkedFromEventId {
@@ -190,6 +182,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ForkBranchForkedFromEven
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ForkBranchForkedFromEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ForkBranchForkedFromEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -209,21 +209,13 @@ impl<'de> ::serde::Deserialize<'de> for ForkBranchForkedFromEventId {
 pub struct ForkBranchParentBranchId(::std::string::String);
 impl ::std::ops::Deref for ForkBranchParentBranchId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ForkBranchParentBranchId> for ::std::string::String {
     fn from(value: ForkBranchParentBranchId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ForkBranchParentBranchId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ForkBranchParentBranchId {
@@ -253,6 +245,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ForkBranchParentBranchId
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ForkBranchParentBranchId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ForkBranchParentBranchId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -272,21 +272,13 @@ impl<'de> ::serde::Deserialize<'de> for ForkBranchParentBranchId {
 pub struct ForkBranchParentWorldId(::std::string::String);
 impl ::std::ops::Deref for ForkBranchParentWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ForkBranchParentWorldId> for ::std::string::String {
     fn from(value: ForkBranchParentWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ForkBranchParentWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ForkBranchParentWorldId {
@@ -308,6 +300,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ForkBranchParentWorldId 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ForkBranchParentWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ForkBranchParentWorldId {
@@ -342,6 +342,22 @@ pub enum ForkBranchStatus {
     #[serde(rename = "archived")]
     Archived,
 }
+impl ::std::convert::TryFrom<&str> for ForkBranchStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ForkBranchStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ForkBranchStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -360,22 +376,6 @@ impl ::std::str::FromStr for ForkBranchStatus {
             "archived" => Ok(Self::Archived),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ForkBranchStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ForkBranchStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///ForkBranch verification status
@@ -401,6 +401,22 @@ pub enum ForkBranchVerificationStatus {
     #[serde(rename = "rejected")]
     Rejected,
 }
+impl ::std::convert::TryFrom<&str> for ForkBranchVerificationStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ForkBranchVerificationStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ForkBranchVerificationStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -425,43 +441,19 @@ impl ::std::str::FromStr for ForkBranchVerificationStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ForkBranchVerificationStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ForkBranchVerificationStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Child world ID (the fork)
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct ForkBranchWorldId(::std::string::String);
 impl ::std::ops::Deref for ForkBranchWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ForkBranchWorldId> for ::std::string::String {
     fn from(value: ForkBranchWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ForkBranchWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ForkBranchWorldId {
@@ -483,6 +475,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ForkBranchWorldId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ForkBranchWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ForkBranchWorldId {

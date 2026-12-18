@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct NexusRunSummary {
     ///ISO 8601 UTC timestamp when accepted. Present only when status is "applied".
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub accepted_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///ISO 8601 UTC timestamp of run creation.
     pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
@@ -20,14 +20,14 @@ pub struct NexusRunSummary {
     ///Run lifecycle status. Product mapping: succeeded = "Needs review", applied = "Applied", discarded = "Discarded", failed = "Failed".
     pub status: NexusRunSummaryStatus,
     ///ISO 8601 UTC timestamp of last status change (succeeded/failed/applied/discarded).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///World the run targeted.
     pub world_id: ::std::string::String,
 }
 impl NexusRunSummary {
     pub fn builder() -> builder::NexusRunSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Run lifecycle status. Product mapping: succeeded = "Needs review", applied = "Applied", discarded = "Discarded", failed = "Failed".
@@ -55,6 +55,22 @@ pub enum NexusRunSummaryStatus {
     #[serde(rename = "discarded")]
     Discarded,
 }
+impl ::std::convert::TryFrom<&str> for NexusRunSummaryStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusRunSummaryStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusRunSummaryStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -81,22 +97,6 @@ impl ::std::str::FromStr for NexusRunSummaryStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusRunSummaryStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusRunSummaryStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Response for GET /v1/daemon/compute/runs — cursor-paginated list of compute runs for the active creator (V1.147 P0 direct lane).
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -106,12 +106,12 @@ pub struct RunListResponse {
     ///Array of RunSummary rows, ordered by created_at descending.
     pub items: ::std::vec::Vec<NexusRunSummary>,
     ///Opaque cursor for the next page. Clients MUST NOT parse it. Non-null only when has_more is true.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl RunListResponse {
     pub fn builder() -> builder::RunListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -145,13 +145,13 @@ pub mod builder {
     impl ::std::default::Default for NexusRunSummary {
         fn default() -> Self {
             Self {
-                accepted_at: Ok(Default::default()),
+                accepted_at: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 module_id: Err("no value supplied for module_id".to_string()),
                 module_version: Err("no value supplied for module_version".to_string()),
                 run_id: Err("no value supplied for run_id".to_string()),
                 status: Err("no value supplied for status".to_string()),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }
@@ -302,7 +302,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 items: Err("no value supplied for items".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }

@@ -11,7 +11,7 @@ pub struct PresetProfileEnterAction {
 }
 impl PresetProfileEnterAction {
     pub fn builder() -> builder::PresetProfileEnterAction {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

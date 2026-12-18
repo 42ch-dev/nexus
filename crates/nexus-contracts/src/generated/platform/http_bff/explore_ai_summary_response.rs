@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct ExploreAiSummaryResponse {
     ///Optional model identifier
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub model: ::std::option::Option<::std::string::String>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
@@ -16,7 +16,7 @@ pub struct ExploreAiSummaryResponse {
 }
 impl ExploreAiSummaryResponse {
     pub fn builder() -> builder::ExploreAiSummaryResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -36,7 +36,7 @@ pub mod builder {
     impl ::std::default::Default for ExploreAiSummaryResponse {
         fn default() -> Self {
             Self {
-                model: Ok(Default::default()),
+                model: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 summary: Err("no value supplied for summary".to_string()),
             }

@@ -11,7 +11,7 @@ pub struct NarrativeWorldResponse {
 }
 impl NarrativeWorldResponse {
     pub fn builder() -> builder::NarrativeWorldResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

@@ -8,13 +8,13 @@
 pub struct ReadingProgressQuery {
     pub chapter: ::std::num::NonZeroU64,
     ///Volume number. Omit to use volume 1.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub volume: ::std::option::Option<::std::num::NonZeroU64>,
     pub work_id: ::std::string::String,
 }
 impl ReadingProgressQuery {
     pub fn builder() -> builder::ReadingProgressQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -32,7 +32,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 chapter: Err("no value supplied for chapter".to_string()),
-                volume: Ok(Default::default()),
+                volume: Ok(::std::default::Default::default()),
                 work_id: Err("no value supplied for work_id".to_string()),
             }
         }

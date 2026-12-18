@@ -6,23 +6,23 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ChapterSummary {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub actual_word_count: ::std::option::Option<u64>,
     ///Relative path to body file, or empty string if not initialized. Body is read-only.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub body_path: ::std::option::Option<::std::string::String>,
     pub chapter: ::std::num::NonZeroU64,
     pub created_at: ::std::string::String,
     ///Relative path to outline file, or empty string if not initialized.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub outline_path: ::std::option::Option<::std::string::String>,
     pub planned_word_count: u64,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub slug: ::std::option::Option<::std::string::String>,
     ///Lifecycle status of a work chapter (V1.65 P0).
     pub status: NexusChapterStatus,
     ///Human title if materialized by P0; otherwise clients may derive display text from slug/chapter number. V1.65 returns null.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<::std::string::String>,
     pub updated_at: ::std::string::String,
     pub volume: ::std::num::NonZeroU64,
@@ -30,7 +30,7 @@ pub struct ChapterSummary {
 }
 impl ChapterSummary {
     pub fn builder() -> builder::ChapterSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Lifecycle status of a work chapter (V1.65 P0).
@@ -58,6 +58,22 @@ pub enum NexusChapterStatus {
     #[serde(rename = "published")]
     Published,
 }
+impl ::std::convert::TryFrom<&str> for NexusChapterStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusChapterStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusChapterStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -82,22 +98,6 @@ impl ::std::str::FromStr for NexusChapterStatus {
             "published" => Ok(Self::Published),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for NexusChapterStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusChapterStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -135,17 +135,17 @@ pub mod builder {
     impl ::std::default::Default for ChapterSummary {
         fn default() -> Self {
             Self {
-                actual_word_count: Ok(Default::default()),
-                body_path: Ok(Default::default()),
+                actual_word_count: Ok(::std::default::Default::default()),
+                body_path: Ok(::std::default::Default::default()),
                 chapter: Err("no value supplied for chapter".to_string()),
                 created_at: Err("no value supplied for created_at".to_string()),
-                outline_path: Ok(Default::default()),
+                outline_path: Ok(::std::default::Default::default()),
                 planned_word_count: Err(
                     "no value supplied for planned_word_count".to_string(),
                 ),
-                slug: Ok(Default::default()),
+                slug: Ok(::std::default::Default::default()),
                 status: Err("no value supplied for status".to_string()),
-                title: Ok(Default::default()),
+                title: Ok(::std::default::Default::default()),
                 updated_at: Err("no value supplied for updated_at".to_string()),
                 volume: Err("no value supplied for volume".to_string()),
                 work_id: Err("no value supplied for work_id".to_string()),

@@ -17,7 +17,7 @@ pub struct BatchUpdateFindingsResponse {
 }
 impl BatchUpdateFindingsResponse {
     pub fn builder() -> builder::BatchUpdateFindingsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -37,8 +37,8 @@ pub mod builder {
     impl ::std::default::Default for BatchUpdateFindingsResponse {
         fn default() -> Self {
             Self {
-                conflict: Ok(Default::default()),
-                not_found: Ok(Default::default()),
+                conflict: Ok(::std::default::Default::default()),
+                not_found: Ok(::std::default::Default::default()),
                 updated: Err("no value supplied for updated".to_string()),
             }
         }

@@ -13,7 +13,7 @@ pub struct CreateWorldResponse {
 }
 impl CreateWorldResponse {
     pub fn builder() -> builder::CreateWorldResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///World lifecycle status (default: active).
@@ -35,6 +35,22 @@ pub enum CreateWorldResponseStatus {
     #[serde(rename = "archived")]
     Archived,
 }
+impl ::std::convert::TryFrom<&str> for CreateWorldResponseStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CreateWorldResponseStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CreateWorldResponseStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -53,22 +69,6 @@ impl ::std::str::FromStr for CreateWorldResponseStatus {
             "archived" => Ok(Self::Archived),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for CreateWorldResponseStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CreateWorldResponseStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.

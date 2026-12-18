@@ -14,7 +14,7 @@ pub struct ConflictResponse {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub retry_after: ::std::option::Option<i64>,
     ///Current confirmed delta sequence on the server.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub server_delta_sequence: ::std::option::Option<u64>,
     ///Current world revision on the server.
     pub server_world_revision: u64,
@@ -23,7 +23,7 @@ pub struct ConflictResponse {
 }
 impl ConflictResponse {
     pub fn builder() -> builder::ConflictResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Category of conflict.
@@ -49,6 +49,22 @@ pub enum ConflictResponseConflictType {
     #[serde(rename = "soft_validation_warning")]
     SoftValidationWarning,
 }
+impl ::std::convert::TryFrom<&str> for ConflictResponseConflictType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ConflictResponseConflictType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ConflictResponseConflictType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -73,47 +89,31 @@ impl ::std::str::FromStr for ConflictResponseConflictType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ConflictResponseConflictType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ConflictResponseConflictType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`ConflictResponseConflictsItem`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ConflictResponseConflictsItem {
     ///Actual value received.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub actual: ::std::option::Option<::serde_json::Value>,
     ///Machine-readable conflict code (e.g., 'revision_outdated', 'delta_sequence_gap').
     pub code: ::std::string::String,
     ///Index into the conflicting deltas[] array, if applicable.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub delta_index: ::std::option::Option<u64>,
     ///Expected value that caused the conflict.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub expected: ::std::option::Option<::serde_json::Value>,
     ///Human-readable conflict description.
     pub message: ::std::string::String,
     ///Suggested resolution strategy.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub resolution_hint: ::std::option::Option<
         ConflictResponseConflictsItemResolutionHint,
     >,
 }
 impl ConflictResponseConflictsItem {
     pub fn builder() -> builder::ConflictResponseConflictsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Suggested resolution strategy.
@@ -137,6 +137,23 @@ pub enum ConflictResponseConflictsItemResolutionHint {
     #[serde(rename = "manual_review")]
     ManualReview,
 }
+impl ::std::convert::TryFrom<&str> for ConflictResponseConflictsItemResolutionHint {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for ConflictResponseConflictsItemResolutionHint {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ConflictResponseConflictsItemResolutionHint {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -157,23 +174,6 @@ impl ::std::str::FromStr for ConflictResponseConflictsItemResolutionHint {
             "manual_review" => Ok(Self::ManualReview),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ConflictResponseConflictsItemResolutionHint {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for ConflictResponseConflictsItemResolutionHint {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -204,8 +204,8 @@ pub mod builder {
             Self {
                 conflict_type: Err("no value supplied for conflict_type".to_string()),
                 conflicts: Err("no value supplied for conflicts".to_string()),
-                retry_after: Ok(Default::default()),
-                server_delta_sequence: Ok(Default::default()),
+                retry_after: Ok(::std::default::Default::default()),
+                server_delta_sequence: Ok(::std::default::Default::default()),
                 server_world_revision: Err(
                     "no value supplied for server_world_revision".to_string(),
                 ),
@@ -344,12 +344,12 @@ pub mod builder {
     impl ::std::default::Default for ConflictResponseConflictsItem {
         fn default() -> Self {
             Self {
-                actual: Ok(Default::default()),
+                actual: Ok(::std::default::Default::default()),
                 code: Err("no value supplied for code".to_string()),
-                delta_index: Ok(Default::default()),
-                expected: Ok(Default::default()),
+                delta_index: Ok(::std::default::Default::default()),
+                expected: Ok(::std::default::Default::default()),
                 message: Err("no value supplied for message".to_string()),
-                resolution_hint: Ok(Default::default()),
+                resolution_hint: Ok(::std::default::Default::default()),
             }
         }
     }

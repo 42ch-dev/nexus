@@ -10,13 +10,13 @@ pub struct NexusCoreError {
     pub code: NexusCoreErrorCode,
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub details: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub http_status: ::std::option::Option<i64>,
     pub message: ::std::string::String,
 }
 impl NexusCoreError {
     pub fn builder() -> builder::NexusCoreError {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///NexusApiError-compatible category. not_supported refuses an operation this service does not serve (unsupported operations fail with this code and zero side effects; the finer lowercase peer wire code, e.g. op_unsupported, is preserved in details.wire_code).
@@ -88,6 +88,22 @@ pub enum NexusCoreErrorCode {
     #[serde(rename = "internal")]
     Internal,
 }
+impl ::std::convert::TryFrom<&str> for NexusCoreErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusCoreErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusCoreErrorCode {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -158,27 +174,11 @@ impl ::std::str::FromStr for NexusCoreErrorCode {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusCoreErrorCode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusCoreErrorCode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Provider call reply envelope. Execute returns operation_id only, never the full transcript.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderReply {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub error: ::std::option::Option<NexusCoreError>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub health: ::std::option::Option<ProviderReplyHealth>,
@@ -191,7 +191,7 @@ pub struct ProviderReply {
 }
 impl ProviderReply {
     pub fn builder() -> builder::ProviderReply {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ProviderReplyHealth`
@@ -207,7 +207,7 @@ pub struct ProviderReplyHealth {
 }
 impl ProviderReplyHealth {
     pub fn builder() -> builder::ProviderReplyHealth {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -229,8 +229,8 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 code: Err("no value supplied for code".to_string()),
-                details: Ok(Default::default()),
-                http_status: Ok(Default::default()),
+                details: Ok(::std::default::Default::default()),
+                http_status: Ok(::std::default::Default::default()),
                 message: Err("no value supplied for message".to_string()),
             }
         }
@@ -332,12 +332,12 @@ pub mod builder {
     impl ::std::default::Default for ProviderReply {
         fn default() -> Self {
             Self {
-                error: Ok(Default::default()),
-                health: Ok(Default::default()),
+                error: Ok(::std::default::Default::default()),
+                health: Ok(::std::default::Default::default()),
                 ok: Err("no value supplied for ok".to_string()),
-                operation_id: Ok(Default::default()),
+                operation_id: Ok(::std::default::Default::default()),
                 request_id: Err("no value supplied for request_id".to_string()),
-                session_id: Ok(Default::default()),
+                session_id: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -455,8 +455,8 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 available: Err("no value supplied for available".to_string()),
-                latency_ms: Ok(Default::default()),
-                message: Ok(Default::default()),
+                latency_ms: Ok(::std::default::Default::default()),
+                message: Ok(::std::default::Default::default()),
                 provider_id: Err("no value supplied for provider_id".to_string()),
             }
         }

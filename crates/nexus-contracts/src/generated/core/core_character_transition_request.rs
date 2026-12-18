@@ -15,7 +15,7 @@ pub struct CoreCharacterTransitionRequest {
 }
 impl CoreCharacterTransitionRequest {
     pub fn builder() -> builder::CoreCharacterTransitionRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Character ID: lowercase chr_ prefix and exactly 32 hex characters.
@@ -24,7 +24,7 @@ impl CoreCharacterTransitionRequest {
 pub struct CoreCharacterTransitionRequestCharacterId(::std::string::String);
 impl ::std::ops::Deref for CoreCharacterTransitionRequestCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -32,14 +32,6 @@ impl ::std::convert::From<CoreCharacterTransitionRequestCharacterId>
 for ::std::string::String {
     fn from(value: CoreCharacterTransitionRequestCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreCharacterTransitionRequestCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreCharacterTransitionRequestCharacterId {
@@ -62,6 +54,14 @@ for CoreCharacterTransitionRequestCharacterId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreCharacterTransitionRequestCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreCharacterTransitionRequestCharacterId {
@@ -96,6 +96,23 @@ pub enum CoreCharacterTransitionRequestTargetStatus {
     #[serde(rename = "active")]
     Active,
 }
+impl ::std::convert::TryFrom<&str> for CoreCharacterTransitionRequestTargetStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for CoreCharacterTransitionRequestTargetStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreCharacterTransitionRequestTargetStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -114,23 +131,6 @@ impl ::std::str::FromStr for CoreCharacterTransitionRequestTargetStatus {
             "active" => Ok(Self::Active),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for CoreCharacterTransitionRequestTargetStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for CoreCharacterTransitionRequestTargetStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.

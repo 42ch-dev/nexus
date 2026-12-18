@@ -11,7 +11,7 @@ pub struct ListCharacterBindingsResponse {
 }
 impl ListCharacterBindingsResponse {
     pub fn builder() -> builder::ListCharacterBindingsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Character to World association. Distinct from WorldMembership (Creator to World). v1 APIs create active rows only.
@@ -35,14 +35,14 @@ pub struct NexusActorWorldBinding {
     ///World ID (prefix: 'wld_')
     pub world_id: NexusActorWorldBindingWorldId,
     ///Optional WorldSheet KnowledgeEntry id (block_type=character lore). Absent when unbound. At most 128 bytes.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_sheet_entry_id: ::std::option::Option<
         NexusActorWorldBindingWorldSheetEntryId,
     >,
 }
 impl NexusActorWorldBinding {
     pub fn builder() -> builder::NexusActorWorldBinding {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
@@ -51,21 +51,13 @@ impl NexusActorWorldBinding {
 pub struct NexusActorWorldBindingBindingId(::std::string::String);
 impl ::std::ops::Deref for NexusActorWorldBindingBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusActorWorldBindingBindingId> for ::std::string::String {
     fn from(value: NexusActorWorldBindingBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusActorWorldBindingBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusActorWorldBindingBindingId {
@@ -89,6 +81,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusActorWorldBindingBi
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusActorWorldBindingBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusActorWorldBindingBindingId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -108,21 +108,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusActorWorldBindingBindingId {
 pub struct NexusActorWorldBindingCharacterId(::std::string::String);
 impl ::std::ops::Deref for NexusActorWorldBindingCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusActorWorldBindingCharacterId> for ::std::string::String {
     fn from(value: NexusActorWorldBindingCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusActorWorldBindingCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusActorWorldBindingCharacterId {
@@ -145,6 +137,14 @@ for NexusActorWorldBindingCharacterId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusActorWorldBindingCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusActorWorldBindingCharacterId {
@@ -179,6 +179,22 @@ pub enum NexusActorWorldBindingStatus {
     #[serde(rename = "inactive")]
     Inactive,
 }
+impl ::std::convert::TryFrom<&str> for NexusActorWorldBindingStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusActorWorldBindingStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusActorWorldBindingStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -199,43 +215,19 @@ impl ::std::str::FromStr for NexusActorWorldBindingStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusActorWorldBindingStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusActorWorldBindingStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///World ID (prefix: 'wld_')
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusActorWorldBindingWorldId(::std::string::String);
 impl ::std::ops::Deref for NexusActorWorldBindingWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusActorWorldBindingWorldId> for ::std::string::String {
     fn from(value: NexusActorWorldBindingWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusActorWorldBindingWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusActorWorldBindingWorldId {
@@ -259,6 +251,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusActorWorldBindingWo
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusActorWorldBindingWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusActorWorldBindingWorldId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -278,7 +278,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusActorWorldBindingWorldId {
 pub struct NexusActorWorldBindingWorldSheetEntryId(::std::string::String);
 impl ::std::ops::Deref for NexusActorWorldBindingWorldSheetEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -286,14 +286,6 @@ impl ::std::convert::From<NexusActorWorldBindingWorldSheetEntryId>
 for ::std::string::String {
     fn from(value: NexusActorWorldBindingWorldSheetEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusActorWorldBindingWorldSheetEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusActorWorldBindingWorldSheetEntryId {
@@ -314,6 +306,14 @@ for NexusActorWorldBindingWorldSheetEntryId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusActorWorldBindingWorldSheetEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusActorWorldBindingWorldSheetEntryId {
@@ -337,12 +337,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -458,7 +458,7 @@ pub mod builder {
                 status: Err("no value supplied for status".to_string()),
                 updated_at: Err("no value supplied for updated_at".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
-                world_sheet_entry_id: Ok(Default::default()),
+                world_sheet_entry_id: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -622,7 +622,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }

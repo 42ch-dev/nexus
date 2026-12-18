@@ -21,7 +21,7 @@ pub struct OfficialCreatorQuotaResponse {
 }
 impl OfficialCreatorQuotaResponse {
     pub fn builder() -> builder::OfficialCreatorQuotaResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Wire revision; V1.0 fixed to 1 per entitlements-wire-v1.md
@@ -30,24 +30,13 @@ impl OfficialCreatorQuotaResponse {
 pub struct OfficialCreatorQuotaResponseSchemaVersion(i64);
 impl ::std::ops::Deref for OfficialCreatorQuotaResponseSchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<OfficialCreatorQuotaResponseSchemaVersion> for i64 {
     fn from(value: OfficialCreatorQuotaResponseSchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for OfficialCreatorQuotaResponseSchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for OfficialCreatorQuotaResponseSchemaVersion {
@@ -60,6 +49,17 @@ impl ::std::convert::TryFrom<i64> for OfficialCreatorQuotaResponseSchemaVersion 
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for OfficialCreatorQuotaResponseSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for OfficialCreatorQuotaResponseSchemaVersion {
@@ -77,21 +77,13 @@ impl<'de> ::serde::Deserialize<'de> for OfficialCreatorQuotaResponseSchemaVersio
 pub struct OfficialCreatorQuotaResponseUserId(::std::string::String);
 impl ::std::ops::Deref for OfficialCreatorQuotaResponseUserId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<OfficialCreatorQuotaResponseUserId> for ::std::string::String {
     fn from(value: OfficialCreatorQuotaResponseUserId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for OfficialCreatorQuotaResponseUserId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for OfficialCreatorQuotaResponseUserId {
@@ -114,6 +106,14 @@ for OfficialCreatorQuotaResponseUserId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for OfficialCreatorQuotaResponseUserId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for OfficialCreatorQuotaResponseUserId {

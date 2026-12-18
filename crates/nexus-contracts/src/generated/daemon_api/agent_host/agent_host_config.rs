@@ -12,16 +12,16 @@ pub struct AgentHostConfig {
     ///Maximum concurrent provider sessions.
     #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 4>")]
     pub max_sessions: ::std::num::NonZeroU64,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub policy: ::std::option::Option<AgentHostConfigPolicy>,
     ///Configured providers. An enabled entry requires a supported protocol and a non-empty command (the launcher's own admission rule). At most one entry may have `enabled: true`; a save with more enabled entries is rejected with `invalid_input`.
     pub providers: ::std::vec::Vec<AgentHostConfigProvidersItem>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub timeouts: ::std::option::Option<AgentHostConfigTimeouts>,
 }
 impl AgentHostConfig {
     pub fn builder() -> builder::AgentHostConfig {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Admission policy for providers and model fallback.
@@ -33,17 +33,17 @@ pub struct AgentHostConfigPolicy {
     #[serde(default = "defaults::agent_host_config_policy_unknown_provider")]
     pub unknown_provider: AgentHostConfigPolicyUnknownProvider,
 }
+impl AgentHostConfigPolicy {
+    pub fn builder() -> builder::AgentHostConfigPolicy {
+        ::std::default::Default::default()
+    }
+}
 impl ::std::default::Default for AgentHostConfigPolicy {
     fn default() -> Self {
         Self {
             allow_model_fallback: defaults::default_bool::<true>(),
             unknown_provider: defaults::agent_host_config_policy_unknown_provider(),
         }
-    }
-}
-impl AgentHostConfigPolicy {
-    pub fn builder() -> builder::AgentHostConfigPolicy {
-        Default::default()
     }
 }
 ///`AgentHostConfigPolicyUnknownProvider`
@@ -53,6 +53,7 @@ impl AgentHostConfigPolicy {
     Clone,
     Copy,
     Debug,
+    Default,
     Eq,
     Hash,
     Ord,
@@ -61,9 +62,27 @@ impl AgentHostConfigPolicy {
 )]
 pub enum AgentHostConfigPolicyUnknownProvider {
     #[serde(rename = "deny")]
+    #[default]
     Deny,
     #[serde(rename = "allow")]
     Allow,
+}
+impl ::std::convert::TryFrom<&str> for AgentHostConfigPolicyUnknownProvider {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for AgentHostConfigPolicyUnknownProvider {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for AgentHostConfigPolicyUnknownProvider {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -83,28 +102,6 @@ impl ::std::str::FromStr for AgentHostConfigPolicyUnknownProvider {
             "allow" => Ok(Self::Allow),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for AgentHostConfigPolicyUnknownProvider {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for AgentHostConfigPolicyUnknownProvider {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::default::Default for AgentHostConfigPolicyUnknownProvider {
-    fn default() -> Self {
-        AgentHostConfigPolicyUnknownProvider::Deny
     }
 }
 ///`AgentHostConfigProvidersItem`
@@ -127,7 +124,7 @@ pub struct AgentHostConfigProvidersItem {
 }
 impl AgentHostConfigProvidersItem {
     pub fn builder() -> builder::AgentHostConfigProvidersItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Provider id (the catalog's `provider_id`).
@@ -136,21 +133,13 @@ impl AgentHostConfigProvidersItem {
 pub struct AgentHostConfigProvidersItemId(::std::string::String);
 impl ::std::ops::Deref for AgentHostConfigProvidersItemId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<AgentHostConfigProvidersItemId> for ::std::string::String {
     fn from(value: AgentHostConfigProvidersItemId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for AgentHostConfigProvidersItemId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for AgentHostConfigProvidersItemId {
@@ -170,6 +159,14 @@ impl ::std::convert::TryFrom<::std::string::String> for AgentHostConfigProviders
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for AgentHostConfigProvidersItemId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for AgentHostConfigProvidersItemId {
@@ -204,6 +201,23 @@ pub enum AgentHostConfigProvidersItemProtocol {
     #[serde(rename = "native_cli")]
     NativeCli,
 }
+impl ::std::convert::TryFrom<&str> for AgentHostConfigProvidersItemProtocol {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for AgentHostConfigProvidersItemProtocol {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for AgentHostConfigProvidersItemProtocol {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -224,23 +238,6 @@ impl ::std::str::FromStr for AgentHostConfigProvidersItemProtocol {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for AgentHostConfigProvidersItemProtocol {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for AgentHostConfigProvidersItemProtocol {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Provider lifecycle timeouts in milliseconds.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -256,6 +253,11 @@ pub struct AgentHostConfigTimeouts {
     #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 5000>")]
     pub shutdown_ms: ::std::num::NonZeroU64,
 }
+impl AgentHostConfigTimeouts {
+    pub fn builder() -> builder::AgentHostConfigTimeouts {
+        ::std::default::Default::default()
+    }
+}
 impl ::std::default::Default for AgentHostConfigTimeouts {
     fn default() -> Self {
         Self {
@@ -265,11 +267,6 @@ impl ::std::default::Default for AgentHostConfigTimeouts {
             session_ms: defaults::default_nzu64::<::std::num::NonZeroU64, 30000>(),
             shutdown_ms: defaults::default_nzu64::<::std::num::NonZeroU64, 5000>(),
         }
-    }
-}
-impl AgentHostConfigTimeouts {
-    pub fn builder() -> builder::AgentHostConfigTimeouts {
-        Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -306,9 +303,9 @@ pub mod builder {
                 max_sessions: Ok(
                     super::defaults::default_nzu64::<::std::num::NonZeroU64, 4>(),
                 ),
-                policy: Ok(Default::default()),
+                policy: Ok(::std::default::Default::default()),
                 providers: Err("no value supplied for providers".to_string()),
-                timeouts: Ok(Default::default()),
+                timeouts: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -498,10 +495,10 @@ pub mod builder {
     impl ::std::default::Default for AgentHostConfigProvidersItem {
         fn default() -> Self {
             Self {
-                args: Ok(Default::default()),
-                command: Ok(Default::default()),
+                args: Ok(::std::default::Default::default()),
+                command: Ok(::std::default::Default::default()),
                 enabled: Ok(super::defaults::default_bool::<true>()),
-                env: Ok(Default::default()),
+                env: Ok(::std::default::Default::default()),
                 id: Err("no value supplied for id".to_string()),
                 protocol: Err("no value supplied for protocol".to_string()),
             }

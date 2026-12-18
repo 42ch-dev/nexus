@@ -15,7 +15,7 @@ pub struct UpdateCharacterBindingRequest {
 }
 impl UpdateCharacterBindingRequest {
     pub fn builder() -> builder::UpdateCharacterBindingRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Optional WorldSheet KnowledgeEntry id (kb_, at most 128 bytes). Null unlinks; omission keeps the current link.
@@ -24,7 +24,7 @@ impl UpdateCharacterBindingRequest {
 pub struct UpdateCharacterBindingRequestWorldSheetEntryId(::std::string::String);
 impl ::std::ops::Deref for UpdateCharacterBindingRequestWorldSheetEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -32,14 +32,6 @@ impl ::std::convert::From<UpdateCharacterBindingRequestWorldSheetEntryId>
 for ::std::string::String {
     fn from(value: UpdateCharacterBindingRequestWorldSheetEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UpdateCharacterBindingRequestWorldSheetEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UpdateCharacterBindingRequestWorldSheetEntryId {
@@ -60,6 +52,14 @@ for UpdateCharacterBindingRequestWorldSheetEntryId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for UpdateCharacterBindingRequestWorldSheetEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UpdateCharacterBindingRequestWorldSheetEntryId {
@@ -91,7 +91,7 @@ pub mod builder {
                 expected_revision: Err(
                     "no value supplied for expected_revision".to_string(),
                 ),
-                world_sheet_entry_id: Ok(Default::default()),
+                world_sheet_entry_id: Ok(::std::default::Default::default()),
             }
         }
     }

@@ -10,10 +10,10 @@ pub struct WorldKbEntityPatch {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub aliases: ::std::vec::Vec<::std::string::String>,
     ///Closed author audience for holder governance (the same contract as the actor-knowledge create/patch families). Omission on this patch preserves the stored governance columns; explicit "shared" clears both. The author never supplies a holder id or a management flag. The legacy `creator_only` key is not a member of this schema and its presence is rejected (including `false`), never ignored.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub audience: ::std::option::Option<WorldKbEntityPatchAudience>,
     ///Re-classify the entity. Must be a valid BlockType (entity-scope-model §5.1.1).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub block_type: ::std::option::Option<WorldKbEntityPatchBlockType>,
     ///Replacement KnowledgeEntry body JSON (summary/attributes/tags/state/computable).
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
@@ -25,12 +25,12 @@ pub struct WorldKbEntityPatch {
         WorldKbEntityPatchModulesValue,
     >,
     ///New canonical_name (display title).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<WorldKbEntityPatchTitle>,
 }
 impl WorldKbEntityPatch {
     pub fn builder() -> builder::WorldKbEntityPatch {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Closed author audience for holder governance (the same contract as the actor-knowledge create/patch families). Omission on this patch preserves the stored governance columns; explicit "shared" clears both. The author never supplies a holder id or a management flag. The legacy `creator_only` key is not a member of this schema and its presence is rejected (including `false`), never ignored.
@@ -59,7 +59,7 @@ for WorldKbEntityPatchAudience {
 pub struct WorldKbEntityPatchAudienceCharacterPrivate(::std::string::String);
 impl ::std::ops::Deref for WorldKbEntityPatchAudienceCharacterPrivate {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -67,14 +67,6 @@ impl ::std::convert::From<WorldKbEntityPatchAudienceCharacterPrivate>
 for ::std::string::String {
     fn from(value: WorldKbEntityPatchAudienceCharacterPrivate) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldKbEntityPatchAudienceCharacterPrivate {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldKbEntityPatchAudienceCharacterPrivate {
@@ -97,6 +89,14 @@ for WorldKbEntityPatchAudienceCharacterPrivate {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldKbEntityPatchAudienceCharacterPrivate {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldKbEntityPatchAudienceCharacterPrivate {
@@ -165,6 +165,22 @@ pub enum WorldKbEntityPatchBlockType {
     #[serde(rename = "era")]
     Era,
 }
+impl ::std::convert::TryFrom<&str> for WorldKbEntityPatchBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorldKbEntityPatchBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorldKbEntityPatchBlockType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -219,43 +235,19 @@ impl ::std::str::FromStr for WorldKbEntityPatchBlockType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorldKbEntityPatchBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorldKbEntityPatchBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`WorldKbEntityPatchModulesKey`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct WorldKbEntityPatchModulesKey(::std::string::String);
 impl ::std::ops::Deref for WorldKbEntityPatchModulesKey {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldKbEntityPatchModulesKey> for ::std::string::String {
     fn from(value: WorldKbEntityPatchModulesKey) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldKbEntityPatchModulesKey {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldKbEntityPatchModulesKey {
@@ -277,6 +269,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldKbEntityPatchModule
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldKbEntityPatchModulesKey {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldKbEntityPatchModulesKey {
@@ -319,7 +319,7 @@ for WorldKbEntityPatchModulesValue {
 pub struct WorldKbEntityPatchTitle(::std::string::String);
 impl ::std::ops::Deref for WorldKbEntityPatchTitle {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -328,24 +328,16 @@ impl ::std::convert::From<WorldKbEntityPatchTitle> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for WorldKbEntityPatchTitle {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for WorldKbEntityPatchTitle {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 200usize {
-            return Err("longer than 200 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 200usize {
+            return Err("longer than 200 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -356,6 +348,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldKbEntityPatchTitle 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldKbEntityPatchTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldKbEntityPatchTitle {
@@ -406,12 +406,12 @@ pub mod builder {
     impl ::std::default::Default for WorldKbEntityPatch {
         fn default() -> Self {
             Self {
-                aliases: Ok(Default::default()),
-                audience: Ok(Default::default()),
-                block_type: Ok(Default::default()),
-                body: Ok(Default::default()),
-                modules: Ok(Default::default()),
-                title: Ok(Default::default()),
+                aliases: Ok(::std::default::Default::default()),
+                audience: Ok(::std::default::Default::default()),
+                block_type: Ok(::std::default::Default::default()),
+                body: Ok(::std::default::Default::default()),
+                modules: Ok(::std::default::Default::default()),
+                title: Ok(::std::default::Default::default()),
             }
         }
     }

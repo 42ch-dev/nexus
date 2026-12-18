@@ -10,7 +10,7 @@ pub struct CharacterLifecycleRequest {
 }
 impl CharacterLifecycleRequest {
     pub fn builder() -> builder::CharacterLifecycleRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

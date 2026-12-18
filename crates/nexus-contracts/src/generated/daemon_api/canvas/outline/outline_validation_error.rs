@@ -10,7 +10,7 @@ pub struct OutlineValidationError {
 }
 impl OutlineValidationError {
     pub fn builder() -> builder::OutlineValidationError {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`OutlineValidationErrorValidationSummary`
@@ -24,7 +24,7 @@ pub struct OutlineValidationErrorValidationSummary {
 }
 impl OutlineValidationErrorValidationSummary {
     pub fn builder() -> builder::OutlineValidationErrorValidationSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

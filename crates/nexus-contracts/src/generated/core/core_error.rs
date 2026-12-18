@@ -10,13 +10,13 @@ pub struct CoreError {
     pub code: CoreErrorCode,
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub details: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub http_status: ::std::option::Option<i64>,
     pub message: ::std::string::String,
 }
 impl CoreError {
     pub fn builder() -> builder::CoreError {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///NexusApiError-compatible category. not_supported refuses an operation this service does not serve (unsupported operations fail with this code and zero side effects; the finer lowercase peer wire code, e.g. op_unsupported, is preserved in details.wire_code).
@@ -88,6 +88,22 @@ pub enum CoreErrorCode {
     #[serde(rename = "internal")]
     Internal,
 }
+impl ::std::convert::TryFrom<&str> for CoreErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CoreErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreErrorCode {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -158,22 +174,6 @@ impl ::std::str::FromStr for CoreErrorCode {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for CoreErrorCode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CoreErrorCode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -193,8 +193,8 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 code: Err("no value supplied for code".to_string()),
-                details: Ok(Default::default()),
-                http_status: Ok(Default::default()),
+                details: Ok(::std::default::Default::default()),
+                http_status: Ok(::std::default::Default::default()),
                 message: Err("no value supplied for message".to_string()),
             }
         }

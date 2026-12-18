@@ -16,7 +16,7 @@ pub struct RunAcceptResponse {
 }
 impl RunAcceptResponse {
     pub fn builder() -> builder::RunAcceptResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Summary counts of what was applied in the atomic transaction.
@@ -32,7 +32,7 @@ pub struct RunAcceptResponseApplied {
 }
 impl RunAcceptResponseApplied {
     pub fn builder() -> builder::RunAcceptResponseApplied {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Always "applied" on success.
@@ -52,6 +52,22 @@ pub enum RunAcceptResponseStatus {
     #[serde(rename = "applied")]
     Applied,
 }
+impl ::std::convert::TryFrom<&str> for RunAcceptResponseStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RunAcceptResponseStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for RunAcceptResponseStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -68,22 +84,6 @@ impl ::std::str::FromStr for RunAcceptResponseStatus {
             "applied" => Ok(Self::Applied),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for RunAcceptResponseStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for RunAcceptResponseStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.

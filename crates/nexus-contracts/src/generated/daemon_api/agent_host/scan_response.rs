@@ -34,7 +34,7 @@ pub struct NexusAgentScanEntry {
 }
 impl NexusAgentScanEntry {
     pub fn builder() -> builder::NexusAgentScanEntry {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Wire protocol kind of the candidate (additive, I-000134 F-7). Null for a legacy producer that does not publish it. A provider entry saved from this candidate uses the same kind.
@@ -56,6 +56,22 @@ pub enum NexusAgentScanEntryProtocolKind {
     #[serde(rename = "native_cli")]
     NativeCli,
 }
+impl ::std::convert::TryFrom<&str> for NexusAgentScanEntryProtocolKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusAgentScanEntryProtocolKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusAgentScanEntryProtocolKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -76,22 +92,6 @@ impl ::std::str::FromStr for NexusAgentScanEntryProtocolKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusAgentScanEntryProtocolKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusAgentScanEntryProtocolKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Response for POST /v1/daemon/agent-host/scan. Returns the ACP registry agent list annotated with local PATH-install availability. Additive V1.94 endpoint.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -101,7 +101,7 @@ pub struct ScanResponse {
 }
 impl ScanResponse {
     pub fn builder() -> builder::ScanResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -142,15 +142,15 @@ pub mod builder {
     impl ::std::default::Default for NexusAgentScanEntry {
         fn default() -> Self {
             Self {
-                description: Ok(Default::default()),
-                icon_url: Ok(Default::default()),
+                description: Ok(::std::default::Default::default()),
+                icon_url: Ok(::std::default::Default::default()),
                 installed: Err("no value supplied for installed".to_string()),
-                launch_args: Ok(Default::default()),
-                launch_command: Ok(Default::default()),
+                launch_args: Ok(::std::default::Default::default()),
+                launch_command: Ok(::std::default::Default::default()),
                 name: Err("no value supplied for name".to_string()),
-                protocol_kind: Ok(Default::default()),
-                registry_agent_id: Ok(Default::default()),
-                version: Ok(Default::default()),
+                protocol_kind: Ok(::std::default::Default::default()),
+                registry_agent_id: Ok(::std::default::Default::default()),
+                version: Ok(::std::default::Default::default()),
             }
         }
     }

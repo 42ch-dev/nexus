@@ -6,7 +6,7 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CreatorInfo {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cached_at: ::std::option::Option<::std::string::String>,
     pub creator_id: ::std::string::String,
     pub display_name: ::std::string::String,
@@ -14,7 +14,7 @@ pub struct CreatorInfo {
 }
 impl CreatorInfo {
     pub fn builder() -> builder::CreatorInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -35,7 +35,7 @@ pub mod builder {
     impl ::std::default::Default for CreatorInfo {
         fn default() -> Self {
             Self {
-                cached_at: Ok(Default::default()),
+                cached_at: Ok(::std::default::Default::default()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
                 display_name: Err("no value supplied for display_name".to_string()),
                 status: Err("no value supplied for status".to_string()),

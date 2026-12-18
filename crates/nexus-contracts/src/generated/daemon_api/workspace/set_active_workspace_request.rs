@@ -6,13 +6,13 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SetActiveWorkspaceRequest {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub creator_id: ::std::option::Option<::std::string::String>,
     pub workspace_slug: ::std::string::String,
 }
 impl SetActiveWorkspaceRequest {
     pub fn builder() -> builder::SetActiveWorkspaceRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -31,7 +31,7 @@ pub mod builder {
     impl ::std::default::Default for SetActiveWorkspaceRequest {
         fn default() -> Self {
             Self {
-                creator_id: Ok(Default::default()),
+                creator_id: Ok(::std::default::Default::default()),
                 workspace_slug: Err("no value supplied for workspace_slug".to_string()),
             }
         }

@@ -19,7 +19,7 @@ pub struct User {
     ///Subscription / entitlements tier
     pub subscription_tier: UserSubscriptionTier,
     ///Last profile or status update
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///Unique user identifier
     pub user_id: UserUserId,
@@ -28,7 +28,7 @@ pub struct User {
 }
 impl User {
     pub fn builder() -> builder::User {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Account lifecycle state
@@ -52,6 +52,22 @@ pub enum UserAccountStatus {
     #[serde(rename = "deleted")]
     Deleted,
 }
+impl ::std::convert::TryFrom<&str> for UserAccountStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UserAccountStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for UserAccountStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -74,29 +90,13 @@ impl ::std::str::FromStr for UserAccountStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for UserAccountStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for UserAccountStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Human-readable display name
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct UserDisplayName(::std::string::String);
 impl ::std::ops::Deref for UserDisplayName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -105,24 +105,16 @@ impl ::std::convert::From<UserDisplayName> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for UserDisplayName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for UserDisplayName {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 100usize {
-            return Err("longer than 100 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 100usize {
+            return Err("longer than 100 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -133,6 +125,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UserDisplayName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for UserDisplayName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UserDisplayName {
@@ -154,21 +154,13 @@ impl<'de> ::serde::Deserialize<'de> for UserDisplayName {
 pub struct UserEmail(::std::string::String);
 impl ::std::ops::Deref for UserEmail {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UserEmail> for ::std::string::String {
     fn from(value: UserEmail) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UserEmail {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UserEmail {
@@ -188,6 +180,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UserEmail {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for UserEmail {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UserEmail {
@@ -226,6 +226,22 @@ pub enum UserSubscriptionTier {
     #[serde(rename = "enterprise")]
     Enterprise,
 }
+impl ::std::convert::TryFrom<&str> for UserSubscriptionTier {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UserSubscriptionTier {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for UserSubscriptionTier {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -250,43 +266,19 @@ impl ::std::str::FromStr for UserSubscriptionTier {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for UserSubscriptionTier {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for UserSubscriptionTier {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Unique user identifier
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct UserUserId(::std::string::String);
 impl ::std::ops::Deref for UserUserId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UserUserId> for ::std::string::String {
     fn from(value: UserUserId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UserUserId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UserUserId {
@@ -310,6 +302,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UserUserId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for UserUserId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for UserUserId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -329,7 +329,7 @@ impl<'de> ::serde::Deserialize<'de> for UserUserId {
 pub struct UserUsername(::std::string::String);
 impl ::std::ops::Deref for UserUsername {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -338,24 +338,16 @@ impl ::std::convert::From<UserUsername> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for UserUsername {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for UserUsername {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 64usize {
-            return Err("longer than 64 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 64usize {
+            return Err("longer than 64 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -366,6 +358,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UserUsername {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for UserUsername {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UserUsername {
@@ -424,7 +424,7 @@ pub mod builder {
                 subscription_tier: Err(
                     "no value supplied for subscription_tier".to_string(),
                 ),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
                 user_id: Err("no value supplied for user_id".to_string()),
                 username: Err("no value supplied for username".to_string()),
             }

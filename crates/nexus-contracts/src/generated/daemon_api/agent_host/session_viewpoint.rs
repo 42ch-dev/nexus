@@ -9,18 +9,18 @@ pub struct SessionViewpoint {
     ///World ID (prefix: 'wld_')
     pub world_id: SessionViewpointWorldId,
     ///Required for Character actor_ref; must be omitted for Creator.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<SessionViewpointBindingId>,
     ///Optional ForkBranch id participating in session isolation.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub branch_id: ::std::option::Option<SessionViewpointBranchId>,
     ///Optional rewind/event anchor participating in session isolation.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub event_id: ::std::option::Option<SessionViewpointEventId>,
 }
 impl SessionViewpoint {
     pub fn builder() -> builder::SessionViewpoint {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Required for Character actor_ref; must be omitted for Creator.
@@ -29,21 +29,13 @@ impl SessionViewpoint {
 pub struct SessionViewpointBindingId(::std::string::String);
 impl ::std::ops::Deref for SessionViewpointBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SessionViewpointBindingId> for ::std::string::String {
     fn from(value: SessionViewpointBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SessionViewpointBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SessionViewpointBindingId {
@@ -67,6 +59,14 @@ impl ::std::convert::TryFrom<::std::string::String> for SessionViewpointBindingI
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for SessionViewpointBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for SessionViewpointBindingId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -86,21 +86,13 @@ impl<'de> ::serde::Deserialize<'de> for SessionViewpointBindingId {
 pub struct SessionViewpointBranchId(::std::string::String);
 impl ::std::ops::Deref for SessionViewpointBranchId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SessionViewpointBranchId> for ::std::string::String {
     fn from(value: SessionViewpointBranchId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SessionViewpointBranchId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SessionViewpointBranchId {
@@ -130,6 +122,14 @@ impl ::std::convert::TryFrom<::std::string::String> for SessionViewpointBranchId
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for SessionViewpointBranchId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for SessionViewpointBranchId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -149,21 +149,13 @@ impl<'de> ::serde::Deserialize<'de> for SessionViewpointBranchId {
 pub struct SessionViewpointEventId(::std::string::String);
 impl ::std::ops::Deref for SessionViewpointEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SessionViewpointEventId> for ::std::string::String {
     fn from(value: SessionViewpointEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SessionViewpointEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SessionViewpointEventId {
@@ -187,6 +179,14 @@ impl ::std::convert::TryFrom<::std::string::String> for SessionViewpointEventId 
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for SessionViewpointEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for SessionViewpointEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -206,21 +206,13 @@ impl<'de> ::serde::Deserialize<'de> for SessionViewpointEventId {
 pub struct SessionViewpointWorldId(::std::string::String);
 impl ::std::ops::Deref for SessionViewpointWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SessionViewpointWorldId> for ::std::string::String {
     fn from(value: SessionViewpointWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SessionViewpointWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SessionViewpointWorldId {
@@ -242,6 +234,14 @@ impl ::std::convert::TryFrom<::std::string::String> for SessionViewpointWorldId 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for SessionViewpointWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SessionViewpointWorldId {
@@ -281,9 +281,9 @@ pub mod builder {
     impl ::std::default::Default for SessionViewpoint {
         fn default() -> Self {
             Self {
-                binding_id: Ok(Default::default()),
-                branch_id: Ok(Default::default()),
-                event_id: Ok(Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
+                branch_id: Ok(::std::default::Default::default()),
+                event_id: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

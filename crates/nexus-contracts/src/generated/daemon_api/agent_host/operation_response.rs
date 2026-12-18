@@ -14,7 +14,7 @@ pub struct NexusCharacterRunCaptureOutcome {
 }
 impl NexusCharacterRunCaptureOutcome {
     pub fn builder() -> builder::NexusCharacterRunCaptureOutcome {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NexusCharacterRunCaptureOutcomeCode`
@@ -46,6 +46,23 @@ pub enum NexusCharacterRunCaptureOutcomeCode {
     #[serde(rename = "capture_store_failed")]
     CaptureStoreFailed,
 }
+impl ::std::convert::TryFrom<&str> for NexusCharacterRunCaptureOutcomeCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusCharacterRunCaptureOutcomeCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusCharacterRunCaptureOutcomeCode {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -76,30 +93,13 @@ impl ::std::str::FromStr for NexusCharacterRunCaptureOutcomeCode {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusCharacterRunCaptureOutcomeCode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusCharacterRunCaptureOutcomeCode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`NexusCharacterRunCaptureOutcomePendingId`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusCharacterRunCaptureOutcomePendingId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterRunCaptureOutcomePendingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -109,24 +109,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for NexusCharacterRunCaptureOutcomePendingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for NexusCharacterRunCaptureOutcomePendingId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -138,6 +130,14 @@ for NexusCharacterRunCaptureOutcomePendingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterRunCaptureOutcomePendingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterRunCaptureOutcomePendingId {
@@ -178,6 +178,23 @@ pub enum NexusCharacterRunCaptureOutcomeStatus {
     #[serde(rename = "failed")]
     Failed,
 }
+impl ::std::convert::TryFrom<&str> for NexusCharacterRunCaptureOutcomeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusCharacterRunCaptureOutcomeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusCharacterRunCaptureOutcomeStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -204,28 +221,11 @@ impl ::std::str::FromStr for NexusCharacterRunCaptureOutcomeStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusCharacterRunCaptureOutcomeStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusCharacterRunCaptureOutcomeStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Response for POST /v1/daemon/agent-host/sessions/{session_id}/operations.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct OperationResponse {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub capture: ::std::option::Option<NexusCharacterRunCaptureOutcome>,
     pub operation_id: ::std::string::String,
     pub session_id: ::std::string::String,
@@ -233,7 +233,7 @@ pub struct OperationResponse {
 }
 impl OperationResponse {
     pub fn builder() -> builder::OperationResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -339,7 +339,7 @@ pub mod builder {
     impl ::std::default::Default for OperationResponse {
         fn default() -> Self {
             Self {
-                capture: Ok(Default::default()),
+                capture: Ok(::std::default::Default::default()),
                 operation_id: Err("no value supplied for operation_id".to_string()),
                 session_id: Err("no value supplied for session_id".to_string()),
                 status: Err("no value supplied for status".to_string()),

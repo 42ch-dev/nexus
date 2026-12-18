@@ -15,7 +15,7 @@ pub struct StaleFindingEntry {
 }
 impl StaleFindingEntry {
     pub fn builder() -> builder::StaleFindingEntry {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Response for `GET /v1/daemon/findings/stale` (V1.39 P4 T3): open findings for the active creator that aged past the stale threshold (default 96h; the threshold resolution stays at the adapter because the watcher schedule is daemon runtime state). v2 corrects the schema to the live wire envelope (`stale_count` / `threshold_seconds` / `now_epoch` / `findings`); the previous `open_count`/`items` shape was never emitted by the handler.
@@ -33,7 +33,7 @@ pub struct StaleFindingsResponse {
 }
 impl StaleFindingsResponse {
     pub fn builder() -> builder::StaleFindingsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

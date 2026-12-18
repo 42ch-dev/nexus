@@ -11,7 +11,7 @@ pub struct DeletePendingReviewResponse {
 }
 impl DeletePendingReviewResponse {
     pub fn builder() -> builder::DeletePendingReviewResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

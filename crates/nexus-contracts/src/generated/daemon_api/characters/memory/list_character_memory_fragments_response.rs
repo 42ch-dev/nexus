@@ -11,7 +11,7 @@ pub struct ListCharacterMemoryFragmentsResponse {
 }
 impl ListCharacterMemoryFragmentsResponse {
     pub fn builder() -> builder::ListCharacterMemoryFragmentsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///One Character memory fragment. `binding_id` is the binding-local provenance; absent means shared Character scope. `revision` backs optimistic-concurrency promotion (local to shared).
@@ -19,7 +19,7 @@ impl ListCharacterMemoryFragmentsResponse {
 #[serde(deny_unknown_fields)]
 pub struct NexusCharacterMemoryFragmentInfo {
     ///Binding-local provenance; omitted for shared Character scope.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<NexusCharacterMemoryFragmentInfoBindingId>,
     ///Character ID (lowercase prefix chr_ and exactly 32 hex characters)
     pub character_id: NexusCharacterMemoryFragmentInfoCharacterId,
@@ -32,12 +32,12 @@ pub struct NexusCharacterMemoryFragmentInfo {
     pub session_id: NexusCharacterMemoryFragmentInfoSessionId,
     pub summary: ::std::string::String,
     ///Optional TTL hint (e.g. `30d`).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub ttl: ::std::option::Option<::std::string::String>,
 }
 impl NexusCharacterMemoryFragmentInfo {
     pub fn builder() -> builder::NexusCharacterMemoryFragmentInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Binding-local provenance; omitted for shared Character scope.
@@ -46,7 +46,7 @@ impl NexusCharacterMemoryFragmentInfo {
 pub struct NexusCharacterMemoryFragmentInfoBindingId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterMemoryFragmentInfoBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -54,14 +54,6 @@ impl ::std::convert::From<NexusCharacterMemoryFragmentInfoBindingId>
 for ::std::string::String {
     fn from(value: NexusCharacterMemoryFragmentInfoBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusCharacterMemoryFragmentInfoBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusCharacterMemoryFragmentInfoBindingId {
@@ -86,6 +78,14 @@ for NexusCharacterMemoryFragmentInfoBindingId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusCharacterMemoryFragmentInfoBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterMemoryFragmentInfoBindingId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -105,7 +105,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterMemoryFragmentInfoBindingI
 pub struct NexusCharacterMemoryFragmentInfoCharacterId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterMemoryFragmentInfoCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -113,14 +113,6 @@ impl ::std::convert::From<NexusCharacterMemoryFragmentInfoCharacterId>
 for ::std::string::String {
     fn from(value: NexusCharacterMemoryFragmentInfoCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusCharacterMemoryFragmentInfoCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusCharacterMemoryFragmentInfoCharacterId {
@@ -145,6 +137,14 @@ for NexusCharacterMemoryFragmentInfoCharacterId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusCharacterMemoryFragmentInfoCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterMemoryFragmentInfoCharacterId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -164,7 +164,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterMemoryFragmentInfoCharacte
 pub struct NexusCharacterMemoryFragmentInfoFragmentId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterMemoryFragmentInfoFragmentId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -174,24 +174,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for NexusCharacterMemoryFragmentInfoFragmentId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for NexusCharacterMemoryFragmentInfoFragmentId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -203,6 +195,14 @@ for NexusCharacterMemoryFragmentInfoFragmentId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterMemoryFragmentInfoFragmentId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterMemoryFragmentInfoFragmentId {
@@ -224,7 +224,7 @@ impl<'de> ::serde::Deserialize<'de> for NexusCharacterMemoryFragmentInfoFragment
 pub struct NexusCharacterMemoryFragmentInfoSessionId(::std::string::String);
 impl ::std::ops::Deref for NexusCharacterMemoryFragmentInfoSessionId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -234,24 +234,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for NexusCharacterMemoryFragmentInfoSessionId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for NexusCharacterMemoryFragmentInfoSessionId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -263,6 +255,14 @@ for NexusCharacterMemoryFragmentInfoSessionId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusCharacterMemoryFragmentInfoSessionId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusCharacterMemoryFragmentInfoSessionId {
@@ -286,12 +286,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -400,7 +400,7 @@ pub mod builder {
     impl ::std::default::Default for NexusCharacterMemoryFragmentInfo {
         fn default() -> Self {
             Self {
-                binding_id: Ok(Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
                 character_id: Err("no value supplied for character_id".to_string()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 fragment_id: Err("no value supplied for fragment_id".to_string()),
@@ -408,7 +408,7 @@ pub mod builder {
                 revision: Err("no value supplied for revision".to_string()),
                 session_id: Err("no value supplied for session_id".to_string()),
                 summary: Err("no value supplied for summary".to_string()),
-                ttl: Ok(Default::default()),
+                ttl: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -575,7 +575,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }

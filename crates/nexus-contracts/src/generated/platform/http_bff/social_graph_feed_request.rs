@@ -7,17 +7,17 @@
 #[serde(deny_unknown_fields)]
 pub struct SocialGraphFeedRequest {
     ///Opaque pagination cursor
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
     ///Max feed entries (server may cap)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<::std::num::NonZeroU64>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
 }
 impl SocialGraphFeedRequest {
     pub fn builder() -> builder::SocialGraphFeedRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -40,8 +40,8 @@ pub mod builder {
     impl ::std::default::Default for SocialGraphFeedRequest {
         fn default() -> Self {
             Self {
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }
         }

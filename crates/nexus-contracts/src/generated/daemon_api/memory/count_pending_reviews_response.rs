@@ -10,7 +10,7 @@ pub struct CountPendingReviewsResponse {
 }
 impl CountPendingReviewsResponse {
     pub fn builder() -> builder::CountPendingReviewsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

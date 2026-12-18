@@ -13,7 +13,7 @@ pub struct WorldKbExtractJobProjection {
     pub job_id: ::std::string::String,
     ///Job lifecycle status.
     pub status: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::std::string::String>,
     ///Per-row OCC version (kb_extract_jobs.version).
     pub version: u64,
@@ -21,7 +21,7 @@ pub struct WorldKbExtractJobProjection {
 }
 impl WorldKbExtractJobProjection {
     pub fn builder() -> builder::WorldKbExtractJobProjection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -44,10 +44,10 @@ pub mod builder {
     impl ::std::default::Default for WorldKbExtractJobProjection {
         fn default() -> Self {
             Self {
-                candidate_ids: Ok(Default::default()),
+                candidate_ids: Ok(::std::default::Default::default()),
                 job_id: Err("no value supplied for job_id".to_string()),
                 status: Err("no value supplied for status".to_string()),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
                 version: Err("no value supplied for version".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }

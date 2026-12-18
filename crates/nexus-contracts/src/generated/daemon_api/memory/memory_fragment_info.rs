@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct MemoryFragmentInfo {
     ///Optional RFC 3339 creation timestamp copied from `memory_fragments.created_at`; used as the temporal-drift axis. Family convention keeps timestamps as plain strings.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub created_at: ::std::option::Option<::std::string::String>,
     pub fragment_id: ::std::string::String,
     ///Optional keyword labels extracted for this fragment, decoded from the `memory_fragments.keywords` JSON array for read-only visualization.
@@ -20,7 +20,7 @@ pub struct MemoryFragmentInfo {
 }
 impl MemoryFragmentInfo {
     pub fn builder() -> builder::MemoryFragmentInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -45,11 +45,11 @@ pub mod builder {
     impl ::std::default::Default for MemoryFragmentInfo {
         fn default() -> Self {
             Self {
-                created_at: Ok(Default::default()),
+                created_at: Ok(::std::default::Default::default()),
                 fragment_id: Err("no value supplied for fragment_id".to_string()),
-                keywords: Ok(Default::default()),
+                keywords: Ok(::std::default::Default::default()),
                 summary: Err("no value supplied for summary".to_string()),
-                world_id: Ok(Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

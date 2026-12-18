@@ -15,7 +15,7 @@ pub struct CoreWorkflowRunResponse {
 }
 impl CoreWorkflowRunResponse {
     pub fn builder() -> builder::CoreWorkflowRunResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Run (session) identity.
@@ -24,21 +24,13 @@ impl CoreWorkflowRunResponse {
 pub struct CoreWorkflowRunResponseRunId(::std::string::String);
 impl ::std::ops::Deref for CoreWorkflowRunResponseRunId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreWorkflowRunResponseRunId> for ::std::string::String {
     fn from(value: CoreWorkflowRunResponseRunId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreWorkflowRunResponseRunId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreWorkflowRunResponseRunId {
@@ -60,6 +52,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreWorkflowRunResponseR
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreWorkflowRunResponseRunId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreWorkflowRunResponseRunId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -79,21 +79,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreWorkflowRunResponseRunId {
 pub struct CoreWorkflowRunResponseStatus(::std::string::String);
 impl ::std::ops::Deref for CoreWorkflowRunResponseStatus {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreWorkflowRunResponseStatus> for ::std::string::String {
     fn from(value: CoreWorkflowRunResponseStatus) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreWorkflowRunResponseStatus {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreWorkflowRunResponseStatus {
@@ -113,6 +105,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreWorkflowRunResponseS
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreWorkflowRunResponseStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreWorkflowRunResponseStatus {

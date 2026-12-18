@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct Creator {
     ///Reference to platform-stored ACP/agent credential
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub api_key_ref: ::std::option::Option<::std::string::String>,
     ///Creator registration timestamp
     pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
@@ -22,7 +22,7 @@ pub struct Creator {
     #[serde(default)]
     pub is_platform_owned: bool,
     ///Optional creator persona summary
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub persona_summary: ::std::option::Option<CreatorPersonaSummary>,
     ///How this creator was registered
     pub registration_source: CreatorRegistrationSource,
@@ -30,18 +30,18 @@ pub struct Creator {
     pub schema_version: ::std::num::NonZeroU64,
     ///Creator status
     pub status: CreatorStatus,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub style_profile: ::std::option::Option<CreatorStyleProfile>,
     ///Last update timestamp
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///Default paired User ID (null if unpaired)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub user_id: ::std::option::Option<CreatorUserId>,
 }
 impl Creator {
     pub fn builder() -> builder::Creator {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Unique creator identifier
@@ -50,21 +50,13 @@ impl Creator {
 pub struct CreatorCreatorId(::std::string::String);
 impl ::std::ops::Deref for CreatorCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CreatorCreatorId> for ::std::string::String {
     fn from(value: CreatorCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CreatorCreatorId {
@@ -88,6 +80,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorCreatorId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CreatorCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CreatorCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -107,7 +107,7 @@ impl<'de> ::serde::Deserialize<'de> for CreatorCreatorId {
 pub struct CreatorDisplayName(::std::string::String);
 impl ::std::ops::Deref for CreatorDisplayName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -116,24 +116,16 @@ impl ::std::convert::From<CreatorDisplayName> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for CreatorDisplayName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for CreatorDisplayName {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 100usize {
-            return Err("longer than 100 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 100usize {
+            return Err("longer than 100 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -144,6 +136,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorDisplayName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CreatorDisplayName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CreatorDisplayName {
@@ -165,21 +165,13 @@ impl<'de> ::serde::Deserialize<'de> for CreatorDisplayName {
 pub struct CreatorPersonaSummary(::std::string::String);
 impl ::std::ops::Deref for CreatorPersonaSummary {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CreatorPersonaSummary> for ::std::string::String {
     fn from(value: CreatorPersonaSummary) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorPersonaSummary {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CreatorPersonaSummary {
@@ -199,6 +191,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorPersonaSummary {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CreatorPersonaSummary {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CreatorPersonaSummary {
@@ -235,6 +235,22 @@ pub enum CreatorRegistrationSource {
     #[serde(rename = "platform")]
     Platform,
 }
+impl ::std::convert::TryFrom<&str> for CreatorRegistrationSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CreatorRegistrationSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CreatorRegistrationSource {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -255,22 +271,6 @@ impl ::std::str::FromStr for CreatorRegistrationSource {
             "platform" => Ok(Self::Platform),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for CreatorRegistrationSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CreatorRegistrationSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Creator status
@@ -294,6 +294,22 @@ pub enum CreatorStatus {
     #[serde(rename = "locked")]
     Locked,
 }
+impl ::std::convert::TryFrom<&str> for CreatorStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CreatorStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CreatorStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -316,22 +332,6 @@ impl ::std::str::FromStr for CreatorStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for CreatorStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CreatorStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Optional style profile
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct CreatorStyleProfile {
@@ -347,7 +347,7 @@ pub struct CreatorStyleProfile {
 }
 impl CreatorStyleProfile {
     pub fn builder() -> builder::CreatorStyleProfile {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Default paired User ID (null if unpaired)
@@ -356,21 +356,13 @@ impl CreatorStyleProfile {
 pub struct CreatorUserId(::std::string::String);
 impl ::std::ops::Deref for CreatorUserId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CreatorUserId> for ::std::string::String {
     fn from(value: CreatorUserId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorUserId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CreatorUserId {
@@ -392,6 +384,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorUserId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CreatorUserId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CreatorUserId {
@@ -458,21 +458,21 @@ pub mod builder {
     impl ::std::default::Default for Creator {
         fn default() -> Self {
             Self {
-                api_key_ref: Ok(Default::default()),
+                api_key_ref: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
                 display_name: Err("no value supplied for display_name".to_string()),
-                experience_revision: Ok(Default::default()),
-                is_platform_owned: Ok(Default::default()),
-                persona_summary: Ok(Default::default()),
+                experience_revision: Ok(::std::default::Default::default()),
+                is_platform_owned: Ok(::std::default::Default::default()),
+                persona_summary: Ok(::std::default::Default::default()),
                 registration_source: Err(
                     "no value supplied for registration_source".to_string(),
                 ),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 status: Err("no value supplied for status".to_string()),
-                style_profile: Ok(Default::default()),
-                updated_at: Ok(Default::default()),
-                user_id: Ok(Default::default()),
+                style_profile: Ok(::std::default::Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
+                user_id: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -701,9 +701,9 @@ pub mod builder {
     impl ::std::default::Default for CreatorStyleProfile {
         fn default() -> Self {
             Self {
-                forbidden_patterns: Ok(Default::default()),
-                narrative_preferences: Ok(Default::default()),
-                tone: Ok(Default::default()),
+                forbidden_patterns: Ok(::std::default::Default::default()),
+                narrative_preferences: Ok(::std::default::Default::default()),
+                tone: Ok(::std::default::Default::default()),
             }
         }
     }

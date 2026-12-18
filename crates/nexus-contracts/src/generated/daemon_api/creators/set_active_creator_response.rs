@@ -10,7 +10,7 @@ pub struct SetActiveCreatorResponse {
 }
 impl SetActiveCreatorResponse {
     pub fn builder() -> builder::SetActiveCreatorResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

@@ -10,14 +10,14 @@ pub struct SocialGraphFeedResponse {
     pub entries: ::std::vec::Vec<SocialGraphFeedResponseEntriesItem>,
     pub has_more: bool,
     ///Cursor for the next page when has_more is true
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
 }
 impl SocialGraphFeedResponse {
     pub fn builder() -> builder::SocialGraphFeedResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`SocialGraphFeedResponseEntriesItem`
@@ -25,7 +25,7 @@ impl SocialGraphFeedResponse {
 #[serde(deny_unknown_fields)]
 pub struct SocialGraphFeedResponseEntriesItem {
     ///Creator ID (prefix: 'ctr_')
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub actor_creator_id: ::std::option::Option<
         SocialGraphFeedResponseEntriesItemActorCreatorId,
     >,
@@ -34,20 +34,20 @@ pub struct SocialGraphFeedResponseEntriesItem {
     ///ISO 8601 / RFC 3339 UTC datetime string
     pub occurred_at: ::chrono::DateTime<::chrono::offset::Utc>,
     ///Target entity id (world, manuscript, etc.)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target_entity_id: ::std::option::Option<::std::string::String>,
     ///Interpretation of target_entity_id
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target_kind: ::std::option::Option<SocialGraphFeedResponseEntriesItemTargetKind>,
     ///Human-readable one-line summary
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<::std::string::String>,
     ///Activity verb for display
     pub verb: SocialGraphFeedResponseEntriesItemVerb,
 }
 impl SocialGraphFeedResponseEntriesItem {
     pub fn builder() -> builder::SocialGraphFeedResponseEntriesItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Creator ID (prefix: 'ctr_')
@@ -56,7 +56,7 @@ impl SocialGraphFeedResponseEntriesItem {
 pub struct SocialGraphFeedResponseEntriesItemActorCreatorId(::std::string::String);
 impl ::std::ops::Deref for SocialGraphFeedResponseEntriesItemActorCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -64,14 +64,6 @@ impl ::std::convert::From<SocialGraphFeedResponseEntriesItemActorCreatorId>
 for ::std::string::String {
     fn from(value: SocialGraphFeedResponseEntriesItemActorCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SocialGraphFeedResponseEntriesItemActorCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SocialGraphFeedResponseEntriesItemActorCreatorId {
@@ -94,6 +86,14 @@ for SocialGraphFeedResponseEntriesItemActorCreatorId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for SocialGraphFeedResponseEntriesItemActorCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de>
@@ -133,6 +133,23 @@ pub enum SocialGraphFeedResponseEntriesItemTargetKind {
     #[serde(rename = "other")]
     Other,
 }
+impl ::std::convert::TryFrom<&str> for SocialGraphFeedResponseEntriesItemTargetKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for SocialGraphFeedResponseEntriesItemTargetKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for SocialGraphFeedResponseEntriesItemTargetKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -155,23 +172,6 @@ impl ::std::str::FromStr for SocialGraphFeedResponseEntriesItemTargetKind {
             "other" => Ok(Self::Other),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for SocialGraphFeedResponseEntriesItemTargetKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for SocialGraphFeedResponseEntriesItemTargetKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Activity verb for display
@@ -199,6 +199,23 @@ pub enum SocialGraphFeedResponseEntriesItemVerb {
     #[serde(rename = "other")]
     Other,
 }
+impl ::std::convert::TryFrom<&str> for SocialGraphFeedResponseEntriesItemVerb {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for SocialGraphFeedResponseEntriesItemVerb {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for SocialGraphFeedResponseEntriesItemVerb {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -225,23 +242,6 @@ impl ::std::str::FromStr for SocialGraphFeedResponseEntriesItemVerb {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for SocialGraphFeedResponseEntriesItemVerb {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for SocialGraphFeedResponseEntriesItemVerb {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -265,7 +265,7 @@ pub mod builder {
             Self {
                 entries: Err("no value supplied for entries".to_string()),
                 has_more: Err("no value supplied for has_more".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }
         }
@@ -380,12 +380,12 @@ pub mod builder {
     impl ::std::default::Default for SocialGraphFeedResponseEntriesItem {
         fn default() -> Self {
             Self {
-                actor_creator_id: Ok(Default::default()),
+                actor_creator_id: Ok(::std::default::Default::default()),
                 edge_id: Err("no value supplied for edge_id".to_string()),
                 occurred_at: Err("no value supplied for occurred_at".to_string()),
-                target_entity_id: Ok(Default::default()),
-                target_kind: Ok(Default::default()),
-                title: Ok(Default::default()),
+                target_entity_id: Ok(::std::default::Default::default()),
+                target_kind: Ok(::std::default::Default::default()),
+                title: Ok(::std::default::Default::default()),
                 verb: Err("no value supplied for verb".to_string()),
             }
         }

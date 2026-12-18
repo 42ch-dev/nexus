@@ -15,7 +15,7 @@ pub struct NativeOpenOptions {
 }
 impl NativeOpenOptions {
     pub fn builder() -> builder::NativeOpenOptions {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NativeOpenOptionsAccess`
@@ -39,6 +39,22 @@ pub enum NativeOpenOptionsAccess {
     #[serde(rename = "engine_owner")]
     EngineOwner,
 }
+impl ::std::convert::TryFrom<&str> for NativeOpenOptionsAccess {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NativeOpenOptionsAccess {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NativeOpenOptionsAccess {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -61,22 +77,6 @@ impl ::std::str::FromStr for NativeOpenOptionsAccess {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NativeOpenOptionsAccess {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NativeOpenOptionsAccess {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -92,7 +92,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 access: Err("no value supplied for access".to_string()),
-                allow_uninitialized: Ok(Default::default()),
+                allow_uninitialized: Ok(::std::default::Default::default()),
                 user_home: Err("no value supplied for user_home".to_string()),
             }
         }

@@ -6,15 +6,15 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct FindingDetailResponse {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub chapter: ::std::option::Option<i64>,
     pub created_at: i64,
     pub description: ::std::string::String,
     pub finding_id: ::std::string::String,
     pub kind: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub routing_hint: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub rule_suggestion: ::std::option::Option<::std::string::String>,
     pub severity: ::std::string::String,
     pub status: ::std::string::String,
@@ -25,7 +25,7 @@ pub struct FindingDetailResponse {
 }
 impl FindingDetailResponse {
     pub fn builder() -> builder::FindingDetailResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -61,13 +61,13 @@ pub mod builder {
     impl ::std::default::Default for FindingDetailResponse {
         fn default() -> Self {
             Self {
-                chapter: Ok(Default::default()),
+                chapter: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 description: Err("no value supplied for description".to_string()),
                 finding_id: Err("no value supplied for finding_id".to_string()),
                 kind: Err("no value supplied for kind".to_string()),
-                routing_hint: Ok(Default::default()),
-                rule_suggestion: Ok(Default::default()),
+                routing_hint: Ok(::std::default::Default::default()),
+                rule_suggestion: Ok(::std::default::Default::default()),
                 severity: Err("no value supplied for severity".to_string()),
                 status: Err("no value supplied for status".to_string()),
                 target_executor: Err(

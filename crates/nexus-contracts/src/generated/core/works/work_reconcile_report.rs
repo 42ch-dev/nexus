@@ -15,7 +15,7 @@ pub struct WorkReconcileReport {
 }
 impl WorkReconcileReport {
     pub fn builder() -> builder::WorkReconcileReport {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`WorkReconcileReportSkippedItem`
@@ -27,7 +27,7 @@ pub struct WorkReconcileReportSkippedItem {
 }
 impl WorkReconcileReportSkippedItem {
     pub fn builder() -> builder::WorkReconcileReportSkippedItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -49,7 +49,7 @@ pub mod builder {
                 created: Err("no value supplied for created".to_string()),
                 preserved: Err("no value supplied for preserved".to_string()),
                 resynced: Err("no value supplied for resynced".to_string()),
-                skipped: Ok(Default::default()),
+                skipped: Ok(::std::default::Default::default()),
                 updated: Err("no value supplied for updated".to_string()),
             }
         }

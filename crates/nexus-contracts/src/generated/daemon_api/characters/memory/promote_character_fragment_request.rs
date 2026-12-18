@@ -11,7 +11,7 @@ pub struct PromoteCharacterFragmentRequest {
 }
 impl PromoteCharacterFragmentRequest {
     pub fn builder() -> builder::PromoteCharacterFragmentRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

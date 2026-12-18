@@ -13,7 +13,7 @@ pub struct ChapterProtection {
 }
 impl ChapterProtection {
     pub fn builder() -> builder::ChapterProtection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///none = free edit; confirm_structure_edit = UI must show confirmation before structural edits; hard_block_delete = structural edits are blocked.
@@ -37,6 +37,22 @@ pub enum ChapterProtectionLevel {
     #[serde(rename = "hard_block_delete")]
     HardBlockDelete,
 }
+impl ::std::convert::TryFrom<&str> for ChapterProtectionLevel {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ChapterProtectionLevel {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ChapterProtectionLevel {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -57,22 +73,6 @@ impl ::std::str::FromStr for ChapterProtectionLevel {
             "hard_block_delete" => Ok(Self::HardBlockDelete),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ChapterProtectionLevel {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ChapterProtectionLevel {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.

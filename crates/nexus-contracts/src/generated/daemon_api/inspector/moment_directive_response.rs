@@ -72,6 +72,24 @@ pub enum NexusDaemonMomentDirectiveResponseDirectiveInsertDepth {
     #[serde(rename = "tail")]
     Tail,
 }
+impl ::std::convert::TryFrom<&str>
+for NexusDaemonMomentDirectiveResponseDirectiveInsertDepth {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusDaemonMomentDirectiveResponseDirectiveInsertDepth {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusDaemonMomentDirectiveResponseDirectiveInsertDepth {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -94,24 +112,6 @@ impl ::std::str::FromStr for NexusDaemonMomentDirectiveResponseDirectiveInsertDe
         }
     }
 }
-impl ::std::convert::TryFrom<&str>
-for NexusDaemonMomentDirectiveResponseDirectiveInsertDepth {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusDaemonMomentDirectiveResponseDirectiveInsertDepth {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Scope kind of the directive: work | world.
 #[derive(
     ::serde::Deserialize,
@@ -130,6 +130,24 @@ pub enum NexusDaemonMomentDirectiveResponseDirectiveScopeKind {
     Work,
     #[serde(rename = "world")]
     World,
+}
+impl ::std::convert::TryFrom<&str>
+for NexusDaemonMomentDirectiveResponseDirectiveScopeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusDaemonMomentDirectiveResponseDirectiveScopeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for NexusDaemonMomentDirectiveResponseDirectiveScopeKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -151,24 +169,6 @@ impl ::std::str::FromStr for NexusDaemonMomentDirectiveResponseDirectiveScopeKin
         }
     }
 }
-impl ::std::convert::TryFrom<&str>
-for NexusDaemonMomentDirectiveResponseDirectiveScopeKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusDaemonMomentDirectiveResponseDirectiveScopeKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Directive lifecycle status: active | expired (soft-delete).
 #[derive(
     ::serde::Deserialize,
@@ -187,6 +187,24 @@ pub enum NexusDaemonMomentDirectiveResponseDirectiveStatus {
     Active,
     #[serde(rename = "expired")]
     Expired,
+}
+impl ::std::convert::TryFrom<&str>
+for NexusDaemonMomentDirectiveResponseDirectiveStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusDaemonMomentDirectiveResponseDirectiveStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for NexusDaemonMomentDirectiveResponseDirectiveStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -208,24 +226,6 @@ impl ::std::str::FromStr for NexusDaemonMomentDirectiveResponseDirectiveStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str>
-for NexusDaemonMomentDirectiveResponseDirectiveStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusDaemonMomentDirectiveResponseDirectiveStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///TTL kind: count down by assembling generations or chapter advances.
 #[derive(
     ::serde::Deserialize,
@@ -245,6 +245,24 @@ pub enum NexusDaemonMomentDirectiveResponseDirectiveTtlKind {
     #[serde(rename = "chapters")]
     Chapters,
 }
+impl ::std::convert::TryFrom<&str>
+for NexusDaemonMomentDirectiveResponseDirectiveTtlKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusDaemonMomentDirectiveResponseDirectiveTtlKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusDaemonMomentDirectiveResponseDirectiveTtlKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -263,24 +281,6 @@ impl ::std::str::FromStr for NexusDaemonMomentDirectiveResponseDirectiveTtlKind 
             "chapters" => Ok(Self::Chapters),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str>
-for NexusDaemonMomentDirectiveResponseDirectiveTtlKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusDaemonMomentDirectiveResponseDirectiveTtlKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Error types.

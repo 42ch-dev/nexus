@@ -7,12 +7,12 @@
 #[serde(deny_unknown_fields)]
 pub struct CoreTimelineOverviewQuery {
     ///Opaque keyset cursor from a previous page; omitted on the first page.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<CoreTimelineOverviewQueryCursor>,
 }
 impl CoreTimelineOverviewQuery {
     pub fn builder() -> builder::CoreTimelineOverviewQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Opaque keyset cursor from a previous page; omitted on the first page.
@@ -21,21 +21,13 @@ impl CoreTimelineOverviewQuery {
 pub struct CoreTimelineOverviewQueryCursor(::std::string::String);
 impl ::std::ops::Deref for CoreTimelineOverviewQueryCursor {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreTimelineOverviewQueryCursor> for ::std::string::String {
     fn from(value: CoreTimelineOverviewQueryCursor) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreTimelineOverviewQueryCursor {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreTimelineOverviewQueryCursor {
@@ -55,6 +47,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreTimelineOverviewQuer
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreTimelineOverviewQueryCursor {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreTimelineOverviewQueryCursor {
@@ -82,7 +82,7 @@ pub mod builder {
     impl ::std::default::Default for CoreTimelineOverviewQuery {
         fn default() -> Self {
             Self {
-                cursor: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
             }
         }
     }

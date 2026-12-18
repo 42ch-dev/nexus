@@ -7,21 +7,21 @@
 #[serde(deny_unknown_fields)]
 pub struct CaptureCharacterPendingReviewRequest {
     ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<CaptureCharacterPendingReviewRequestBindingId>,
     ///Client-supplied capture timestamp; defaults to server time.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub created_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     pub pending_id: CaptureCharacterPendingReviewRequestPendingId,
     pub raw_digest: CaptureCharacterPendingReviewRequestRawDigest,
     pub session_id: CaptureCharacterPendingReviewRequestSessionId,
     ///Classification hint (brainstorm, outline, chapter, research); defaults to `unknown`.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub task_kind: ::std::option::Option<CaptureCharacterPendingReviewRequestTaskKind>,
 }
 impl CaptureCharacterPendingReviewRequest {
     pub fn builder() -> builder::CaptureCharacterPendingReviewRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
@@ -30,7 +30,7 @@ impl CaptureCharacterPendingReviewRequest {
 pub struct CaptureCharacterPendingReviewRequestBindingId(::std::string::String);
 impl ::std::ops::Deref for CaptureCharacterPendingReviewRequestBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -38,14 +38,6 @@ impl ::std::convert::From<CaptureCharacterPendingReviewRequestBindingId>
 for ::std::string::String {
     fn from(value: CaptureCharacterPendingReviewRequestBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CaptureCharacterPendingReviewRequestBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CaptureCharacterPendingReviewRequestBindingId {
@@ -70,6 +62,14 @@ for CaptureCharacterPendingReviewRequestBindingId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CaptureCharacterPendingReviewRequestBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CaptureCharacterPendingReviewRequestBindingId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -89,7 +89,7 @@ impl<'de> ::serde::Deserialize<'de> for CaptureCharacterPendingReviewRequestBind
 pub struct CaptureCharacterPendingReviewRequestPendingId(::std::string::String);
 impl ::std::ops::Deref for CaptureCharacterPendingReviewRequestPendingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -99,24 +99,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for CaptureCharacterPendingReviewRequestPendingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for CaptureCharacterPendingReviewRequestPendingId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -128,6 +120,14 @@ for CaptureCharacterPendingReviewRequestPendingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CaptureCharacterPendingReviewRequestPendingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CaptureCharacterPendingReviewRequestPendingId {
@@ -149,7 +149,7 @@ impl<'de> ::serde::Deserialize<'de> for CaptureCharacterPendingReviewRequestPend
 pub struct CaptureCharacterPendingReviewRequestRawDigest(::std::string::String);
 impl ::std::ops::Deref for CaptureCharacterPendingReviewRequestRawDigest {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -159,24 +159,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for CaptureCharacterPendingReviewRequestRawDigest {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for CaptureCharacterPendingReviewRequestRawDigest {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 65536usize {
-            return Err("longer than 65536 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 65536usize {
+            return Err("longer than 65536 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -188,6 +180,14 @@ for CaptureCharacterPendingReviewRequestRawDigest {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CaptureCharacterPendingReviewRequestRawDigest {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CaptureCharacterPendingReviewRequestRawDigest {
@@ -209,7 +209,7 @@ impl<'de> ::serde::Deserialize<'de> for CaptureCharacterPendingReviewRequestRawD
 pub struct CaptureCharacterPendingReviewRequestSessionId(::std::string::String);
 impl ::std::ops::Deref for CaptureCharacterPendingReviewRequestSessionId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -219,24 +219,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for CaptureCharacterPendingReviewRequestSessionId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for CaptureCharacterPendingReviewRequestSessionId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -248,6 +240,14 @@ for CaptureCharacterPendingReviewRequestSessionId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CaptureCharacterPendingReviewRequestSessionId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CaptureCharacterPendingReviewRequestSessionId {
@@ -269,7 +269,7 @@ impl<'de> ::serde::Deserialize<'de> for CaptureCharacterPendingReviewRequestSess
 pub struct CaptureCharacterPendingReviewRequestTaskKind(::std::string::String);
 impl ::std::ops::Deref for CaptureCharacterPendingReviewRequestTaskKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -277,14 +277,6 @@ impl ::std::convert::From<CaptureCharacterPendingReviewRequestTaskKind>
 for ::std::string::String {
     fn from(value: CaptureCharacterPendingReviewRequestTaskKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CaptureCharacterPendingReviewRequestTaskKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CaptureCharacterPendingReviewRequestTaskKind {
@@ -305,6 +297,14 @@ for CaptureCharacterPendingReviewRequestTaskKind {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CaptureCharacterPendingReviewRequestTaskKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CaptureCharacterPendingReviewRequestTaskKind {
@@ -352,12 +352,12 @@ pub mod builder {
     impl ::std::default::Default for CaptureCharacterPendingReviewRequest {
         fn default() -> Self {
             Self {
-                binding_id: Ok(Default::default()),
-                created_at: Ok(Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
+                created_at: Ok(::std::default::Default::default()),
                 pending_id: Err("no value supplied for pending_id".to_string()),
                 raw_digest: Err("no value supplied for raw_digest".to_string()),
                 session_id: Err("no value supplied for session_id".to_string()),
-                task_kind: Ok(Default::default()),
+                task_kind: Ok(::std::default::Default::default()),
             }
         }
     }

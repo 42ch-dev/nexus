@@ -11,7 +11,7 @@ pub struct ShutdownSessionResponse {
 }
 impl ShutdownSessionResponse {
     pub fn builder() -> builder::ShutdownSessionResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

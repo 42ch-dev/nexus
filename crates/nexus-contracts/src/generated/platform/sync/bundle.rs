@@ -8,7 +8,7 @@
 pub struct Bundle {
     pub base_versions: BundleBaseVersions,
     ///Server-side write-back: bundle-level apply result
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub bundle_apply_status: ::std::option::Option<BundleBundleApplyStatus>,
     ///Unique bundle instance ID
     pub bundle_id: BundleBundleId,
@@ -30,13 +30,13 @@ pub struct Bundle {
     ///Client-generated idempotency key
     pub idempotency_key: BundleIdempotencyKey,
     ///Last confirmed delta sequence for conflict detection
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub last_confirmed_delta_sequence: ::std::option::Option<u64>,
     ///Optional but recommended: manuscript phase for downstream gate validation
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub manuscript_phase: ::std::option::Option<BundleManuscriptPhase>,
     ///Whether this execution requires manuscript output
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub output_manuscript: ::std::option::Option<bool>,
     ///Envelope schema version
     pub schema_version: BundleSchemaVersion,
@@ -49,7 +49,7 @@ pub struct Bundle {
 }
 impl Bundle {
     pub fn builder() -> builder::Bundle {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Optimistic concurrency baseline. At least world_revision or timeline_head_id should be provided.
@@ -59,7 +59,7 @@ pub struct BundleBaseVersions {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub canon_revision: ::std::option::Option<u64>,
     ///Timeline head event ID at baseline
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub timeline_head_id: ::std::option::Option<BundleBaseVersionsTimelineHeadId>,
     ///World revision at client-side baseline
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -67,7 +67,7 @@ pub struct BundleBaseVersions {
 }
 impl BundleBaseVersions {
     pub fn builder() -> builder::BundleBaseVersions {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Timeline head event ID at baseline
@@ -76,21 +76,13 @@ impl BundleBaseVersions {
 pub struct BundleBaseVersionsTimelineHeadId(::std::string::String);
 impl ::std::ops::Deref for BundleBaseVersionsTimelineHeadId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BundleBaseVersionsTimelineHeadId> for ::std::string::String {
     fn from(value: BundleBaseVersionsTimelineHeadId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BundleBaseVersionsTimelineHeadId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BundleBaseVersionsTimelineHeadId {
@@ -113,6 +105,14 @@ for BundleBaseVersionsTimelineHeadId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for BundleBaseVersionsTimelineHeadId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for BundleBaseVersionsTimelineHeadId {
@@ -149,6 +149,22 @@ pub enum BundleBundleApplyStatus {
     #[serde(rename = "failed")]
     Failed,
 }
+impl ::std::convert::TryFrom<&str> for BundleBundleApplyStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for BundleBundleApplyStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for BundleBundleApplyStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -171,43 +187,19 @@ impl ::std::str::FromStr for BundleBundleApplyStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for BundleBundleApplyStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for BundleBundleApplyStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Unique bundle instance ID
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct BundleBundleId(::std::string::String);
 impl ::std::ops::Deref for BundleBundleId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BundleBundleId> for ::std::string::String {
     fn from(value: BundleBundleId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BundleBundleId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BundleBundleId {
@@ -229,6 +221,14 @@ impl ::std::convert::TryFrom<::std::string::String> for BundleBundleId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for BundleBundleId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for BundleBundleId {
@@ -265,6 +265,22 @@ pub enum BundleBundleType {
     #[serde(rename = "publish_metadata")]
     PublishMetadata,
 }
+impl ::std::convert::TryFrom<&str> for BundleBundleType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for BundleBundleType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for BundleBundleType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -287,43 +303,19 @@ impl ::std::str::FromStr for BundleBundleType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for BundleBundleType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for BundleBundleType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Attributing SyncCommand ID
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct BundleCommandId(::std::string::String);
 impl ::std::ops::Deref for BundleCommandId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BundleCommandId> for ::std::string::String {
     fn from(value: BundleCommandId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BundleCommandId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BundleCommandId {
@@ -347,6 +339,14 @@ impl ::std::convert::TryFrom<::std::string::String> for BundleCommandId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for BundleCommandId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for BundleCommandId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -366,21 +366,13 @@ impl<'de> ::serde::Deserialize<'de> for BundleCommandId {
 pub struct BundleCreatorId(::std::string::String);
 impl ::std::ops::Deref for BundleCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BundleCreatorId> for ::std::string::String {
     fn from(value: BundleCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BundleCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BundleCreatorId {
@@ -402,6 +394,14 @@ impl ::std::convert::TryFrom<::std::string::String> for BundleCreatorId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for BundleCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for BundleCreatorId {
@@ -428,12 +428,12 @@ pub struct BundleDeltaResultsItem {
     ///Index into deltas[]
     pub delta_index: u64,
     ///Error code if rejected
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub error_code: ::std::option::Option<::std::string::String>,
 }
 impl BundleDeltaResultsItem {
     pub fn builder() -> builder::BundleDeltaResultsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Per-delta apply result
@@ -457,6 +457,23 @@ pub enum BundleDeltaResultsItemDeltaApplyStatus {
     #[serde(rename = "skipped_dependency")]
     SkippedDependency,
 }
+impl ::std::convert::TryFrom<&str> for BundleDeltaResultsItemDeltaApplyStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for BundleDeltaResultsItemDeltaApplyStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for BundleDeltaResultsItemDeltaApplyStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -479,44 +496,19 @@ impl ::std::str::FromStr for BundleDeltaResultsItemDeltaApplyStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for BundleDeltaResultsItemDeltaApplyStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for BundleDeltaResultsItemDeltaApplyStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Client-generated idempotency key
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct BundleIdempotencyKey(::std::string::String);
 impl ::std::ops::Deref for BundleIdempotencyKey {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BundleIdempotencyKey> for ::std::string::String {
     fn from(value: BundleIdempotencyKey) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BundleIdempotencyKey {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BundleIdempotencyKey {
@@ -536,6 +528,14 @@ impl ::std::convert::TryFrom<::std::string::String> for BundleIdempotencyKey {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for BundleIdempotencyKey {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for BundleIdempotencyKey {
@@ -576,6 +576,22 @@ pub enum BundleManuscriptPhase {
     #[serde(rename = "published")]
     Published,
 }
+impl ::std::convert::TryFrom<&str> for BundleManuscriptPhase {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for BundleManuscriptPhase {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for BundleManuscriptPhase {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -602,46 +618,19 @@ impl ::std::str::FromStr for BundleManuscriptPhase {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for BundleManuscriptPhase {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for BundleManuscriptPhase {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Envelope schema version
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(transparent)]
 pub struct BundleSchemaVersion(i64);
 impl ::std::ops::Deref for BundleSchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BundleSchemaVersion> for i64 {
     fn from(value: BundleSchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BundleSchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for BundleSchemaVersion {
@@ -654,6 +643,17 @@ impl ::std::convert::TryFrom<i64> for BundleSchemaVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for BundleSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for BundleSchemaVersion {
@@ -671,21 +671,13 @@ impl<'de> ::serde::Deserialize<'de> for BundleSchemaVersion {
 pub struct BundleSubmittingCreatorId(::std::string::String);
 impl ::std::ops::Deref for BundleSubmittingCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BundleSubmittingCreatorId> for ::std::string::String {
     fn from(value: BundleSubmittingCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BundleSubmittingCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BundleSubmittingCreatorId {
@@ -709,6 +701,14 @@ impl ::std::convert::TryFrom<::std::string::String> for BundleSubmittingCreatorI
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for BundleSubmittingCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for BundleSubmittingCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -728,21 +728,13 @@ impl<'de> ::serde::Deserialize<'de> for BundleSubmittingCreatorId {
 pub struct BundleWorkspaceId(::std::string::String);
 impl ::std::ops::Deref for BundleWorkspaceId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BundleWorkspaceId> for ::std::string::String {
     fn from(value: BundleWorkspaceId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BundleWorkspaceId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BundleWorkspaceId {
@@ -766,6 +758,14 @@ impl ::std::convert::TryFrom<::std::string::String> for BundleWorkspaceId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for BundleWorkspaceId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for BundleWorkspaceId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -785,21 +785,13 @@ impl<'de> ::serde::Deserialize<'de> for BundleWorkspaceId {
 pub struct BundleWorldId(::std::string::String);
 impl ::std::ops::Deref for BundleWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BundleWorldId> for ::std::string::String {
     fn from(value: BundleWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BundleWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BundleWorldId {
@@ -821,6 +813,14 @@ impl ::std::convert::TryFrom<::std::string::String> for BundleWorldId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for BundleWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for BundleWorldId {
@@ -848,18 +848,18 @@ pub struct NexusDelta {
     pub operation: NexusDeltaOperation,
     ///Delta payload (validated by per-type sub-schema)
     pub payload: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub source_anchor: ::std::option::Option<NexusSourceAnchor>,
     ///Target entity ID (null for create)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target_entity_id: ::std::option::Option<::std::string::String>,
     ///Sub-type (e.g., 'character' when delta_type='key_block')
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target_entity_type: ::std::option::Option<::std::string::String>,
 }
 impl NexusDelta {
     pub fn builder() -> builder::NexusDelta {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Target aggregate type for this delta
@@ -889,6 +889,22 @@ pub enum NexusDeltaDeltaType {
     #[serde(rename = "story_manifest")]
     StoryManifest,
 }
+impl ::std::convert::TryFrom<&str> for NexusDeltaDeltaType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusDeltaDeltaType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusDeltaDeltaType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -917,22 +933,6 @@ impl ::std::str::FromStr for NexusDeltaDeltaType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusDeltaDeltaType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusDeltaDeltaType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Operation to apply
 #[derive(
     ::serde::Deserialize,
@@ -957,6 +957,22 @@ pub enum NexusDeltaOperation {
     Delete,
     #[serde(rename = "append")]
     Append,
+}
+impl ::std::convert::TryFrom<&str> for NexusDeltaOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusDeltaOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for NexusDeltaOperation {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -984,39 +1000,23 @@ impl ::std::str::FromStr for NexusDeltaOperation {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusDeltaOperation {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusDeltaOperation {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Optional source anchor for provenance
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct NexusSourceAnchor {
     ///Optional excerpt text
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub excerpt: ::std::option::Option<::std::string::String>,
     ///References to platform Story summary entities
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub story_summary_refs: ::std::vec::Vec<NexusSourceAnchorStorySummaryRefsItem>,
     ///Optional anchor summary
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub summary: ::std::option::Option<::std::string::String>,
 }
 impl NexusSourceAnchor {
     pub fn builder() -> builder::NexusSourceAnchor {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NexusSourceAnchorStorySummaryRefsItem`
@@ -1027,12 +1027,12 @@ pub struct NexusSourceAnchorStorySummaryRefsItem {
     ///Summary unit ID
     pub summary_unit_id: NexusSourceAnchorStorySummaryRefsItemSummaryUnitId,
     ///Unit kind (e.g., 'chapter_summary')
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub unit_kind: ::std::option::Option<::std::string::String>,
 }
 impl NexusSourceAnchorStorySummaryRefsItem {
     pub fn builder() -> builder::NexusSourceAnchorStorySummaryRefsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///StoryManifest ID
@@ -1041,7 +1041,7 @@ impl NexusSourceAnchorStorySummaryRefsItem {
 pub struct NexusSourceAnchorStorySummaryRefsItemStoryManifestId(::std::string::String);
 impl ::std::ops::Deref for NexusSourceAnchorStorySummaryRefsItemStoryManifestId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -1049,14 +1049,6 @@ impl ::std::convert::From<NexusSourceAnchorStorySummaryRefsItemStoryManifestId>
 for ::std::string::String {
     fn from(value: NexusSourceAnchorStorySummaryRefsItemStoryManifestId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusSourceAnchorStorySummaryRefsItemStoryManifestId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str>
@@ -1082,6 +1074,14 @@ for NexusSourceAnchorStorySummaryRefsItemStoryManifestId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusSourceAnchorStorySummaryRefsItemStoryManifestId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de>
 for NexusSourceAnchorStorySummaryRefsItemStoryManifestId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
@@ -1102,7 +1102,7 @@ for NexusSourceAnchorStorySummaryRefsItemStoryManifestId {
 pub struct NexusSourceAnchorStorySummaryRefsItemSummaryUnitId(::std::string::String);
 impl ::std::ops::Deref for NexusSourceAnchorStorySummaryRefsItemSummaryUnitId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -1110,14 +1110,6 @@ impl ::std::convert::From<NexusSourceAnchorStorySummaryRefsItemSummaryUnitId>
 for ::std::string::String {
     fn from(value: NexusSourceAnchorStorySummaryRefsItemSummaryUnitId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusSourceAnchorStorySummaryRefsItemSummaryUnitId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str>
@@ -1141,6 +1133,14 @@ for NexusSourceAnchorStorySummaryRefsItemSummaryUnitId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusSourceAnchorStorySummaryRefsItemSummaryUnitId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de>
@@ -1226,21 +1226,21 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 base_versions: Err("no value supplied for base_versions".to_string()),
-                bundle_apply_status: Ok(Default::default()),
+                bundle_apply_status: Ok(::std::default::Default::default()),
                 bundle_id: Err("no value supplied for bundle_id".to_string()),
                 bundle_type: Err("no value supplied for bundle_type".to_string()),
                 canonical_hash: Err("no value supplied for canonical_hash".to_string()),
                 command_id: Err("no value supplied for command_id".to_string()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
-                delta_results: Ok(Default::default()),
+                delta_results: Ok(::std::default::Default::default()),
                 deltas: Err("no value supplied for deltas".to_string()),
                 idempotency_key: Err(
                     "no value supplied for idempotency_key".to_string(),
                 ),
-                last_confirmed_delta_sequence: Ok(Default::default()),
-                manuscript_phase: Ok(Default::default()),
-                output_manuscript: Ok(Default::default()),
+                last_confirmed_delta_sequence: Ok(::std::default::Default::default()),
+                manuscript_phase: Ok(::std::default::Default::default()),
+                output_manuscript: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 submitting_creator_id: Err(
                     "no value supplied for submitting_creator_id".to_string(),
@@ -1545,9 +1545,9 @@ pub mod builder {
     impl ::std::default::Default for BundleBaseVersions {
         fn default() -> Self {
             Self {
-                canon_revision: Ok(Default::default()),
-                timeline_head_id: Ok(Default::default()),
-                world_revision: Ok(Default::default()),
+                canon_revision: Ok(::std::default::Default::default()),
+                timeline_head_id: Ok(::std::default::Default::default()),
+                world_revision: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -1631,12 +1631,12 @@ pub mod builder {
     impl ::std::default::Default for BundleDeltaResultsItem {
         fn default() -> Self {
             Self {
-                applied_entity_revision: Ok(Default::default()),
+                applied_entity_revision: Ok(::std::default::Default::default()),
                 delta_apply_status: Err(
                     "no value supplied for delta_apply_status".to_string(),
                 ),
                 delta_index: Err("no value supplied for delta_index".to_string()),
-                error_code: Ok(Default::default()),
+                error_code: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -1758,9 +1758,9 @@ pub mod builder {
                 ),
                 operation: Err("no value supplied for operation".to_string()),
                 payload: Err("no value supplied for payload".to_string()),
-                source_anchor: Ok(Default::default()),
-                target_entity_id: Ok(Default::default()),
-                target_entity_type: Ok(Default::default()),
+                source_anchor: Ok(::std::default::Default::default()),
+                target_entity_id: Ok(::std::default::Default::default()),
+                target_entity_type: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -1901,9 +1901,9 @@ pub mod builder {
     impl ::std::default::Default for NexusSourceAnchor {
         fn default() -> Self {
             Self {
-                excerpt: Ok(Default::default()),
-                story_summary_refs: Ok(Default::default()),
-                summary: Ok(Default::default()),
+                excerpt: Ok(::std::default::Default::default()),
+                story_summary_refs: Ok(::std::default::Default::default()),
+                summary: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -1994,7 +1994,7 @@ pub mod builder {
                 summary_unit_id: Err(
                     "no value supplied for summary_unit_id".to_string(),
                 ),
-                unit_kind: Ok(Default::default()),
+                unit_kind: Ok(::std::default::Default::default()),
             }
         }
     }

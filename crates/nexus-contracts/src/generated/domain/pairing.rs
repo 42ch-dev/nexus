@@ -15,7 +15,7 @@ pub struct Pairing {
     ///How the pairing was established
     pub pairing_source: PairingPairingSource,
     ///Revocation timestamp (null if active)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub revoked_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
@@ -26,7 +26,7 @@ pub struct Pairing {
 }
 impl Pairing {
     pub fn builder() -> builder::Pairing {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Creator ID (prefix: 'ctr_')
@@ -35,21 +35,13 @@ impl Pairing {
 pub struct PairingCreatorId(::std::string::String);
 impl ::std::ops::Deref for PairingCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PairingCreatorId> for ::std::string::String {
     fn from(value: PairingCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PairingCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PairingCreatorId {
@@ -73,6 +65,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PairingCreatorId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for PairingCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for PairingCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -92,21 +92,13 @@ impl<'de> ::serde::Deserialize<'de> for PairingCreatorId {
 pub struct PairingPairingId(::std::string::String);
 impl ::std::ops::Deref for PairingPairingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PairingPairingId> for ::std::string::String {
     fn from(value: PairingPairingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PairingPairingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PairingPairingId {
@@ -128,6 +120,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PairingPairingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for PairingPairingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for PairingPairingId {
@@ -164,6 +164,22 @@ pub enum PairingPairingSource {
     #[serde(rename = "platform_auto")]
     PlatformAuto,
 }
+impl ::std::convert::TryFrom<&str> for PairingPairingSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PairingPairingSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for PairingPairingSource {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -186,22 +202,6 @@ impl ::std::str::FromStr for PairingPairingSource {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for PairingPairingSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for PairingPairingSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Pairing status
 #[derive(
     ::serde::Deserialize,
@@ -220,6 +220,22 @@ pub enum PairingStatus {
     Active,
     #[serde(rename = "revoked")]
     Revoked,
+}
+impl ::std::convert::TryFrom<&str> for PairingStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PairingStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for PairingStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -241,43 +257,19 @@ impl ::std::str::FromStr for PairingStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for PairingStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for PairingStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///User ID (prefix: 'usr_')
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct PairingUserId(::std::string::String);
 impl ::std::ops::Deref for PairingUserId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PairingUserId> for ::std::string::String {
     fn from(value: PairingUserId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PairingUserId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PairingUserId {
@@ -299,6 +291,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PairingUserId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for PairingUserId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for PairingUserId {
@@ -352,7 +352,7 @@ pub mod builder {
                 creator_id: Err("no value supplied for creator_id".to_string()),
                 pairing_id: Err("no value supplied for pairing_id".to_string()),
                 pairing_source: Err("no value supplied for pairing_source".to_string()),
-                revoked_at: Ok(Default::default()),
+                revoked_at: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 status: Err("no value supplied for status".to_string()),
                 user_id: Err("no value supplied for user_id".to_string()),

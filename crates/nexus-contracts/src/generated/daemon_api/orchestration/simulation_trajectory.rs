@@ -13,7 +13,7 @@ pub struct SimulationPredictedWait {
 }
 impl SimulationPredictedWait {
     pub fn builder() -> builder::SimulationPredictedWait {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Why the walk stops: a manual wait node, or a `pause` signal binding.
@@ -35,6 +35,22 @@ pub enum SimulationPredictedWaitReason {
     #[serde(rename = "signal")]
     Signal,
 }
+impl ::std::convert::TryFrom<&str> for SimulationPredictedWaitReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SimulationPredictedWaitReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for SimulationPredictedWaitReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -53,22 +69,6 @@ impl ::std::str::FromStr for SimulationPredictedWaitReason {
             "signal" => Ok(Self::Signal),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for SimulationPredictedWaitReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for SimulationPredictedWaitReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Deterministic trajectory of a candidate workflow document under a static walk (Simulate output). Produced from the request's candidate IR; nothing executes, no provider is called, and the input document is not mutated. The same IR yields the same bytes twice.
@@ -94,7 +94,7 @@ pub struct SimulationTrajectory {
 }
 impl SimulationTrajectory {
     pub fn builder() -> builder::SimulationTrajectory {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Declared effect summary: the maximum declared `effect_class` over the nodes in `nodes_visited` together with the nodes in `collapsed_nodes`, compared by the total order `pure < read < write_candidate < external`. A collapsed node contributes only its own declared class: it is not expanded, so nothing reachable through it — including any nested content — is included. This is a declared-class estimate of what the walk saw, not an upper bound on the document: effects beyond a collapsed node are excluded. The generated Rust enum derives `Ord`/`PartialOrd` in exactly this declaration order, so consumers compare with those derives instead of a local rank table.
@@ -120,6 +120,23 @@ pub enum SimulationTrajectoryEffectSummary {
     #[serde(rename = "external")]
     External,
 }
+impl ::std::convert::TryFrom<&str> for SimulationTrajectoryEffectSummary {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for SimulationTrajectoryEffectSummary {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for SimulationTrajectoryEffectSummary {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -144,47 +161,19 @@ impl ::std::str::FromStr for SimulationTrajectoryEffectSummary {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for SimulationTrajectoryEffectSummary {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for SimulationTrajectoryEffectSummary {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Trajectory contract revision, fixed at 2 for this shape. A structural change bumps it; adding a `simulation_level` value does not.
 #[derive(::serde::Serialize, Clone, Debug)]
 #[serde(transparent)]
 pub struct SimulationTrajectorySchemaVersion(i64);
 impl ::std::ops::Deref for SimulationTrajectorySchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SimulationTrajectorySchemaVersion> for i64 {
     fn from(value: SimulationTrajectorySchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SimulationTrajectorySchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for SimulationTrajectorySchemaVersion {
@@ -197,6 +186,17 @@ impl ::std::convert::TryFrom<i64> for SimulationTrajectorySchemaVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for SimulationTrajectorySchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SimulationTrajectorySchemaVersion {

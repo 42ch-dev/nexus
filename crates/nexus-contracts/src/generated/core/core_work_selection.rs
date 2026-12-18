@@ -13,7 +13,7 @@ pub struct CoreWorkSelection {
 }
 impl CoreWorkSelection {
     pub fn builder() -> builder::CoreWorkSelection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Id of the selected Work.
@@ -22,21 +22,13 @@ impl CoreWorkSelection {
 pub struct CoreWorkSelectionWorkId(::std::string::String);
 impl ::std::ops::Deref for CoreWorkSelectionWorkId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreWorkSelectionWorkId> for ::std::string::String {
     fn from(value: CoreWorkSelectionWorkId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreWorkSelectionWorkId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreWorkSelectionWorkId {
@@ -56,6 +48,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreWorkSelectionWorkId 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreWorkSelectionWorkId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreWorkSelectionWorkId {

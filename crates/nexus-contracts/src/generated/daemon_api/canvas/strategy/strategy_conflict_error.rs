@@ -17,7 +17,7 @@ pub struct StrategyConflictError {
 }
 impl StrategyConflictError {
     pub fn builder() -> builder::StrategyConflictError {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

@@ -16,7 +16,7 @@ pub struct StrategyPatchStateRequest {
 }
 impl StrategyPatchStateRequest {
     pub fn builder() -> builder::StrategyPatchStateRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Fields to update on the state. At least one property must be provided.
@@ -24,15 +24,15 @@ impl StrategyPatchStateRequest {
 #[serde(deny_unknown_fields)]
 pub struct StrategyPatchStateRequestSet {
     ///New state description.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub description: ::std::option::Option<::std::string::String>,
     ///New human-facing state id/label. Renaming a state also rewrites all references (next targets, initial, terminal).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub label: ::std::option::Option<::std::string::String>,
 }
 impl StrategyPatchStateRequestSet {
     pub fn builder() -> builder::StrategyPatchStateRequestSet {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -144,8 +144,8 @@ pub mod builder {
     impl ::std::default::Default for StrategyPatchStateRequestSet {
         fn default() -> Self {
             Self {
-                description: Ok(Default::default()),
-                label: Ok(Default::default()),
+                description: Ok(::std::default::Default::default()),
+                label: Ok(::std::default::Default::default()),
             }
         }
     }

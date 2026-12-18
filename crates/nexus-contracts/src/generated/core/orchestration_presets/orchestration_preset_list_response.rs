@@ -10,7 +10,7 @@ pub struct OrchestrationPresetListResponse {
 }
 impl OrchestrationPresetListResponse {
     pub fn builder() -> builder::OrchestrationPresetListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

@@ -6,26 +6,29 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateFindingRequest {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub description: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub kind: ::std::option::Option<::std::string::String>,
     ///Tri-state prose-rule-suggestion patch (V1.48 P3 T3 / R-V147P0-03): omitted = do not touch the column, null = clear it to SQL NULL, string = set it. Deliberately unrestricted at the JSON-Schema level: a typed nullable string (`anyOf`/`oneOf` [null, string]) collapses omission and null in the generated carrier, because typify resolves `anyOf` [null, T] to `Option<T>` (typify-impl `maybe_option`, enums.rs:27-52) and a non-required nullable property already carries the option (structs.rs:135-160). The Rust/TS boundary parser owns the three-state grammar and rejects every other value before any stored effect.
-    #[serde(default, deserialize_with = "crate :: tristate :: deserialize_presence")]
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "crate::tristate::deserialize_presence",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub rule_suggestion: ::std::option::Option<::serde_json::Value>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub severity: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target_executor: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<::std::string::String>,
 }
 impl UpdateFindingRequest {
     pub fn builder() -> builder::UpdateFindingRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -64,13 +67,13 @@ pub mod builder {
     impl ::std::default::Default for UpdateFindingRequest {
         fn default() -> Self {
             Self {
-                description: Ok(Default::default()),
-                kind: Ok(Default::default()),
-                rule_suggestion: Ok(Default::default()),
-                severity: Ok(Default::default()),
-                status: Ok(Default::default()),
-                target_executor: Ok(Default::default()),
-                title: Ok(Default::default()),
+                description: Ok(::std::default::Default::default()),
+                kind: Ok(::std::default::Default::default()),
+                rule_suggestion: Ok(::std::default::Default::default()),
+                severity: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
+                target_executor: Ok(::std::default::Default::default()),
+                title: Ok(::std::default::Default::default()),
             }
         }
     }

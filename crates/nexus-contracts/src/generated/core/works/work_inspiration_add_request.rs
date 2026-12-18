@@ -10,7 +10,7 @@ pub struct WorkInspirationAddRequest {
 }
 impl WorkInspirationAddRequest {
     pub fn builder() -> builder::WorkInspirationAddRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`WorkInspirationAddRequestTitle`
@@ -19,21 +19,13 @@ impl WorkInspirationAddRequest {
 pub struct WorkInspirationAddRequestTitle(::std::string::String);
 impl ::std::ops::Deref for WorkInspirationAddRequestTitle {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorkInspirationAddRequestTitle> for ::std::string::String {
     fn from(value: WorkInspirationAddRequestTitle) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorkInspirationAddRequestTitle {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorkInspirationAddRequestTitle {
@@ -53,6 +45,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorkInspirationAddReques
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorkInspirationAddRequestTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorkInspirationAddRequestTitle {

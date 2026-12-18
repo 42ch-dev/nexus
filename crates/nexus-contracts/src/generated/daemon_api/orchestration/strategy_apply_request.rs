@@ -11,7 +11,7 @@ pub struct StrategyApplyRequest {
 }
 impl StrategyApplyRequest {
     pub fn builder() -> builder::StrategyApplyRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Canonical content hash of the approval to apply, as the approve response reported it. The daemon recomputes the hash from the approval's frozen document before writing, so a hash whose bytes moved is refused instead of installed.
@@ -20,7 +20,7 @@ impl StrategyApplyRequest {
 pub struct StrategyApplyRequestApprovalContentHash(::std::string::String);
 impl ::std::ops::Deref for StrategyApplyRequestApprovalContentHash {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -28,14 +28,6 @@ impl ::std::convert::From<StrategyApplyRequestApprovalContentHash>
 for ::std::string::String {
     fn from(value: StrategyApplyRequestApprovalContentHash) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for StrategyApplyRequestApprovalContentHash {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for StrategyApplyRequestApprovalContentHash {
@@ -56,6 +48,14 @@ for StrategyApplyRequestApprovalContentHash {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for StrategyApplyRequestApprovalContentHash {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for StrategyApplyRequestApprovalContentHash {

@@ -7,14 +7,14 @@
 #[serde(deny_unknown_fields)]
 pub struct AgentProfile {
     ///Optional launch-command override for the selected agent.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub launch_command: ::std::option::Option<::std::string::String>,
     ///Agent name as reported by the agent-host scan (or the `custom` sentinel for a manual launch command). Blank names are rejected with `invalid_input`.
     pub name: AgentProfileName,
 }
 impl AgentProfile {
     pub fn builder() -> builder::AgentProfile {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Agent name as reported by the agent-host scan (or the `custom` sentinel for a manual launch command). Blank names are rejected with `invalid_input`.
@@ -23,21 +23,13 @@ impl AgentProfile {
 pub struct AgentProfileName(::std::string::String);
 impl ::std::ops::Deref for AgentProfileName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<AgentProfileName> for ::std::string::String {
     fn from(value: AgentProfileName) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for AgentProfileName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for AgentProfileName {
@@ -57,6 +49,14 @@ impl ::std::convert::TryFrom<::std::string::String> for AgentProfileName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for AgentProfileName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for AgentProfileName {
@@ -85,7 +85,7 @@ pub mod builder {
     impl ::std::default::Default for AgentProfile {
         fn default() -> Self {
             Self {
-                launch_command: Ok(Default::default()),
+                launch_command: Ok(::std::default::Default::default()),
                 name: Err("no value supplied for name".to_string()),
             }
         }

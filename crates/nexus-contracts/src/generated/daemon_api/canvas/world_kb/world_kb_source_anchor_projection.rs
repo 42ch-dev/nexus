@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct WorldKbSourceAnchorProjection {
     ///ISO-8601 timestamp.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub created_at: ::std::option::Option<::std::string::String>,
     ///KnowledgeEntry the anchor attaches to.
     pub key_block_id: ::std::string::String,
@@ -20,7 +20,7 @@ pub struct WorldKbSourceAnchorProjection {
 }
 impl WorldKbSourceAnchorProjection {
     pub fn builder() -> builder::WorldKbSourceAnchorProjection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -45,7 +45,7 @@ pub mod builder {
     impl ::std::default::Default for WorldKbSourceAnchorProjection {
         fn default() -> Self {
             Self {
-                created_at: Ok(Default::default()),
+                created_at: Ok(::std::default::Default::default()),
                 key_block_id: Err("no value supplied for key_block_id".to_string()),
                 reference: Err("no value supplied for reference".to_string()),
                 source_anchor_id: Err(

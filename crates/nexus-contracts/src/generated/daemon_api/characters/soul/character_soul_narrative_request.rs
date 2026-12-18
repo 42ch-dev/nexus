@@ -7,13 +7,13 @@
 #[serde(deny_unknown_fields)]
 pub struct CharacterSoulNarrativeRequest {
     ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<CharacterSoulNarrativeRequestBindingId>,
     pub force_regenerate: bool,
 }
 impl CharacterSoulNarrativeRequest {
     pub fn builder() -> builder::CharacterSoulNarrativeRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
@@ -22,7 +22,7 @@ impl CharacterSoulNarrativeRequest {
 pub struct CharacterSoulNarrativeRequestBindingId(::std::string::String);
 impl ::std::ops::Deref for CharacterSoulNarrativeRequestBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -30,14 +30,6 @@ impl ::std::convert::From<CharacterSoulNarrativeRequestBindingId>
 for ::std::string::String {
     fn from(value: CharacterSoulNarrativeRequestBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterSoulNarrativeRequestBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterSoulNarrativeRequestBindingId {
@@ -60,6 +52,14 @@ for CharacterSoulNarrativeRequestBindingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CharacterSoulNarrativeRequestBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CharacterSoulNarrativeRequestBindingId {
@@ -88,7 +88,7 @@ pub mod builder {
     impl ::std::default::Default for CharacterSoulNarrativeRequest {
         fn default() -> Self {
             Self {
-                binding_id: Ok(Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
                 force_regenerate: Err(
                     "no value supplied for force_regenerate".to_string(),
                 ),

@@ -17,7 +17,7 @@ pub struct NativeCompatibility {
 }
 impl NativeCompatibility {
     pub fn builder() -> builder::NativeCompatibility {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NativeCompatibilityContractTreeSha256`
@@ -26,7 +26,7 @@ impl NativeCompatibility {
 pub struct NativeCompatibilityContractTreeSha256(::std::string::String);
 impl ::std::ops::Deref for NativeCompatibilityContractTreeSha256 {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -34,14 +34,6 @@ impl ::std::convert::From<NativeCompatibilityContractTreeSha256>
 for ::std::string::String {
     fn from(value: NativeCompatibilityContractTreeSha256) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NativeCompatibilityContractTreeSha256 {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NativeCompatibilityContractTreeSha256 {
@@ -66,6 +58,14 @@ for NativeCompatibilityContractTreeSha256 {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NativeCompatibilityContractTreeSha256 {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityContractTreeSha256 {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -85,24 +85,13 @@ impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityContractTreeSha256 {
 pub struct NativeCompatibilityNapiMinimum(i64);
 impl ::std::ops::Deref for NativeCompatibilityNapiMinimum {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NativeCompatibilityNapiMinimum> for i64 {
     fn from(value: NativeCompatibilityNapiMinimum) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NativeCompatibilityNapiMinimum {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for NativeCompatibilityNapiMinimum {
@@ -115,6 +104,17 @@ impl ::std::convert::TryFrom<i64> for NativeCompatibilityNapiMinimum {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for NativeCompatibilityNapiMinimum {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityNapiMinimum {
@@ -132,24 +132,13 @@ impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityNapiMinimum {
 pub struct NativeCompatibilityNativeApiVersion(i64);
 impl ::std::ops::Deref for NativeCompatibilityNativeApiVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NativeCompatibilityNativeApiVersion> for i64 {
     fn from(value: NativeCompatibilityNativeApiVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NativeCompatibilityNativeApiVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for NativeCompatibilityNativeApiVersion {
@@ -162,6 +151,17 @@ impl ::std::convert::TryFrom<i64> for NativeCompatibilityNativeApiVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for NativeCompatibilityNativeApiVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityNativeApiVersion {
@@ -179,24 +179,13 @@ impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityNativeApiVersion {
 pub struct NativeCompatibilityWriterProtocol(i64);
 impl ::std::ops::Deref for NativeCompatibilityWriterProtocol {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NativeCompatibilityWriterProtocol> for i64 {
     fn from(value: NativeCompatibilityWriterProtocol) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NativeCompatibilityWriterProtocol {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for NativeCompatibilityWriterProtocol {
@@ -209,6 +198,17 @@ impl ::std::convert::TryFrom<i64> for NativeCompatibilityWriterProtocol {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for NativeCompatibilityWriterProtocol {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NativeCompatibilityWriterProtocol {

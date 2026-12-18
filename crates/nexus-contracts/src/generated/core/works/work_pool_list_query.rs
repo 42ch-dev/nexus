@@ -6,16 +6,16 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct WorkPoolListQuery {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<u64>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub offset: ::std::option::Option<u64>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<::std::string::String>,
 }
 impl WorkPoolListQuery {
     pub fn builder() -> builder::WorkPoolListQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -32,9 +32,9 @@ pub mod builder {
     impl ::std::default::Default for WorkPoolListQuery {
         fn default() -> Self {
             Self {
-                limit: Ok(Default::default()),
-                offset: Ok(Default::default()),
-                status: Ok(Default::default()),
+                limit: Ok(::std::default::Default::default()),
+                offset: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
             }
         }
     }

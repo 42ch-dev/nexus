@@ -14,7 +14,7 @@ pub struct WorldMembership {
     pub membership_id: WorldMembershipMembershipId,
     ///Membership status
     pub membership_status: WorldMembershipMembershipStatus,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub permissions: ::std::option::Option<WorldMembershipPermissions>,
     ///Membership role
     pub role: WorldMembershipRole,
@@ -25,7 +25,7 @@ pub struct WorldMembership {
 }
 impl WorldMembership {
     pub fn builder() -> builder::WorldMembership {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Creator ID (prefix: 'ctr_')
@@ -34,21 +34,13 @@ impl WorldMembership {
 pub struct WorldMembershipCreatorId(::std::string::String);
 impl ::std::ops::Deref for WorldMembershipCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldMembershipCreatorId> for ::std::string::String {
     fn from(value: WorldMembershipCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldMembershipCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldMembershipCreatorId {
@@ -72,6 +64,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldMembershipCreatorId
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldMembershipCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldMembershipCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -91,21 +91,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldMembershipCreatorId {
 pub struct WorldMembershipMembershipId(::std::string::String);
 impl ::std::ops::Deref for WorldMembershipMembershipId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldMembershipMembershipId> for ::std::string::String {
     fn from(value: WorldMembershipMembershipId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldMembershipMembershipId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldMembershipMembershipId {
@@ -127,6 +119,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldMembershipMembershi
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldMembershipMembershipId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldMembershipMembershipId {
@@ -165,6 +165,22 @@ pub enum WorldMembershipMembershipStatus {
     #[serde(rename = "removed")]
     Removed,
 }
+impl ::std::convert::TryFrom<&str> for WorldMembershipMembershipStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorldMembershipMembershipStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorldMembershipMembershipStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -189,22 +205,6 @@ impl ::std::str::FromStr for WorldMembershipMembershipStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorldMembershipMembershipStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorldMembershipMembershipStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Permission flags
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct WorldMembershipPermissions {
@@ -219,20 +219,20 @@ pub struct WorldMembershipPermissions {
     #[serde(default = "defaults::default_bool::<true>")]
     pub can_sync_kb: bool,
 }
+impl WorldMembershipPermissions {
+    pub fn builder() -> builder::WorldMembershipPermissions {
+        ::std::default::Default::default()
+    }
+}
 impl ::std::default::Default for WorldMembershipPermissions {
     fn default() -> Self {
         Self {
-            can_confirm_canon: Default::default(),
+            can_confirm_canon: ::std::default::Default::default(),
             can_fork: defaults::default_bool::<true>(),
-            can_invite_official_creator: Default::default(),
+            can_invite_official_creator: ::std::default::Default::default(),
             can_publish: defaults::default_bool::<true>(),
             can_sync_kb: defaults::default_bool::<true>(),
         }
-    }
-}
-impl WorldMembershipPermissions {
-    pub fn builder() -> builder::WorldMembershipPermissions {
-        Default::default()
     }
 }
 ///Membership role
@@ -258,6 +258,22 @@ pub enum WorldMembershipRole {
     #[serde(rename = "official_creator")]
     OfficialCreator,
 }
+impl ::std::convert::TryFrom<&str> for WorldMembershipRole {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorldMembershipRole {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorldMembershipRole {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -282,43 +298,19 @@ impl ::std::str::FromStr for WorldMembershipRole {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorldMembershipRole {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorldMembershipRole {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///World ID (prefix: 'wld_')
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct WorldMembershipWorldId(::std::string::String);
 impl ::std::ops::Deref for WorldMembershipWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldMembershipWorldId> for ::std::string::String {
     fn from(value: WorldMembershipWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldMembershipWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldMembershipWorldId {
@@ -340,6 +332,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldMembershipWorldId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldMembershipWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldMembershipWorldId {
@@ -398,7 +398,7 @@ pub mod builder {
                 membership_status: Err(
                     "no value supplied for membership_status".to_string(),
                 ),
-                permissions: Ok(Default::default()),
+                permissions: Ok(::std::default::Default::default()),
                 role: Err("no value supplied for role".to_string()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
@@ -545,9 +545,9 @@ pub mod builder {
     impl ::std::default::Default for WorldMembershipPermissions {
         fn default() -> Self {
             Self {
-                can_confirm_canon: Ok(Default::default()),
+                can_confirm_canon: Ok(::std::default::Default::default()),
                 can_fork: Ok(super::defaults::default_bool::<true>()),
-                can_invite_official_creator: Ok(Default::default()),
+                can_invite_official_creator: Ok(::std::default::Default::default()),
                 can_publish: Ok(super::defaults::default_bool::<true>()),
                 can_sync_kb: Ok(super::defaults::default_bool::<true>()),
             }

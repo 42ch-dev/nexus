@@ -11,7 +11,7 @@ pub struct PresetProfileLabeledNext {
 }
 impl PresetProfileLabeledNext {
     pub fn builder() -> builder::PresetProfileLabeledNext {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

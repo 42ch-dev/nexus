@@ -29,7 +29,7 @@ pub struct NexusForkBranch {
 }
 impl NexusForkBranch {
     pub fn builder() -> builder::NexusForkBranch {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Creator who initiated the fork
@@ -38,21 +38,13 @@ impl NexusForkBranch {
 pub struct NexusForkBranchCreatedByCreatorId(::std::string::String);
 impl ::std::ops::Deref for NexusForkBranchCreatedByCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusForkBranchCreatedByCreatorId> for ::std::string::String {
     fn from(value: NexusForkBranchCreatedByCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusForkBranchCreatedByCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusForkBranchCreatedByCreatorId {
@@ -77,6 +69,14 @@ for NexusForkBranchCreatedByCreatorId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusForkBranchCreatedByCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusForkBranchCreatedByCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -96,21 +96,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusForkBranchCreatedByCreatorId {
 pub struct NexusForkBranchForkBranchId(::std::string::String);
 impl ::std::ops::Deref for NexusForkBranchForkBranchId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusForkBranchForkBranchId> for ::std::string::String {
     fn from(value: NexusForkBranchForkBranchId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusForkBranchForkBranchId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusForkBranchForkBranchId {
@@ -134,6 +126,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusForkBranchForkBranc
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusForkBranchForkBranchId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusForkBranchForkBranchId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -153,21 +153,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusForkBranchForkBranchId {
 pub struct NexusForkBranchForkedFromEventId(::std::string::String);
 impl ::std::ops::Deref for NexusForkBranchForkedFromEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusForkBranchForkedFromEventId> for ::std::string::String {
     fn from(value: NexusForkBranchForkedFromEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusForkBranchForkedFromEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusForkBranchForkedFromEventId {
@@ -192,6 +184,14 @@ for NexusForkBranchForkedFromEventId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusForkBranchForkedFromEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusForkBranchForkedFromEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -211,21 +211,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusForkBranchForkedFromEventId {
 pub struct NexusForkBranchParentBranchId(::std::string::String);
 impl ::std::ops::Deref for NexusForkBranchParentBranchId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusForkBranchParentBranchId> for ::std::string::String {
     fn from(value: NexusForkBranchParentBranchId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusForkBranchParentBranchId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusForkBranchParentBranchId {
@@ -255,6 +247,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusForkBranchParentBra
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NexusForkBranchParentBranchId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NexusForkBranchParentBranchId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -274,21 +274,13 @@ impl<'de> ::serde::Deserialize<'de> for NexusForkBranchParentBranchId {
 pub struct NexusForkBranchParentWorldId(::std::string::String);
 impl ::std::ops::Deref for NexusForkBranchParentWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusForkBranchParentWorldId> for ::std::string::String {
     fn from(value: NexusForkBranchParentWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusForkBranchParentWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusForkBranchParentWorldId {
@@ -310,6 +302,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusForkBranchParentWor
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusForkBranchParentWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusForkBranchParentWorldId {
@@ -344,6 +344,22 @@ pub enum NexusForkBranchStatus {
     #[serde(rename = "archived")]
     Archived,
 }
+impl ::std::convert::TryFrom<&str> for NexusForkBranchStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusForkBranchStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusForkBranchStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -362,22 +378,6 @@ impl ::std::str::FromStr for NexusForkBranchStatus {
             "archived" => Ok(Self::Archived),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for NexusForkBranchStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusForkBranchStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///ForkBranch verification status
@@ -403,6 +403,23 @@ pub enum NexusForkBranchVerificationStatus {
     #[serde(rename = "rejected")]
     Rejected,
 }
+impl ::std::convert::TryFrom<&str> for NexusForkBranchVerificationStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusForkBranchVerificationStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusForkBranchVerificationStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -427,44 +444,19 @@ impl ::std::str::FromStr for NexusForkBranchVerificationStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusForkBranchVerificationStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusForkBranchVerificationStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Child world ID (the fork)
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusForkBranchWorldId(::std::string::String);
 impl ::std::ops::Deref for NexusForkBranchWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusForkBranchWorldId> for ::std::string::String {
     fn from(value: NexusForkBranchWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusForkBranchWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusForkBranchWorldId {
@@ -486,6 +478,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusForkBranchWorldId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusForkBranchWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusForkBranchWorldId {
@@ -511,7 +511,7 @@ pub struct WorldForkResponse {
 }
 impl WorldForkResponse {
     pub fn builder() -> builder::WorldForkResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

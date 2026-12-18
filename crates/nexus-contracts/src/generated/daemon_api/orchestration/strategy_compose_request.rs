@@ -15,7 +15,7 @@ pub struct BindSlotPayload {
 }
 impl BindSlotPayload {
     pub fn builder() -> builder::BindSlotPayload {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Nest id whose pinned pattern declares the slot.
@@ -24,21 +24,13 @@ impl BindSlotPayload {
 pub struct BindSlotPayloadNestId(::std::string::String);
 impl ::std::ops::Deref for BindSlotPayloadNestId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BindSlotPayloadNestId> for ::std::string::String {
     fn from(value: BindSlotPayloadNestId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BindSlotPayloadNestId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BindSlotPayloadNestId {
@@ -60,6 +52,14 @@ impl ::std::convert::TryFrom<::std::string::String> for BindSlotPayloadNestId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for BindSlotPayloadNestId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for BindSlotPayloadNestId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -79,21 +79,13 @@ impl<'de> ::serde::Deserialize<'de> for BindSlotPayloadNestId {
 pub struct BindSlotPayloadSlot(::std::string::String);
 impl ::std::ops::Deref for BindSlotPayloadSlot {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<BindSlotPayloadSlot> for ::std::string::String {
     fn from(value: BindSlotPayloadSlot) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for BindSlotPayloadSlot {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for BindSlotPayloadSlot {
@@ -113,6 +105,14 @@ impl ::std::convert::TryFrom<::std::string::String> for BindSlotPayloadSlot {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for BindSlotPayloadSlot {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for BindSlotPayloadSlot {
@@ -139,7 +139,7 @@ pub struct NestPackage {
 }
 impl NestPackage {
     pub fn builder() -> builder::NestPackage {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Pattern registry id, which is also the package directory name.
@@ -148,21 +148,13 @@ impl NestPackage {
 pub struct NestPackageId(::std::string::String);
 impl ::std::ops::Deref for NestPackageId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NestPackageId> for ::std::string::String {
     fn from(value: NestPackageId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NestPackageId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NestPackageId {
@@ -184,6 +176,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NestPackageId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NestPackageId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NestPackageId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -203,21 +203,13 @@ impl<'de> ::serde::Deserialize<'de> for NestPackageId {
 pub struct NestPackageVersion(::std::string::String);
 impl ::std::ops::Deref for NestPackageVersion {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NestPackageVersion> for ::std::string::String {
     fn from(value: NestPackageVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NestPackageVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NestPackageVersion {
@@ -237,6 +229,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NestPackageVersion {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NestPackageVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NestPackageVersion {
@@ -269,7 +269,7 @@ pub struct NestPayload {
 }
 impl NestPayload {
     pub fn builder() -> builder::NestPayload {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Existing node the new slot is wired after: the daemon writes one `linear` edge `attach_to -> parent_node` on the committed document, so the static walk reaches the slot. Omitted or null writes no edge, and a target that names no node is refused as a dangling edge.
@@ -278,21 +278,13 @@ impl NestPayload {
 pub struct NestPayloadAttachTo(::std::string::String);
 impl ::std::ops::Deref for NestPayloadAttachTo {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NestPayloadAttachTo> for ::std::string::String {
     fn from(value: NestPayloadAttachTo) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NestPayloadAttachTo {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NestPayloadAttachTo {
@@ -312,6 +304,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NestPayloadAttachTo {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NestPayloadAttachTo {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NestPayloadAttachTo {
@@ -346,6 +346,22 @@ pub enum NestPayloadExpansion {
     #[serde(rename = "expand_in_candidate")]
     ExpandInCandidate,
 }
+impl ::std::convert::TryFrom<&str> for NestPayloadExpansion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NestPayloadExpansion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NestPayloadExpansion {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -366,43 +382,19 @@ impl ::std::str::FromStr for NestPayloadExpansion {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NestPayloadExpansion {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NestPayloadExpansion {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Stable nest id; the region address for `unnest`, `replace_subtree` and `bind_slot`.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NestPayloadNestId(::std::string::String);
 impl ::std::ops::Deref for NestPayloadNestId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NestPayloadNestId> for ::std::string::String {
     fn from(value: NestPayloadNestId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NestPayloadNestId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NestPayloadNestId {
@@ -424,6 +416,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NestPayloadNestId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NestPayloadNestId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NestPayloadNestId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -443,21 +443,13 @@ impl<'de> ::serde::Deserialize<'de> for NestPayloadNestId {
 pub struct NestPayloadParentNode(::std::string::String);
 impl ::std::ops::Deref for NestPayloadParentNode {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NestPayloadParentNode> for ::std::string::String {
     fn from(value: NestPayloadParentNode) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NestPayloadParentNode {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NestPayloadParentNode {
@@ -477,6 +469,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NestPayloadParentNode {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NestPayloadParentNode {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NestPayloadParentNode {
@@ -503,7 +503,7 @@ pub struct ReplaceSubtreePackage {
 }
 impl ReplaceSubtreePackage {
     pub fn builder() -> builder::ReplaceSubtreePackage {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Pattern registry id, which is also the package directory name.
@@ -512,21 +512,13 @@ impl ReplaceSubtreePackage {
 pub struct ReplaceSubtreePackageId(::std::string::String);
 impl ::std::ops::Deref for ReplaceSubtreePackageId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReplaceSubtreePackageId> for ::std::string::String {
     fn from(value: ReplaceSubtreePackageId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReplaceSubtreePackageId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReplaceSubtreePackageId {
@@ -548,6 +540,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReplaceSubtreePackageId 
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ReplaceSubtreePackageId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ReplaceSubtreePackageId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -567,21 +567,13 @@ impl<'de> ::serde::Deserialize<'de> for ReplaceSubtreePackageId {
 pub struct ReplaceSubtreePackageVersion(::std::string::String);
 impl ::std::ops::Deref for ReplaceSubtreePackageVersion {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReplaceSubtreePackageVersion> for ::std::string::String {
     fn from(value: ReplaceSubtreePackageVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReplaceSubtreePackageVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReplaceSubtreePackageVersion {
@@ -601,6 +593,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReplaceSubtreePackageVer
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ReplaceSubtreePackageVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ReplaceSubtreePackageVersion {
@@ -628,7 +628,7 @@ pub struct ReplaceSubtreePayload {
 }
 impl ReplaceSubtreePayload {
     pub fn builder() -> builder::ReplaceSubtreePayload {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///When the re-pinned region expands into concrete nodes and edges.
@@ -650,6 +650,22 @@ pub enum ReplaceSubtreePayloadExpansion {
     #[serde(rename = "expand_in_candidate")]
     ExpandInCandidate,
 }
+impl ::std::convert::TryFrom<&str> for ReplaceSubtreePayloadExpansion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReplaceSubtreePayloadExpansion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ReplaceSubtreePayloadExpansion {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -670,43 +686,19 @@ impl ::std::str::FromStr for ReplaceSubtreePayloadExpansion {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ReplaceSubtreePayloadExpansion {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ReplaceSubtreePayloadExpansion {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Nest id of the region to re-pin; the region keeps its slot node, bindings and graph position.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct ReplaceSubtreePayloadNestId(::std::string::String);
 impl ::std::ops::Deref for ReplaceSubtreePayloadNestId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ReplaceSubtreePayloadNestId> for ::std::string::String {
     fn from(value: ReplaceSubtreePayloadNestId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ReplaceSubtreePayloadNestId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ReplaceSubtreePayloadNestId {
@@ -726,6 +718,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ReplaceSubtreePayloadNes
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ReplaceSubtreePayloadNestId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ReplaceSubtreePayloadNestId {
@@ -791,7 +791,7 @@ pub struct UnnestPayload {
 }
 impl UnnestPayload {
     pub fn builder() -> builder::UnnestPayload {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Nest id of the region to flatten.
@@ -800,21 +800,13 @@ impl UnnestPayload {
 pub struct UnnestPayloadNestId(::std::string::String);
 impl ::std::ops::Deref for UnnestPayloadNestId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UnnestPayloadNestId> for ::std::string::String {
     fn from(value: UnnestPayloadNestId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UnnestPayloadNestId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UnnestPayloadNestId {
@@ -834,6 +826,14 @@ impl ::std::convert::TryFrom<::std::string::String> for UnnestPayloadNestId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for UnnestPayloadNestId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UnnestPayloadNestId {
@@ -1000,7 +1000,7 @@ pub mod builder {
     impl ::std::default::Default for NestPayload {
         fn default() -> Self {
             Self {
-                attach_to: Ok(Default::default()),
+                attach_to: Ok(::std::default::Default::default()),
                 expansion: Err("no value supplied for expansion".to_string()),
                 nest_id: Err("no value supplied for nest_id".to_string()),
                 package: Err("no value supplied for package".to_string()),

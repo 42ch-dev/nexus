@@ -6,16 +6,16 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ListWorkspacesQuery {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub creator_id: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
 }
 impl ListWorkspacesQuery {
     pub fn builder() -> builder::ListWorkspacesQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -35,9 +35,9 @@ pub mod builder {
     impl ::std::default::Default for ListWorkspacesQuery {
         fn default() -> Self {
             Self {
-                creator_id: Ok(Default::default()),
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
+                creator_id: Ok(::std::default::Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
             }
         }
     }

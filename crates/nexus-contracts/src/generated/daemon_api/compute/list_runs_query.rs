@@ -7,24 +7,24 @@
 #[serde(deny_unknown_fields)]
 pub struct ListRunsQuery {
     ///Opaque cursor from a previous page's `next_cursor`. Clients MUST NOT parse it.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
     ///Page size (default 20, max 100).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
     ///Restrict to runs of this module.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub module_id: ::std::option::Option<::std::string::String>,
     ///Restrict to one lifecycle status.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<ListRunsQueryStatus>,
     ///Restrict to runs targeting this World.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_id: ::std::option::Option<::std::string::String>,
 }
 impl ListRunsQuery {
     pub fn builder() -> builder::ListRunsQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Restrict to one lifecycle status.
@@ -52,6 +52,22 @@ pub enum ListRunsQueryStatus {
     #[serde(rename = "discarded")]
     Discarded,
 }
+impl ::std::convert::TryFrom<&str> for ListRunsQueryStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ListRunsQueryStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ListRunsQueryStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -76,22 +92,6 @@ impl ::std::str::FromStr for ListRunsQueryStatus {
             "discarded" => Ok(Self::Discarded),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ListRunsQueryStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ListRunsQueryStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -119,11 +119,11 @@ pub mod builder {
     impl ::std::default::Default for ListRunsQuery {
         fn default() -> Self {
             Self {
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
-                module_id: Ok(Default::default()),
-                status: Ok(Default::default()),
-                world_id: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
+                module_id: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

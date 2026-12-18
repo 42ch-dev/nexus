@@ -6,7 +6,7 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorkSummary {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub completion_locked_at: ::std::option::Option<::std::string::String>,
     pub intake_status: ::std::string::String,
     pub primary_preset_id: ::std::string::String,
@@ -17,7 +17,7 @@ pub struct WorkSummary {
 }
 impl WorkSummary {
     pub fn builder() -> builder::WorkSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -44,7 +44,7 @@ pub mod builder {
     impl ::std::default::Default for WorkSummary {
         fn default() -> Self {
             Self {
-                completion_locked_at: Ok(Default::default()),
+                completion_locked_at: Ok(::std::default::Default::default()),
                 intake_status: Err("no value supplied for intake_status".to_string()),
                 primary_preset_id: Err(
                     "no value supplied for primary_preset_id".to_string(),

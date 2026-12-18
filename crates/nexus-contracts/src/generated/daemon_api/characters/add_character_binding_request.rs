@@ -9,14 +9,14 @@ pub struct AddCharacterBindingRequest {
     ///World ID (prefix: 'wld_')
     pub world_id: AddCharacterBindingRequestWorldId,
     ///Optional WorldSheet KnowledgeEntry id (at most 128 bytes).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_sheet_entry_id: ::std::option::Option<
         AddCharacterBindingRequestWorldSheetEntryId,
     >,
 }
 impl AddCharacterBindingRequest {
     pub fn builder() -> builder::AddCharacterBindingRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///World ID (prefix: 'wld_')
@@ -25,21 +25,13 @@ impl AddCharacterBindingRequest {
 pub struct AddCharacterBindingRequestWorldId(::std::string::String);
 impl ::std::ops::Deref for AddCharacterBindingRequestWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<AddCharacterBindingRequestWorldId> for ::std::string::String {
     fn from(value: AddCharacterBindingRequestWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for AddCharacterBindingRequestWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for AddCharacterBindingRequestWorldId {
@@ -64,6 +56,14 @@ for AddCharacterBindingRequestWorldId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for AddCharacterBindingRequestWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for AddCharacterBindingRequestWorldId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -83,7 +83,7 @@ impl<'de> ::serde::Deserialize<'de> for AddCharacterBindingRequestWorldId {
 pub struct AddCharacterBindingRequestWorldSheetEntryId(::std::string::String);
 impl ::std::ops::Deref for AddCharacterBindingRequestWorldSheetEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -91,14 +91,6 @@ impl ::std::convert::From<AddCharacterBindingRequestWorldSheetEntryId>
 for ::std::string::String {
     fn from(value: AddCharacterBindingRequestWorldSheetEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for AddCharacterBindingRequestWorldSheetEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for AddCharacterBindingRequestWorldSheetEntryId {
@@ -119,6 +111,14 @@ for AddCharacterBindingRequestWorldSheetEntryId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for AddCharacterBindingRequestWorldSheetEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for AddCharacterBindingRequestWorldSheetEntryId {
@@ -151,7 +151,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 world_id: Err("no value supplied for world_id".to_string()),
-                world_sheet_entry_id: Ok(Default::default()),
+                world_sheet_entry_id: Ok(::std::default::Default::default()),
             }
         }
     }

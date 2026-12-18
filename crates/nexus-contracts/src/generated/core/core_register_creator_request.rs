@@ -7,17 +7,17 @@
 #[serde(deny_unknown_fields)]
 pub struct CoreRegisterCreatorRequest {
     ///Optional display name for the persistent local creator.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub display_name: ::std::option::Option<CoreRegisterCreatorRequestDisplayName>,
     ///Optional platform creator id to link to the local identity.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub platform_creator_id: ::std::option::Option<
         CoreRegisterCreatorRequestPlatformCreatorId,
     >,
 }
 impl CoreRegisterCreatorRequest {
     pub fn builder() -> builder::CoreRegisterCreatorRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Optional display name for the persistent local creator.
@@ -26,7 +26,7 @@ impl CoreRegisterCreatorRequest {
 pub struct CoreRegisterCreatorRequestDisplayName(::std::string::String);
 impl ::std::ops::Deref for CoreRegisterCreatorRequestDisplayName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -34,14 +34,6 @@ impl ::std::convert::From<CoreRegisterCreatorRequestDisplayName>
 for ::std::string::String {
     fn from(value: CoreRegisterCreatorRequestDisplayName) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreRegisterCreatorRequestDisplayName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreRegisterCreatorRequestDisplayName {
@@ -64,6 +56,14 @@ for CoreRegisterCreatorRequestDisplayName {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreRegisterCreatorRequestDisplayName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreRegisterCreatorRequestDisplayName {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -83,7 +83,7 @@ impl<'de> ::serde::Deserialize<'de> for CoreRegisterCreatorRequestDisplayName {
 pub struct CoreRegisterCreatorRequestPlatformCreatorId(::std::string::String);
 impl ::std::ops::Deref for CoreRegisterCreatorRequestPlatformCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -91,14 +91,6 @@ impl ::std::convert::From<CoreRegisterCreatorRequestPlatformCreatorId>
 for ::std::string::String {
     fn from(value: CoreRegisterCreatorRequestPlatformCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreRegisterCreatorRequestPlatformCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreRegisterCreatorRequestPlatformCreatorId {
@@ -119,6 +111,14 @@ for CoreRegisterCreatorRequestPlatformCreatorId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreRegisterCreatorRequestPlatformCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreRegisterCreatorRequestPlatformCreatorId {
@@ -150,8 +150,8 @@ pub mod builder {
     impl ::std::default::Default for CoreRegisterCreatorRequest {
         fn default() -> Self {
             Self {
-                display_name: Ok(Default::default()),
-                platform_creator_id: Ok(Default::default()),
+                display_name: Ok(::std::default::Default::default()),
+                platform_creator_id: Ok(::std::default::Default::default()),
             }
         }
     }

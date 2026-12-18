@@ -19,7 +19,7 @@ pub struct NexusWorkflowDocument {
     pub entry: ::std::string::String,
     ///Strategy identifier; same id rules as `preset.id` today.
     pub id: NexusWorkflowDocumentId,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub initial_action: ::std::option::Option<WorkflowInitialAction>,
     ///Workflow IR document version. 0 is the v0 draft (P0); a bump is required for any nest-rule or hash-membership change.
     pub ir_version: u64,
@@ -44,7 +44,7 @@ pub struct NexusWorkflowDocument {
 }
 impl NexusWorkflowDocument {
     pub fn builder() -> builder::NexusWorkflowDocument {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Rolled-up declared effect summary for Simulate/Approve: the lattice join of every node and nested child effect class. Nesting never hides a write or external effect.
@@ -70,6 +70,23 @@ pub enum NexusWorkflowDocumentEffectSummary {
     #[serde(rename = "external")]
     External,
 }
+impl ::std::convert::TryFrom<&str> for NexusWorkflowDocumentEffectSummary {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for NexusWorkflowDocumentEffectSummary {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusWorkflowDocumentEffectSummary {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -94,44 +111,19 @@ impl ::std::str::FromStr for NexusWorkflowDocumentEffectSummary {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusWorkflowDocumentEffectSummary {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for NexusWorkflowDocumentEffectSummary {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Strategy identifier; same id rules as `preset.id` today.
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NexusWorkflowDocumentId(::std::string::String);
 impl ::std::ops::Deref for NexusWorkflowDocumentId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NexusWorkflowDocumentId> for ::std::string::String {
     fn from(value: NexusWorkflowDocumentId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NexusWorkflowDocumentId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NexusWorkflowDocumentId {
@@ -153,6 +145,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NexusWorkflowDocumentId 
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NexusWorkflowDocumentId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NexusWorkflowDocumentId {
@@ -189,6 +189,22 @@ pub enum NexusWorkflowDocumentState {
     #[serde(rename = "applied_ref")]
     AppliedRef,
 }
+impl ::std::convert::TryFrom<&str> for NexusWorkflowDocumentState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusWorkflowDocumentState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusWorkflowDocumentState {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -211,22 +227,6 @@ impl ::std::str::FromStr for NexusWorkflowDocumentState {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusWorkflowDocumentState {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusWorkflowDocumentState {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Body of the non-mutating simulate route. The document in the body is the candidate input, so no stored-candidate id, `base_revision` or persistence binding is carried.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -235,7 +235,7 @@ pub struct StrategySimulationRequest {
 }
 impl StrategySimulationRequest {
     pub fn builder() -> builder::StrategySimulationRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Referenced template/prompt asset. `id` is what nodes and hooks reference; `path` stays bundle-relative for projection.
@@ -254,7 +254,7 @@ pub struct WorkflowAssetRef {
 }
 impl WorkflowAssetRef {
     pub fn builder() -> builder::WorkflowAssetRef {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Asset family.
@@ -278,6 +278,22 @@ pub enum WorkflowAssetRefKind {
     #[serde(rename = "other")]
     Other,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowAssetRefKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowAssetRefKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowAssetRefKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -300,28 +316,12 @@ impl ::std::str::FromStr for WorkflowAssetRefKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowAssetRefKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowAssetRefKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Preset-specific CLI argument declaration, preserved for the generic runner.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowCliArg {
     ///Default value applied when the flag is omitted (optional flags only).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub default: ::std::option::Option<::serde_json::Value>,
     ///Help text shown in `--help` output.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -337,7 +337,7 @@ pub struct WorkflowCliArg {
 }
 impl WorkflowCliArg {
     pub fn builder() -> builder::WorkflowCliArg {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Value type used for parsing and JSON coercion.
@@ -361,6 +361,22 @@ pub enum WorkflowCliArgType {
     #[serde(rename = "boolean")]
     Boolean,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowCliArgType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowCliArgType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowCliArgType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -383,22 +399,6 @@ impl ::std::str::FromStr for WorkflowCliArgType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowCliArgType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowCliArgType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Hook fired on node exit that edits the schedule's core_context. Preset-sourced hooks are additive only.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -412,7 +412,7 @@ pub struct WorkflowContextUpdate {
     ///Context edit operation.
     pub op: WorkflowContextUpdateOp,
     ///Patch JSON (struct_merge).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub patch: ::std::option::Option<::serde_json::Value>,
     ///Removal path (struct_remove).
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -423,7 +423,7 @@ pub struct WorkflowContextUpdate {
 }
 impl WorkflowContextUpdate {
     pub fn builder() -> builder::WorkflowContextUpdate {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Context edit operation.
@@ -451,6 +451,22 @@ pub enum WorkflowContextUpdateOp {
     #[serde(rename = "llm_summarize")]
     LlmSummarize,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowContextUpdateOp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowContextUpdateOp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowContextUpdateOp {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -477,22 +493,6 @@ impl ::std::str::FromStr for WorkflowContextUpdateOp {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowContextUpdateOp {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowContextUpdateOp {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Dedicated merge-point convergence strategy.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -502,7 +502,7 @@ pub struct WorkflowConverge {
 }
 impl WorkflowConverge {
     pub fn builder() -> builder::WorkflowConverge {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Merge-point strategy.
@@ -526,6 +526,22 @@ pub enum WorkflowConvergeStrategy {
     #[serde(rename = "any")]
     Any,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowConvergeStrategy {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowConvergeStrategy {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowConvergeStrategy {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -546,22 +562,6 @@ impl ::std::str::FromStr for WorkflowConvergeStrategy {
             "any" => Ok(Self::Any),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for WorkflowConvergeStrategy {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowConvergeStrategy {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///A directed transition between nodes.
@@ -585,7 +585,7 @@ pub struct WorkflowEdge {
 }
 impl WorkflowEdge {
     pub fn builder() -> builder::WorkflowEdge {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Transition family: linear, judge GO/NOGO, expression-conditional, fallback, or inner-graph dependency.
@@ -615,6 +615,22 @@ pub enum WorkflowEdgeKind {
     #[serde(rename = "depends_on")]
     DependsOn,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowEdgeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowEdgeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowEdgeKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -643,28 +659,12 @@ impl ::std::str::FromStr for WorkflowEdgeKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowEdgeKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowEdgeKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Action executed on entering the node.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowEnterAction {
     ///Action arguments (may contain template placeholders).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub args: ::std::option::Option<::serde_json::Value>,
     ///Action family.
     pub kind: WorkflowEnterActionKind,
@@ -677,7 +677,7 @@ pub struct WorkflowEnterAction {
 }
 impl WorkflowEnterAction {
     pub fn builder() -> builder::WorkflowEnterAction {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Action family.
@@ -701,6 +701,22 @@ pub enum WorkflowEnterActionKind {
     #[serde(rename = "host_tool")]
     HostTool,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowEnterActionKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowEnterActionKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowEnterActionKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -721,22 +737,6 @@ impl ::std::str::FromStr for WorkflowEnterActionKind {
             "host_tool" => Ok(Self::HostTool),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for WorkflowEnterActionKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowEnterActionKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Condition that must hold before the node advances. Covers every preset exit_when kind.
@@ -760,7 +760,7 @@ pub struct WorkflowExitWhen {
 }
 impl WorkflowExitWhen {
     pub fn builder() -> builder::WorkflowExitWhen {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Exit condition family.
@@ -788,6 +788,22 @@ pub enum WorkflowExitWhenKind {
     #[serde(rename = "timer")]
     Timer,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowExitWhenKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowExitWhenKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowExitWhenKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -814,22 +830,6 @@ impl ::std::str::FromStr for WorkflowExitWhenKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowExitWhenKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowExitWhenKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Enqueue-time precondition. Gates remain enqueue-time; ownership stays with the schedule Master.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -843,7 +843,7 @@ pub struct WorkflowGate {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub must_exist: ::std::option::Option<bool>,
     ///Comparison operator for `work_field` gates.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub op: ::std::option::Option<WorkflowGateOp>,
     ///Path template for `filesystem` gates.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -855,15 +855,15 @@ pub struct WorkflowGate {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub scope: ::std::option::Option<::std::string::String>,
     ///Required status of the prior preset (`previous_preset` gates).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<WorkflowGateStatus>,
     ///Comparison operand: a scalar for equals/not_equals, an array for in/not_in, absent for required.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub value: ::std::option::Option<::serde_json::Value>,
 }
 impl WorkflowGate {
     pub fn builder() -> builder::WorkflowGate {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Gate family.
@@ -887,6 +887,22 @@ pub enum WorkflowGateKind {
     #[serde(rename = "previous_preset")]
     PreviousPreset,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowGateKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowGateKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowGateKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -907,22 +923,6 @@ impl ::std::str::FromStr for WorkflowGateKind {
             "previous_preset" => Ok(Self::PreviousPreset),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for WorkflowGateKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowGateKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Comparison operator for `work_field` gates.
@@ -950,6 +950,22 @@ pub enum WorkflowGateOp {
     #[serde(rename = "not_in")]
     NotIn,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowGateOp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowGateOp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowGateOp {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -976,22 +992,6 @@ impl ::std::str::FromStr for WorkflowGateOp {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowGateOp {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowGateOp {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Required status of the prior preset (`previous_preset` gates).
 #[derive(
     ::serde::Deserialize,
@@ -1010,6 +1010,22 @@ pub enum WorkflowGateStatus {
     Complete,
     #[serde(rename = "any_session")]
     AnySession,
+}
+impl ::std::convert::TryFrom<&str> for WorkflowGateStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowGateStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for WorkflowGateStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -1031,22 +1047,6 @@ impl ::std::str::FromStr for WorkflowGateStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowGateStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowGateStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Seeds `core_context` when a run starts (today `preset.initial_action`).
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -1065,7 +1065,7 @@ pub struct WorkflowInitialAction {
 }
 impl WorkflowInitialAction {
     pub fn builder() -> builder::WorkflowInitialAction {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Use the seed directly, or expand it through a capability first.
@@ -1087,6 +1087,22 @@ pub enum WorkflowInitialActionKind {
     #[serde(rename = "seed_expansion")]
     SeedExpansion,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowInitialActionKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowInitialActionKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowInitialActionKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -1107,22 +1123,6 @@ impl ::std::str::FromStr for WorkflowInitialActionKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowInitialActionKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowInitialActionKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Merge semantics for a node with multiple incoming labeled edges.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -1138,7 +1138,7 @@ pub struct WorkflowMerge {
 }
 impl WorkflowMerge {
     pub fn builder() -> builder::WorkflowMerge {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Merge kind.
@@ -1162,6 +1162,22 @@ pub enum WorkflowMergeKind {
     #[serde(rename = "quorum")]
     Quorum,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowMergeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowMergeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowMergeKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -1182,22 +1198,6 @@ impl ::std::str::FromStr for WorkflowMergeKind {
             "quorum" => Ok(Self::Quorum),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for WorkflowMergeKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowMergeKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Document metadata carried from the manifest header and enqueue-time gate declarations.
@@ -1233,7 +1233,7 @@ pub struct WorkflowMeta {
 }
 impl WorkflowMeta {
     pub fn builder() -> builder::WorkflowMeta {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Creator-facing or internal system strategy.
@@ -1255,6 +1255,22 @@ pub enum WorkflowMetaKind {
     #[serde(rename = "system")]
     System,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowMetaKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowMetaKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowMetaKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -1273,22 +1289,6 @@ impl ::std::str::FromStr for WorkflowMetaKind {
             "system" => Ok(Self::System),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for WorkflowMetaKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowMetaKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///`WorkflowMetaRunIntentsItem`
@@ -1316,6 +1316,22 @@ pub enum WorkflowMetaRunIntentsItem {
     #[serde(rename = "system_maintenance")]
     SystemMaintenance,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowMetaRunIntentsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowMetaRunIntentsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowMetaRunIntentsItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -1342,22 +1358,6 @@ impl ::std::str::FromStr for WorkflowMetaRunIntentsItem {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowMetaRunIntentsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowMetaRunIntentsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///First-class composition binding. `id` is the stable address for atomic replace-subtree-by-nest_id.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -1374,7 +1374,7 @@ pub struct WorkflowNestBinding {
 }
 impl WorkflowNestBinding {
     pub fn builder() -> builder::WorkflowNestBinding {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///When the nest expands into concrete nodes and edges.
@@ -1396,6 +1396,22 @@ pub enum WorkflowNestBindingExpansion {
     #[serde(rename = "expand_in_candidate")]
     ExpandInCandidate,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowNestBindingExpansion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowNestBindingExpansion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowNestBindingExpansion {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -1416,22 +1432,6 @@ impl ::std::str::FromStr for WorkflowNestBindingExpansion {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowNestBindingExpansion {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowNestBindingExpansion {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Pin policy. v0 supports exact pins only.
 #[derive(
     ::serde::Deserialize,
@@ -1449,6 +1449,22 @@ pub enum WorkflowNestBindingPinPolicy {
     #[serde(rename = "exact")]
     Exact,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowNestBindingPinPolicy {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowNestBindingPinPolicy {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowNestBindingPinPolicy {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -1465,22 +1481,6 @@ impl ::std::str::FromStr for WorkflowNestBindingPinPolicy {
             "exact" => Ok(Self::Exact),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for WorkflowNestBindingPinPolicy {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowNestBindingPinPolicy {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Nested child: an exact pattern pin or a child workflow reference.
@@ -1507,7 +1507,7 @@ pub struct WorkflowNestChild {
 }
 impl WorkflowNestChild {
     pub fn builder() -> builder::WorkflowNestChild {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Nested child family.
@@ -1529,6 +1529,22 @@ pub enum WorkflowNestChildKind {
     #[serde(rename = "workflow")]
     Workflow,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowNestChildKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowNestChildKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowNestChildKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -1549,22 +1565,6 @@ impl ::std::str::FromStr for WorkflowNestChildKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowNestChildKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowNestChildKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///A document node. `kind` selects the role; kind-specific fields are optional so one record shape carries outer states, inner steps, pattern slots, nest groups and control nodes.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -1578,9 +1578,9 @@ pub struct WorkflowNode {
     ///Canvas collapse flag for a nest group; never affects execution.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub collapsed_view: ::std::option::Option<bool>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub context_update: ::std::option::Option<WorkflowContextUpdate>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub converge: ::std::option::Option<WorkflowConverge>,
     ///Node ids this step depends on (inner-graph DAG).
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
@@ -1590,13 +1590,13 @@ pub struct WorkflowNode {
     ///Actions executed when the node is entered.
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub enter: ::std::vec::Vec<WorkflowEnterAction>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub exit_when: ::std::option::Option<WorkflowExitWhen>,
     ///Unique node id within this document.
     pub id: ::std::string::String,
     ///Node role in the composed graph.
     pub kind: WorkflowNodeKind,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub merge: ::std::option::Option<WorkflowMerge>,
     ///Node id to reroute to when the deadline fires.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -1604,13 +1604,13 @@ pub struct WorkflowNode {
     ///Which subgraph output is exported as the named state output (e.g. `select.text`).
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub output_binding: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub pattern: ::std::option::Option<WorkflowPatternRef>,
     ///Role id bound to this step; must match a `roles[].id`.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub role: ::std::option::Option<::std::string::String>,
     ///Inner-step executor kind.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub step_kind: ::std::option::Option<WorkflowNodeStepKind>,
     ///Asset id of the prompt/template this step renders.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -1621,12 +1621,12 @@ pub struct WorkflowNode {
     ///Tool policy for the step's ACP prompt.
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub tool_policy: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub ui: ::std::option::Option<WorkflowNodeUi>,
 }
 impl WorkflowNode {
     pub fn builder() -> builder::WorkflowNode {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Worst-case effect this node can cause.
@@ -1652,6 +1652,22 @@ pub enum WorkflowNodeEffectClass {
     #[serde(rename = "external")]
     External,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowNodeEffectClass {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowNodeEffectClass {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowNodeEffectClass {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -1674,22 +1690,6 @@ impl ::std::str::FromStr for WorkflowNodeEffectClass {
             "external" => Ok(Self::External),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for WorkflowNodeEffectClass {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowNodeEffectClass {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///Node role in the composed graph.
@@ -1723,6 +1723,22 @@ pub enum WorkflowNodeKind {
     #[serde(rename = "judge")]
     Judge,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowNodeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowNodeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowNodeKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -1755,22 +1771,6 @@ impl ::std::str::FromStr for WorkflowNodeKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowNodeKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowNodeKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Inner-step executor kind.
 #[derive(
     ::serde::Deserialize,
@@ -1787,6 +1787,22 @@ impl ::std::convert::TryFrom<::std::string::String> for WorkflowNodeKind {
 pub enum WorkflowNodeStepKind {
     #[serde(rename = "acp_prompt")]
     AcpPrompt,
+}
+impl ::std::convert::TryFrom<&str> for WorkflowNodeStepKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowNodeStepKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for WorkflowNodeStepKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -1806,22 +1822,6 @@ impl ::std::str::FromStr for WorkflowNodeStepKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowNodeStepKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowNodeStepKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Canvas chrome only; must not affect execution semantics.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
@@ -1835,7 +1835,7 @@ pub struct WorkflowNodeUi {
 }
 impl WorkflowNodeUi {
     pub fn builder() -> builder::WorkflowNodeUi {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Exact pattern pin carried by an unexpanded pattern slot.
@@ -1852,7 +1852,7 @@ pub struct WorkflowPatternRef {
 }
 impl WorkflowPatternRef {
     pub fn builder() -> builder::WorkflowPatternRef {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///How this document came to be, including the resolved pin set an approval binds.
@@ -1873,7 +1873,7 @@ pub struct WorkflowProvenance {
 }
 impl WorkflowProvenance {
     pub fn builder() -> builder::WorkflowProvenance {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Document origin. `generate` is data only in P0; no generator runtime exists.
@@ -1897,6 +1897,22 @@ pub enum WorkflowProvenanceSource {
     #[serde(rename = "import_preset")]
     ImportPreset,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowProvenanceSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowProvenanceSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowProvenanceSource {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -1919,22 +1935,6 @@ impl ::std::str::FromStr for WorkflowProvenanceSource {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowProvenanceSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowProvenanceSource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///A pattern pin resolved for this document.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -1949,7 +1949,7 @@ pub struct WorkflowResolvedPin {
 }
 impl WorkflowResolvedPin {
     pub fn builder() -> builder::WorkflowResolvedPin {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Executable role definition for multi-agent workflows.
@@ -1968,7 +1968,7 @@ pub struct WorkflowRoleDefinition {
 }
 impl WorkflowRoleDefinition {
     pub fn builder() -> builder::WorkflowRoleDefinition {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Executable external signal binding.
@@ -1985,7 +1985,7 @@ pub struct WorkflowSignalBinding {
 }
 impl WorkflowSignalBinding {
     pub fn builder() -> builder::WorkflowSignalBinding {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///What the signal does on receipt.
@@ -2007,6 +2007,22 @@ pub enum WorkflowSignalBindingAction {
     #[serde(rename = "force_transition")]
     ForceTransition,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowSignalBindingAction {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowSignalBindingAction {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowSignalBindingAction {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -2027,22 +2043,6 @@ impl ::std::str::FromStr for WorkflowSignalBindingAction {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorkflowSignalBindingAction {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowSignalBindingAction {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Preset-level World-binding requirement, carried from `preset.world_binding` (workflow-profile §5.3.4). Absent when the preset declares none.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -2052,7 +2052,7 @@ pub struct WorkflowWorldBinding {
 }
 impl WorkflowWorldBinding {
     pub fn builder() -> builder::WorkflowWorldBinding {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Whether a run must be bound to a World.
@@ -2074,6 +2074,22 @@ pub enum WorkflowWorldBindingMode {
     #[serde(rename = "optional")]
     Optional,
 }
+impl ::std::convert::TryFrom<&str> for WorkflowWorldBindingMode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorkflowWorldBindingMode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorkflowWorldBindingMode {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -2092,22 +2108,6 @@ impl ::std::str::FromStr for WorkflowWorldBindingMode {
             "optional" => Ok(Self::Optional),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for WorkflowWorldBindingMode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorkflowWorldBindingMode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -2173,12 +2173,12 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 assets: Err("no value supplied for assets".to_string()),
-                content_hash: Ok(Default::default()),
+                content_hash: Ok(::std::default::Default::default()),
                 edges: Err("no value supplied for edges".to_string()),
                 effect_summary: Err("no value supplied for effect_summary".to_string()),
                 entry: Err("no value supplied for entry".to_string()),
                 id: Err("no value supplied for id".to_string()),
-                initial_action: Ok(Default::default()),
+                initial_action: Ok(::std::default::Default::default()),
                 ir_version: Err("no value supplied for ir_version".to_string()),
                 meta: Err("no value supplied for meta".to_string()),
                 nests: Err("no value supplied for nests".to_string()),
@@ -2505,7 +2505,7 @@ pub mod builder {
     impl ::std::default::Default for WorkflowAssetRef {
         fn default() -> Self {
             Self {
-                content_hash: Ok(Default::default()),
+                content_hash: Ok(::std::default::Default::default()),
                 id: Err("no value supplied for id".to_string()),
                 kind: Err("no value supplied for kind".to_string()),
                 path: Err("no value supplied for path".to_string()),
@@ -2599,10 +2599,10 @@ pub mod builder {
     impl ::std::default::Default for WorkflowCliArg {
         fn default() -> Self {
             Self {
-                default: Ok(Default::default()),
-                description: Ok(Default::default()),
+                default: Ok(::std::default::Default::default()),
+                description: Ok(::std::default::Default::default()),
                 name: Err("no value supplied for name".to_string()),
-                required: Ok(Default::default()),
+                required: Ok(::std::default::Default::default()),
                 type_: Err("no value supplied for type_".to_string()),
             }
         }
@@ -2717,12 +2717,12 @@ pub mod builder {
     impl ::std::default::Default for WorkflowContextUpdate {
         fn default() -> Self {
             Self {
-                body: Ok(Default::default()),
-                capability: Ok(Default::default()),
+                body: Ok(::std::default::Default::default()),
+                capability: Ok(::std::default::Default::default()),
                 op: Err("no value supplied for op".to_string()),
-                patch: Ok(Default::default()),
-                path: Ok(Default::default()),
-                template: Ok(Default::default()),
+                patch: Ok(::std::default::Default::default()),
+                path: Ok(::std::default::Default::default()),
+                template: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -2884,9 +2884,9 @@ pub mod builder {
                 from: Err("no value supplied for from".to_string()),
                 id: Err("no value supplied for id".to_string()),
                 kind: Err("no value supplied for kind".to_string()),
-                label: Ok(Default::default()),
+                label: Ok(::std::default::Default::default()),
                 to: Err("no value supplied for to".to_string()),
-                when: Ok(Default::default()),
+                when: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -3001,10 +3001,10 @@ pub mod builder {
     impl ::std::default::Default for WorkflowEnterAction {
         fn default() -> Self {
             Self {
-                args: Ok(Default::default()),
+                args: Ok(::std::default::Default::default()),
                 kind: Err("no value supplied for kind".to_string()),
-                name: Ok(Default::default()),
-                tool_name: Ok(Default::default()),
+                name: Ok(::std::default::Default::default()),
+                tool_name: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -3098,11 +3098,11 @@ pub mod builder {
     impl ::std::default::Default for WorkflowExitWhen {
         fn default() -> Self {
             Self {
-                duration: Ok(Default::default()),
-                judge_capability: Ok(Default::default()),
+                duration: Ok(::std::default::Default::default()),
+                judge_capability: Ok(::std::default::Default::default()),
                 kind: Err("no value supplied for kind".to_string()),
-                min_interval: Ok(Default::default()),
-                template: Ok(Default::default()),
+                min_interval: Ok(::std::default::Default::default()),
+                template: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -3230,15 +3230,15 @@ pub mod builder {
     impl ::std::default::Default for WorkflowGate {
         fn default() -> Self {
             Self {
-                field: Ok(Default::default()),
+                field: Ok(::std::default::Default::default()),
                 kind: Err("no value supplied for kind".to_string()),
-                must_exist: Ok(Default::default()),
-                op: Ok(Default::default()),
-                path: Ok(Default::default()),
-                preset: Ok(Default::default()),
-                scope: Ok(Default::default()),
-                status: Ok(Default::default()),
-                value: Ok(Default::default()),
+                must_exist: Ok(::std::default::Default::default()),
+                op: Ok(::std::default::Default::default()),
+                path: Ok(::std::default::Default::default()),
+                preset: Ok(::std::default::Default::default()),
+                scope: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
+                value: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -3391,10 +3391,10 @@ pub mod builder {
     impl ::std::default::Default for WorkflowInitialAction {
         fn default() -> Self {
             Self {
-                capability: Ok(Default::default()),
+                capability: Ok(::std::default::Default::default()),
                 kind: Err("no value supplied for kind".to_string()),
-                payload_kind: Ok(Default::default()),
-                template: Ok(Default::default()),
+                payload_kind: Ok(::std::default::Default::default()),
+                template: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -3480,8 +3480,8 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 kind: Err("no value supplied for kind".to_string()),
-                m: Ok(Default::default()),
-                n: Ok(Default::default()),
+                m: Ok(::std::default::Default::default()),
+                n: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -3578,18 +3578,18 @@ pub mod builder {
     impl ::std::default::Default for WorkflowMeta {
         fn default() -> Self {
             Self {
-                author: Ok(Default::default()),
-                cli_args: Ok(Default::default()),
+                author: Ok(::std::default::Default::default()),
+                cli_args: Ok(::std::default::Default::default()),
                 description: Err("no value supplied for description".to_string()),
-                gates: Ok(Default::default()),
-                homepage: Ok(Default::default()),
+                gates: Ok(::std::default::Default::default()),
+                homepage: Ok(::std::default::Default::default()),
                 kind: Err("no value supplied for kind".to_string()),
-                license: Ok(Default::default()),
+                license: Ok(::std::default::Default::default()),
                 requires_capabilities: Err(
                     "no value supplied for requires_capabilities".to_string(),
                 ),
                 run_intents: Err("no value supplied for run_intents".to_string()),
-                world_binding: Ok(Default::default()),
+                world_binding: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -3885,12 +3885,12 @@ pub mod builder {
     impl ::std::default::Default for WorkflowNestChild {
         fn default() -> Self {
             Self {
-                content_hash: Ok(Default::default()),
+                content_hash: Ok(::std::default::Default::default()),
                 kind: Err("no value supplied for kind".to_string()),
-                registry_id: Ok(Default::default()),
-                version: Ok(Default::default()),
-                workflow_id: Ok(Default::default()),
-                workflow_revision: Ok(Default::default()),
+                registry_id: Ok(::std::default::Default::default()),
+                version: Ok(::std::default::Default::default()),
+                workflow_id: Ok(::std::default::Default::default()),
+                workflow_revision: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -4077,27 +4077,27 @@ pub mod builder {
     impl ::std::default::Default for WorkflowNode {
         fn default() -> Self {
             Self {
-                bind: Ok(Default::default()),
-                child_workflow_id: Ok(Default::default()),
-                collapsed_view: Ok(Default::default()),
-                context_update: Ok(Default::default()),
-                converge: Ok(Default::default()),
-                depends_on: Ok(Default::default()),
+                bind: Ok(::std::default::Default::default()),
+                child_workflow_id: Ok(::std::default::Default::default()),
+                collapsed_view: Ok(::std::default::Default::default()),
+                context_update: Ok(::std::default::Default::default()),
+                converge: Ok(::std::default::Default::default()),
+                depends_on: Ok(::std::default::Default::default()),
                 effect_class: Err("no value supplied for effect_class".to_string()),
-                enter: Ok(Default::default()),
-                exit_when: Ok(Default::default()),
+                enter: Ok(::std::default::Default::default()),
+                exit_when: Ok(::std::default::Default::default()),
                 id: Err("no value supplied for id".to_string()),
                 kind: Err("no value supplied for kind".to_string()),
-                merge: Ok(Default::default()),
-                on_timeout: Ok(Default::default()),
-                output_binding: Ok(Default::default()),
-                pattern: Ok(Default::default()),
-                role: Ok(Default::default()),
-                step_kind: Ok(Default::default()),
-                template: Ok(Default::default()),
-                timeout_ms: Ok(Default::default()),
-                tool_policy: Ok(Default::default()),
-                ui: Ok(Default::default()),
+                merge: Ok(::std::default::Default::default()),
+                on_timeout: Ok(::std::default::Default::default()),
+                output_binding: Ok(::std::default::Default::default()),
+                pattern: Ok(::std::default::Default::default()),
+                role: Ok(::std::default::Default::default()),
+                step_kind: Ok(::std::default::Default::default()),
+                template: Ok(::std::default::Default::default()),
+                timeout_ms: Ok(::std::default::Default::default()),
+                tool_policy: Ok(::std::default::Default::default()),
+                ui: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -4418,8 +4418,8 @@ pub mod builder {
     impl ::std::default::Default for WorkflowNodeUi {
         fn default() -> Self {
             Self {
-                description: Ok(Default::default()),
-                label: Ok(Default::default()),
+                description: Ok(::std::default::Default::default()),
+                label: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -4478,7 +4478,7 @@ pub mod builder {
     impl ::std::default::Default for WorkflowPatternRef {
         fn default() -> Self {
             Self {
-                content_hash: Ok(Default::default()),
+                content_hash: Ok(::std::default::Default::default()),
                 registry_id: Err("no value supplied for registry_id".to_string()),
                 version: Err("no value supplied for version".to_string()),
             }
@@ -4565,9 +4565,9 @@ pub mod builder {
     impl ::std::default::Default for WorkflowProvenance {
         fn default() -> Self {
             Self {
-                agent_run_id: Ok(Default::default()),
-                parent_candidate_id: Ok(Default::default()),
-                resolved_pins: Ok(Default::default()),
+                agent_run_id: Ok(::std::default::Default::default()),
+                parent_candidate_id: Ok(::std::default::Default::default()),
+                resolved_pins: Ok(::std::default::Default::default()),
                 source: Err("no value supplied for source".to_string()),
             }
         }
@@ -4657,7 +4657,7 @@ pub mod builder {
     impl ::std::default::Default for WorkflowResolvedPin {
         fn default() -> Self {
             Self {
-                content_hash: Ok(Default::default()),
+                content_hash: Ok(::std::default::Default::default()),
                 registry_id: Err("no value supplied for registry_id".to_string()),
                 version: Err("no value supplied for version".to_string()),
             }
@@ -4740,7 +4740,7 @@ pub mod builder {
             Self {
                 description: Err("no value supplied for description".to_string()),
                 id: Err("no value supplied for id".to_string()),
-                recommended_skills: Ok(Default::default()),
+                recommended_skills: Ok(::std::default::Default::default()),
                 system_prompt_file: Err(
                     "no value supplied for system_prompt_file".to_string(),
                 ),
@@ -4840,7 +4840,7 @@ pub mod builder {
             Self {
                 action: Err("no value supplied for action".to_string()),
                 name: Err("no value supplied for name".to_string()),
-                target: Ok(Default::default()),
+                target: Ok(::std::default::Default::default()),
             }
         }
     }

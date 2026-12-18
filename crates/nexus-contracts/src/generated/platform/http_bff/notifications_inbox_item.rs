@@ -7,19 +7,19 @@
 #[serde(deny_unknown_fields)]
 pub struct NotificationsInboxItem {
     ///Optional detail body
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub body: ::std::option::Option<NotificationsInboxItemBody>,
     ///ISO 8601 / RFC 3339 UTC datetime string
     pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
     ///Category for routing and UI
     pub kind: NotificationsInboxItemKind,
     ///Deep link for clients when safe to expose
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub link_url: ::std::option::Option<NotificationsInboxItemLinkUrl>,
     ///Notification id
     pub notification_id: NotificationsInboxItemNotificationId,
     ///When marked read; omit when unread
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub read_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
@@ -27,7 +27,7 @@ pub struct NotificationsInboxItem {
 }
 impl NotificationsInboxItem {
     pub fn builder() -> builder::NotificationsInboxItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Optional detail body
@@ -36,21 +36,13 @@ impl NotificationsInboxItem {
 pub struct NotificationsInboxItemBody(::std::string::String);
 impl ::std::ops::Deref for NotificationsInboxItemBody {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NotificationsInboxItemBody> for ::std::string::String {
     fn from(value: NotificationsInboxItemBody) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NotificationsInboxItemBody {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NotificationsInboxItemBody {
@@ -70,6 +62,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NotificationsInboxItemBo
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NotificationsInboxItemBody {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NotificationsInboxItemBody {
@@ -110,6 +110,22 @@ pub enum NotificationsInboxItemKind {
     #[serde(rename = "other")]
     Other,
 }
+impl ::std::convert::TryFrom<&str> for NotificationsInboxItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NotificationsInboxItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NotificationsInboxItemKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -136,43 +152,19 @@ impl ::std::str::FromStr for NotificationsInboxItemKind {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NotificationsInboxItemKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NotificationsInboxItemKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Deep link for clients when safe to expose
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct NotificationsInboxItemLinkUrl(::std::string::String);
 impl ::std::ops::Deref for NotificationsInboxItemLinkUrl {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NotificationsInboxItemLinkUrl> for ::std::string::String {
     fn from(value: NotificationsInboxItemLinkUrl) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NotificationsInboxItemLinkUrl {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NotificationsInboxItemLinkUrl {
@@ -194,6 +186,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NotificationsInboxItemLi
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NotificationsInboxItemLinkUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NotificationsInboxItemLinkUrl {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -213,7 +213,7 @@ impl<'de> ::serde::Deserialize<'de> for NotificationsInboxItemLinkUrl {
 pub struct NotificationsInboxItemNotificationId(::std::string::String);
 impl ::std::ops::Deref for NotificationsInboxItemNotificationId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -221,14 +221,6 @@ impl ::std::convert::From<NotificationsInboxItemNotificationId>
 for ::std::string::String {
     fn from(value: NotificationsInboxItemNotificationId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NotificationsInboxItemNotificationId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NotificationsInboxItemNotificationId {
@@ -253,6 +245,14 @@ for NotificationsInboxItemNotificationId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for NotificationsInboxItemNotificationId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for NotificationsInboxItemNotificationId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -272,21 +272,13 @@ impl<'de> ::serde::Deserialize<'de> for NotificationsInboxItemNotificationId {
 pub struct NotificationsInboxItemTitle(::std::string::String);
 impl ::std::ops::Deref for NotificationsInboxItemTitle {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<NotificationsInboxItemTitle> for ::std::string::String {
     fn from(value: NotificationsInboxItemTitle) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NotificationsInboxItemTitle {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NotificationsInboxItemTitle {
@@ -306,6 +298,14 @@ impl ::std::convert::TryFrom<::std::string::String> for NotificationsInboxItemTi
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NotificationsInboxItemTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NotificationsInboxItemTitle {
@@ -361,14 +361,14 @@ pub mod builder {
     impl ::std::default::Default for NotificationsInboxItem {
         fn default() -> Self {
             Self {
-                body: Ok(Default::default()),
+                body: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 kind: Err("no value supplied for kind".to_string()),
-                link_url: Ok(Default::default()),
+                link_url: Ok(::std::default::Default::default()),
                 notification_id: Err(
                     "no value supplied for notification_id".to_string(),
                 ),
-                read_at: Ok(Default::default()),
+                read_at: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 title: Err("no value supplied for title".to_string()),
             }

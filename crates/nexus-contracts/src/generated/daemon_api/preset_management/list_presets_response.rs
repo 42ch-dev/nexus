@@ -12,7 +12,7 @@ pub struct ListPresetsResponse {
 }
 impl ListPresetsResponse {
     pub fn builder() -> builder::ListPresetsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Summary of a single preset entry (id, source, run intents).
@@ -26,7 +26,7 @@ pub struct NexusPresetSummary {
 }
 impl NexusPresetSummary {
     pub fn builder() -> builder::NexusPresetSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NexusPresetSummarySource`
@@ -50,6 +50,22 @@ pub enum NexusPresetSummarySource {
     #[serde(rename = "user")]
     User,
 }
+impl ::std::convert::TryFrom<&str> for NexusPresetSummarySource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusPresetSummarySource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusPresetSummarySource {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -70,22 +86,6 @@ impl ::std::str::FromStr for NexusPresetSummarySource {
             "user" => Ok(Self::User),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for NexusPresetSummarySource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusPresetSummarySource {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -185,7 +185,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 id: Err("no value supplied for id".to_string()),
-                run_intents: Ok(Default::default()),
+                run_intents: Ok(::std::default::Default::default()),
                 source: Err("no value supplied for source".to_string()),
             }
         }

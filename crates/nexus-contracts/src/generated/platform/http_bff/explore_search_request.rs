@@ -7,10 +7,10 @@
 #[serde(deny_unknown_fields)]
 pub struct ExploreSearchRequest {
     ///Opaque pagination cursor from a prior response
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
     ///Max hits to return (server may cap)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<::std::num::NonZeroU64>,
     ///Search query string
     pub query: ExploreSearchRequestQuery,
@@ -19,7 +19,7 @@ pub struct ExploreSearchRequest {
 }
 impl ExploreSearchRequest {
     pub fn builder() -> builder::ExploreSearchRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Search query string
@@ -28,7 +28,7 @@ impl ExploreSearchRequest {
 pub struct ExploreSearchRequestQuery(::std::string::String);
 impl ::std::ops::Deref for ExploreSearchRequestQuery {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -37,24 +37,16 @@ impl ::std::convert::From<ExploreSearchRequestQuery> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for ExploreSearchRequestQuery {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for ExploreSearchRequestQuery {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 512usize {
-            return Err("longer than 512 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 512usize {
+            return Err("longer than 512 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -65,6 +57,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ExploreSearchRequestQuer
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ExploreSearchRequestQuery {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ExploreSearchRequestQuery {
@@ -104,8 +104,8 @@ pub mod builder {
     impl ::std::default::Default for ExploreSearchRequest {
         fn default() -> Self {
             Self {
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
                 query: Err("no value supplied for query".to_string()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }

@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct RunRequest {
     ///Optional timeline branch to scope the run to. Defaults to the World root branch when omitted.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub branch_id: ::std::option::Option<::std::string::String>,
     ///Module-specific invocation parameters (manifest-driven: attacker_id, defender_id, etc.). Keys ending in _id that correspond to required_key_block_types are resolved into KnowledgeEntry references during ComputeInput assembly.
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
@@ -15,14 +15,14 @@ pub struct RunRequest {
     ///Installed compute module ID (from ModuleCache).
     pub module_id: ::std::string::String,
     ///Optional caller-supplied durable operation id (v1.207 §B.1, shape op_<32 lowercase hex>). When present it stabilizes retry identity: a retry after a lost response is answered from the stored receipt instead of re-running the module, and the same id with a different request is refused with operation_id_conflict. When omitted the run keeps its run-scoped derived id (unchanged behavior).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub operation_id: ::std::option::Option<::std::string::String>,
     ///The World to run the module against. Must be owned by the active creator (ownership gate enforced server-side).
     pub world_id: ::std::string::String,
 }
 impl RunRequest {
     pub fn builder() -> builder::RunRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -47,10 +47,10 @@ pub mod builder {
     impl ::std::default::Default for RunRequest {
         fn default() -> Self {
             Self {
-                branch_id: Ok(Default::default()),
-                invocation_params: Ok(Default::default()),
+                branch_id: Ok(::std::default::Default::default()),
+                invocation_params: Ok(::std::default::Default::default()),
                 module_id: Err("no value supplied for module_id".to_string()),
-                operation_id: Ok(Default::default()),
+                operation_id: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

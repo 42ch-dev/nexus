@@ -11,7 +11,7 @@ pub struct CaptureCharacterPendingReviewResponse {
 }
 impl CaptureCharacterPendingReviewResponse {
     pub fn builder() -> builder::CaptureCharacterPendingReviewResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CaptureCharacterPendingReviewResponsePendingId`
@@ -20,7 +20,7 @@ impl CaptureCharacterPendingReviewResponse {
 pub struct CaptureCharacterPendingReviewResponsePendingId(::std::string::String);
 impl ::std::ops::Deref for CaptureCharacterPendingReviewResponsePendingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -30,24 +30,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for CaptureCharacterPendingReviewResponsePendingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for CaptureCharacterPendingReviewResponsePendingId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -59,6 +51,14 @@ for CaptureCharacterPendingReviewResponsePendingId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CaptureCharacterPendingReviewResponsePendingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CaptureCharacterPendingReviewResponsePendingId {

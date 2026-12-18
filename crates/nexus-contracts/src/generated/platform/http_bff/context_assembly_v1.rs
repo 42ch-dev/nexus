@@ -50,7 +50,7 @@ pub struct ContextAssembleRequestV1 {
 }
 impl ContextAssembleRequestV1 {
     pub fn builder() -> builder::ContextAssembleRequestV1 {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Creator ID (prefix: 'ctr_')
@@ -59,21 +59,13 @@ impl ContextAssembleRequestV1 {
 pub struct ContextAssembleRequestV1CreatorId(::std::string::String);
 impl ::std::ops::Deref for ContextAssembleRequestV1CreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ContextAssembleRequestV1CreatorId> for ::std::string::String {
     fn from(value: ContextAssembleRequestV1CreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ContextAssembleRequestV1CreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ContextAssembleRequestV1CreatorId {
@@ -96,6 +88,14 @@ for ContextAssembleRequestV1CreatorId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ContextAssembleRequestV1CreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ContextAssembleRequestV1CreatorId {
@@ -150,6 +150,23 @@ pub enum ContextAssembleRequestV1MemoryKindsItem {
     #[serde(rename = "custom")]
     Custom,
 }
+impl ::std::convert::TryFrom<&str> for ContextAssembleRequestV1MemoryKindsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for ContextAssembleRequestV1MemoryKindsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ContextAssembleRequestV1MemoryKindsItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -190,30 +207,13 @@ impl ::std::str::FromStr for ContextAssembleRequestV1MemoryKindsItem {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ContextAssembleRequestV1MemoryKindsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for ContextAssembleRequestV1MemoryKindsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Natural language query for vector memory search
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct ContextAssembleRequestV1MemoryQuery(::std::string::String);
 impl ::std::ops::Deref for ContextAssembleRequestV1MemoryQuery {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -221,14 +221,6 @@ impl ::std::convert::From<ContextAssembleRequestV1MemoryQuery>
 for ::std::string::String {
     fn from(value: ContextAssembleRequestV1MemoryQuery) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ContextAssembleRequestV1MemoryQuery {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ContextAssembleRequestV1MemoryQuery {
@@ -251,6 +243,14 @@ for ContextAssembleRequestV1MemoryQuery {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ContextAssembleRequestV1MemoryQuery {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ContextAssembleRequestV1MemoryQuery {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -270,21 +270,13 @@ impl<'de> ::serde::Deserialize<'de> for ContextAssembleRequestV1MemoryQuery {
 pub struct ContextAssembleRequestV1RequestId(::std::string::String);
 impl ::std::ops::Deref for ContextAssembleRequestV1RequestId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ContextAssembleRequestV1RequestId> for ::std::string::String {
     fn from(value: ContextAssembleRequestV1RequestId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ContextAssembleRequestV1RequestId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ContextAssembleRequestV1RequestId {
@@ -307,6 +299,14 @@ for ContextAssembleRequestV1RequestId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ContextAssembleRequestV1RequestId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ContextAssembleRequestV1RequestId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -326,7 +326,7 @@ impl<'de> ::serde::Deserialize<'de> for ContextAssembleRequestV1RequestId {
 pub struct ContextAssembleRequestV1WorkspaceId(::std::string::String);
 impl ::std::ops::Deref for ContextAssembleRequestV1WorkspaceId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -334,14 +334,6 @@ impl ::std::convert::From<ContextAssembleRequestV1WorkspaceId>
 for ::std::string::String {
     fn from(value: ContextAssembleRequestV1WorkspaceId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ContextAssembleRequestV1WorkspaceId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ContextAssembleRequestV1WorkspaceId {
@@ -366,6 +358,14 @@ for ContextAssembleRequestV1WorkspaceId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ContextAssembleRequestV1WorkspaceId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ContextAssembleRequestV1WorkspaceId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -385,21 +385,13 @@ impl<'de> ::serde::Deserialize<'de> for ContextAssembleRequestV1WorkspaceId {
 pub struct ContextAssembleRequestV1WorldId(::std::string::String);
 impl ::std::ops::Deref for ContextAssembleRequestV1WorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ContextAssembleRequestV1WorldId> for ::std::string::String {
     fn from(value: ContextAssembleRequestV1WorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ContextAssembleRequestV1WorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ContextAssembleRequestV1WorldId {
@@ -421,6 +413,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ContextAssembleRequestV1
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ContextAssembleRequestV1WorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ContextAssembleRequestV1WorldId {
@@ -472,7 +472,7 @@ pub struct ContextAssembleResponseV1 {
 }
 impl ContextAssembleResponseV1 {
     pub fn builder() -> builder::ContextAssembleResponseV1 {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ContextAssembleResponseV1KeyBlocksItem`
@@ -486,7 +486,7 @@ pub struct ContextAssembleResponseV1KeyBlocksItem {
 }
 impl ContextAssembleResponseV1KeyBlocksItem {
     pub fn builder() -> builder::ContextAssembleResponseV1KeyBlocksItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ContextAssembleResponseV1MemoryItemsItem`
@@ -499,7 +499,7 @@ pub struct ContextAssembleResponseV1MemoryItemsItem {
 }
 impl ContextAssembleResponseV1MemoryItemsItem {
     pub fn builder() -> builder::ContextAssembleResponseV1MemoryItemsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ContextAssembleResponseV1StorySummariesItem`
@@ -513,7 +513,7 @@ pub struct ContextAssembleResponseV1StorySummariesItem {
 }
 impl ContextAssembleResponseV1StorySummariesItem {
     pub fn builder() -> builder::ContextAssembleResponseV1StorySummariesItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ContextAssembleResponseV1TimelineEventsItem`
@@ -527,7 +527,7 @@ pub struct ContextAssembleResponseV1TimelineEventsItem {
 }
 impl ContextAssembleResponseV1TimelineEventsItem {
     pub fn builder() -> builder::ContextAssembleResponseV1TimelineEventsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///World ID (prefix: 'wld_')
@@ -536,21 +536,13 @@ impl ContextAssembleResponseV1TimelineEventsItem {
 pub struct ContextAssembleResponseV1WorldId(::std::string::String);
 impl ::std::ops::Deref for ContextAssembleResponseV1WorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ContextAssembleResponseV1WorldId> for ::std::string::String {
     fn from(value: ContextAssembleResponseV1WorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ContextAssembleResponseV1WorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ContextAssembleResponseV1WorldId {
@@ -575,6 +567,14 @@ for ContextAssembleResponseV1WorldId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ContextAssembleResponseV1WorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ContextAssembleResponseV1WorldId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -596,7 +596,7 @@ pub struct ContextAssemblyV1(
 );
 impl ::std::ops::Deref for ContextAssemblyV1 {
     type Target = ::serde_json::Map<::std::string::String, ::serde_json::Value>;
-    fn deref(&self) -> &::serde_json::Map<::std::string::String, ::serde_json::Value> {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -673,8 +673,8 @@ pub mod builder {
     impl ::std::default::Default for ContextAssembleRequestV1 {
         fn default() -> Self {
             Self {
-                as_of: Ok(Default::default()),
-                branch_id: Ok(Default::default()),
+                as_of: Ok(::std::default::Default::default()),
+                branch_id: Ok(::std::default::Default::default()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
                 include_memory: Ok(super::defaults::default_bool::<true>()),
                 include_story_summaries: Ok(super::defaults::default_bool::<true>()),
@@ -682,12 +682,12 @@ pub mod builder {
                 key_block_limit: Ok(
                     super::defaults::default_nzu64::<::std::num::NonZeroU64, 100>(),
                 ),
-                max_story_summaries: Ok(Default::default()),
-                max_timeline_events: Ok(Default::default()),
+                max_story_summaries: Ok(::std::default::Default::default()),
+                max_timeline_events: Ok(::std::default::Default::default()),
                 memory_kinds: Ok(
                     super::defaults::context_assemble_request_v1_memory_kinds(),
                 ),
-                memory_query: Ok(Default::default()),
+                memory_query: Ok(::std::default::Default::default()),
                 request_id: Err("no value supplied for request_id".to_string()),
                 timeline_limit: Ok(
                     super::defaults::default_nzu64::<::std::num::NonZeroU64, 50>(),
@@ -981,15 +981,15 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 assembled_at: Err("no value supplied for assembled_at".to_string()),
-                data_freshness_hint: Ok(Default::default()),
-                error_code: Ok(Default::default()),
-                error_message: Ok(Default::default()),
-                key_blocks: Ok(Default::default()),
-                memory_items: Ok(Default::default()),
+                data_freshness_hint: Ok(::std::default::Default::default()),
+                error_code: Ok(::std::default::Default::default()),
+                error_message: Ok(::std::default::Default::default()),
+                key_blocks: Ok(::std::default::Default::default()),
+                memory_items: Ok(::std::default::Default::default()),
                 request_id: Err("no value supplied for request_id".to_string()),
-                story_summaries: Ok(Default::default()),
+                story_summaries: Ok(::std::default::Default::default()),
                 success: Err("no value supplied for success".to_string()),
-                timeline_events: Ok(Default::default()),
+                timeline_events: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }
@@ -1555,11 +1555,13 @@ pub mod defaults {
     pub(super) fn context_assemble_request_v1_memory_kinds() -> ::std::vec::Vec<
         super::ContextAssembleRequestV1MemoryKindsItem,
     > {
-        vec![
+        [
             super::ContextAssembleRequestV1MemoryKindsItem::StorySummary,
             super::ContextAssembleRequestV1MemoryKindsItem::ResearchMaterial,
-            super::ContextAssembleRequestV1MemoryKindsItem::ReviewNote
+            super::ContextAssembleRequestV1MemoryKindsItem::ReviewNote,
         ]
+            .into_iter()
+            .collect()
     }
 }
 /// Error types.

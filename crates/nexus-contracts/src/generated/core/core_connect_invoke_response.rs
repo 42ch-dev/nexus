@@ -28,7 +28,7 @@ pub struct Failure {
 }
 impl Failure {
     pub fn builder() -> builder::Failure {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Wire error envelope; non-null exactly when result is null.
@@ -39,13 +39,13 @@ pub struct NexusCoreError {
     pub code: NexusCoreErrorCode,
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub details: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub http_status: ::std::option::Option<i64>,
     pub message: ::std::string::String,
 }
 impl NexusCoreError {
     pub fn builder() -> builder::NexusCoreError {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///NexusApiError-compatible category. not_supported refuses an operation this service does not serve (unsupported operations fail with this code and zero side effects; the finer lowercase peer wire code, e.g. op_unsupported, is preserved in details.wire_code).
@@ -117,6 +117,22 @@ pub enum NexusCoreErrorCode {
     #[serde(rename = "internal")]
     Internal,
 }
+impl ::std::convert::TryFrom<&str> for NexusCoreErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusCoreErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusCoreErrorCode {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -187,22 +203,6 @@ impl ::std::str::FromStr for NexusCoreErrorCode {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusCoreErrorCode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusCoreErrorCode {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Operation succeeded: result carries the payload and error is null.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -214,7 +214,7 @@ pub struct Success {
 }
 impl Success {
     pub fn builder() -> builder::Success {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -290,8 +290,8 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 code: Err("no value supplied for code".to_string()),
-                details: Ok(Default::default()),
-                http_status: Ok(Default::default()),
+                details: Ok(::std::default::Default::default()),
+                http_status: Ok(::std::default::Default::default()),
                 message: Err("no value supplied for message".to_string()),
             }
         }

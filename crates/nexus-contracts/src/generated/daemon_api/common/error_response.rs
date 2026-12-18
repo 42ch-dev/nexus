@@ -16,7 +16,7 @@ pub struct ErrorResponse {
 }
 impl ErrorResponse {
     pub fn builder() -> builder::ErrorResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -34,7 +34,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 code: Err("no value supplied for code".to_string()),
-                details: Ok(Default::default()),
+                details: Ok(::std::default::Default::default()),
                 message: Err("no value supplied for message".to_string()),
             }
         }

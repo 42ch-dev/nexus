@@ -12,21 +12,21 @@ pub struct BatchUpdateFindingsRequest {
 }
 impl BatchUpdateFindingsRequest {
     pub fn builder() -> builder::BatchUpdateFindingsRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Fields to patch on each matching finding in a batch update. At least one field should be present.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct NexusFindingBatchPatch {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target_executor: ::std::option::Option<::std::string::String>,
 }
 impl NexusFindingBatchPatch {
     pub fn builder() -> builder::NexusFindingBatchPatch {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -109,8 +109,8 @@ pub mod builder {
     impl ::std::default::Default for NexusFindingBatchPatch {
         fn default() -> Self {
             Self {
-                status: Ok(Default::default()),
-                target_executor: Ok(Default::default()),
+                status: Ok(::std::default::Default::default()),
+                target_executor: Ok(::std::default::Default::default()),
             }
         }
     }

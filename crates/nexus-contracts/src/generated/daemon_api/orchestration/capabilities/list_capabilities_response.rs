@@ -11,7 +11,7 @@ pub struct ListCapabilitiesResponse {
 }
 impl ListCapabilitiesResponse {
     pub fn builder() -> builder::ListCapabilitiesResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Description of a single registered capability (name + I/O schemas).
@@ -27,7 +27,7 @@ pub struct NexusCapabilityInfo {
 }
 impl NexusCapabilityInfo {
     pub fn builder() -> builder::NexusCapabilityInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Provenance of the capability (AR-40/AR-68): "builtin" ships with the engine, "user" is a locally-installed developer capability, "peer" is an admitted dialer tool.
@@ -37,6 +37,7 @@ impl NexusCapabilityInfo {
     Clone,
     Copy,
     Debug,
+    Default,
     Eq,
     Hash,
     Ord,
@@ -45,11 +46,28 @@ impl NexusCapabilityInfo {
 )]
 pub enum NexusCapabilityInfoOrigin {
     #[serde(rename = "builtin")]
+    #[default]
     Builtin,
     #[serde(rename = "user")]
     User,
     #[serde(rename = "peer")]
     Peer,
+}
+impl ::std::convert::TryFrom<&str> for NexusCapabilityInfoOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusCapabilityInfoOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for NexusCapabilityInfoOrigin {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -73,27 +91,6 @@ impl ::std::str::FromStr for NexusCapabilityInfoOrigin {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusCapabilityInfoOrigin {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusCapabilityInfoOrigin {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::default::Default for NexusCapabilityInfoOrigin {
-    fn default() -> Self {
-        NexusCapabilityInfoOrigin::Builtin
-    }
-}
 ///Cursor-based pagination metadata.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -102,12 +99,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -285,7 +282,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }

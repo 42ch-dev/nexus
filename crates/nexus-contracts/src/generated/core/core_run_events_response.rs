@@ -17,7 +17,7 @@ pub struct CoreRunEventsResponse {
 }
 impl CoreRunEventsResponse {
     pub fn builder() -> builder::CoreRunEventsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreRunEventsResponseEventsItem`
@@ -33,7 +33,7 @@ pub struct CoreRunEventsResponseEventsItem {
 }
 impl CoreRunEventsResponseEventsItem {
     pub fn builder() -> builder::CoreRunEventsResponseEventsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Run event kind discriminant.
@@ -42,7 +42,7 @@ impl CoreRunEventsResponseEventsItem {
 pub struct CoreRunEventsResponseEventsItemKind(::std::string::String);
 impl ::std::ops::Deref for CoreRunEventsResponseEventsItemKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -50,14 +50,6 @@ impl ::std::convert::From<CoreRunEventsResponseEventsItemKind>
 for ::std::string::String {
     fn from(value: CoreRunEventsResponseEventsItemKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreRunEventsResponseEventsItemKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreRunEventsResponseEventsItemKind {
@@ -80,6 +72,14 @@ for CoreRunEventsResponseEventsItemKind {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreRunEventsResponseEventsItemKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreRunEventsResponseEventsItemKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -99,21 +99,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreRunEventsResponseEventsItemKind {
 pub struct CoreRunEventsResponseNextSequence(::std::string::String);
 impl ::std::ops::Deref for CoreRunEventsResponseNextSequence {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreRunEventsResponseNextSequence> for ::std::string::String {
     fn from(value: CoreRunEventsResponseNextSequence) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreRunEventsResponseNextSequence {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreRunEventsResponseNextSequence {
@@ -138,6 +130,14 @@ for CoreRunEventsResponseNextSequence {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreRunEventsResponseNextSequence {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreRunEventsResponseNextSequence {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -157,21 +157,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreRunEventsResponseNextSequence {
 pub struct CoreRunEventsResponseRunId(::std::string::String);
 impl ::std::ops::Deref for CoreRunEventsResponseRunId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreRunEventsResponseRunId> for ::std::string::String {
     fn from(value: CoreRunEventsResponseRunId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreRunEventsResponseRunId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreRunEventsResponseRunId {
@@ -191,6 +183,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreRunEventsResponseRun
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreRunEventsResponseRunId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreRunEventsResponseRunId {
@@ -340,7 +340,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 kind: Err("no value supplied for kind".to_string()),
-                payload: Ok(Default::default()),
+                payload: Ok(::std::default::Default::default()),
                 sequence: Err("no value supplied for sequence".to_string()),
             }
         }

@@ -23,24 +23,24 @@ pub struct TimelineEvent {
     ///Sequence number within the branch
     pub sequence_no: u64,
     ///SyncCommand that triggered this event
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub source_command_id: ::std::option::Option<TimelineEventSourceCommandId>,
     ///Event status
     pub status: TimelineEventStatus,
     ///Event summary
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub summary: ::std::option::Option<::std::string::String>,
     ///Unique TimelineEvent identifier
     pub timeline_event_id: TimelineEventTimelineEventId,
     ///Event title
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<TimelineEventTitle>,
     ///World this event belongs to
     pub world_id: TimelineEventWorldId,
 }
 impl TimelineEvent {
     pub fn builder() -> builder::TimelineEvent {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///TimelineEvent ID (prefix: 'evt_')
@@ -49,21 +49,13 @@ impl TimelineEvent {
 pub struct TimelineEventCausedByEventIdsItem(::std::string::String);
 impl ::std::ops::Deref for TimelineEventCausedByEventIdsItem {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<TimelineEventCausedByEventIdsItem> for ::std::string::String {
     fn from(value: TimelineEventCausedByEventIdsItem) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for TimelineEventCausedByEventIdsItem {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for TimelineEventCausedByEventIdsItem {
@@ -86,6 +78,14 @@ for TimelineEventCausedByEventIdsItem {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for TimelineEventCausedByEventIdsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for TimelineEventCausedByEventIdsItem {
@@ -126,6 +126,22 @@ pub enum TimelineEventEventType {
     #[serde(rename = "publish_marker")]
     PublishMarker,
 }
+impl ::std::convert::TryFrom<&str> for TimelineEventEventType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TimelineEventEventType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for TimelineEventEventType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -152,43 +168,19 @@ impl ::std::str::FromStr for TimelineEventEventType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for TimelineEventEventType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for TimelineEventEventType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///SyncCommand that triggered this event
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct TimelineEventSourceCommandId(::std::string::String);
 impl ::std::ops::Deref for TimelineEventSourceCommandId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<TimelineEventSourceCommandId> for ::std::string::String {
     fn from(value: TimelineEventSourceCommandId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for TimelineEventSourceCommandId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for TimelineEventSourceCommandId {
@@ -210,6 +202,14 @@ impl ::std::convert::TryFrom<::std::string::String> for TimelineEventSourceComma
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for TimelineEventSourceCommandId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for TimelineEventSourceCommandId {
@@ -246,6 +246,22 @@ pub enum TimelineEventStatus {
     #[serde(rename = "rejected")]
     Rejected,
 }
+impl ::std::convert::TryFrom<&str> for TimelineEventStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for TimelineEventStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for TimelineEventStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -268,43 +284,19 @@ impl ::std::str::FromStr for TimelineEventStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for TimelineEventStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for TimelineEventStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Unique TimelineEvent identifier
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct TimelineEventTimelineEventId(::std::string::String);
 impl ::std::ops::Deref for TimelineEventTimelineEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<TimelineEventTimelineEventId> for ::std::string::String {
     fn from(value: TimelineEventTimelineEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for TimelineEventTimelineEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for TimelineEventTimelineEventId {
@@ -328,6 +320,14 @@ impl ::std::convert::TryFrom<::std::string::String> for TimelineEventTimelineEve
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for TimelineEventTimelineEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for TimelineEventTimelineEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -347,7 +347,7 @@ impl<'de> ::serde::Deserialize<'de> for TimelineEventTimelineEventId {
 pub struct TimelineEventTitle(::std::string::String);
 impl ::std::ops::Deref for TimelineEventTitle {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -356,24 +356,16 @@ impl ::std::convert::From<TimelineEventTitle> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for TimelineEventTitle {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for TimelineEventTitle {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 200usize {
-            return Err("longer than 200 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 200usize {
+            return Err("longer than 200 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -384,6 +376,14 @@ impl ::std::convert::TryFrom<::std::string::String> for TimelineEventTitle {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for TimelineEventTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for TimelineEventTitle {
@@ -405,21 +405,13 @@ impl<'de> ::serde::Deserialize<'de> for TimelineEventTitle {
 pub struct TimelineEventWorldId(::std::string::String);
 impl ::std::ops::Deref for TimelineEventWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<TimelineEventWorldId> for ::std::string::String {
     fn from(value: TimelineEventWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for TimelineEventWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for TimelineEventWorldId {
@@ -441,6 +433,14 @@ impl ::std::convert::TryFrom<::std::string::String> for TimelineEventWorldId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for TimelineEventWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for TimelineEventWorldId {
@@ -507,20 +507,20 @@ pub mod builder {
     impl ::std::default::Default for TimelineEvent {
         fn default() -> Self {
             Self {
-                affected_key_block_ids: Ok(Default::default()),
+                affected_key_block_ids: Ok(::std::default::Default::default()),
                 branch_id: Err("no value supplied for branch_id".to_string()),
-                caused_by_event_ids: Ok(Default::default()),
+                caused_by_event_ids: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 event_type: Err("no value supplied for event_type".to_string()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 sequence_no: Err("no value supplied for sequence_no".to_string()),
-                source_command_id: Ok(Default::default()),
+                source_command_id: Ok(::std::default::Default::default()),
                 status: Err("no value supplied for status".to_string()),
-                summary: Ok(Default::default()),
+                summary: Ok(::std::default::Default::default()),
                 timeline_event_id: Err(
                     "no value supplied for timeline_event_id".to_string(),
                 ),
-                title: Ok(Default::default()),
+                title: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

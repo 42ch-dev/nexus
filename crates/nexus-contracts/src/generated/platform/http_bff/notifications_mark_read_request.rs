@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct NotificationsMarkReadRequest {
     ///When true, mark all visible notifications read for the principal
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub mark_all: ::std::option::Option<bool>,
     ///Ids to mark read; omit when using mark_all
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
@@ -19,7 +19,7 @@ pub struct NotificationsMarkReadRequest {
 }
 impl NotificationsMarkReadRequest {
     pub fn builder() -> builder::NotificationsMarkReadRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NotificationsMarkReadRequestNotificationIdsItem`
@@ -28,7 +28,7 @@ impl NotificationsMarkReadRequest {
 pub struct NotificationsMarkReadRequestNotificationIdsItem(::std::string::String);
 impl ::std::ops::Deref for NotificationsMarkReadRequestNotificationIdsItem {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -36,14 +36,6 @@ impl ::std::convert::From<NotificationsMarkReadRequestNotificationIdsItem>
 for ::std::string::String {
     fn from(value: NotificationsMarkReadRequestNotificationIdsItem) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for NotificationsMarkReadRequestNotificationIdsItem {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for NotificationsMarkReadRequestNotificationIdsItem {
@@ -66,6 +58,14 @@ for NotificationsMarkReadRequestNotificationIdsItem {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for NotificationsMarkReadRequestNotificationIdsItem {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for NotificationsMarkReadRequestNotificationIdsItem {
@@ -101,8 +101,8 @@ pub mod builder {
     impl ::std::default::Default for NotificationsMarkReadRequest {
         fn default() -> Self {
             Self {
-                mark_all: Ok(Default::default()),
-                notification_ids: Ok(Default::default()),
+                mark_all: Ok(::std::default::Default::default()),
+                notification_ids: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }
         }

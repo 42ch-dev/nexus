@@ -13,20 +13,20 @@ pub struct PublishChapterRequest {
     ///StoryManifest ID (prefix: 'stm_')
     pub story_manifest_id: PublishChapterRequestStoryManifestId,
     ///Optional chapter summary
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub summary: ::std::option::Option<PublishChapterRequestSummary>,
     ///Optional link to originating sync command
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub sync_command_id: ::std::option::Option<PublishChapterRequestSyncCommandId>,
     ///Optional display title
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<PublishChapterRequestTitle>,
     ///World ID (prefix: 'wld_')
     pub world_id: PublishChapterRequestWorldId,
 }
 impl PublishChapterRequest {
     pub fn builder() -> builder::PublishChapterRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Client-supplied idempotency token for safe retries
@@ -35,7 +35,7 @@ impl PublishChapterRequest {
 pub struct PublishChapterRequestIdempotencyKey(::std::string::String);
 impl ::std::ops::Deref for PublishChapterRequestIdempotencyKey {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -45,24 +45,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for PublishChapterRequestIdempotencyKey {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for PublishChapterRequestIdempotencyKey {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 256usize {
-            return Err("longer than 256 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -74,6 +66,14 @@ for PublishChapterRequestIdempotencyKey {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for PublishChapterRequestIdempotencyKey {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestIdempotencyKey {
@@ -95,7 +95,7 @@ impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestIdempotencyKey {
 pub struct PublishChapterRequestStoryManifestId(::std::string::String);
 impl ::std::ops::Deref for PublishChapterRequestStoryManifestId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -103,14 +103,6 @@ impl ::std::convert::From<PublishChapterRequestStoryManifestId>
 for ::std::string::String {
     fn from(value: PublishChapterRequestStoryManifestId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PublishChapterRequestStoryManifestId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PublishChapterRequestStoryManifestId {
@@ -135,6 +127,14 @@ for PublishChapterRequestStoryManifestId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for PublishChapterRequestStoryManifestId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestStoryManifestId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -154,21 +154,13 @@ impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestStoryManifestId {
 pub struct PublishChapterRequestSummary(::std::string::String);
 impl ::std::ops::Deref for PublishChapterRequestSummary {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PublishChapterRequestSummary> for ::std::string::String {
     fn from(value: PublishChapterRequestSummary) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PublishChapterRequestSummary {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PublishChapterRequestSummary {
@@ -190,6 +182,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PublishChapterRequestSum
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for PublishChapterRequestSummary {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestSummary {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -209,21 +209,13 @@ impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestSummary {
 pub struct PublishChapterRequestSyncCommandId(::std::string::String);
 impl ::std::ops::Deref for PublishChapterRequestSyncCommandId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PublishChapterRequestSyncCommandId> for ::std::string::String {
     fn from(value: PublishChapterRequestSyncCommandId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PublishChapterRequestSyncCommandId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PublishChapterRequestSyncCommandId {
@@ -248,6 +240,14 @@ for PublishChapterRequestSyncCommandId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for PublishChapterRequestSyncCommandId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestSyncCommandId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -267,21 +267,13 @@ impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestSyncCommandId {
 pub struct PublishChapterRequestTitle(::std::string::String);
 impl ::std::ops::Deref for PublishChapterRequestTitle {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PublishChapterRequestTitle> for ::std::string::String {
     fn from(value: PublishChapterRequestTitle) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PublishChapterRequestTitle {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PublishChapterRequestTitle {
@@ -303,6 +295,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PublishChapterRequestTit
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for PublishChapterRequestTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestTitle {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -322,21 +322,13 @@ impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestTitle {
 pub struct PublishChapterRequestWorldId(::std::string::String);
 impl ::std::ops::Deref for PublishChapterRequestWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PublishChapterRequestWorldId> for ::std::string::String {
     fn from(value: PublishChapterRequestWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PublishChapterRequestWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PublishChapterRequestWorldId {
@@ -358,6 +350,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PublishChapterRequestWor
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for PublishChapterRequestWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for PublishChapterRequestWorldId {
@@ -416,9 +416,9 @@ pub mod builder {
                 story_manifest_id: Err(
                     "no value supplied for story_manifest_id".to_string(),
                 ),
-                summary: Ok(Default::default()),
-                sync_command_id: Ok(Default::default()),
-                title: Ok(Default::default()),
+                summary: Ok(::std::default::Default::default()),
+                sync_command_id: Ok(::std::default::Default::default()),
+                title: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

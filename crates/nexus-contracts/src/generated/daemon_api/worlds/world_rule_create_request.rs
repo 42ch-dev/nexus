@@ -11,15 +11,15 @@ pub struct WorldRuleCreateRequest {
     ///The AR-2 constraint carrier: a typed JSON object discriminated by family (module_presence | module_absence | required_field | observer_cardinality). Internal shape is NOT schema-enforced — the handler validates it member-aware via the spoke-adapter seam so carrier errors surface through the envelope as constraint.* (AR-2).
     pub constraint: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     ///Open string; default 'rule' when omitted (CLI parity, AR-3). Must be non-empty when present (handler-enforced, AR-2). Core vocabulary (documented, not enforced): rule, prohibition, style.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub kind: ::std::option::Option<::std::string::String>,
     ///Open string; stored NULL when omitted (evaluation defaults to warning — V1.166 PD-1). Must be non-empty when present (handler-enforced, AR-2). Core vocabulary (documented, not enforced): info, warning, error.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub severity_hint: ::std::option::Option<::std::string::String>,
     ///Human summary only — never parsed by the evaluator (PD-1). Required; must be non-empty after trimming (handler-enforced, AR-2).
     pub statement: ::std::string::String,
     ///Write vocabulary enforced to the core set draft | active | deprecated (AR-2); default 'active' when omitted (product lock: first rule auto-includes, AR-3). archived is refused at create with the field-level invalid_input envelope naming status: archive is a transition applied to an existing rule (PATCH status=archived), never an authoring state (V1.198 daemon-api-surface-conventions.md §13).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<::std::string::String>,
     ///Targeting axis for the three entry families; default [] when omitted (= all entry types in check scope, AR-3). Empty members and the observer_cardinality combination are rejected handler-side (AR-2).
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
@@ -27,7 +27,7 @@ pub struct WorldRuleCreateRequest {
 }
 impl WorldRuleCreateRequest {
     pub fn builder() -> builder::WorldRuleCreateRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -65,11 +65,11 @@ pub mod builder {
             Self {
                 canonical_name: Err("no value supplied for canonical_name".to_string()),
                 constraint: Err("no value supplied for constraint".to_string()),
-                kind: Ok(Default::default()),
-                severity_hint: Ok(Default::default()),
+                kind: Ok(::std::default::Default::default()),
+                severity_hint: Ok(::std::default::Default::default()),
                 statement: Err("no value supplied for statement".to_string()),
-                status: Ok(Default::default()),
-                target_entry_types: Ok(Default::default()),
+                status: Ok(::std::default::Default::default()),
+                target_entry_types: Ok(::std::default::Default::default()),
             }
         }
     }

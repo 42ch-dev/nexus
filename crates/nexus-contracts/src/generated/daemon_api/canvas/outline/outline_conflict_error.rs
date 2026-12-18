@@ -17,7 +17,7 @@ pub struct OutlineConflictError {
 }
 impl OutlineConflictError {
     pub fn builder() -> builder::OutlineConflictError {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

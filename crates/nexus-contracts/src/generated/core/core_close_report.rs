@@ -14,7 +14,7 @@ pub struct CoreCloseReport {
 }
 impl CoreCloseReport {
     pub fn builder() -> builder::CoreCloseReport {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreCloseReportReason`
@@ -40,6 +40,22 @@ pub enum CoreCloseReportReason {
     #[serde(rename = "writer_fenced")]
     WriterFenced,
 }
+impl ::std::convert::TryFrom<&str> for CoreCloseReportReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CoreCloseReportReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreCloseReportReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -64,22 +80,6 @@ impl ::std::str::FromStr for CoreCloseReportReason {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for CoreCloseReportReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CoreCloseReportReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`CoreCloseReportState`
 #[derive(
     ::serde::Deserialize,
@@ -99,6 +99,22 @@ pub enum CoreCloseReportState {
     #[serde(rename = "interrupted")]
     Interrupted,
 }
+impl ::std::convert::TryFrom<&str> for CoreCloseReportState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CoreCloseReportState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreCloseReportState {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -117,22 +133,6 @@ impl ::std::str::FromStr for CoreCloseReportState {
             "interrupted" => Ok(Self::Interrupted),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for CoreCloseReportState {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CoreCloseReportState {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -159,7 +159,7 @@ pub mod builder {
                 pending_operations: Err(
                     "no value supplied for pending_operations".to_string(),
                 ),
-                reason: Ok(Default::default()),
+                reason: Ok(::std::default::Default::default()),
                 state: Err("no value supplied for state".to_string()),
             }
         }

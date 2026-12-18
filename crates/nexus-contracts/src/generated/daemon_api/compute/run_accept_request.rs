@@ -14,7 +14,7 @@ pub struct RunAcceptRequest {
 }
 impl RunAcceptRequest {
     pub fn builder() -> builder::RunAcceptRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -29,7 +29,7 @@ pub mod builder {
     impl ::std::default::Default for RunAcceptRequest {
         fn default() -> Self {
             Self {
-                timeline_event_ids_to_accept: Ok(Default::default()),
+                timeline_event_ids_to_accept: Ok(::std::default::Default::default()),
             }
         }
     }

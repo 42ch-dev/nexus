@@ -10,7 +10,7 @@ pub struct CoreServiceOperations {
 }
 impl CoreServiceOperations {
     pub fn builder() -> builder::CoreServiceOperations {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreServiceOperationsOperationsItem`
@@ -19,14 +19,14 @@ impl CoreServiceOperations {
 pub struct CoreServiceOperationsOperationsItem {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub args: ::std::vec::Vec<CoreServiceOperationsOperationsItemArgsItem>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub async_iterable: ::std::option::Option<bool>,
     pub name: ::std::string::String,
     pub returns: ::std::string::String,
 }
 impl CoreServiceOperationsOperationsItem {
     pub fn builder() -> builder::CoreServiceOperationsOperationsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreServiceOperationsOperationsItemArgsItem`
@@ -34,14 +34,14 @@ impl CoreServiceOperationsOperationsItem {
 #[serde(deny_unknown_fields)]
 pub struct CoreServiceOperationsOperationsItemArgsItem {
     pub name: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub optional: ::std::option::Option<bool>,
     #[serde(rename = "type")]
     pub type_: ::std::string::String,
 }
 impl CoreServiceOperationsOperationsItemArgsItem {
     pub fn builder() -> builder::CoreServiceOperationsOperationsItemArgsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -110,8 +110,8 @@ pub mod builder {
     impl ::std::default::Default for CoreServiceOperationsOperationsItem {
         fn default() -> Self {
             Self {
-                args: Ok(Default::default()),
-                async_iterable: Ok(Default::default()),
+                args: Ok(::std::default::Default::default()),
+                async_iterable: Ok(::std::default::Default::default()),
                 name: Err("no value supplied for name".to_string()),
                 returns: Err("no value supplied for returns".to_string()),
             }
@@ -203,7 +203,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 name: Err("no value supplied for name".to_string()),
-                optional: Ok(Default::default()),
+                optional: Ok(::std::default::Default::default()),
                 type_: Err("no value supplied for type_".to_string()),
             }
         }

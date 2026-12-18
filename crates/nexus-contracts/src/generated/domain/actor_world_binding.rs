@@ -23,12 +23,12 @@ pub struct ActorWorldBinding {
     ///World ID (prefix: 'wld_')
     pub world_id: ActorWorldBindingWorldId,
     ///Optional WorldSheet KnowledgeEntry id (block_type=character lore). Absent when unbound. At most 128 bytes.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_sheet_entry_id: ::std::option::Option<ActorWorldBindingWorldSheetEntryId>,
 }
 impl ActorWorldBinding {
     pub fn builder() -> builder::ActorWorldBinding {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///ActorWorldBinding ID (lowercase prefix awb_ and exactly 32 hex characters)
@@ -37,21 +37,13 @@ impl ActorWorldBinding {
 pub struct ActorWorldBindingBindingId(::std::string::String);
 impl ::std::ops::Deref for ActorWorldBindingBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ActorWorldBindingBindingId> for ::std::string::String {
     fn from(value: ActorWorldBindingBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ActorWorldBindingBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ActorWorldBindingBindingId {
@@ -75,6 +67,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ActorWorldBindingBinding
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ActorWorldBindingBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ActorWorldBindingBindingId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -94,21 +94,13 @@ impl<'de> ::serde::Deserialize<'de> for ActorWorldBindingBindingId {
 pub struct ActorWorldBindingCharacterId(::std::string::String);
 impl ::std::ops::Deref for ActorWorldBindingCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ActorWorldBindingCharacterId> for ::std::string::String {
     fn from(value: ActorWorldBindingCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ActorWorldBindingCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ActorWorldBindingCharacterId {
@@ -130,6 +122,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ActorWorldBindingCharact
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ActorWorldBindingCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ActorWorldBindingCharacterId {
@@ -164,6 +164,22 @@ pub enum ActorWorldBindingStatus {
     #[serde(rename = "inactive")]
     Inactive,
 }
+impl ::std::convert::TryFrom<&str> for ActorWorldBindingStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ActorWorldBindingStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ActorWorldBindingStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -184,43 +200,19 @@ impl ::std::str::FromStr for ActorWorldBindingStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ActorWorldBindingStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ActorWorldBindingStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///World ID (prefix: 'wld_')
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct ActorWorldBindingWorldId(::std::string::String);
 impl ::std::ops::Deref for ActorWorldBindingWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ActorWorldBindingWorldId> for ::std::string::String {
     fn from(value: ActorWorldBindingWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ActorWorldBindingWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ActorWorldBindingWorldId {
@@ -244,6 +236,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ActorWorldBindingWorldId
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ActorWorldBindingWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ActorWorldBindingWorldId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -263,21 +263,13 @@ impl<'de> ::serde::Deserialize<'de> for ActorWorldBindingWorldId {
 pub struct ActorWorldBindingWorldSheetEntryId(::std::string::String);
 impl ::std::ops::Deref for ActorWorldBindingWorldSheetEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ActorWorldBindingWorldSheetEntryId> for ::std::string::String {
     fn from(value: ActorWorldBindingWorldSheetEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ActorWorldBindingWorldSheetEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ActorWorldBindingWorldSheetEntryId {
@@ -298,6 +290,14 @@ for ActorWorldBindingWorldSheetEntryId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ActorWorldBindingWorldSheetEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ActorWorldBindingWorldSheetEntryId {
@@ -362,7 +362,7 @@ pub mod builder {
                 status: Err("no value supplied for status".to_string()),
                 updated_at: Err("no value supplied for updated_at".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
-                world_sheet_entry_id: Ok(Default::default()),
+                world_sheet_entry_id: Ok(::std::default::Default::default()),
             }
         }
     }

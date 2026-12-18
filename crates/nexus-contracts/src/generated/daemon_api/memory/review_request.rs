@@ -10,7 +10,7 @@ pub struct ReviewRequest {
 }
 impl ReviewRequest {
     pub fn builder() -> builder::ReviewRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

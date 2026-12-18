@@ -7,26 +7,26 @@
 #[serde(deny_unknown_fields)]
 pub struct PublishHistoryRequest {
     ///Optional filter by published artifact kind
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub artifact_type: ::std::option::Option<PublishHistoryRequestArtifactType>,
     ///Opaque pagination cursor from a prior response
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
     ///Max entries to return (server may cap)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<::std::num::NonZeroU64>,
     ///Optional manuscript scope; platform may omit
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub manuscript_id: ::std::option::Option<PublishHistoryRequestManuscriptId>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
     ///Optional world scope filter
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_id: ::std::option::Option<PublishHistoryRequestWorldId>,
 }
 impl PublishHistoryRequest {
     pub fn builder() -> builder::PublishHistoryRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Optional filter by published artifact kind
@@ -48,6 +48,23 @@ pub enum PublishHistoryRequestArtifactType {
     #[serde(rename = "story")]
     Story,
 }
+impl ::std::convert::TryFrom<&str> for PublishHistoryRequestArtifactType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for PublishHistoryRequestArtifactType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for PublishHistoryRequestArtifactType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -68,44 +85,19 @@ impl ::std::str::FromStr for PublishHistoryRequestArtifactType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for PublishHistoryRequestArtifactType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for PublishHistoryRequestArtifactType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Optional manuscript scope; platform may omit
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct PublishHistoryRequestManuscriptId(::std::string::String);
 impl ::std::ops::Deref for PublishHistoryRequestManuscriptId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PublishHistoryRequestManuscriptId> for ::std::string::String {
     fn from(value: PublishHistoryRequestManuscriptId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PublishHistoryRequestManuscriptId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PublishHistoryRequestManuscriptId {
@@ -130,6 +122,14 @@ for PublishHistoryRequestManuscriptId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for PublishHistoryRequestManuscriptId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for PublishHistoryRequestManuscriptId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -149,21 +149,13 @@ impl<'de> ::serde::Deserialize<'de> for PublishHistoryRequestManuscriptId {
 pub struct PublishHistoryRequestWorldId(::std::string::String);
 impl ::std::ops::Deref for PublishHistoryRequestWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PublishHistoryRequestWorldId> for ::std::string::String {
     fn from(value: PublishHistoryRequestWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PublishHistoryRequestWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PublishHistoryRequestWorldId {
@@ -185,6 +177,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PublishHistoryRequestWor
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for PublishHistoryRequestWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for PublishHistoryRequestWorldId {
@@ -232,12 +232,12 @@ pub mod builder {
     impl ::std::default::Default for PublishHistoryRequest {
         fn default() -> Self {
             Self {
-                artifact_type: Ok(Default::default()),
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
-                manuscript_id: Ok(Default::default()),
+                artifact_type: Ok(::std::default::Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
+                manuscript_id: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
-                world_id: Ok(Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

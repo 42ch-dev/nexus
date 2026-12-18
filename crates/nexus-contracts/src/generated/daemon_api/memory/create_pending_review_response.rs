@@ -11,7 +11,7 @@ pub struct CreatePendingReviewResponse {
 }
 impl CreatePendingReviewResponse {
     pub fn builder() -> builder::CreatePendingReviewResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

@@ -10,13 +10,13 @@ pub struct ReadingProgressRequest {
     ///Current scroll position in thousandths (0–10000). Must be stored as-is; clients interpret the unit.
     pub scroll_progress: i64,
     ///Volume number. Omit to use volume 1.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub volume: ::std::option::Option<::std::num::NonZeroU64>,
     pub work_id: ::std::string::String,
 }
 impl ReadingProgressRequest {
     pub fn builder() -> builder::ReadingProgressRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -38,7 +38,7 @@ pub mod builder {
                 scroll_progress: Err(
                     "no value supplied for scroll_progress".to_string(),
                 ),
-                volume: Ok(Default::default()),
+                volume: Ok(::std::default::Default::default()),
                 work_id: Err("no value supplied for work_id".to_string()),
             }
         }

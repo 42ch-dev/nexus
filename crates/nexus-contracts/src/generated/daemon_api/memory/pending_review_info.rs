@@ -12,12 +12,12 @@ pub struct PendingReviewInfo {
     pub raw_digest: ::std::string::String,
     pub session_id: ::std::string::String,
     pub task_kind: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_id: ::std::option::Option<::std::string::String>,
 }
 impl PendingReviewInfo {
     pub fn builder() -> builder::PendingReviewInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -44,7 +44,7 @@ pub mod builder {
                 raw_digest: Err("no value supplied for raw_digest".to_string()),
                 session_id: Err("no value supplied for session_id".to_string()),
                 task_kind: Err("no value supplied for task_kind".to_string()),
-                world_id: Ok(Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

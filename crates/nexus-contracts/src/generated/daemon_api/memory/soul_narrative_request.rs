@@ -12,12 +12,12 @@ pub struct SoulNarrativeRequest {
     #[serde(default)]
     pub force_regenerate: bool,
     ///Optional world scope. Absent or null = the Creator-level narrative (V1.81 behavior, world-agnostic). Present = synthesize/return the per-World narrative for that world's fragment subset; the endpoint verifies the active creator owns the world via `narrative_worlds.owner_creator_id` and rejects non-owned worlds.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_id: ::std::option::Option<::std::string::String>,
 }
 impl SoulNarrativeRequest {
     pub fn builder() -> builder::SoulNarrativeRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -35,8 +35,8 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 creator_id: Err("no value supplied for creator_id".to_string()),
-                force_regenerate: Ok(Default::default()),
-                world_id: Ok(Default::default()),
+                force_regenerate: Ok(::std::default::Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

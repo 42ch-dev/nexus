@@ -7,9 +7,9 @@
 #[serde(deny_unknown_fields)]
 pub struct UpdateKnowledgeEntryRequest {
     ///Closed author audience for holder governance. Omission preserves the stored governance columns; explicit "shared" clears both. A private audience resolves against the admitted identity: the author never supplies a holder id or a management flag.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub audience: ::std::option::Option<UpdateKnowledgeEntryRequestAudience>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub canonical_name: ::std::option::Option<UpdateKnowledgeEntryRequestCanonicalName>,
     pub expected_revision: i64,
     ///Plain UTF-8 summary stored in body.summary. Null removes the summary member; omission keeps it.
@@ -18,7 +18,7 @@ pub struct UpdateKnowledgeEntryRequest {
 }
 impl UpdateKnowledgeEntryRequest {
     pub fn builder() -> builder::UpdateKnowledgeEntryRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Closed author audience for holder governance. Omission preserves the stored governance columns; explicit "shared" clears both. A private audience resolves against the admitted identity: the author never supplies a holder id or a management flag.
@@ -47,7 +47,7 @@ for UpdateKnowledgeEntryRequestAudience {
 pub struct UpdateKnowledgeEntryRequestAudienceCharacterPrivate(::std::string::String);
 impl ::std::ops::Deref for UpdateKnowledgeEntryRequestAudienceCharacterPrivate {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -55,14 +55,6 @@ impl ::std::convert::From<UpdateKnowledgeEntryRequestAudienceCharacterPrivate>
 for ::std::string::String {
     fn from(value: UpdateKnowledgeEntryRequestAudienceCharacterPrivate) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UpdateKnowledgeEntryRequestAudienceCharacterPrivate {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str>
@@ -88,6 +80,14 @@ for UpdateKnowledgeEntryRequestAudienceCharacterPrivate {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for UpdateKnowledgeEntryRequestAudienceCharacterPrivate {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de>
 for UpdateKnowledgeEntryRequestAudienceCharacterPrivate {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
@@ -108,7 +108,7 @@ for UpdateKnowledgeEntryRequestAudienceCharacterPrivate {
 pub struct UpdateKnowledgeEntryRequestCanonicalName(::std::string::String);
 impl ::std::ops::Deref for UpdateKnowledgeEntryRequestCanonicalName {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -118,24 +118,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for UpdateKnowledgeEntryRequestCanonicalName {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for UpdateKnowledgeEntryRequestCanonicalName {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 256usize {
-            return Err("longer than 256 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 256usize {
+            return Err("longer than 256 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -147,6 +139,14 @@ for UpdateKnowledgeEntryRequestCanonicalName {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for UpdateKnowledgeEntryRequestCanonicalName {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UpdateKnowledgeEntryRequestCanonicalName {
@@ -168,21 +168,13 @@ impl<'de> ::serde::Deserialize<'de> for UpdateKnowledgeEntryRequestCanonicalName
 pub struct UpdateKnowledgeEntryRequestSummary(::std::string::String);
 impl ::std::ops::Deref for UpdateKnowledgeEntryRequestSummary {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<UpdateKnowledgeEntryRequestSummary> for ::std::string::String {
     fn from(value: UpdateKnowledgeEntryRequestSummary) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for UpdateKnowledgeEntryRequestSummary {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for UpdateKnowledgeEntryRequestSummary {
@@ -203,6 +195,14 @@ for UpdateKnowledgeEntryRequestSummary {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for UpdateKnowledgeEntryRequestSummary {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for UpdateKnowledgeEntryRequestSummary {
@@ -239,12 +239,12 @@ pub mod builder {
     impl ::std::default::Default for UpdateKnowledgeEntryRequest {
         fn default() -> Self {
             Self {
-                audience: Ok(Default::default()),
-                canonical_name: Ok(Default::default()),
+                audience: Ok(::std::default::Default::default()),
+                canonical_name: Ok(::std::default::Default::default()),
                 expected_revision: Err(
                     "no value supplied for expected_revision".to_string(),
                 ),
-                summary: Ok(Default::default()),
+                summary: Ok(::std::default::Default::default()),
             }
         }
     }

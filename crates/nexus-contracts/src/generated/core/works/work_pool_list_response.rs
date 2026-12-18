@@ -14,7 +14,7 @@ pub struct WorkPoolListResponse {
 }
 impl WorkPoolListResponse {
     pub fn builder() -> builder::WorkPoolListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

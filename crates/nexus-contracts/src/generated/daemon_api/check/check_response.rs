@@ -36,7 +36,7 @@ pub struct NexusDaemonCheckResponseErrorError {
 }
 impl NexusDaemonCheckResponseErrorError {
     pub fn builder() -> builder::NexusDaemonCheckResponseErrorError {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Spoke Finding wire shape (mirrored inline — monorepo codegen dereferences only in-repo $refs, so the spoke data/finding.schema.json shape is replicated field-for-field; no parallel runtime type, the handler round-trips nexus_spoke_adapter::Finding through JSON).
@@ -44,7 +44,7 @@ impl NexusDaemonCheckResponseErrorError {
 #[serde(deny_unknown_fields)]
 pub struct NexusDaemonCheckResponseSuccessFindingsItem {
     ///RFC 3339 UTC datetime string.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub created_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///Finding detail text.
     pub description: ::std::string::String,
@@ -54,23 +54,23 @@ pub struct NexusDaemonCheckResponseSuccessFindingsItem {
     ///Stable finding id.
     pub finding_id: ::std::string::String,
     ///Optional checker kind or category.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub kind: ::std::option::Option<::std::string::String>,
     ///Wire schema version (integer >= 1).
     pub schema_version: ::std::num::NonZeroU64,
     ///Open string. Core vocabulary (documented, not enforced): info, warning, error.
     pub severity: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub source_anchor: ::std::option::Option<
         NexusDaemonCheckResponseSuccessFindingsItemSourceAnchor,
     >,
     ///Open string. Core vocabulary (documented, not enforced): open, resolved, dismissed.
     pub status: ::std::string::String,
     ///Optional suggested remediation text.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub suggested_fix: ::std::option::Option<::std::string::String>,
     ///Optional KnowledgeEntry the finding targets.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target_entry_id: ::std::option::Option<::std::string::String>,
     ///Optional position hint within source text.
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
@@ -78,12 +78,12 @@ pub struct NexusDaemonCheckResponseSuccessFindingsItem {
     ///Short finding title.
     pub title: ::std::string::String,
     ///RFC 3339 UTC datetime string.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
 }
 impl NexusDaemonCheckResponseSuccessFindingsItem {
     pub fn builder() -> builder::NexusDaemonCheckResponseSuccessFindingsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Spoke SourceAnchor wire shape (mirrored inline).
@@ -92,20 +92,20 @@ impl NexusDaemonCheckResponseSuccessFindingsItem {
 pub struct NexusDaemonCheckResponseSuccessFindingsItemSourceAnchor {
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub extensions: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub label: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub mime_type: ::std::option::Option<::std::string::String>,
     pub schema_version: ::std::num::NonZeroU64,
     pub source_id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub span: ::std::option::Option<
         NexusDaemonCheckResponseSuccessFindingsItemSourceAnchorSpan,
     >,
 }
 impl NexusDaemonCheckResponseSuccessFindingsItemSourceAnchor {
     pub fn builder() -> builder::NexusDaemonCheckResponseSuccessFindingsItemSourceAnchor {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`NexusDaemonCheckResponseSuccessFindingsItemSourceAnchorSpan`
@@ -117,7 +117,7 @@ pub struct NexusDaemonCheckResponseSuccessFindingsItemSourceAnchorSpan {
 }
 impl NexusDaemonCheckResponseSuccessFindingsItemSourceAnchorSpan {
     pub fn builder() -> builder::NexusDaemonCheckResponseSuccessFindingsItemSourceAnchorSpan {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -139,8 +139,8 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 code: Err("no value supplied for code".to_string()),
-                details: Ok(Default::default()),
-                extensions: Ok(Default::default()),
+                details: Ok(::std::default::Default::default()),
+                extensions: Ok(::std::default::Default::default()),
                 message: Err("no value supplied for message".to_string()),
             }
         }
@@ -271,20 +271,20 @@ pub mod builder {
     impl ::std::default::Default for NexusDaemonCheckResponseSuccessFindingsItem {
         fn default() -> Self {
             Self {
-                created_at: Ok(Default::default()),
+                created_at: Ok(::std::default::Default::default()),
                 description: Err("no value supplied for description".to_string()),
-                extensions: Ok(Default::default()),
+                extensions: Ok(::std::default::Default::default()),
                 finding_id: Err("no value supplied for finding_id".to_string()),
-                kind: Ok(Default::default()),
+                kind: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 severity: Err("no value supplied for severity".to_string()),
-                source_anchor: Ok(Default::default()),
+                source_anchor: Ok(::std::default::Default::default()),
                 status: Err("no value supplied for status".to_string()),
-                suggested_fix: Ok(Default::default()),
-                target_entry_id: Ok(Default::default()),
-                text_position: Ok(Default::default()),
+                suggested_fix: Ok(::std::default::Default::default()),
+                target_entry_id: Ok(::std::default::Default::default()),
+                text_position: Ok(::std::default::Default::default()),
                 title: Err("no value supplied for title".to_string()),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -539,12 +539,12 @@ pub mod builder {
     for NexusDaemonCheckResponseSuccessFindingsItemSourceAnchor {
         fn default() -> Self {
             Self {
-                extensions: Ok(Default::default()),
-                label: Ok(Default::default()),
-                mime_type: Ok(Default::default()),
+                extensions: Ok(::std::default::Default::default()),
+                label: Ok(::std::default::Default::default()),
+                mime_type: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 source_id: Err("no value supplied for source_id".to_string()),
-                span: Ok(Default::default()),
+                span: Ok(::std::default::Default::default()),
             }
         }
     }

@@ -10,7 +10,7 @@ pub struct CoreOutboxStatus {
 }
 impl CoreOutboxStatus {
     pub fn builder() -> builder::CoreOutboxStatus {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreOutboxStatusEntriesItem`
@@ -35,7 +35,7 @@ pub struct CoreOutboxStatusEntriesItem {
 }
 impl CoreOutboxStatusEntriesItem {
     pub fn builder() -> builder::CoreOutboxStatusEntriesItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreOutboxStatusEntriesItemBundleId`
@@ -44,7 +44,7 @@ impl CoreOutboxStatusEntriesItem {
 pub struct CoreOutboxStatusEntriesItemBundleId(::std::string::String);
 impl ::std::ops::Deref for CoreOutboxStatusEntriesItemBundleId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -52,14 +52,6 @@ impl ::std::convert::From<CoreOutboxStatusEntriesItemBundleId>
 for ::std::string::String {
     fn from(value: CoreOutboxStatusEntriesItemBundleId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreOutboxStatusEntriesItemBundleId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreOutboxStatusEntriesItemBundleId {
@@ -82,6 +74,14 @@ for CoreOutboxStatusEntriesItemBundleId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreOutboxStatusEntriesItemBundleId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreOutboxStatusEntriesItemBundleId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -101,7 +101,7 @@ impl<'de> ::serde::Deserialize<'de> for CoreOutboxStatusEntriesItemBundleId {
 pub struct CoreOutboxStatusEntriesItemCreatedAt(::std::string::String);
 impl ::std::ops::Deref for CoreOutboxStatusEntriesItemCreatedAt {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -109,14 +109,6 @@ impl ::std::convert::From<CoreOutboxStatusEntriesItemCreatedAt>
 for ::std::string::String {
     fn from(value: CoreOutboxStatusEntriesItemCreatedAt) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreOutboxStatusEntriesItemCreatedAt {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreOutboxStatusEntriesItemCreatedAt {
@@ -137,6 +129,14 @@ for CoreOutboxStatusEntriesItemCreatedAt {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreOutboxStatusEntriesItemCreatedAt {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreOutboxStatusEntriesItemCreatedAt {
@@ -179,6 +179,23 @@ pub enum CoreOutboxStatusEntriesItemDeliveryState {
     #[serde(rename = "failed")]
     Failed,
 }
+impl ::std::convert::TryFrom<&str> for CoreOutboxStatusEntriesItemDeliveryState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for CoreOutboxStatusEntriesItemDeliveryState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for CoreOutboxStatusEntriesItemDeliveryState {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -207,30 +224,13 @@ impl ::std::str::FromStr for CoreOutboxStatusEntriesItemDeliveryState {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for CoreOutboxStatusEntriesItemDeliveryState {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for CoreOutboxStatusEntriesItemDeliveryState {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`CoreOutboxStatusEntriesItemIdempotencyKey`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct CoreOutboxStatusEntriesItemIdempotencyKey(::std::string::String);
 impl ::std::ops::Deref for CoreOutboxStatusEntriesItemIdempotencyKey {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -238,14 +238,6 @@ impl ::std::convert::From<CoreOutboxStatusEntriesItemIdempotencyKey>
 for ::std::string::String {
     fn from(value: CoreOutboxStatusEntriesItemIdempotencyKey) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreOutboxStatusEntriesItemIdempotencyKey {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreOutboxStatusEntriesItemIdempotencyKey {
@@ -268,6 +260,14 @@ for CoreOutboxStatusEntriesItemIdempotencyKey {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreOutboxStatusEntriesItemIdempotencyKey {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreOutboxStatusEntriesItemIdempotencyKey {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -287,7 +287,7 @@ impl<'de> ::serde::Deserialize<'de> for CoreOutboxStatusEntriesItemIdempotencyKe
 pub struct CoreOutboxStatusEntriesItemOutboxEntryId(::std::string::String);
 impl ::std::ops::Deref for CoreOutboxStatusEntriesItemOutboxEntryId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -295,14 +295,6 @@ impl ::std::convert::From<CoreOutboxStatusEntriesItemOutboxEntryId>
 for ::std::string::String {
     fn from(value: CoreOutboxStatusEntriesItemOutboxEntryId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreOutboxStatusEntriesItemOutboxEntryId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreOutboxStatusEntriesItemOutboxEntryId {
@@ -325,6 +317,14 @@ for CoreOutboxStatusEntriesItemOutboxEntryId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreOutboxStatusEntriesItemOutboxEntryId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreOutboxStatusEntriesItemOutboxEntryId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -344,24 +344,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreOutboxStatusEntriesItemOutboxEntryId
 pub struct CoreOutboxStatusEntriesItemSchemaVersion(i64);
 impl ::std::ops::Deref for CoreOutboxStatusEntriesItemSchemaVersion {
     type Target = i64;
-    fn deref(&self) -> &i64 {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreOutboxStatusEntriesItemSchemaVersion> for i64 {
     fn from(value: CoreOutboxStatusEntriesItemSchemaVersion) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreOutboxStatusEntriesItemSchemaVersion {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value
-            .parse::<i64>()
-            .map_err(|e| ::std::string::ToString::to_string(&e).into())
-            .and_then(Self::try_from)
     }
 }
 impl ::std::convert::TryFrom<i64> for CoreOutboxStatusEntriesItemSchemaVersion {
@@ -374,6 +363,17 @@ impl ::std::convert::TryFrom<i64> for CoreOutboxStatusEntriesItemSchemaVersion {
         } else {
             Ok(Self(value))
         }
+    }
+}
+impl ::std::str::FromStr for CoreOutboxStatusEntriesItemSchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value
+            .parse::<i64>()
+            .map_err(|e| ::std::string::ToString::to_string(&e).into())
+            .and_then(Self::try_from)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreOutboxStatusEntriesItemSchemaVersion {
@@ -482,14 +482,14 @@ pub mod builder {
                 idempotency_key: Err(
                     "no value supplied for idempotency_key".to_string(),
                 ),
-                last_error: Ok(Default::default()),
-                next_retry_at: Ok(Default::default()),
+                last_error: Ok(::std::default::Default::default()),
+                next_retry_at: Ok(::std::default::Default::default()),
                 outbox_entry_id: Err(
                     "no value supplied for outbox_entry_id".to_string(),
                 ),
-                retry_count: Ok(Default::default()),
+                retry_count: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
             }
         }
     }

@@ -12,7 +12,7 @@ pub struct WorldFindingsListResponse {
 }
 impl WorldFindingsListResponse {
     pub fn builder() -> builder::WorldFindingsListResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Spoke Finding wire shape (mirrored inline — same shape check-response.schema.json carries; epoch → RFC 3339 projection).
@@ -20,7 +20,7 @@ impl WorldFindingsListResponse {
 #[serde(deny_unknown_fields)]
 pub struct WorldFindingsListResponseFindingsItem {
     ///RFC 3339 UTC datetime string.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub created_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///Finding detail text.
     pub description: ::std::string::String,
@@ -30,23 +30,23 @@ pub struct WorldFindingsListResponseFindingsItem {
     ///Stable finding id.
     pub finding_id: ::std::string::String,
     ///Optional checker kind or category.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub kind: ::std::option::Option<::std::string::String>,
     ///Wire schema version (integer >= 1).
     pub schema_version: ::std::num::NonZeroU64,
     ///Open string. Core vocabulary (documented, not enforced): info, warning, error.
     pub severity: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub source_anchor: ::std::option::Option<
         WorldFindingsListResponseFindingsItemSourceAnchor,
     >,
     ///Open string. Core vocabulary (documented, not enforced): open, resolved, dismissed.
     pub status: ::std::string::String,
     ///Optional suggested remediation text.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub suggested_fix: ::std::option::Option<::std::string::String>,
     ///Optional KnowledgeEntry the finding targets.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub target_entry_id: ::std::option::Option<::std::string::String>,
     ///Optional position hint within source text.
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
@@ -54,12 +54,12 @@ pub struct WorldFindingsListResponseFindingsItem {
     ///Short finding title.
     pub title: ::std::string::String,
     ///RFC 3339 UTC datetime string.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
 }
 impl WorldFindingsListResponseFindingsItem {
     pub fn builder() -> builder::WorldFindingsListResponseFindingsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Spoke SourceAnchor wire shape (mirrored inline).
@@ -68,20 +68,20 @@ impl WorldFindingsListResponseFindingsItem {
 pub struct WorldFindingsListResponseFindingsItemSourceAnchor {
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub extensions: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub label: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub mime_type: ::std::option::Option<::std::string::String>,
     pub schema_version: ::std::num::NonZeroU64,
     pub source_id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub span: ::std::option::Option<
         WorldFindingsListResponseFindingsItemSourceAnchorSpan,
     >,
 }
 impl WorldFindingsListResponseFindingsItemSourceAnchor {
     pub fn builder() -> builder::WorldFindingsListResponseFindingsItemSourceAnchor {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`WorldFindingsListResponseFindingsItemSourceAnchorSpan`
@@ -93,7 +93,7 @@ pub struct WorldFindingsListResponseFindingsItemSourceAnchorSpan {
 }
 impl WorldFindingsListResponseFindingsItemSourceAnchorSpan {
     pub fn builder() -> builder::WorldFindingsListResponseFindingsItemSourceAnchorSpan {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -212,20 +212,20 @@ pub mod builder {
     impl ::std::default::Default for WorldFindingsListResponseFindingsItem {
         fn default() -> Self {
             Self {
-                created_at: Ok(Default::default()),
+                created_at: Ok(::std::default::Default::default()),
                 description: Err("no value supplied for description".to_string()),
-                extensions: Ok(Default::default()),
+                extensions: Ok(::std::default::Default::default()),
                 finding_id: Err("no value supplied for finding_id".to_string()),
-                kind: Ok(Default::default()),
+                kind: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 severity: Err("no value supplied for severity".to_string()),
-                source_anchor: Ok(Default::default()),
+                source_anchor: Ok(::std::default::Default::default()),
                 status: Err("no value supplied for status".to_string()),
-                suggested_fix: Ok(Default::default()),
-                target_entry_id: Ok(Default::default()),
-                text_position: Ok(Default::default()),
+                suggested_fix: Ok(::std::default::Default::default()),
+                target_entry_id: Ok(::std::default::Default::default()),
+                text_position: Ok(::std::default::Default::default()),
                 title: Err("no value supplied for title".to_string()),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -479,12 +479,12 @@ pub mod builder {
     impl ::std::default::Default for WorldFindingsListResponseFindingsItemSourceAnchor {
         fn default() -> Self {
             Self {
-                extensions: Ok(Default::default()),
-                label: Ok(Default::default()),
-                mime_type: Ok(Default::default()),
+                extensions: Ok(::std::default::Default::default()),
+                label: Ok(::std::default::Default::default()),
+                mime_type: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 source_id: Err("no value supplied for source_id".to_string()),
-                span: Ok(Default::default()),
+                span: Ok(::std::default::Default::default()),
             }
         }
     }

@@ -11,7 +11,7 @@ pub struct SyncCommand {
     ///Normalized business action type
     pub command_type: SyncCommandCommandType,
     ///ISO 8601 / RFC 3339 UTC datetime string
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub completed_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///ISO 8601 / RFC 3339 UTC datetime string
     pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
@@ -23,12 +23,12 @@ pub struct SyncCommand {
     #[serde(default = "defaults::default_bool::<true>")]
     pub output_manuscript: bool,
     ///User who requested the command
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub requested_by: ::std::option::Option<SyncCommandRequestedBy>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
     ///ISO 8601 / RFC 3339 UTC datetime string
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub started_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///Command execution status
     pub status: SyncCommandStatus,
@@ -39,7 +39,7 @@ pub struct SyncCommand {
 }
 impl SyncCommand {
     pub fn builder() -> builder::SyncCommand {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///SyncCommand ID (prefix: 'cmd_')
@@ -48,21 +48,13 @@ impl SyncCommand {
 pub struct SyncCommandCommandId(::std::string::String);
 impl ::std::ops::Deref for SyncCommandCommandId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SyncCommandCommandId> for ::std::string::String {
     fn from(value: SyncCommandCommandId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SyncCommandCommandId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SyncCommandCommandId {
@@ -84,6 +76,14 @@ impl ::std::convert::TryFrom<::std::string::String> for SyncCommandCommandId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for SyncCommandCommandId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SyncCommandCommandId {
@@ -128,6 +128,22 @@ pub enum SyncCommandCommandType {
     #[serde(rename = "publish_story")]
     PublishStory,
 }
+impl ::std::convert::TryFrom<&str> for SyncCommandCommandType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SyncCommandCommandType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for SyncCommandCommandType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -158,43 +174,19 @@ impl ::std::str::FromStr for SyncCommandCommandType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for SyncCommandCommandType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for SyncCommandCommandType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Creator ID (prefix: 'ctr_')
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct SyncCommandCreatorId(::std::string::String);
 impl ::std::ops::Deref for SyncCommandCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SyncCommandCreatorId> for ::std::string::String {
     fn from(value: SyncCommandCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SyncCommandCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SyncCommandCreatorId {
@@ -216,6 +208,14 @@ impl ::std::convert::TryFrom<::std::string::String> for SyncCommandCreatorId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for SyncCommandCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SyncCommandCreatorId {
@@ -254,6 +254,22 @@ pub enum SyncCommandOrigin {
     #[serde(rename = "system")]
     System,
 }
+impl ::std::convert::TryFrom<&str> for SyncCommandOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SyncCommandOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for SyncCommandOrigin {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -278,43 +294,19 @@ impl ::std::str::FromStr for SyncCommandOrigin {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for SyncCommandOrigin {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for SyncCommandOrigin {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///User who requested the command
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct SyncCommandRequestedBy(::std::string::String);
 impl ::std::ops::Deref for SyncCommandRequestedBy {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SyncCommandRequestedBy> for ::std::string::String {
     fn from(value: SyncCommandRequestedBy) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SyncCommandRequestedBy {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SyncCommandRequestedBy {
@@ -336,6 +328,14 @@ impl ::std::convert::TryFrom<::std::string::String> for SyncCommandRequestedBy {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for SyncCommandRequestedBy {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SyncCommandRequestedBy {
@@ -376,6 +376,22 @@ pub enum SyncCommandStatus {
     #[serde(rename = "cancelled")]
     Cancelled,
 }
+impl ::std::convert::TryFrom<&str> for SyncCommandStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SyncCommandStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for SyncCommandStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -402,43 +418,19 @@ impl ::std::str::FromStr for SyncCommandStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for SyncCommandStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for SyncCommandStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Workspace ID (prefix: 'wrk_')
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct SyncCommandWorkspaceId(::std::string::String);
 impl ::std::ops::Deref for SyncCommandWorkspaceId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SyncCommandWorkspaceId> for ::std::string::String {
     fn from(value: SyncCommandWorkspaceId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SyncCommandWorkspaceId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SyncCommandWorkspaceId {
@@ -462,6 +454,14 @@ impl ::std::convert::TryFrom<::std::string::String> for SyncCommandWorkspaceId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for SyncCommandWorkspaceId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for SyncCommandWorkspaceId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -481,21 +481,13 @@ impl<'de> ::serde::Deserialize<'de> for SyncCommandWorkspaceId {
 pub struct SyncCommandWorldId(::std::string::String);
 impl ::std::ops::Deref for SyncCommandWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<SyncCommandWorldId> for ::std::string::String {
     fn from(value: SyncCommandWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SyncCommandWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SyncCommandWorldId {
@@ -517,6 +509,14 @@ impl ::std::convert::TryFrom<::std::string::String> for SyncCommandWorldId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for SyncCommandWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SyncCommandWorldId {
@@ -585,14 +585,14 @@ pub mod builder {
             Self {
                 command_id: Err("no value supplied for command_id".to_string()),
                 command_type: Err("no value supplied for command_type".to_string()),
-                completed_at: Ok(Default::default()),
+                completed_at: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
                 origin: Err("no value supplied for origin".to_string()),
                 output_manuscript: Ok(super::defaults::default_bool::<true>()),
-                requested_by: Ok(Default::default()),
+                requested_by: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
-                started_at: Ok(Default::default()),
+                started_at: Ok(::std::default::Default::default()),
                 status: Err("no value supplied for status".to_string()),
                 workspace_id: Err("no value supplied for workspace_id".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),

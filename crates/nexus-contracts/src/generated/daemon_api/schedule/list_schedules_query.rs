@@ -7,24 +7,24 @@
 #[serde(deny_unknown_fields)]
 pub struct ListSchedulesQuery {
     ///Filter by creator ID.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub creator_id: ::std::option::Option<::std::string::String>,
     ///Opaque pagination cursor returned by the previous response's `pagination.next_cursor`.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
     ///Maximum number of items to return.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
     ///Comma-separated sort terms. Allowed keys: `created_at` (default), `updated_at`, `status`, `preset_id`, `label`. Prefix `-` for descending.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub sort: ::std::option::Option<::std::string::String>,
     ///Filter by schedule status.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<::std::string::String>,
 }
 impl ListSchedulesQuery {
     pub fn builder() -> builder::ListSchedulesQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -52,11 +52,11 @@ pub mod builder {
     impl ::std::default::Default for ListSchedulesQuery {
         fn default() -> Self {
             Self {
-                creator_id: Ok(Default::default()),
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
-                sort: Ok(Default::default()),
-                status: Ok(Default::default()),
+                creator_id: Ok(::std::default::Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
+                sort: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
             }
         }
     }

@@ -10,7 +10,7 @@ pub struct ScaffoldPresetRequest {
 }
 impl ScaffoldPresetRequest {
     pub fn builder() -> builder::ScaffoldPresetRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

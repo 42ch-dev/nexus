@@ -14,7 +14,7 @@ pub struct AtomCounts {
 }
 impl AtomCounts {
     pub fn builder() -> builder::AtomCounts {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ImportDetail`
@@ -25,12 +25,12 @@ pub struct ImportDetail {
     pub kind: ImportDetailKind,
     pub outcome: ImportDetailOutcome,
     ///Optional human-readable reason (e.g. why rejected, skipped or quarantined).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub reason: ::std::option::Option<::std::string::String>,
 }
 impl ImportDetail {
     pub fn builder() -> builder::ImportDetail {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ImportDetailKind`
@@ -52,6 +52,22 @@ pub enum ImportDetailKind {
     #[serde(rename = "relation")]
     Relation,
 }
+impl ::std::convert::TryFrom<&str> for ImportDetailKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ImportDetailKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ImportDetailKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -70,22 +86,6 @@ impl ::std::str::FromStr for ImportDetailKind {
             "relation" => Ok(Self::Relation),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ImportDetailKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ImportDetailKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///`ImportDetailOutcome`
@@ -113,6 +113,22 @@ pub enum ImportDetailOutcome {
     #[serde(rename = "overwritten")]
     Overwritten,
 }
+impl ::std::convert::TryFrom<&str> for ImportDetailOutcome {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ImportDetailOutcome {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ImportDetailOutcome {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -139,22 +155,6 @@ impl ::std::str::FromStr for ImportDetailOutcome {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ImportDetailOutcome {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ImportDetailOutcome {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Response for POST /v1/daemon/worlds/:world_id/kb/pack/import (V1.152 P0 DF-77). Per-atom-type summary counts plus a details list, the quarantined atoms of an import run (v1.191 P1 T10) and the bounded payload of the read-only review arm. On the review arm the counts are zero and `details` is empty; the batch's atoms are in `review`.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -166,12 +166,12 @@ pub struct PackImportResponse {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub quarantined: ::std::vec::Vec<PackImportResponseQuarantinedItem>,
     pub relations: PackImportResponseRelations,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub review: ::std::option::Option<PackImportResponseReview>,
 }
 impl PackImportResponse {
     pub fn builder() -> builder::PackImportResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`PackImportResponseDetailsItem`
@@ -182,12 +182,12 @@ pub struct PackImportResponseDetailsItem {
     pub kind: PackImportResponseDetailsItemKind,
     pub outcome: PackImportResponseDetailsItemOutcome,
     ///Optional human-readable reason (e.g. why rejected, skipped or quarantined).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub reason: ::std::option::Option<::std::string::String>,
 }
 impl PackImportResponseDetailsItem {
     pub fn builder() -> builder::PackImportResponseDetailsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`PackImportResponseDetailsItemKind`
@@ -209,6 +209,23 @@ pub enum PackImportResponseDetailsItemKind {
     #[serde(rename = "relation")]
     Relation,
 }
+impl ::std::convert::TryFrom<&str> for PackImportResponseDetailsItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for PackImportResponseDetailsItemKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for PackImportResponseDetailsItemKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -227,23 +244,6 @@ impl ::std::str::FromStr for PackImportResponseDetailsItemKind {
             "relation" => Ok(Self::Relation),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for PackImportResponseDetailsItemKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for PackImportResponseDetailsItemKind {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///`PackImportResponseDetailsItemOutcome`
@@ -271,6 +271,23 @@ pub enum PackImportResponseDetailsItemOutcome {
     #[serde(rename = "overwritten")]
     Overwritten,
 }
+impl ::std::convert::TryFrom<&str> for PackImportResponseDetailsItemOutcome {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for PackImportResponseDetailsItemOutcome {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for PackImportResponseDetailsItemOutcome {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -297,23 +314,6 @@ impl ::std::str::FromStr for PackImportResponseDetailsItemOutcome {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for PackImportResponseDetailsItemOutcome {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for PackImportResponseDetailsItemOutcome {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Entry-level counts.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -326,7 +326,7 @@ pub struct PackImportResponseEntries {
 }
 impl PackImportResponseEntries {
     pub fn builder() -> builder::PackImportResponseEntries {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`PackImportResponseQuarantinedItem`
@@ -350,7 +350,7 @@ pub struct PackImportResponseQuarantinedItem {
 }
 impl PackImportResponseQuarantinedItem {
     pub fn builder() -> builder::PackImportResponseQuarantinedItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Why the atom is held: its foreign holder id is unmapped, or its disclosure is outside the native vocabulary.
@@ -372,6 +372,23 @@ pub enum PackImportResponseQuarantinedItemReason {
     #[serde(rename = "unknown_disclosure")]
     UnknownDisclosure,
 }
+impl ::std::convert::TryFrom<&str> for PackImportResponseQuarantinedItemReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for PackImportResponseQuarantinedItemReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for PackImportResponseQuarantinedItemReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -392,23 +409,6 @@ impl ::std::str::FromStr for PackImportResponseQuarantinedItemReason {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for PackImportResponseQuarantinedItemReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for PackImportResponseQuarantinedItemReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Relation-level counts.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -421,7 +421,7 @@ pub struct PackImportResponseRelations {
 }
 impl PackImportResponseRelations {
     pub fn builder() -> builder::PackImportResponseRelations {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Present on the read-only review arm: one import batch's bounded quarantined atoms with their immutable original KE JSON.
@@ -436,14 +436,14 @@ pub struct PackImportResponseReview {
 }
 impl PackImportResponseReview {
     pub fn builder() -> builder::PackImportResponseReview {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`PackImportResponseReviewAtomsItem`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PackImportResponseReviewAtomsItem {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub batch_id: ::std::option::Option<::std::string::String>,
     pub entry_id: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -457,7 +457,7 @@ pub struct PackImportResponseReviewAtomsItem {
 }
 impl PackImportResponseReviewAtomsItem {
     pub fn builder() -> builder::PackImportResponseReviewAtomsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`PackImportResponseReviewAtomsItemReason`
@@ -479,6 +479,23 @@ pub enum PackImportResponseReviewAtomsItemReason {
     #[serde(rename = "unknown_disclosure")]
     UnknownDisclosure,
 }
+impl ::std::convert::TryFrom<&str> for PackImportResponseReviewAtomsItemReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for PackImportResponseReviewAtomsItemReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for PackImportResponseReviewAtomsItemReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -497,23 +514,6 @@ impl ::std::str::FromStr for PackImportResponseReviewAtomsItemReason {
             "unknown_disclosure" => Ok(Self::UnknownDisclosure),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for PackImportResponseReviewAtomsItemReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for PackImportResponseReviewAtomsItemReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///`QuarantinedAtom`
@@ -537,7 +537,7 @@ pub struct QuarantinedAtom {
 }
 impl QuarantinedAtom {
     pub fn builder() -> builder::QuarantinedAtom {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Why the atom is held: its foreign holder id is unmapped, or its disclosure is outside the native vocabulary.
@@ -559,6 +559,22 @@ pub enum QuarantinedAtomReason {
     #[serde(rename = "unknown_disclosure")]
     UnknownDisclosure,
 }
+impl ::std::convert::TryFrom<&str> for QuarantinedAtomReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for QuarantinedAtomReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for QuarantinedAtomReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -579,22 +595,6 @@ impl ::std::str::FromStr for QuarantinedAtomReason {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for QuarantinedAtomReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for QuarantinedAtomReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///`ReviewBatch`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -607,14 +607,14 @@ pub struct ReviewBatch {
 }
 impl ReviewBatch {
     pub fn builder() -> builder::ReviewBatch {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ReviewBatchAtomsItem`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewBatchAtomsItem {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub batch_id: ::std::option::Option<::std::string::String>,
     pub entry_id: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -628,7 +628,7 @@ pub struct ReviewBatchAtomsItem {
 }
 impl ReviewBatchAtomsItem {
     pub fn builder() -> builder::ReviewBatchAtomsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ReviewBatchAtomsItemReason`
@@ -650,6 +650,22 @@ pub enum ReviewBatchAtomsItemReason {
     #[serde(rename = "unknown_disclosure")]
     UnknownDisclosure,
 }
+impl ::std::convert::TryFrom<&str> for ReviewBatchAtomsItemReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewBatchAtomsItemReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ReviewBatchAtomsItemReason {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -668,22 +684,6 @@ impl ::std::str::FromStr for ReviewBatchAtomsItemReason {
             "unknown_disclosure" => Ok(Self::UnknownDisclosure),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ReviewBatchAtomsItemReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ReviewBatchAtomsItemReason {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -813,7 +813,7 @@ pub mod builder {
                 id: Err("no value supplied for id".to_string()),
                 kind: Err("no value supplied for kind".to_string()),
                 outcome: Err("no value supplied for outcome".to_string()),
-                reason: Ok(Default::default()),
+                reason: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -912,9 +912,9 @@ pub mod builder {
             Self {
                 details: Err("no value supplied for details".to_string()),
                 entries: Err("no value supplied for entries".to_string()),
-                quarantined: Ok(Default::default()),
+                quarantined: Ok(::std::default::Default::default()),
                 relations: Err("no value supplied for relations".to_string()),
-                review: Ok(Default::default()),
+                review: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -1031,7 +1031,7 @@ pub mod builder {
                 id: Err("no value supplied for id".to_string()),
                 kind: Err("no value supplied for kind".to_string()),
                 outcome: Err("no value supplied for outcome".to_string()),
-                reason: Ok(Default::default()),
+                reason: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -1238,8 +1238,8 @@ pub mod builder {
             Self {
                 batch_id: Err("no value supplied for batch_id".to_string()),
                 entry_id: Err("no value supplied for entry_id".to_string()),
-                original_disclosure: Ok(Default::default()),
-                original_owner: Ok(Default::default()),
+                original_disclosure: Ok(::std::default::Default::default()),
+                original_owner: Ok(::std::default::Default::default()),
                 quarantine_id: Err("no value supplied for quarantine_id".to_string()),
                 reason: Err("no value supplied for reason".to_string()),
             }
@@ -1566,11 +1566,11 @@ pub mod builder {
     impl ::std::default::Default for PackImportResponseReviewAtomsItem {
         fn default() -> Self {
             Self {
-                batch_id: Ok(Default::default()),
+                batch_id: Ok(::std::default::Default::default()),
                 entry_id: Err("no value supplied for entry_id".to_string()),
-                original_disclosure: Ok(Default::default()),
+                original_disclosure: Ok(::std::default::Default::default()),
                 original_entry: Err("no value supplied for original_entry".to_string()),
-                original_owner: Ok(Default::default()),
+                original_owner: Ok(::std::default::Default::default()),
                 quarantine_id: Err("no value supplied for quarantine_id".to_string()),
                 reason: Err("no value supplied for reason".to_string()),
             }
@@ -1721,8 +1721,8 @@ pub mod builder {
             Self {
                 batch_id: Err("no value supplied for batch_id".to_string()),
                 entry_id: Err("no value supplied for entry_id".to_string()),
-                original_disclosure: Ok(Default::default()),
-                original_owner: Ok(Default::default()),
+                original_disclosure: Ok(::std::default::Default::default()),
+                original_owner: Ok(::std::default::Default::default()),
                 quarantine_id: Err("no value supplied for quarantine_id".to_string()),
                 reason: Err("no value supplied for reason".to_string()),
             }
@@ -1935,11 +1935,11 @@ pub mod builder {
     impl ::std::default::Default for ReviewBatchAtomsItem {
         fn default() -> Self {
             Self {
-                batch_id: Ok(Default::default()),
+                batch_id: Ok(::std::default::Default::default()),
                 entry_id: Err("no value supplied for entry_id".to_string()),
-                original_disclosure: Ok(Default::default()),
+                original_disclosure: Ok(::std::default::Default::default()),
                 original_entry: Err("no value supplied for original_entry".to_string()),
-                original_owner: Ok(Default::default()),
+                original_owner: Ok(::std::default::Default::default()),
                 quarantine_id: Err("no value supplied for quarantine_id".to_string()),
                 reason: Err("no value supplied for reason".to_string()),
             }

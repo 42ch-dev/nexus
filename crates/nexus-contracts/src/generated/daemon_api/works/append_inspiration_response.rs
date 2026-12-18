@@ -11,7 +11,7 @@ pub struct AppendInspirationResponse {
 }
 impl AppendInspirationResponse {
     pub fn builder() -> builder::AppendInspirationResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

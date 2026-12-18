@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct PackExportRequest {
     ///Optional modules.pack.description.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub description: ::std::option::Option<::std::string::String>,
     ///Include source_anchors in the export response envelope.
     #[serde(default)]
@@ -19,15 +19,15 @@ pub struct PackExportRequest {
     #[serde(default)]
     pub include_owned_private: bool,
     ///Override modules.pack.version (default: 0.1.0).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub pack_version: ::std::option::Option<::std::string::String>,
     ///Override modules.pack.title (default: World title).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub title: ::std::option::Option<::std::string::String>,
 }
 impl PackExportRequest {
     pub fn builder() -> builder::PackExportRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -53,12 +53,12 @@ pub mod builder {
     impl ::std::default::Default for PackExportRequest {
         fn default() -> Self {
             Self {
-                description: Ok(Default::default()),
-                include_anchors: Ok(Default::default()),
-                include_deprecated: Ok(Default::default()),
-                include_owned_private: Ok(Default::default()),
-                pack_version: Ok(Default::default()),
-                title: Ok(Default::default()),
+                description: Ok(::std::default::Default::default()),
+                include_anchors: Ok(::std::default::Default::default()),
+                include_deprecated: Ok(::std::default::Default::default()),
+                include_owned_private: Ok(::std::default::Default::default()),
+                pack_version: Ok(::std::default::Default::default()),
+                title: Ok(::std::default::Default::default()),
             }
         }
     }

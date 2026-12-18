@@ -11,22 +11,22 @@ pub struct ListFindingsResponse {
 }
 impl ListFindingsResponse {
     pub fn builder() -> builder::ListFindingsResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Response for GET /v1/daemon/works/{work_id}/findings/{finding_id} and create/update responses.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusFindingDetailResponse {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub chapter: ::std::option::Option<i64>,
     pub created_at: i64,
     pub description: ::std::string::String,
     pub finding_id: ::std::string::String,
     pub kind: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub routing_hint: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub rule_suggestion: ::std::option::Option<::std::string::String>,
     pub severity: ::std::string::String,
     pub status: ::std::string::String,
@@ -37,7 +37,7 @@ pub struct NexusFindingDetailResponse {
 }
 impl NexusFindingDetailResponse {
     pub fn builder() -> builder::NexusFindingDetailResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Cursor-based pagination metadata.
@@ -48,12 +48,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -153,13 +153,13 @@ pub mod builder {
     impl ::std::default::Default for NexusFindingDetailResponse {
         fn default() -> Self {
             Self {
-                chapter: Ok(Default::default()),
+                chapter: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 description: Err("no value supplied for description".to_string()),
                 finding_id: Err("no value supplied for finding_id".to_string()),
                 kind: Err("no value supplied for kind".to_string()),
-                routing_hint: Ok(Default::default()),
-                rule_suggestion: Ok(Default::default()),
+                routing_hint: Ok(::std::default::Default::default()),
+                rule_suggestion: Ok(::std::default::Default::default()),
                 severity: Err("no value supplied for severity".to_string()),
                 status: Err("no value supplied for status".to_string()),
                 target_executor: Err(
@@ -380,7 +380,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }

@@ -7,9 +7,9 @@
 #[serde(deny_unknown_fields)]
 pub struct MemoryWebListRequest {
     ///Opaque pagination cursor
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<::std::num::NonZeroU64>,
     ///Filter by MemoryItem.memory_kind when set
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
@@ -27,7 +27,7 @@ pub struct MemoryWebListRequest {
 }
 impl MemoryWebListRequest {
     pub fn builder() -> builder::MemoryWebListRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Memory content kind (data-model-v1.md §5.8, ADR-001)
@@ -63,6 +63,23 @@ pub enum MemoryWebListRequestMemoryKindsItem {
     #[serde(rename = "custom")]
     Custom,
 }
+impl ::std::convert::TryFrom<&str> for MemoryWebListRequestMemoryKindsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for MemoryWebListRequestMemoryKindsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for MemoryWebListRequestMemoryKindsItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -97,23 +114,6 @@ impl ::std::str::FromStr for MemoryWebListRequestMemoryKindsItem {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for MemoryWebListRequestMemoryKindsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for MemoryWebListRequestMemoryKindsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///MemoryItem type (data-model-v1.md §5.8)
 #[derive(
     ::serde::Deserialize,
@@ -134,6 +134,23 @@ pub enum MemoryWebListRequestMemoryTypesItem {
     Working,
     #[serde(rename = "experience")]
     Experience,
+}
+impl ::std::convert::TryFrom<&str> for MemoryWebListRequestMemoryTypesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for MemoryWebListRequestMemoryTypesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for MemoryWebListRequestMemoryTypesItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -157,23 +174,6 @@ impl ::std::str::FromStr for MemoryWebListRequestMemoryTypesItem {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for MemoryWebListRequestMemoryTypesItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for MemoryWebListRequestMemoryTypesItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Memory status (data-model-v1.md §5.8)
 #[derive(
     ::serde::Deserialize,
@@ -194,6 +194,23 @@ pub enum MemoryWebListRequestStatusesItem {
     Superseded,
     #[serde(rename = "archived")]
     Archived,
+}
+impl ::std::convert::TryFrom<&str> for MemoryWebListRequestStatusesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for MemoryWebListRequestStatusesItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for MemoryWebListRequestStatusesItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -217,44 +234,19 @@ impl ::std::str::FromStr for MemoryWebListRequestStatusesItem {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for MemoryWebListRequestStatusesItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for MemoryWebListRequestStatusesItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///World ID (prefix: 'wld_')
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct MemoryWebListRequestWorldId(::std::string::String);
 impl ::std::ops::Deref for MemoryWebListRequestWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<MemoryWebListRequestWorldId> for ::std::string::String {
     fn from(value: MemoryWebListRequestWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for MemoryWebListRequestWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for MemoryWebListRequestWorldId {
@@ -276,6 +268,14 @@ impl ::std::convert::TryFrom<::std::string::String> for MemoryWebListRequestWorl
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for MemoryWebListRequestWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for MemoryWebListRequestWorldId {
@@ -327,12 +327,12 @@ pub mod builder {
     impl ::std::default::Default for MemoryWebListRequest {
         fn default() -> Self {
             Self {
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
-                memory_kinds: Ok(Default::default()),
-                memory_types: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
+                memory_kinds: Ok(::std::default::Default::default()),
+                memory_types: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
-                statuses: Ok(Default::default()),
+                statuses: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

@@ -10,14 +10,14 @@ pub struct ExploreFeedResponse {
     ///True when additional pages may exist
     pub has_more: bool,
     ///Opaque cursor for the next page; omit or null when not available
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
 }
 impl ExploreFeedResponse {
     pub fn builder() -> builder::ExploreFeedResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Single browse/search result row for Explore read APIs (platform contract; plan 16 slice).
@@ -29,17 +29,17 @@ pub struct NexusExploreHit {
     ///Discriminator for entity_id interpretation
     pub hit_type: NexusExploreHitHitType,
     ///Secondary line (e.g. persona snippet)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub subtitle: ::std::option::Option<::std::string::String>,
     ///Primary display label
     pub title: ::std::string::String,
     ///Effective visibility when exposed by Explore
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub visibility: ::std::option::Option<NexusExploreHitVisibility>,
 }
 impl NexusExploreHit {
     pub fn builder() -> builder::NexusExploreHit {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Discriminator for entity_id interpretation
@@ -65,6 +65,22 @@ pub enum NexusExploreHitHitType {
     #[serde(rename = "other")]
     Other,
 }
+impl ::std::convert::TryFrom<&str> for NexusExploreHitHitType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusExploreHitHitType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusExploreHitHitType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -89,22 +105,6 @@ impl ::std::str::FromStr for NexusExploreHitHitType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for NexusExploreHitHitType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusExploreHitHitType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Effective visibility when exposed by Explore
 #[derive(
     ::serde::Deserialize,
@@ -126,6 +126,22 @@ pub enum NexusExploreHitVisibility {
     #[serde(rename = "public")]
     Public,
 }
+impl ::std::convert::TryFrom<&str> for NexusExploreHitVisibility {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for NexusExploreHitVisibility {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for NexusExploreHitVisibility {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -146,22 +162,6 @@ impl ::std::str::FromStr for NexusExploreHitVisibility {
             "public" => Ok(Self::Public),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for NexusExploreHitVisibility {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for NexusExploreHitVisibility {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -187,7 +187,7 @@ pub mod builder {
             Self {
                 entries: Err("no value supplied for entries".to_string()),
                 has_more: Err("no value supplied for has_more".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
             }
         }
@@ -287,9 +287,9 @@ pub mod builder {
             Self {
                 entity_id: Err("no value supplied for entity_id".to_string()),
                 hit_type: Err("no value supplied for hit_type".to_string()),
-                subtitle: Ok(Default::default()),
+                subtitle: Ok(::std::default::Default::default()),
                 title: Err("no value supplied for title".to_string()),
-                visibility: Ok(Default::default()),
+                visibility: Ok(::std::default::Default::default()),
             }
         }
     }

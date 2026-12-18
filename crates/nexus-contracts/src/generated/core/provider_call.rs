@@ -17,7 +17,7 @@ pub struct ProviderCall {
 }
 impl ProviderCall {
     pub fn builder() -> builder::ProviderCall {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ProviderCallMethod`
@@ -45,6 +45,22 @@ pub enum ProviderCallMethod {
     #[serde(rename = "shutdown")]
     Shutdown,
 }
+impl ::std::convert::TryFrom<&str> for ProviderCallMethod {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ProviderCallMethod {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ProviderCallMethod {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -69,22 +85,6 @@ impl ::std::str::FromStr for ProviderCallMethod {
             "shutdown" => Ok(Self::Shutdown),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ProviderCallMethod {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ProviderCallMethod {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -112,10 +112,10 @@ pub mod builder {
             Self {
                 deadline_ms: Err("no value supplied for deadline_ms".to_string()),
                 method: Err("no value supplied for method".to_string()),
-                operation_id: Ok(Default::default()),
+                operation_id: Ok(::std::default::Default::default()),
                 payload: Err("no value supplied for payload".to_string()),
                 request_id: Err("no value supplied for request_id".to_string()),
-                session_id: Ok(Default::default()),
+                session_id: Ok(::std::default::Default::default()),
             }
         }
     }

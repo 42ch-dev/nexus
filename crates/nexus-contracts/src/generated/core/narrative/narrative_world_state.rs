@@ -6,19 +6,19 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NarrativeWorldState {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub canon_revision: ::std::option::Option<u64>,
     pub created_at: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub current_time_pointer: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub current_timeline_head_id: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub fork_branch_id: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub forked_from_event_id: ::std::option::Option<::std::string::String>,
     pub is_fork: bool,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub parent_world_id: ::std::option::Option<::std::string::String>,
     pub slug: ::std::string::String,
     pub status: ::std::string::String,
@@ -27,7 +27,7 @@ pub struct NarrativeWorldState {
 }
 impl NarrativeWorldState {
     pub fn builder() -> builder::NarrativeWorldState {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -68,14 +68,14 @@ pub mod builder {
     impl ::std::default::Default for NarrativeWorldState {
         fn default() -> Self {
             Self {
-                canon_revision: Ok(Default::default()),
+                canon_revision: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
-                current_time_pointer: Ok(Default::default()),
-                current_timeline_head_id: Ok(Default::default()),
-                fork_branch_id: Ok(Default::default()),
-                forked_from_event_id: Ok(Default::default()),
+                current_time_pointer: Ok(::std::default::Default::default()),
+                current_timeline_head_id: Ok(::std::default::Default::default()),
+                fork_branch_id: Ok(::std::default::Default::default()),
+                forked_from_event_id: Ok(::std::default::Default::default()),
                 is_fork: Err("no value supplied for is_fork".to_string()),
-                parent_world_id: Ok(Default::default()),
+                parent_world_id: Ok(::std::default::Default::default()),
                 slug: Err("no value supplied for slug".to_string()),
                 status: Err("no value supplied for status".to_string()),
                 title: Err("no value supplied for title".to_string()),

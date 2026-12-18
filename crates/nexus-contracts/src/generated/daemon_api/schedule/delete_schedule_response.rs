@@ -10,7 +10,7 @@ pub struct DeleteScheduleResponse {
 }
 impl DeleteScheduleResponse {
     pub fn builder() -> builder::DeleteScheduleResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

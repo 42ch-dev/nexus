@@ -14,7 +14,7 @@ pub struct PresetProfileLanes {
 }
 impl PresetProfileLanes {
     pub fn builder() -> builder::PresetProfileLanes {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

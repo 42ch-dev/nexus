@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct WorkPoolEntry {
     pub entry_id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub note: ::std::option::Option<::std::string::String>,
     pub promoted_at: ::std::string::String,
     pub status: ::std::string::String,
@@ -16,7 +16,7 @@ pub struct WorkPoolEntry {
 }
 impl WorkPoolEntry {
     pub fn builder() -> builder::WorkPoolEntry {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -37,7 +37,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 entry_id: Err("no value supplied for entry_id".to_string()),
-                note: Ok(Default::default()),
+                note: Ok(::std::default::Default::default()),
                 promoted_at: Err("no value supplied for promoted_at".to_string()),
                 status: Err("no value supplied for status".to_string()),
                 title: Err("no value supplied for title".to_string()),

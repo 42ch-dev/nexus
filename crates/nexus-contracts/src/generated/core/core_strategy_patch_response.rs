@@ -15,7 +15,7 @@ pub struct CoreStrategyPatchResponse {
 }
 impl CoreStrategyPatchResponse {
     pub fn builder() -> builder::CoreStrategyPatchResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`CoreStrategyPatchResponseValidationSummary`
@@ -29,7 +29,7 @@ pub struct CoreStrategyPatchResponseValidationSummary {
 }
 impl CoreStrategyPatchResponseValidationSummary {
     pub fn builder() -> builder::CoreStrategyPatchResponseValidationSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -53,7 +53,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 new_revision: Err("no value supplied for new_revision".to_string()),
-                side_effects: Ok(Default::default()),
+                side_effects: Ok(::std::default::Default::default()),
                 validation_summary: Err(
                     "no value supplied for validation_summary".to_string(),
                 ),

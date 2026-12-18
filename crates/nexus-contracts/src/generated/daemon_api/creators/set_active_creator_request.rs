@@ -10,7 +10,7 @@ pub struct SetActiveCreatorRequest {
 }
 impl SetActiveCreatorRequest {
     pub fn builder() -> builder::SetActiveCreatorRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

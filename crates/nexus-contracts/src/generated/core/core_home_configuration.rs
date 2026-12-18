@@ -19,7 +19,7 @@ pub struct CoreHomeConfiguration {
 }
 impl CoreHomeConfiguration {
     pub fn builder() -> builder::CoreHomeConfiguration {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Resolved .nexus42 home root (home-layout appends it exactly once).
@@ -28,21 +28,13 @@ impl CoreHomeConfiguration {
 pub struct CoreHomeConfigurationNexusHome(::std::string::String);
 impl ::std::ops::Deref for CoreHomeConfigurationNexusHome {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreHomeConfigurationNexusHome> for ::std::string::String {
     fn from(value: CoreHomeConfigurationNexusHome) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreHomeConfigurationNexusHome {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreHomeConfigurationNexusHome {
@@ -64,6 +56,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreHomeConfigurationNex
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreHomeConfigurationNexusHome {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreHomeConfigurationNexusHome {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -83,21 +83,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreHomeConfigurationNexusHome {
 pub struct CoreHomeConfigurationUserHome(::std::string::String);
 impl ::std::ops::Deref for CoreHomeConfigurationUserHome {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreHomeConfigurationUserHome> for ::std::string::String {
     fn from(value: CoreHomeConfigurationUserHome) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreHomeConfigurationUserHome {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreHomeConfigurationUserHome {
@@ -117,6 +109,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreHomeConfigurationUse
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreHomeConfigurationUserHome {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreHomeConfigurationUserHome {

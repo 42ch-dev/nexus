@@ -10,7 +10,7 @@ pub struct CountPendingReviewsQuery {
 }
 impl CountPendingReviewsQuery {
     pub fn builder() -> builder::CountPendingReviewsQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

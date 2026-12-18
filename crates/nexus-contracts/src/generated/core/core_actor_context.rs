@@ -8,21 +8,13 @@
 pub struct CharacterActorRefActorKind(::std::string::String);
 impl ::std::ops::Deref for CharacterActorRefActorKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CharacterActorRefActorKind> for ::std::string::String {
     fn from(value: CharacterActorRefActorKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterActorRefActorKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterActorRefActorKind {
@@ -46,6 +38,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterActorRefActorKi
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CharacterActorRefActorKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterActorRefActorKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -65,21 +65,13 @@ impl<'de> ::serde::Deserialize<'de> for CharacterActorRefActorKind {
 pub struct CharacterActorRefCharacterId(::std::string::String);
 impl ::std::ops::Deref for CharacterActorRefCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CharacterActorRefCharacterId> for ::std::string::String {
     fn from(value: CharacterActorRefCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterActorRefCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterActorRefCharacterId {
@@ -101,6 +93,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CharacterActorRefCharact
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CharacterActorRefCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CharacterActorRefCharacterId {
@@ -141,7 +141,7 @@ pub struct CoreActorContext {
 }
 impl CoreActorContext {
     pub fn builder() -> builder::CoreActorContext {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Trusted owner admitted at request time; never taken from a later request body.
@@ -150,21 +150,13 @@ impl CoreActorContext {
 pub struct CoreActorContextOwnerCreatorId(::std::string::String);
 impl ::std::ops::Deref for CoreActorContextOwnerCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreActorContextOwnerCreatorId> for ::std::string::String {
     fn from(value: CoreActorContextOwnerCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreActorContextOwnerCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreActorContextOwnerCreatorId {
@@ -188,6 +180,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreActorContextOwnerCre
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreActorContextOwnerCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreActorContextOwnerCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -207,21 +207,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreActorContextOwnerCreatorId {
 pub struct CoreActorContextWorldId(::std::string::String);
 impl ::std::ops::Deref for CoreActorContextWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreActorContextWorldId> for ::std::string::String {
     fn from(value: CoreActorContextWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreActorContextWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreActorContextWorldId {
@@ -245,6 +237,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CoreActorContextWorldId 
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreActorContextWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreActorContextWorldId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -264,21 +264,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreActorContextWorldId {
 pub struct CreatorActorRefActorKind(::std::string::String);
 impl ::std::ops::Deref for CreatorActorRefActorKind {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CreatorActorRefActorKind> for ::std::string::String {
     fn from(value: CreatorActorRefActorKind) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorActorRefActorKind {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CreatorActorRefActorKind {
@@ -302,6 +294,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorActorRefActorKind
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CreatorActorRefActorKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CreatorActorRefActorKind {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -321,21 +321,13 @@ impl<'de> ::serde::Deserialize<'de> for CreatorActorRefActorKind {
 pub struct CreatorActorRefCreatorId(::std::string::String);
 impl ::std::ops::Deref for CreatorActorRefCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CreatorActorRefCreatorId> for ::std::string::String {
     fn from(value: CreatorActorRefCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CreatorActorRefCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CreatorActorRefCreatorId {
@@ -357,6 +349,14 @@ impl ::std::convert::TryFrom<::std::string::String> for CreatorActorRefCreatorId
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CreatorActorRefCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CreatorActorRefCreatorId {

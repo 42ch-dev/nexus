@@ -7,13 +7,13 @@
 #[serde(deny_unknown_fields)]
 pub struct SocialGraphRelationshipResponse {
     ///Machine- or human-readable error when success is false
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub error: ::std::option::Option<::std::string::String>,
     ///Updated favorite state when applicable
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub favorited: ::std::option::Option<bool>,
     ///Updated follow state when applicable
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub following: ::std::option::Option<bool>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
@@ -21,7 +21,7 @@ pub struct SocialGraphRelationshipResponse {
 }
 impl SocialGraphRelationshipResponse {
     pub fn builder() -> builder::SocialGraphRelationshipResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -49,9 +49,9 @@ pub mod builder {
     impl ::std::default::Default for SocialGraphRelationshipResponse {
         fn default() -> Self {
             Self {
-                error: Ok(Default::default()),
-                favorited: Ok(Default::default()),
-                following: Ok(Default::default()),
+                error: Ok(::std::default::Default::default()),
+                favorited: Ok(::std::default::Default::default()),
+                following: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 success: Err("no value supplied for success".to_string()),
             }

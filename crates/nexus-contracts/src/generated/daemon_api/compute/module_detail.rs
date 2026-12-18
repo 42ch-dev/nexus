@@ -6,33 +6,33 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ModuleDetail {
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub author: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub battle_report_kind: ::std::option::Option<::std::string::String>,
     pub compute_export: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub description: ::std::option::Option<::std::string::String>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub host_functions: ::std::vec::Vec<ModuleDetailHostFunctionsItem>,
     pub init_export: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub max_fuel: ::std::option::Option<i64>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub max_memory_mib: ::std::option::Option<i64>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub max_wall_time_ms: ::std::option::Option<i64>,
     pub module_id: ::std::string::String,
     pub name: ::std::string::String,
     pub nexus_abi_version: i64,
     pub required_key_block_types: ::std::vec::Vec<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub schemas: ::std::option::Option<ModuleDetailSchemas>,
     pub version: ::std::string::String,
 }
 impl ModuleDetail {
     pub fn builder() -> builder::ModuleDetail {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ModuleDetailHostFunctionsItem`
@@ -54,6 +54,22 @@ pub enum ModuleDetailHostFunctionsItem {
     #[serde(rename = "narrative_query")]
     NarrativeQuery,
 }
+impl ::std::convert::TryFrom<&str> for ModuleDetailHostFunctionsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ModuleDetailHostFunctionsItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ModuleDetailHostFunctionsItem {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -72,22 +88,6 @@ impl ::std::str::FromStr for ModuleDetailHostFunctionsItem {
             "narrative_query" => Ok(Self::NarrativeQuery),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ModuleDetailHostFunctionsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ModuleDetailHostFunctionsItem {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 ///`ModuleDetailSchemas`
@@ -111,7 +111,7 @@ pub struct ModuleDetailSchemas {
 }
 impl ModuleDetailSchemas {
     pub fn builder() -> builder::ModuleDetailSchemas {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -167,15 +167,15 @@ pub mod builder {
     impl ::std::default::Default for ModuleDetail {
         fn default() -> Self {
             Self {
-                author: Ok(Default::default()),
-                battle_report_kind: Ok(Default::default()),
+                author: Ok(::std::default::Default::default()),
+                battle_report_kind: Ok(::std::default::Default::default()),
                 compute_export: Err("no value supplied for compute_export".to_string()),
-                description: Ok(Default::default()),
-                host_functions: Ok(Default::default()),
+                description: Ok(::std::default::Default::default()),
+                host_functions: Ok(::std::default::Default::default()),
                 init_export: Err("no value supplied for init_export".to_string()),
-                max_fuel: Ok(Default::default()),
-                max_memory_mib: Ok(Default::default()),
-                max_wall_time_ms: Ok(Default::default()),
+                max_fuel: Ok(::std::default::Default::default()),
+                max_memory_mib: Ok(::std::default::Default::default()),
+                max_wall_time_ms: Ok(::std::default::Default::default()),
                 module_id: Err("no value supplied for module_id".to_string()),
                 name: Err("no value supplied for name".to_string()),
                 nexus_abi_version: Err(
@@ -184,7 +184,7 @@ pub mod builder {
                 required_key_block_types: Err(
                     "no value supplied for required_key_block_types".to_string(),
                 ),
-                schemas: Ok(Default::default()),
+                schemas: Ok(::std::default::Default::default()),
                 version: Err("no value supplied for version".to_string()),
             }
         }
@@ -448,10 +448,10 @@ pub mod builder {
     impl ::std::default::Default for ModuleDetailSchemas {
         fn default() -> Self {
             Self {
-                battle_report: Ok(Default::default()),
-                invocation: Ok(Default::default()),
-                key_block_attributes: Ok(Default::default()),
-                key_block_state: Ok(Default::default()),
+                battle_report: Ok(::std::default::Default::default()),
+                invocation: Ok(::std::default::Default::default()),
+                key_block_attributes: Ok(::std::default::Default::default()),
+                key_block_state: Ok(::std::default::Default::default()),
             }
         }
     }

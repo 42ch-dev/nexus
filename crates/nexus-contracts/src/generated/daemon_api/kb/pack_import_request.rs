@@ -13,7 +13,7 @@ pub struct HolderMapping {
 }
 impl HolderMapping {
     pub fn builder() -> builder::HolderMapping {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///The foreign holder id exactly as the pack carries it. Matched by exact key only; equality with a local hld_ digest adopts nothing.
@@ -22,21 +22,13 @@ impl HolderMapping {
 pub struct HolderMappingForeignId(::std::string::String);
 impl ::std::ops::Deref for HolderMappingForeignId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<HolderMappingForeignId> for ::std::string::String {
     fn from(value: HolderMappingForeignId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for HolderMappingForeignId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for HolderMappingForeignId {
@@ -58,6 +50,14 @@ impl ::std::convert::TryFrom<::std::string::String> for HolderMappingForeignId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for HolderMappingForeignId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for HolderMappingForeignId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -77,21 +77,13 @@ impl<'de> ::serde::Deserialize<'de> for HolderMappingForeignId {
 pub struct HolderMappingSelector(::std::string::String);
 impl ::std::ops::Deref for HolderMappingSelector {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<HolderMappingSelector> for ::std::string::String {
     fn from(value: HolderMappingSelector) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for HolderMappingSelector {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for HolderMappingSelector {
@@ -111,6 +103,14 @@ impl ::std::convert::TryFrom<::std::string::String> for HolderMappingSelector {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for HolderMappingSelector {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for HolderMappingSelector {
@@ -143,23 +143,23 @@ pub struct PackImportRequest {
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub pack: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     ///Import batch id to review. Selects the read-only review arm: it returns the batch's bounded quarantined atoms (immutable original KE JSON, original owner/disclosure, reason) authorized to the stored controlling Creator that ran the batch, and never a model-facing knowledge view. Mutually exclusive with pack/ST input and holder mappings.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub review_import: ::std::option::Option<PackImportRequestReviewImport>,
+}
+impl PackImportRequest {
+    pub fn builder() -> builder::PackImportRequest {
+        ::std::default::Default::default()
+    }
 }
 impl ::std::default::Default for PackImportRequest {
     fn default() -> Self {
         Self {
             conflict: defaults::pack_import_request_conflict(),
-            holder_map: Default::default(),
-            include_anchors: Default::default(),
-            pack: Default::default(),
-            review_import: Default::default(),
+            holder_map: ::std::default::Default::default(),
+            include_anchors: ::std::default::Default::default(),
+            pack: ::std::default::Default::default(),
+            review_import: ::std::default::Default::default(),
         }
-    }
-}
-impl PackImportRequest {
-    pub fn builder() -> builder::PackImportRequest {
-        Default::default()
     }
 }
 ///Collision policy: skip (keep existing, default), rename (disambiguate and create), overwrite (replace one entry body, behind confirmation). Required semantic state on the import arm; absent on the review arm.
@@ -169,6 +169,7 @@ impl PackImportRequest {
     Clone,
     Copy,
     Debug,
+    Default,
     Eq,
     Hash,
     Ord,
@@ -177,11 +178,28 @@ impl PackImportRequest {
 )]
 pub enum PackImportRequestConflict {
     #[serde(rename = "skip")]
+    #[default]
     Skip,
     #[serde(rename = "rename")]
     Rename,
     #[serde(rename = "overwrite")]
     Overwrite,
+}
+impl ::std::convert::TryFrom<&str> for PackImportRequestConflict {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PackImportRequestConflict {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for PackImportRequestConflict {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -205,27 +223,6 @@ impl ::std::str::FromStr for PackImportRequestConflict {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for PackImportRequestConflict {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for PackImportRequestConflict {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::default::Default for PackImportRequestConflict {
-    fn default() -> Self {
-        PackImportRequestConflict::Skip
-    }
-}
 ///`PackImportRequestHolderMapItem`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -237,7 +234,7 @@ pub struct PackImportRequestHolderMapItem {
 }
 impl PackImportRequestHolderMapItem {
     pub fn builder() -> builder::PackImportRequestHolderMapItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///The foreign holder id exactly as the pack carries it. Matched by exact key only; equality with a local hld_ digest adopts nothing.
@@ -246,7 +243,7 @@ impl PackImportRequestHolderMapItem {
 pub struct PackImportRequestHolderMapItemForeignId(::std::string::String);
 impl ::std::ops::Deref for PackImportRequestHolderMapItemForeignId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -254,14 +251,6 @@ impl ::std::convert::From<PackImportRequestHolderMapItemForeignId>
 for ::std::string::String {
     fn from(value: PackImportRequestHolderMapItemForeignId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PackImportRequestHolderMapItemForeignId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PackImportRequestHolderMapItemForeignId {
@@ -284,6 +273,14 @@ for PackImportRequestHolderMapItemForeignId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for PackImportRequestHolderMapItemForeignId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for PackImportRequestHolderMapItemForeignId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -303,7 +300,7 @@ impl<'de> ::serde::Deserialize<'de> for PackImportRequestHolderMapItemForeignId 
 pub struct PackImportRequestHolderMapItemSelector(::std::string::String);
 impl ::std::ops::Deref for PackImportRequestHolderMapItemSelector {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -311,14 +308,6 @@ impl ::std::convert::From<PackImportRequestHolderMapItemSelector>
 for ::std::string::String {
     fn from(value: PackImportRequestHolderMapItemSelector) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PackImportRequestHolderMapItemSelector {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PackImportRequestHolderMapItemSelector {
@@ -341,6 +330,14 @@ for PackImportRequestHolderMapItemSelector {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for PackImportRequestHolderMapItemSelector {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for PackImportRequestHolderMapItemSelector {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -360,21 +357,13 @@ impl<'de> ::serde::Deserialize<'de> for PackImportRequestHolderMapItemSelector {
 pub struct PackImportRequestReviewImport(::std::string::String);
 impl ::std::ops::Deref for PackImportRequestReviewImport {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<PackImportRequestReviewImport> for ::std::string::String {
     fn from(value: PackImportRequestReviewImport) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for PackImportRequestReviewImport {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for PackImportRequestReviewImport {
@@ -394,6 +383,14 @@ impl ::std::convert::TryFrom<::std::string::String> for PackImportRequestReviewI
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for PackImportRequestReviewImport {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for PackImportRequestReviewImport {
@@ -499,10 +496,10 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 conflict: Ok(super::defaults::pack_import_request_conflict()),
-                holder_map: Ok(Default::default()),
-                include_anchors: Ok(Default::default()),
-                pack: Ok(Default::default()),
-                review_import: Ok(Default::default()),
+                holder_map: Ok(::std::default::Default::default()),
+                include_anchors: Ok(::std::default::Default::default()),
+                pack: Ok(::std::default::Default::default()),
+                review_import: Ok(::std::default::Default::default()),
             }
         }
     }

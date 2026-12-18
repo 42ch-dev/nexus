@@ -15,7 +15,7 @@ pub struct CapabilityInfo {
 }
 impl CapabilityInfo {
     pub fn builder() -> builder::CapabilityInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Provenance of the capability (AR-40/AR-68): "builtin" ships with the engine, "user" is a locally-installed developer capability, "peer" is an admitted dialer tool.
@@ -25,6 +25,7 @@ impl CapabilityInfo {
     Clone,
     Copy,
     Debug,
+    Default,
     Eq,
     Hash,
     Ord,
@@ -33,11 +34,28 @@ impl CapabilityInfo {
 )]
 pub enum CapabilityInfoOrigin {
     #[serde(rename = "builtin")]
+    #[default]
     Builtin,
     #[serde(rename = "user")]
     User,
     #[serde(rename = "peer")]
     Peer,
+}
+impl ::std::convert::TryFrom<&str> for CapabilityInfoOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CapabilityInfoOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for CapabilityInfoOrigin {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -59,27 +77,6 @@ impl ::std::str::FromStr for CapabilityInfoOrigin {
             "peer" => Ok(Self::Peer),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for CapabilityInfoOrigin {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for CapabilityInfoOrigin {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::default::Default for CapabilityInfoOrigin {
-    fn default() -> Self {
-        CapabilityInfoOrigin::Builtin
     }
 }
 /// Types for composing complex structures.

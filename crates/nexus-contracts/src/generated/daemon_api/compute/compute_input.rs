@@ -13,7 +13,7 @@ pub struct ComputeInput {
     pub key_blocks: ::std::vec::Vec<
         ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     >,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub narrative_state: ::std::option::Option<ComputeInputNarrativeState>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
@@ -21,45 +21,45 @@ pub struct ComputeInput {
 }
 impl ComputeInput {
     pub fn builder() -> builder::ComputeInput {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Narrative position context (timeline, chapter, scene). Shape is module-declared; fields not listed here may be supplied by the host per the module manifest.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct ComputeInputNarrativeState {
     ///Current chapter identifier, if applicable
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub current_chapter: ::std::option::Option<::std::string::String>,
     ///Current scene identifier, if applicable
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub current_scene: ::std::option::Option<::std::string::String>,
     ///Opaque timeline position label (module-interpreted)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub timeline_position: ::std::option::Option<::std::string::String>,
 }
 impl ComputeInputNarrativeState {
     pub fn builder() -> builder::ComputeInputNarrativeState {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///World and timeline locator for this invocation
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct ComputeInputWorldRef {
     ///Fork branch ID (root branch or a specific fork)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub branch_id: ::std::option::Option<::std::string::String>,
     ///Current timeline head the compute advances from
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub timeline_head_event_id: ::std::option::Option<
         ComputeInputWorldRefTimelineHeadEventId,
     >,
     ///World the compute invocation runs against
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_id: ::std::option::Option<ComputeInputWorldRefWorldId>,
 }
 impl ComputeInputWorldRef {
     pub fn builder() -> builder::ComputeInputWorldRef {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Current timeline head the compute advances from
@@ -68,7 +68,7 @@ impl ComputeInputWorldRef {
 pub struct ComputeInputWorldRefTimelineHeadEventId(::std::string::String);
 impl ::std::ops::Deref for ComputeInputWorldRefTimelineHeadEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -76,14 +76,6 @@ impl ::std::convert::From<ComputeInputWorldRefTimelineHeadEventId>
 for ::std::string::String {
     fn from(value: ComputeInputWorldRefTimelineHeadEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ComputeInputWorldRefTimelineHeadEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ComputeInputWorldRefTimelineHeadEventId {
@@ -108,6 +100,14 @@ for ComputeInputWorldRefTimelineHeadEventId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for ComputeInputWorldRefTimelineHeadEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for ComputeInputWorldRefTimelineHeadEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -127,21 +127,13 @@ impl<'de> ::serde::Deserialize<'de> for ComputeInputWorldRefTimelineHeadEventId 
 pub struct ComputeInputWorldRefWorldId(::std::string::String);
 impl ::std::ops::Deref for ComputeInputWorldRefWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<ComputeInputWorldRefWorldId> for ::std::string::String {
     fn from(value: ComputeInputWorldRefWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for ComputeInputWorldRefWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for ComputeInputWorldRefWorldId {
@@ -163,6 +155,14 @@ impl ::std::convert::TryFrom<::std::string::String> for ComputeInputWorldRefWorl
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for ComputeInputWorldRefWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ComputeInputWorldRefWorldId {
@@ -208,9 +208,9 @@ pub mod builder {
     impl ::std::default::Default for ComputeInput {
         fn default() -> Self {
             Self {
-                invocation: Ok(Default::default()),
+                invocation: Ok(::std::default::Default::default()),
                 key_blocks: Err("no value supplied for key_blocks".to_string()),
-                narrative_state: Ok(Default::default()),
+                narrative_state: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 world_ref: Err("no value supplied for world_ref".to_string()),
             }
@@ -329,9 +329,9 @@ pub mod builder {
     impl ::std::default::Default for ComputeInputNarrativeState {
         fn default() -> Self {
             Self {
-                current_chapter: Ok(Default::default()),
-                current_scene: Ok(Default::default()),
-                timeline_position: Ok(Default::default()),
+                current_chapter: Ok(::std::default::Default::default()),
+                current_scene: Ok(::std::default::Default::default()),
+                timeline_position: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -414,9 +414,9 @@ pub mod builder {
     impl ::std::default::Default for ComputeInputWorldRef {
         fn default() -> Self {
             Self {
-                branch_id: Ok(Default::default()),
-                timeline_head_event_id: Ok(Default::default()),
-                world_id: Ok(Default::default()),
+                branch_id: Ok(::std::default::Default::default()),
+                timeline_head_event_id: Ok(::std::default::Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

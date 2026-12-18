@@ -7,7 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub struct CharacterMemoryFragmentInfo {
     ///Binding-local provenance; omitted for shared Character scope.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub binding_id: ::std::option::Option<CharacterMemoryFragmentInfoBindingId>,
     ///Character ID (lowercase prefix chr_ and exactly 32 hex characters)
     pub character_id: CharacterMemoryFragmentInfoCharacterId,
@@ -20,12 +20,12 @@ pub struct CharacterMemoryFragmentInfo {
     pub session_id: CharacterMemoryFragmentInfoSessionId,
     pub summary: ::std::string::String,
     ///Optional TTL hint (e.g. `30d`).
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub ttl: ::std::option::Option<::std::string::String>,
 }
 impl CharacterMemoryFragmentInfo {
     pub fn builder() -> builder::CharacterMemoryFragmentInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Binding-local provenance; omitted for shared Character scope.
@@ -34,7 +34,7 @@ impl CharacterMemoryFragmentInfo {
 pub struct CharacterMemoryFragmentInfoBindingId(::std::string::String);
 impl ::std::ops::Deref for CharacterMemoryFragmentInfoBindingId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -42,14 +42,6 @@ impl ::std::convert::From<CharacterMemoryFragmentInfoBindingId>
 for ::std::string::String {
     fn from(value: CharacterMemoryFragmentInfoBindingId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterMemoryFragmentInfoBindingId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterMemoryFragmentInfoBindingId {
@@ -74,6 +66,14 @@ for CharacterMemoryFragmentInfoBindingId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CharacterMemoryFragmentInfoBindingId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterMemoryFragmentInfoBindingId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -93,7 +93,7 @@ impl<'de> ::serde::Deserialize<'de> for CharacterMemoryFragmentInfoBindingId {
 pub struct CharacterMemoryFragmentInfoCharacterId(::std::string::String);
 impl ::std::ops::Deref for CharacterMemoryFragmentInfoCharacterId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -101,14 +101,6 @@ impl ::std::convert::From<CharacterMemoryFragmentInfoCharacterId>
 for ::std::string::String {
     fn from(value: CharacterMemoryFragmentInfoCharacterId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CharacterMemoryFragmentInfoCharacterId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CharacterMemoryFragmentInfoCharacterId {
@@ -133,6 +125,14 @@ for CharacterMemoryFragmentInfoCharacterId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CharacterMemoryFragmentInfoCharacterId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CharacterMemoryFragmentInfoCharacterId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -152,7 +152,7 @@ impl<'de> ::serde::Deserialize<'de> for CharacterMemoryFragmentInfoCharacterId {
 pub struct CharacterMemoryFragmentInfoFragmentId(::std::string::String);
 impl ::std::ops::Deref for CharacterMemoryFragmentInfoFragmentId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -162,24 +162,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for CharacterMemoryFragmentInfoFragmentId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for CharacterMemoryFragmentInfoFragmentId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -191,6 +183,14 @@ for CharacterMemoryFragmentInfoFragmentId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CharacterMemoryFragmentInfoFragmentId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CharacterMemoryFragmentInfoFragmentId {
@@ -212,7 +212,7 @@ impl<'de> ::serde::Deserialize<'de> for CharacterMemoryFragmentInfoFragmentId {
 pub struct CharacterMemoryFragmentInfoSessionId(::std::string::String);
 impl ::std::ops::Deref for CharacterMemoryFragmentInfoSessionId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -222,24 +222,16 @@ for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for CharacterMemoryFragmentInfoSessionId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for CharacterMemoryFragmentInfoSessionId {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 128usize {
-            return Err("longer than 128 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -251,6 +243,14 @@ for CharacterMemoryFragmentInfoSessionId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CharacterMemoryFragmentInfoSessionId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CharacterMemoryFragmentInfoSessionId {
@@ -304,7 +304,7 @@ pub mod builder {
     impl ::std::default::Default for CharacterMemoryFragmentInfo {
         fn default() -> Self {
             Self {
-                binding_id: Ok(Default::default()),
+                binding_id: Ok(::std::default::Default::default()),
                 character_id: Err("no value supplied for character_id".to_string()),
                 created_at: Err("no value supplied for created_at".to_string()),
                 fragment_id: Err("no value supplied for fragment_id".to_string()),
@@ -312,7 +312,7 @@ pub mod builder {
                 revision: Err("no value supplied for revision".to_string()),
                 session_id: Err("no value supplied for session_id".to_string()),
                 summary: Err("no value supplied for summary".to_string()),
-                ttl: Ok(Default::default()),
+                ttl: Ok(::std::default::Default::default()),
             }
         }
     }

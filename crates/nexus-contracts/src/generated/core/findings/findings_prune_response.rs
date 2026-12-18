@@ -13,7 +13,7 @@ pub struct FindingsPruneResponse {
 }
 impl FindingsPruneResponse {
     pub fn builder() -> builder::FindingsPruneResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.

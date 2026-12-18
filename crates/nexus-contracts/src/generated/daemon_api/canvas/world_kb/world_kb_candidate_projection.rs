@@ -11,14 +11,14 @@ pub struct WorldKbCandidateProjection {
     ///Pending KnowledgeEntry id (key_block_id).
     pub candidate_id: ::std::string::String,
     pub canonical_name: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub created_at: ::std::option::Option<::std::string::String>,
     ///Extract job id (kb_extract_jobs.job_id).
     pub job_id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub source_anchor_count: ::std::option::Option<u64>,
     ///Promotion state, normally `pending`.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<::std::string::String>,
     ///Per-row OCC version of the candidate row.
     pub version: u64,
@@ -27,7 +27,7 @@ pub struct WorldKbCandidateProjection {
 }
 impl WorldKbCandidateProjection {
     pub fn builder() -> builder::WorldKbCandidateProjection {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///KnowledgeEntry content type (data-model-v1.md §5.5). V1.54 P1: added game-bible variants (species, faction, magic_system, technology, deity, level, economy_tier). V1.55 P3: added script variants (dialogue, beat, act). V1.123 P1: added era (cross-profile world-shape marker for Brief layer).
@@ -83,6 +83,23 @@ pub enum WorldKbCandidateProjectionBlockType {
     #[serde(rename = "era")]
     Era,
 }
+impl ::std::convert::TryFrom<&str> for WorldKbCandidateProjectionBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for WorldKbCandidateProjectionBlockType {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorldKbCandidateProjectionBlockType {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -137,23 +154,6 @@ impl ::std::str::FromStr for WorldKbCandidateProjectionBlockType {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorldKbCandidateProjectionBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for WorldKbCandidateProjectionBlockType {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -192,10 +192,10 @@ pub mod builder {
                 block_type: Err("no value supplied for block_type".to_string()),
                 candidate_id: Err("no value supplied for candidate_id".to_string()),
                 canonical_name: Err("no value supplied for canonical_name".to_string()),
-                created_at: Ok(Default::default()),
+                created_at: Ok(::std::default::Default::default()),
                 job_id: Err("no value supplied for job_id".to_string()),
-                source_anchor_count: Ok(Default::default()),
-                status: Ok(Default::default()),
+                source_anchor_count: Ok(::std::default::Default::default()),
+                status: Ok(::std::default::Default::default()),
                 version: Err("no value supplied for version".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }

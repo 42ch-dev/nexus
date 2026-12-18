@@ -7,15 +7,15 @@
 #[serde(deny_unknown_fields)]
 pub struct ReadingAnnotationPatchRequest {
     ///New highlight color.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub color: ::std::option::Option<ReadingAnnotationPatchRequestColor>,
     ///New free-text note. Pass an empty string to clear an existing note.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub note: ::std::option::Option<::std::string::String>,
 }
 impl ReadingAnnotationPatchRequest {
     pub fn builder() -> builder::ReadingAnnotationPatchRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///New highlight color.
@@ -41,6 +41,23 @@ pub enum ReadingAnnotationPatchRequestColor {
     #[serde(rename = "pink")]
     Pink,
 }
+impl ::std::convert::TryFrom<&str> for ReadingAnnotationPatchRequestColor {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for ReadingAnnotationPatchRequestColor {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ReadingAnnotationPatchRequestColor {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -65,23 +82,6 @@ impl ::std::str::FromStr for ReadingAnnotationPatchRequestColor {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for ReadingAnnotationPatchRequestColor {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for ReadingAnnotationPatchRequestColor {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 /// Types for composing complex structures.
 pub mod builder {
     #[derive(Clone, Debug)]
@@ -98,8 +98,8 @@ pub mod builder {
     impl ::std::default::Default for ReadingAnnotationPatchRequest {
         fn default() -> Self {
             Self {
-                color: Ok(Default::default()),
-                note: Ok(Default::default()),
+                color: Ok(::std::default::Default::default()),
+                note: Ok(::std::default::Default::default()),
             }
         }
     }

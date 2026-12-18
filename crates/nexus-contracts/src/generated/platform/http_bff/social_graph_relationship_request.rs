@@ -9,7 +9,7 @@ pub struct SocialGraphRelationshipRequest {
     ///Mutation to apply relative to the authenticated creator
     pub action: SocialGraphRelationshipRequestAction,
     ///Optional collection scope when action involves curated lists (platform extension)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub collection_id: ::std::option::Option<SocialGraphRelationshipRequestCollectionId>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
@@ -18,7 +18,7 @@ pub struct SocialGraphRelationshipRequest {
 }
 impl SocialGraphRelationshipRequest {
     pub fn builder() -> builder::SocialGraphRelationshipRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Mutation to apply relative to the authenticated creator
@@ -44,6 +44,23 @@ pub enum SocialGraphRelationshipRequestAction {
     #[serde(rename = "unfavorite")]
     Unfavorite,
 }
+impl ::std::convert::TryFrom<&str> for SocialGraphRelationshipRequestAction {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for SocialGraphRelationshipRequestAction {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for SocialGraphRelationshipRequestAction {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -68,30 +85,13 @@ impl ::std::str::FromStr for SocialGraphRelationshipRequestAction {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for SocialGraphRelationshipRequestAction {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String>
-for SocialGraphRelationshipRequestAction {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Optional collection scope when action involves curated lists (platform extension)
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct SocialGraphRelationshipRequestCollectionId(::std::string::String);
 impl ::std::ops::Deref for SocialGraphRelationshipRequestCollectionId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -99,14 +99,6 @@ impl ::std::convert::From<SocialGraphRelationshipRequestCollectionId>
 for ::std::string::String {
     fn from(value: SocialGraphRelationshipRequestCollectionId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SocialGraphRelationshipRequestCollectionId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SocialGraphRelationshipRequestCollectionId {
@@ -131,6 +123,14 @@ for SocialGraphRelationshipRequestCollectionId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for SocialGraphRelationshipRequestCollectionId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for SocialGraphRelationshipRequestCollectionId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -150,7 +150,7 @@ impl<'de> ::serde::Deserialize<'de> for SocialGraphRelationshipRequestCollection
 pub struct SocialGraphRelationshipRequestTargetCreatorId(::std::string::String);
 impl ::std::ops::Deref for SocialGraphRelationshipRequestTargetCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -158,14 +158,6 @@ impl ::std::convert::From<SocialGraphRelationshipRequestTargetCreatorId>
 for ::std::string::String {
     fn from(value: SocialGraphRelationshipRequestTargetCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for SocialGraphRelationshipRequestTargetCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for SocialGraphRelationshipRequestTargetCreatorId {
@@ -188,6 +180,14 @@ for SocialGraphRelationshipRequestTargetCreatorId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for SocialGraphRelationshipRequestTargetCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for SocialGraphRelationshipRequestTargetCreatorId {
@@ -228,7 +228,7 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 action: Err("no value supplied for action".to_string()),
-                collection_id: Ok(Default::default()),
+                collection_id: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 target_creator_id: Err(
                     "no value supplied for target_creator_id".to_string(),

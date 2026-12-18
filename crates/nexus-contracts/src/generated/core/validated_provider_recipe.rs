@@ -21,7 +21,7 @@ pub struct ValidatedProviderRecipe {
 }
 impl ValidatedProviderRecipe {
     pub fn builder() -> builder::ValidatedProviderRecipe {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`ValidatedProviderRecipeProcessIdentity`
@@ -36,7 +36,7 @@ pub struct ValidatedProviderRecipeProcessIdentity {
 }
 impl ValidatedProviderRecipeProcessIdentity {
     pub fn builder() -> builder::ValidatedProviderRecipeProcessIdentity {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -75,12 +75,12 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 args: Err("no value supplied for args".to_string()),
-                config_ref: Ok(Default::default()),
+                config_ref: Ok(::std::default::Default::default()),
                 cwd: Err("no value supplied for cwd".to_string()),
                 env: Err("no value supplied for env".to_string()),
                 executable: Err("no value supplied for executable".to_string()),
-                permissions_ref: Ok(Default::default()),
-                process_identity: Ok(Default::default()),
+                permissions_ref: Ok(::std::default::Default::default()),
+                process_identity: Ok(::std::default::Default::default()),
                 provider_id: Err("no value supplied for provider_id".to_string()),
                 recipe_generation: Err(
                     "no value supplied for recipe_generation".to_string(),
@@ -246,9 +246,9 @@ pub mod builder {
     impl ::std::default::Default for ValidatedProviderRecipeProcessIdentity {
         fn default() -> Self {
             Self {
-                group_id: Ok(Default::default()),
+                group_id: Ok(::std::default::Default::default()),
                 pid: Err("no value supplied for pid".to_string()),
-                process_birth: Ok(Default::default()),
+                process_birth: Ok(::std::default::Default::default()),
             }
         }
     }

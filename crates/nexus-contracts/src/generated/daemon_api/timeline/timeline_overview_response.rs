@@ -13,7 +13,7 @@ pub struct TimelineOverviewResponse {
 }
 impl TimelineOverviewResponse {
     pub fn builder() -> builder::TimelineOverviewResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///`TimelineOverviewResponseWorldsItem`
@@ -29,7 +29,7 @@ pub struct TimelineOverviewResponseWorldsItem {
 }
 impl TimelineOverviewResponseWorldsItem {
     pub fn builder() -> builder::TimelineOverviewResponseWorldsItem {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -133,8 +133,8 @@ pub mod builder {
             Self {
                 era_count: Err("no value supplied for era_count".to_string()),
                 event_count: Err("no value supplied for event_count".to_string()),
-                last_event_at: Ok(Default::default()),
-                title: Ok(Default::default()),
+                last_event_at: Ok(::std::default::Default::default()),
+                title: Ok(::std::default::Default::default()),
                 world_id: Err("no value supplied for world_id".to_string()),
             }
         }

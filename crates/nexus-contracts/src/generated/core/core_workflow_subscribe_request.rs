@@ -7,14 +7,14 @@
 #[serde(deny_unknown_fields)]
 pub struct CoreWorkflowSubscribeRequest {
     ///Exclusive resume cursor `<UUID epoch>:<decimal sequence>` from a previously delivered frame, passed verbatim.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub last_event_id: ::std::option::Option<CoreWorkflowSubscribeRequestLastEventId>,
     ///Root durable workflow run id (the session id the public inspect returns). A child session id is never accepted: ancestry is resolved from stored state, never from the caller's string.
     pub run_id: CoreWorkflowSubscribeRequestRunId,
 }
 impl CoreWorkflowSubscribeRequest {
     pub fn builder() -> builder::CoreWorkflowSubscribeRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Exclusive resume cursor `<UUID epoch>:<decimal sequence>` from a previously delivered frame, passed verbatim.
@@ -23,7 +23,7 @@ impl CoreWorkflowSubscribeRequest {
 pub struct CoreWorkflowSubscribeRequestLastEventId(::std::string::String);
 impl ::std::ops::Deref for CoreWorkflowSubscribeRequestLastEventId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -31,14 +31,6 @@ impl ::std::convert::From<CoreWorkflowSubscribeRequestLastEventId>
 for ::std::string::String {
     fn from(value: CoreWorkflowSubscribeRequestLastEventId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreWorkflowSubscribeRequestLastEventId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreWorkflowSubscribeRequestLastEventId {
@@ -61,6 +53,14 @@ for CoreWorkflowSubscribeRequestLastEventId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for CoreWorkflowSubscribeRequestLastEventId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for CoreWorkflowSubscribeRequestLastEventId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -80,21 +80,13 @@ impl<'de> ::serde::Deserialize<'de> for CoreWorkflowSubscribeRequestLastEventId 
 pub struct CoreWorkflowSubscribeRequestRunId(::std::string::String);
 impl ::std::ops::Deref for CoreWorkflowSubscribeRequestRunId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<CoreWorkflowSubscribeRequestRunId> for ::std::string::String {
     fn from(value: CoreWorkflowSubscribeRequestRunId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for CoreWorkflowSubscribeRequestRunId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for CoreWorkflowSubscribeRequestRunId {
@@ -115,6 +107,14 @@ for CoreWorkflowSubscribeRequestRunId {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for CoreWorkflowSubscribeRequestRunId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CoreWorkflowSubscribeRequestRunId {
@@ -146,7 +146,7 @@ pub mod builder {
     impl ::std::default::Default for CoreWorkflowSubscribeRequest {
         fn default() -> Self {
             Self {
-                last_event_id: Ok(Default::default()),
+                last_event_id: Ok(::std::default::Default::default()),
                 run_id: Err("no value supplied for run_id".to_string()),
             }
         }

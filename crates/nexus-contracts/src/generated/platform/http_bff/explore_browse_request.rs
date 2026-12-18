@@ -7,20 +7,20 @@
 #[serde(deny_unknown_fields)]
 pub struct ExploreBrowseRequest {
     ///Opaque pagination cursor from a prior response
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
     ///Max entries to return (server may cap)
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<::std::num::NonZeroU64>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
     ///Optional filter for entry kinds
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub scope: ::std::option::Option<ExploreBrowseRequestScope>,
 }
 impl ExploreBrowseRequest {
     pub fn builder() -> builder::ExploreBrowseRequest {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Optional filter for entry kinds
@@ -46,6 +46,22 @@ pub enum ExploreBrowseRequestScope {
     #[serde(rename = "manuscripts")]
     Manuscripts,
 }
+impl ::std::convert::TryFrom<&str> for ExploreBrowseRequestScope {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ExploreBrowseRequestScope {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for ExploreBrowseRequestScope {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -68,22 +84,6 @@ impl ::std::str::FromStr for ExploreBrowseRequestScope {
             "manuscripts" => Ok(Self::Manuscripts),
             _ => Err("invalid value".into()),
         }
-    }
-}
-impl ::std::convert::TryFrom<&str> for ExploreBrowseRequestScope {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for ExploreBrowseRequestScope {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
     }
 }
 /// Types for composing complex structures.
@@ -110,10 +110,10 @@ pub mod builder {
     impl ::std::default::Default for ExploreBrowseRequest {
         fn default() -> Self {
             Self {
-                cursor: Ok(Default::default()),
-                limit: Ok(Default::default()),
+                cursor: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
-                scope: Ok(Default::default()),
+                scope: Ok(::std::default::Default::default()),
             }
         }
     }

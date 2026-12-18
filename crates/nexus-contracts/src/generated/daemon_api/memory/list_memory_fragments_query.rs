@@ -7,17 +7,17 @@
 #[serde(deny_unknown_fields)]
 pub struct ListMemoryFragmentsQuery {
     pub creator_id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub keyword: ::std::option::Option<::std::string::String>,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
     ///Optional world projection filter. Omitted returns the whole Creator SOUL; present returns only fragments that emerged from this world. V1.81 has no public query value for core-only fragments.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_id: ::std::option::Option<::std::string::String>,
 }
 impl ListMemoryFragmentsQuery {
     pub fn builder() -> builder::ListMemoryFragmentsQuery {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -39,9 +39,9 @@ pub mod builder {
         fn default() -> Self {
             Self {
                 creator_id: Err("no value supplied for creator_id".to_string()),
-                keyword: Ok(Default::default()),
-                limit: Ok(Default::default()),
-                world_id: Ok(Default::default()),
+                keyword: Ok(::std::default::Default::default()),
+                limit: Ok(::std::default::Default::default()),
+                world_id: Ok(::std::default::Default::default()),
             }
         }
     }

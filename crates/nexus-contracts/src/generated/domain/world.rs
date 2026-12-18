@@ -7,20 +7,20 @@
 #[serde(deny_unknown_fields)]
 pub struct World {
     ///Current canon revision number
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub canon_revision: ::std::option::Option<u64>,
     ///World creation timestamp
     pub created_at: ::chrono::DateTime<::chrono::offset::Utc>,
     ///World time progression pointer
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub current_time_pointer: ::std::option::Option<WorldCurrentTimePointer>,
     ///Current timeline head event ID
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub current_timeline_head_id: ::std::option::Option<WorldCurrentTimelineHeadId>,
     ///World owner creator ID
     pub owner_creator_id: WorldOwnerCreatorId,
     ///Root fork branch ID
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub root_fork_branch_id: ::std::option::Option<::std::string::String>,
     ///Schema version as integer (e.g., 1)
     pub schema_version: ::std::num::NonZeroU64,
@@ -33,18 +33,18 @@ pub struct World {
     ///World title
     pub title: WorldTitle,
     ///Last update timestamp
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub updated_at: ::std::option::Option<::chrono::DateTime<::chrono::offset::Utc>>,
     ///World visibility
     pub visibility: WorldVisibility,
     ///Unique world identifier
     pub world_id: WorldWorldId,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub world_rules: ::std::option::Option<WorldWorldRules>,
 }
 impl World {
     pub fn builder() -> builder::World {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///World time progression pointer
@@ -53,21 +53,13 @@ impl World {
 pub struct WorldCurrentTimePointer(::std::string::String);
 impl ::std::ops::Deref for WorldCurrentTimePointer {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldCurrentTimePointer> for ::std::string::String {
     fn from(value: WorldCurrentTimePointer) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldCurrentTimePointer {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldCurrentTimePointer {
@@ -91,6 +83,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldCurrentTimePointer 
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldCurrentTimePointer {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldCurrentTimePointer {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -110,21 +110,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldCurrentTimePointer {
 pub struct WorldCurrentTimelineHeadId(::std::string::String);
 impl ::std::ops::Deref for WorldCurrentTimelineHeadId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldCurrentTimelineHeadId> for ::std::string::String {
     fn from(value: WorldCurrentTimelineHeadId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldCurrentTimelineHeadId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldCurrentTimelineHeadId {
@@ -148,6 +140,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldCurrentTimelineHead
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldCurrentTimelineHeadId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldCurrentTimelineHeadId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -167,21 +167,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldCurrentTimelineHeadId {
 pub struct WorldOwnerCreatorId(::std::string::String);
 impl ::std::ops::Deref for WorldOwnerCreatorId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldOwnerCreatorId> for ::std::string::String {
     fn from(value: WorldOwnerCreatorId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldOwnerCreatorId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldOwnerCreatorId {
@@ -205,6 +197,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldOwnerCreatorId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldOwnerCreatorId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldOwnerCreatorId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -224,21 +224,13 @@ impl<'de> ::serde::Deserialize<'de> for WorldOwnerCreatorId {
 pub struct WorldSlug(::std::string::String);
 impl ::std::ops::Deref for WorldSlug {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldSlug> for ::std::string::String {
     fn from(value: WorldSlug) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldSlug {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldSlug {
@@ -260,6 +252,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldSlug {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldSlug {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldSlug {
@@ -296,6 +296,22 @@ pub enum WorldStatus {
     #[serde(rename = "archived")]
     Archived,
 }
+impl ::std::convert::TryFrom<&str> for WorldStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorldStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 impl ::std::fmt::Display for WorldStatus {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
@@ -318,22 +334,6 @@ impl ::std::str::FromStr for WorldStatus {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorldStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorldStatus {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
 ///Timeline evolution policy
 #[derive(
     ::serde::Deserialize,
@@ -341,6 +341,7 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldStatus {
     Clone,
     Copy,
     Debug,
+    Default,
     Eq,
     Hash,
     Ord,
@@ -349,11 +350,28 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldStatus {
 )]
 pub enum WorldTimePolicy {
     #[serde(rename = "manual")]
+    #[default]
     Manual,
     #[serde(rename = "owner_driven")]
     OwnerDriven,
     #[serde(rename = "event_driven")]
     EventDriven,
+}
+impl ::std::convert::TryFrom<&str> for WorldTimePolicy {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorldTimePolicy {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for WorldTimePolicy {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -377,34 +395,13 @@ impl ::std::str::FromStr for WorldTimePolicy {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorldTimePolicy {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorldTimePolicy {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::default::Default for WorldTimePolicy {
-    fn default() -> Self {
-        WorldTimePolicy::Manual
-    }
-}
 ///World title
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct WorldTitle(::std::string::String);
 impl ::std::ops::Deref for WorldTitle {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
@@ -413,24 +410,16 @@ impl ::std::convert::From<WorldTitle> for ::std::string::String {
         value.0
     }
 }
-impl ::std::str::FromStr for WorldTitle {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
-    }
-}
 impl ::std::convert::TryFrom<&str> for WorldTitle {
     type Error = self::error::ConversionError;
     fn try_from(
         value: &str,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 200usize {
-            return Err("longer than 200 characters".into());
-        }
         if value.chars().count() < 1usize {
             return Err("shorter than 1 characters".into());
+        }
+        if value.chars().count() > 200usize {
+            return Err("longer than 200 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -441,6 +430,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldTitle {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::str::FromStr for WorldTitle {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl<'de> ::serde::Deserialize<'de> for WorldTitle {
@@ -463,6 +460,7 @@ impl<'de> ::serde::Deserialize<'de> for WorldTitle {
     Clone,
     Copy,
     Debug,
+    Default,
     Eq,
     Hash,
     Ord,
@@ -471,11 +469,28 @@ impl<'de> ::serde::Deserialize<'de> for WorldTitle {
 )]
 pub enum WorldVisibility {
     #[serde(rename = "private")]
+    #[default]
     Private,
     #[serde(rename = "unlisted")]
     Unlisted,
     #[serde(rename = "public")]
     Public,
+}
+impl ::std::convert::TryFrom<&str> for WorldVisibility {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for WorldVisibility {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
 }
 impl ::std::fmt::Display for WorldVisibility {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -499,48 +514,19 @@ impl ::std::str::FromStr for WorldVisibility {
         }
     }
 }
-impl ::std::convert::TryFrom<&str> for WorldVisibility {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for WorldVisibility {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::default::Default for WorldVisibility {
-    fn default() -> Self {
-        WorldVisibility::Private
-    }
-}
 ///Unique world identifier
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct WorldWorldId(::std::string::String);
 impl ::std::ops::Deref for WorldWorldId {
     type Target = ::std::string::String;
-    fn deref(&self) -> &::std::string::String {
+    fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 impl ::std::convert::From<WorldWorldId> for ::std::string::String {
     fn from(value: WorldWorldId) -> Self {
         value.0
-    }
-}
-impl ::std::str::FromStr for WorldWorldId {
-    type Err = self::error::ConversionError;
-    fn from_str(
-        value: &str,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        ::std::convert::TryFrom::try_from(value)
     }
 }
 impl ::std::convert::TryFrom<&str> for WorldWorldId {
@@ -564,6 +550,14 @@ impl ::std::convert::TryFrom<::std::string::String> for WorldWorldId {
         ::std::convert::TryFrom::try_from(value.as_str())
     }
 }
+impl ::std::str::FromStr for WorldWorldId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
 impl<'de> ::serde::Deserialize<'de> for WorldWorldId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
@@ -585,17 +579,17 @@ pub struct WorldWorldRules {
     #[serde(default = "defaults::default_bool::<true>")]
     pub time_moves_forward: bool,
 }
+impl WorldWorldRules {
+    pub fn builder() -> builder::WorldWorldRules {
+        ::std::default::Default::default()
+    }
+}
 impl ::std::default::Default for WorldWorldRules {
     fn default() -> Self {
         Self {
             history_mutation_requires_fork: defaults::default_bool::<true>(),
             time_moves_forward: defaults::default_bool::<true>(),
         }
-    }
-}
-impl WorldWorldRules {
-    pub fn builder() -> builder::WorldWorldRules {
-        Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -651,23 +645,23 @@ pub mod builder {
     impl ::std::default::Default for World {
         fn default() -> Self {
             Self {
-                canon_revision: Ok(Default::default()),
+                canon_revision: Ok(::std::default::Default::default()),
                 created_at: Err("no value supplied for created_at".to_string()),
-                current_time_pointer: Ok(Default::default()),
-                current_timeline_head_id: Ok(Default::default()),
+                current_time_pointer: Ok(::std::default::Default::default()),
+                current_timeline_head_id: Ok(::std::default::Default::default()),
                 owner_creator_id: Err(
                     "no value supplied for owner_creator_id".to_string(),
                 ),
-                root_fork_branch_id: Ok(Default::default()),
+                root_fork_branch_id: Ok(::std::default::Default::default()),
                 schema_version: Err("no value supplied for schema_version".to_string()),
                 slug: Err("no value supplied for slug".to_string()),
                 status: Err("no value supplied for status".to_string()),
                 time_policy: Err("no value supplied for time_policy".to_string()),
                 title: Err("no value supplied for title".to_string()),
-                updated_at: Ok(Default::default()),
+                updated_at: Ok(::std::default::Default::default()),
                 visibility: Err("no value supplied for visibility".to_string()),
                 world_id: Err("no value supplied for world_id".to_string()),
-                world_rules: Ok(Default::default()),
+                world_rules: Ok(::std::default::Default::default()),
             }
         }
     }

@@ -11,7 +11,7 @@ pub struct ListWorkspacesResponse {
 }
 impl ListWorkspacesResponse {
     pub fn builder() -> builder::ListWorkspacesResponse {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Cursor-based pagination metadata.
@@ -22,12 +22,12 @@ pub struct NexusPaginationInfo {
     pub has_more: bool,
     pub limit: i64,
     ///Opaque cursor returned by the previous page. Clients MUST NOT parse it. Non-null only when another page exists.
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub next_cursor: ::std::option::Option<::std::string::String>,
 }
 impl NexusPaginationInfo {
     pub fn builder() -> builder::NexusPaginationInfo {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 ///Summary row for a workspace in list responses.
@@ -36,13 +36,13 @@ impl NexusPaginationInfo {
 pub struct NexusWorkspaceSummary {
     pub creative_root: ::std::string::String,
     pub creator_id: ::std::string::String,
-    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub display_name: ::std::option::Option<::std::string::String>,
     pub workspace_slug: ::std::string::String,
 }
 impl NexusWorkspaceSummary {
     pub fn builder() -> builder::NexusWorkspaceSummary {
-        Default::default()
+        ::std::default::Default::default()
     }
 }
 /// Types for composing complex structures.
@@ -124,7 +124,7 @@ pub mod builder {
             Self {
                 has_more: Err("no value supplied for has_more".to_string()),
                 limit: Err("no value supplied for limit".to_string()),
-                next_cursor: Ok(Default::default()),
+                next_cursor: Ok(::std::default::Default::default()),
             }
         }
     }
@@ -206,7 +206,7 @@ pub mod builder {
             Self {
                 creative_root: Err("no value supplied for creative_root".to_string()),
                 creator_id: Err("no value supplied for creator_id".to_string()),
-                display_name: Ok(Default::default()),
+                display_name: Ok(::std::default::Default::default()),
                 workspace_slug: Err("no value supplied for workspace_slug".to_string()),
             }
         }
