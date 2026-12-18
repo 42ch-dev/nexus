@@ -470,7 +470,7 @@ impl WorkArtifactBatchProgress {
     /// The deadline is the caller's, so it covers the delay of handing this
     /// wait to a blocking pool instead of starting only once that job runs.
     #[must_use]
-    pub fn settle_within(&self, deadline: std::time::Instant) -> usize {
+    pub(crate) fn settle_within(&self, deadline: std::time::Instant) -> usize {
         let _ = self.wait_publications_idle_until(deadline);
         self.observed_within(deadline)
     }

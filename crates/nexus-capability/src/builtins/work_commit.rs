@@ -500,7 +500,7 @@ impl ScaffoldBatch {
 
     /// Stage a write that must not replace an existing target — an occupied
     /// path is skipped, exactly as the per-file writer skipped it.
-    pub fn stage_file(
+    pub(crate) fn stage_file(
         &mut self,
         workspace_root: &Path,
         work_ref: &str,
