@@ -3,13 +3,13 @@
 use crate::session::SessionError;
 
 /// Max relative path length (bytes).
-pub const MAX_PATH_LEN: usize = 4096;
+const MAX_PATH_LEN: usize = 4096;
 /// Max SHA-256 hex length.
-pub const MAX_HASH_LEN: usize = 64;
+const MAX_HASH_LEN: usize = 64;
 /// Max base64-encoded body before decode.
-pub const MAX_ENCODED_BODY: usize = 1_398_104; // ceil(1MiB * 4/3)
+const MAX_ENCODED_BODY: usize = 1_398_104; // ceil(1MiB * 4/3)
 /// Max serialized intent entries JSON length.
-pub const MAX_ENTRIES_JSON: usize = 512_000;
+const MAX_ENTRIES_JSON: usize = 512_000;
 
 /// Validate a manifest-relative path.
 ///

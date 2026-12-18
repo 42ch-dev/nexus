@@ -39,13 +39,13 @@ use tokio::task::JoinHandle;
 pub const DEFAULT_SWEEP_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
 /// Default stale threshold: 96 hours (V1.39 master-decision SLA).
-pub const DEFAULT_STALE_THRESHOLD_SECS: i64 = 96 * 60 * 60;
+const DEFAULT_STALE_THRESHOLD_SECS: i64 = 96 * 60 * 60;
 
 /// Env var overriding the sweep cadence (seconds). Test-only knob.
-pub const ENV_SWEEP_INTERVAL_SECS: &str = "NEXUS_DAEMON_STALE_FINDINGS_INTERVAL_SECS";
+const ENV_SWEEP_INTERVAL_SECS: &str = "NEXUS_DAEMON_STALE_FINDINGS_INTERVAL_SECS";
 
 /// Env var overriding the stale threshold (seconds). Test-only knob.
-pub const ENV_STALE_THRESHOLD_SECS: &str = "NEXUS_DAEMON_STALE_FINDINGS_THRESHOLD_SECS";
+const ENV_STALE_THRESHOLD_SECS: &str = "NEXUS_DAEMON_STALE_FINDINGS_THRESHOLD_SECS";
 
 /// Resolved configuration for the stale-findings watcher.
 #[derive(Debug, Clone, Copy)]

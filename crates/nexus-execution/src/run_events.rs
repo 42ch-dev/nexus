@@ -35,7 +35,7 @@ pub const MAX_PULL_FRAMES: usize = 16;
 ///
 /// A frame the ceiling cannot fit is HELD for the next pull rather than
 /// dropped, so the bound never loses content.
-pub const MAX_PULL_BYTES: usize = 1024 * 1024;
+const MAX_PULL_BYTES: usize = 1024 * 1024;
 
 /// The one event name a run's stream ends on when its retained history cannot
 /// be resumed (prior epoch, evicted ring, restart).
@@ -59,7 +59,7 @@ pub fn root_run_id(session_id: &str) -> &str {
 }
 
 /// Child-session id infix (mirrors `spawn_child_session_internal`).
-pub const CHILD_SESSION_INFIX: &str = ":child:";
+const CHILD_SESSION_INFIX: &str = ":child:";
 
 /// Resolve the sink that owns `run_id`: an exact match, else the sink of the
 /// ROOT run that admitted it.
@@ -89,7 +89,7 @@ impl RunEventSink {
     /// bounded ring, not the Host event vocabulary, so the daemon passes its
     /// `HostEvent` and core names no Host type. Encoding is unchanged —
     /// `host_event` is inlined exactly as the concrete payload serializes.
-    pub fn publish_host_event<T: Serialize + ?Sized>(
+    pub(crate) fn publish_host_event<T: Serialize + ?Sized>(
         &self,
         step_id: &str,
         attempt_id: &str,

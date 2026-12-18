@@ -52,7 +52,7 @@ pub(crate) fn resolve_in_scope(
 ///
 /// Returns [`SessionError::ActiveWorkspaceMismatch`] when the canonical roots
 /// differ, or whichever error [`canonicalize_workspace_root`] reports.
-pub async fn enforce_active_workspace_root(
+pub(crate) async fn enforce_active_workspace_root(
     session_workspace_root: &str,
     active_workspace_root: &str,
 ) -> Result<(), SessionError> {

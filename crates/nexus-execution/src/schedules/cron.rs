@@ -33,7 +33,7 @@ use nexus_orchestration::schedule::supervisor::ScheduleSupervisor;
 pub const DEFAULT_CRON_INTERVAL_SECS: u64 = 60;
 
 /// Env var overriding the cadence (seconds). Test-only knob.
-pub const ENV_CRON_INTERVAL_SECS: &str = "NEXUS_DAEMON_CRON_INTERVAL_SECS";
+const ENV_CRON_INTERVAL_SECS: &str = "NEXUS_DAEMON_CRON_INTERVAL_SECS";
 
 /// Resolved configuration for the cron supervisor task.
 #[derive(Debug, Clone, Copy)]
