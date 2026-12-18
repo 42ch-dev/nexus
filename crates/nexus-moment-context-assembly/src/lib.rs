@@ -55,5 +55,5 @@ pub use recall::{partition, FragmentMemory, FragmentScope, RecallPartition, FACT
 pub use stage0::Stage0Assembly;
 pub use world_context::{
     build_chapter_kb_block, ChapterKbBlockParams, CharacterViewInput, WorldContextBlock,
-    WorldContextItem, WorldKbQueryBuilder, DEFAULT_WORLD_CONTEXT_TOKEN_BUDGET,
+    WorldContextItem, DEFAULT_WORLD_CONTEXT_TOKEN_BUDGET,
 };

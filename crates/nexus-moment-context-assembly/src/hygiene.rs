@@ -61,11 +61,11 @@ use nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord;
 use regex::Regex;
 
 /// Maximum hygiene pattern length (architect lock, Q6-mirror) — chars.
-pub const MAX_HYGIENE_PATTERN_CHARS: usize = 256;
+const MAX_HYGIENE_PATTERN_CHARS: usize = 256;
 /// Input text cap for a hygiene pass (Q6-mirror) — chars.
-pub const MAX_HYGIENE_INPUT_CHARS: usize = 64 * 1024;
+const MAX_HYGIENE_INPUT_CHARS: usize = 64 * 1024;
 /// Output text cap after a hygiene pass (Q6-mirror) — chars.
-pub const MAX_HYGIENE_OUTPUT_CHARS: usize = 64 * 1024;
+const MAX_HYGIENE_OUTPUT_CHARS: usize = 64 * 1024;
 /// Maximum transforms parsed and applied per entry (Q6-guardrail family).
 ///
 /// A persisted carrier with an unbounded array would parse, allocate, and
@@ -75,7 +75,7 @@ pub const MAX_HYGIENE_OUTPUT_CHARS: usize = 64 * 1024;
 /// beyond are never read, each counts toward the entry's trace `skipped`
 /// (via the serde-known array length), and one degradation note records
 /// the cap.
-pub const MAX_HYGIENE_TRANSFORMS: usize = 32;
+const MAX_HYGIENE_TRANSFORMS: usize = 32;
 
 /// Replacement-cursor scan window — chars.
 ///

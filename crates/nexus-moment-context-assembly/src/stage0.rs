@@ -96,7 +96,7 @@ impl Stage0Assembly {
     /// If the budget cannot accommodate non-truncatable sections alone,
     /// they are still included (we never drop Personality).
     #[must_use]
-    pub fn assemble_with_truncation(&self) -> String {
+    pub(crate) fn assemble_with_truncation(&self) -> String {
         let Some(budget) = self.max_tokens else {
             return self.assemble();
         };
@@ -263,7 +263,7 @@ pub const fn estimate_tokens(text: &str) -> usize {
 /// Non-truncatable sections are always included regardless of budget.
 /// Truncatable sections are included greedily from the start.
 #[must_use]
-pub fn truncate_with_budget(
+fn truncate_with_budget(
     sections: &[(String, String, bool)],
     budget: usize,
 ) -> Vec<(String, String)> {
