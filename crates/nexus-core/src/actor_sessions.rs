@@ -1327,12 +1327,6 @@ impl ActorSessionRegistry {
         self.maps().by_key.is_empty()
     }
 
-    /// Count retained per-key locks (tests).
-    #[must_use]
-    pub fn lock_entry_count(&self) -> usize {
-        self.maps().key_locks.len()
-    }
-
     fn lock_for_key(&self, key: &ActorSessionKey) -> Arc<AsyncMutex<()>> {
         let mut maps = self.maps();
         if maps.closed {

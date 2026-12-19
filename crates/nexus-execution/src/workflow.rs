@@ -1406,24 +1406,6 @@ impl WorkflowRunCoordinator {
         }
     }
 
-    /// Attach the schedule supervisor for terminal settlement (T3, A3).
-    ///
-    /// The supervisor is constructed AFTER the coordinator (it needs the
-    /// coordinator's `ScheduleRunStarter`), so boot / lazy attach call
-    /// this once the supervisor exists. Settlement is skipped when the
-    /// handle is absent (tests, standalone coordinator).
-    #[must_use]
-    pub fn with_schedule_supervisor(
-        self,
-        supervisor: Arc<nexus_orchestration::schedule::supervisor::ScheduleSupervisor>,
-    ) -> Self {
-        *self
-            .schedule_supervisor
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(supervisor);
-        self
-    }
-
     /// Attach the schedule supervisor in place (T3, A3).
     ///
     /// The coordinator is `Arc`-wrapped and stored in `WorkspaceState`
