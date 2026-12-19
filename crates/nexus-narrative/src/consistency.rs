@@ -4,7 +4,6 @@
 //! from consistency-rules-v1.md.
 
 use crate::errors::NarrativeError;
-use crate::timeline_event::TimelineEvent;
 use nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord;
 
 /// Maximum excerpt length per G6.
@@ -121,26 +120,6 @@ pub fn validate_kb_confirm_gate(
     if has_conflicts {
         return Err(NarrativeError::UnresolvedConflict(
             "unresolved hard conflict".to_string(),
-        ));
-    }
-    Ok(())
-}
-/// # Errors
-/// Returns `Err(NarrativeError::...)` if validation fails.
-/// Validate `TimelineEvent` provisional → canon gate (consistency-rules-v1.md §3.3).
-pub fn validate_timeline_promote_gate(
-    event: &TimelineEvent,
-    has_permission: bool,
-) -> Result<(), NarrativeError> {
-    if event.status != "provisional" {
-        return Err(NarrativeError::InvalidState {
-            expected: "provisional".to_string(),
-            actual: event.status.clone(),
-        });
-    }
-    if !has_permission {
-        return Err(NarrativeError::PermissionDenied(
-            "can_confirm_canon permission required".to_string(),
         ));
     }
     Ok(())
