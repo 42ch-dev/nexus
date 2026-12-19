@@ -85,7 +85,7 @@ impl WorkspaceCommitAuthority {
     /// `false` means this authority holds no lease to release (a
     /// non-recoverable manager) or it was already released.
     #[must_use]
-    pub fn release_authority(&self) -> bool {
+    pub(crate) fn release_authority(&self) -> bool {
         self.manager
             .recoverable_config()
             .is_some_and(|config| config.authority_lease.release())

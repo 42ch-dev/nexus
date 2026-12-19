@@ -30,7 +30,7 @@ use sha2::{Digest, Sha256};
 /// Wire prefix of a durable operation id.
 pub const OPERATION_ID_PREFIX: &str = "op_";
 /// Number of lowercase hex characters after [`OPERATION_ID_PREFIX`] (128 bits).
-pub const OPERATION_ID_HEX_LEN: usize = 32;
+const OPERATION_ID_HEX_LEN: usize = 32;
 /// Exact wire shape of a durable operation id (spec §B.1).
 pub const OPERATION_ID_PATTERN: &str = "^op_[0-9a-f]{32}$";
 /// Wire field a caller may use to supply its own id (spec §B.1).
