@@ -25,7 +25,7 @@ module (v1.244 packaging ladder). It owns:
   `start_peer_tools_lane` / `PeerResponderOptions::builtin_tool_ids`; this
   crate never reads a host-tool registry.
 - `ExecutionHandle`'s peer-control entry points stay in `nexus-core`
-  (`execution/handle_ops.rs`) — Rust cannot write an inherent impl for a
+  (`crates/nexus-core/src/owner/handle_ops.rs`) — Rust cannot write an inherent impl for a
   foreign type. [`PeerControlLane::new`], `set_enabled`, `allow` and `state`
   are public for exactly that boundary.
 
@@ -42,8 +42,8 @@ reaches `nexus-local-db` (see Features).
 | Feature | Adds | Selected by |
 | --- | --- | --- |
 | `peer-tools` | the registry alone (`peer_tools.rs`): admission chain, collision policy, eviction | `nexus-core`'s `execution` cohort |
-| `transport` | `ws_transport.rs` plus `spoke-connect` / `tokio-tungstenite` / `futures-util` | `memory-remote` |
-| `connect-host` | accept / config / events / session / table / watch / peer-control cohort with its contracts, home-layout and orchestration inputs; implies `peer-tools` and `transport` | `nexus-core`'s `connect-host` |
+| `transport` | `ws_transport.rs` plus `spoke-connect` / `tokio` / `tokio-tungstenite` / `futures-util` | `memory-remote` |
+| `connect-host` | accept / config / events / session / table / watch / peer-control cohort with its capability, contracts and home-layout inputs; implies `peer-tools` and `transport` | `nexus-core`'s `connect-host` |
 | `connect-client` | the rmcp bridge (`mcp_bridge.rs`) via `rmcp` | core `connect-client` |
 | `embedded-mcp` | the Model B shell (`mcp_embedded.rs`) plus `futures-channel` | core `embedded-mcp` |
 | `memory-remote` | `transport` alone — the WS lane the remote memory client dials | core `memory-remote` |

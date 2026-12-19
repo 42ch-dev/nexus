@@ -8,10 +8,10 @@ Every primitive promoted into this package is recorded here with: component name
 
 | Component | Plan / Spec | Date | Notes |
 |-----------|-------------|------|-------|
-| `<Button>`, `<Badge>`, `<Card>` (+ sub-primitives) | V1.99 P0 | 2025-04 | First presentational batch. CVA + token-driven. |
-| `<Input>`, `<Label>`, `<Textarea>` | V1.100 P2 | 2025-04 | Form-field presentational slice. |
-| `<Select>` | V1.101 P2 | 2025-05 | Native Select presentational. |
-| `<Toast>` (`ToastProvider` / `Toaster` / `useToast`) | V1.106 P0 | 2025-05 | Presentational toast primitives. |
+| `<Button>`, `<Badge>`, `<Card>` (+ sub-primitives) | V1.99 P0 | 2026-07-08 | First presentational batch. CVA + token-driven. |
+| `<Input>`, `<Label>`, `<Textarea>` | V1.100 P2 | 2026-07-09 | Form-field presentational slice. |
+| `<Select>` | V1.101 P2 | 2026-07-09 | Native Select presentational. |
+| `<Toast>` (`ToastProvider` / `Toaster` / `useToast`) | V1.106 P0 | 2026-07-10 | Presentational toast primitives. |
 | `<TransportErrorBlock>` | V1.129 P1 — `transport-error-ux.md` | 2026-07-21 | Pure presentational transport-failure block. Props: `kind`, `onRetry?`, `onOpenSettings?`, `detail?`, `title?`. No `react-i18next` import; CTA matrix driven by `kind`. |
 | `<Tabs>` (`TabsList` / `TabsTrigger` / `TabsContent`) | V1.137 P2 — `p2-tabs-nexus-ui-promotion` | 2026-07-23 | React context compound; controlled + uncontrolled. Ported from `apps/web/src/components/ui/tabs.tsx`; package `cn` only. HubTabBar out of scope. |
 | `<RunStatusBadge>`, `<EntityPickerField>`, `<RunFormFields>`, `<ProposalSections>`, `<RunsTable>` | V1.147 P1 — `2026-07-31-v1.147-p1-compute-run-studio-modules` T2 | 2026-07-31 | Compute Run Studio primitive set. Pure presentational: data + caller-owned copy + callbacks; structural mirrors only (no wire-contract imports). Design Studio fixture (`compute-run-studio.tsx`) retired on 2026-12-14. |
@@ -44,7 +44,7 @@ A promotion entry alone is not sufficient — the workflow in root `AGENTS.md` (
 
 **Do not** assume “import everything from nexus-ui.” App shell, canvas chrome, setup compositions, and settings section bodies stay in `apps/web` until an explicit promotion decision.
 
-- **Consumer wrappers** under `apps/web/src/components/ui/` that re-export from this package (`button.tsx`, `badge.tsx`, `card.tsx`, `input.tsx`, `label.tsx`, `textarea.tsx`, `select.tsx`, `tabs.tsx`) **must not** import `clsx`, `class-variance-authority`, `tailwind-merge`, `@/lib/*`, or deep-import `@42ch/nexus-ui/src/*`. The package is the sole class-merge authority (`cn`). Enforced by `tooling/check-ui-guardrails.sh` (CI job `ui-guardrails`).
+- **Consumer wrappers** under `apps/web/src/components/ui/` that re-export from this package (`badge.tsx`, `button.tsx`, `card.tsx`, `dialog.tsx`, `input.tsx`, `label.tsx`, `select.tsx`, `sheet.tsx`, `states.tsx`, `table.tsx`, `tabs.tsx`, `textarea.tsx`) **must not** import `clsx`, `class-variance-authority`, `tailwind-merge`, `@/lib/*`, or deep-import `@42ch/nexus-ui/src/*`. The package is the sole class-merge authority (`cn`). Wrapper forbidden-import checks run in `tooling/check-ui-guardrails.sh` (CI job `ui-guardrails`), scoped to that script's `PROMOTED_PRIMITIVES` candidate list.
 
 - **Must not** import from `apps/web`, `nexus-platform`, app aliases, daemon clients, app routing/state, desktop IPC, or localStorage
 - **Must not** export product screens, layout shells, Web-only primitives, data-aware controls, or app chrome
