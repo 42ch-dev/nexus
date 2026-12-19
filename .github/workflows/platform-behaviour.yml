@@ -266,16 +266,7 @@ jobs:
           test -s packages/nexus-native-linux-x64-gnu/native/compatibility.json
 
       - name: Run desktop clean-home tests
-        # verify-launch.test.mjs exercises the macOS-only direct-exec probe
-        # (including plutil); the nightly macOS proof runs the full list.
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          files=(apps/desktop-electron/tests/*.test.mjs apps/desktop-electron/scripts/*.test.mjs)
-          selected=()
-          for file in "${files[@]}"; do
-            if [ "${file}" != "apps/desktop-electron/tests/verify-launch.test.mjs" ]; then
-              selected+=("${file}")
-            fi
-          done
-          node --test "${selected[@]}"
+        # The package test entry owns the platform-neutral file list;
+        # verify-launch.test.mjs is the macOS-only direct-exec probe run by
+        # the nightly macOS proof (`test:macos`).
+        run: pnpm --filter nexus-desktop-electron run test
