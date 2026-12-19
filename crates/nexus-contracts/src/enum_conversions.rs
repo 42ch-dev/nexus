@@ -859,8 +859,8 @@ impl FromStr for RuntimeMode {
 }
 
 // `ReferenceSourceType` / `ScanStatus` are common_types-only (no typify
-// counterpart at the crate root) yet consumers parse them from strings when
-// rebuilding the local `ReferenceSource` aggregate (plan v1.138 P1).
+// counterpart at the crate root), so these impls parse them from strings for
+// schema-backed consumers.
 impl FromStr for ReferenceSourceType {
     type Err = String;
 
