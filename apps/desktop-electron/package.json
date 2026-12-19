@@ -11,6 +11,8 @@
     "dev:web": "node scripts/dev.mjs --mode web",
     "package": "node scripts/package.mjs",
     "proof:native-smoke": "node src/native-smoke.mjs",
+    "test": "pnpm run build && node --test tests/connection-store.test.mjs tests/desktop-actions.test.mjs tests/desktop-config.test.mjs tests/desktop-host.test.mjs tests/desktop-network.test.mjs tests/desktop-security.test.mjs tests/dev-driver.test.mjs tests/lifecycle-harness.test.mjs tests/package-contract.test.mjs tests/quit-controller.test.mjs tests/service-controller.test.mjs tests/verify-package.test.mjs scripts/package-git-receipt.test.mjs",
+    "test:macos": "pnpm run test && node --test tests/verify-launch.test.mjs",
     "test:lifecycle": "pnpm run build && node --test tests/lifecycle-harness.test.mjs",
     "icons": "node scripts/compose-app-icon.mjs"
   },

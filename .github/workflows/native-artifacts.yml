@@ -162,4 +162,6 @@ jobs:
           test -s packages/nexus-native-darwin-arm64/native/compatibility.json
 
       - name: Run desktop clean-home tests
-        run: node --test apps/desktop-electron/tests/*.test.mjs apps/desktop-electron/scripts/*.test.mjs
+        # test:macos runs the package test list plus the macOS-only
+        # verify-launch.test.mjs probe.
+        run: pnpm --filter nexus-desktop-electron run test:macos
