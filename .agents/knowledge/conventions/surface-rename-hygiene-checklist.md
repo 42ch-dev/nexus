@@ -44,7 +44,7 @@ A surface rename touches schemas, codegen, generated code in two languages, the 
 
 ### 2. Runtime route and clients
 - [ ] Update daemon router path prefix (`apps/nexus-service/src/routes.ts`).
-- [ ] Update CLI client base URL and path builders (`apps/nexus42/src/api/daemon_client.rs`).
+- [ ] Update CLI daemon URL config (`apps/nexus42/src/config.rs` `daemon_url`, part of `VALID_CONFIG_KEYS` and exposed by the config command; echoed in `apps/nexus42/src/commands/system/debug.rs`). The CLI constructs no `DaemonClient` or HTTP path builders.
 - [ ] Update web client base URL constant (`apps/web/src/lib/nexus/browser-client.ts`).
 - [ ] Update Vite dev proxy (`apps/web/vite.config.ts`).
 - [ ] Update any desktop/sidecar path references.
