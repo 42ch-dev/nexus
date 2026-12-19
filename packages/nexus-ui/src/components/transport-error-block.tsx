@@ -110,7 +110,8 @@ export interface TransportErrorBlockProps
  * matrix.
  *
  * Boundary: presentational only — no daemon calls, no routing, no product
- * state, no `react-i18next` import. See `transport-error-ux.md` § Interfaces.
+ * state, no `react-i18next` import. The exported props and CTA matrix in this
+ * file are the current contract.
  *
  * @example
  * <TransportErrorBlock
