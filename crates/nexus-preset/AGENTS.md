@@ -1,6 +1,6 @@
 # nexus-preset
 
-Pure preset authoring and source-file domain library, consumed by nexus-core and nexus-orchestration.
+Pure preset authoring and source-file domain library, consumed by nexus-core, nexus-orchestration, nexus-capability, nexus-execution, nexus-session-storage, and nexus42.
 
 - Own grammar re-exports, parser/limits, validation, capability input metadata, directory discovery, embedded assets, preset IDs, and source identity.
 - Never depend on execution, graph-flow, tasks, Host, WASM, HTTP, or a database.

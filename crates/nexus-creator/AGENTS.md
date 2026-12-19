@@ -1,8 +1,9 @@
 # nexus-creator — Creator Aggregate + Local Identity
 
 Creator aggregate root and local identity management. Provides the local
-creator profile, challenge-response flows, and identity verification logic
-used by the CLI.
+creator profile and identity IDs (`LocalIdentity`, `is_valid_creator_id`,
+`generate_local_id`) used by the CLI. Registration challenge-response
+verification lives in `nexus-cloud-sync::platform_client::verify_creator`.
 
 ## Key Rules
 

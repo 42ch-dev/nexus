@@ -3,7 +3,12 @@
 Owned transport-neutral World KB service for graph/patch/candidates/changes.
 
 - Public API: `CoreService`, `Principal`, `CoreOpenOptions`, `CoreAccess`, `CoreError`.
-- No daemon, Axum, napi, orchestration, or SQL pool in the public surface.
+- No daemon, Axum, or napi in the public surface. Public constructors take
+  `sqlx::SqlitePool` (`CoreActorAdmission::new`, `ActorKnowledgeViewService::new`,
+  `LocalDirectiveStore::new`, `ReadOnlyDirectiveStore::new`,
+  `CharacterTomService::new`), and the optional `execution` feature's public
+  `ExecutionHandle` exposes `nexus-orchestration` (`OrchestrationEngine`,
+  `GraphFlowEngine`).
 - Depends on `nexus-spoke-adapter` with `default-features = false` (no WASM compute).
 
 ## Actor holder governance (v1.191 P1 — shipped)

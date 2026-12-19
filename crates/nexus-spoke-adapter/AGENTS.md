@@ -9,7 +9,7 @@ Since V1.145 P1b this crate is the **capability aggregation** layer (spec §7.4 
 1. **Typed accessors** over the `extensions.nexus` namespace on a spoke `KnowledgeEntry` (7 fields: `world_id` / `character_id` / `actor_world_binding_id` — exactly one narrative owner key, v1.184 — plus `created_from_command_id`, `source_work_id`, `source_chapter`, `source_provenance_kind`). The retired World-only visibility bool `creator_only` is **not** a typed key and **not** an unknown passthrough: it is refused on raw input with the stable `legacy_creator_only_unsupported` reason (`false` included) and removed by every typed write. See `src/extensions.rs`.
 2. **Lifecycle delegation (Surface A)** — delegates standard lifecycle invariants to `spoke-operations` (validate/apply promote, status transitions, assemble packet, extension merge, revision assert). Where `spoke-operations` exports a function, this crate re-exports or wraps it; it never reimplements a lifecycle invariant. See `src/ops.rs`.
 3. **Conversion seam** — the sole `KnowledgeEntryRecord` ↔ spoke `KnowledgeEntry` conversion (`knowledge_record_to_spoke` / `spoke_to_knowledge_record` + `KnowledgeEntryRecordSpokeExt`; renamed with the v1.184 owner-aware aggregate), owned here since V1.145 P1a (moved out of `nexus-knowledge` per the orphan rule). Since v1.191 P1 this seam also maps the native holder governance (`KnowledgeEntryRecord.holder_entry_id` / `.disclosure`) exactly to the spoke `KnowledgeEntry.owner` / `.disclosure` core fields. See `src/conversion/`.
-4. **Production adapter home** — `NexusAdapter` (V1.146 rename) + 6 spoke port impls in `src/adapter/` (V1.145 P1b rehome from `nexus-local-db`). Consumes `nexus-local-db` storage primitives and implements spoke's port traits (natively `async fn` since spoke-operations 0.9.1) over async `SQLite` I/O.
+4. **Production adapter home** — `NexusAdapter` (V1.146 rename) + 9 spoke port trait impls in `src/adapter/` (10 `impl` blocks: the seven `BaselinePorts` families, plus `ComputablePort` and `ForkTimelineQueryPort`; `ComputablePort` has production and `compute`-off stub impls) (V1.145 P1b rehome from `nexus-local-db`). Consumes `nexus-local-db` storage primitives and implements spoke's port traits (natively `async fn` since spoke-operations 0.9.1) over async `SQLite` I/O.
 
 Since V1.141 the crate also flat-re-exports spoke 0.4.0's adapter **port traits + `orchestrate_*` entrypoints + operand wire types** (Surface B, spec §7.3) so consumers implement spoke's ports and call spoke's orchestrators through this single import boundary — pure pass-through, no nexus logic.
 
@@ -18,7 +18,7 @@ Since V1.141 the crate also flat-re-exports spoke 0.4.0's adapter **port traits 
 | Crate | Role | Dep edge |
 |-------|------|----------|
 | `nexus-local-db` | **Pure storage** — DB CRUD primitives only; no spoke-adapter dep | ← `nexus-spoke-adapter` depends on it |
-| `nexus-spoke-adapter` | **Capability aggregation** — adapter + 6 ports + Surface A/B | → depends on `nexus-local-db`, `nexus-knowledge`, `spoke-schemas`, `spoke-operations` |
+| `nexus-spoke-adapter` | **Capability aggregation** — adapter + 9 port traits + Surface A/B | → depends on `nexus-local-db`, `nexus-knowledge`, `spoke-schemas`, `spoke-operations` |
 
 ## Authority
 
