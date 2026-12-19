@@ -1131,7 +1131,7 @@ impl ExecutionHandle {
     /// closing owner cannot install an effect beside the in-flight drain.
     ///
     /// Crate-visible because the Compute facade on this same handle
-    /// (`execution/compute.rs`) is a second entry-point set over the same
+    /// (`owner/compute.rs`) is a second entry-point set over the same
     /// owner: it must ask the SAME predicate, and inherent methods share one
     /// crate-wide namespace, so a second local copy could only drift from this
     /// one.

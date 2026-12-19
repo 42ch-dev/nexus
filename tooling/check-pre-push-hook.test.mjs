@@ -29,8 +29,8 @@ import { fileURLToPath } from 'node:url';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOOK = path.join(REPO_ROOT, '.githooks', 'pre-push');
 
-const GENERATED = 'packages/contracts/src/generated/api.ts';
-const SOURCE = 'packages/contracts/src/index.ts';
+const GENERATED = 'packages/nexus-contracts/src/generated/api.ts';
+const SOURCE = 'packages/nexus-contracts/src/index.ts';
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'pre-push-sim',
@@ -129,8 +129,8 @@ function oxlintInvocation(log) {
 
 before(() => {
   git('init', '-q', '-b', 'main');
-  write('.oxlintrc.json', JSON.stringify({ ignorePatterns: ['packages/contracts/src/generated/**'] }, null, 2));
-  write('packages/contracts/package.json', JSON.stringify({ name: '@sim/contracts', version: '0.0.0' }, null, 2));
+  write('.oxlintrc.json', JSON.stringify({ ignorePatterns: ['packages/nexus-contracts/src/generated/**'] }, null, 2));
+  write('packages/nexus-contracts/package.json', JSON.stringify({ name: '@sim/contracts', version: '0.0.0' }, null, 2));
   write(GENERATED, 'export const generated = 1;\n');
   write(SOURCE, 'export const source = 1;\n');
   write('bin/pnpm', STUB_PNPM);
@@ -152,8 +152,8 @@ test('generated-only change set skips oxlint but still builds and typechecks', (
   assert.equal(run.status, 0, run.output);
   assert.match(run.output, /Skipping oxlint: every changed lint file is ignored by \.oxlintrc\.json\./);
   assert.doesNotMatch(run.log, /exec oxlint/, 'ignored paths must not reach oxlint');
-  assert.match(run.log, /--filter \.\/packages\/contracts\.\.\. run --if-present build/);
-  assert.match(run.log, /--filter \.\/packages\/contracts run --if-present typecheck/);
+  assert.match(run.log, /--filter \.\/packages\/nexus-contracts\.\.\. run --if-present build/);
+  assert.match(run.log, /--filter \.\/packages\/nexus-contracts run --if-present typecheck/);
 });
 
 test('ordinary source change is still linted', () => {
@@ -162,7 +162,7 @@ test('ordinary source change is still linted', () => {
   const run = push(commit('source only'), prev);
 
   assert.equal(run.status, 0, run.output);
-  assert.match(oxlintInvocation(run.log), /packages\/contracts\/src\/index\.ts/);
+  assert.match(oxlintInvocation(run.log), /packages\/nexus-contracts\/src\/index\.ts/);
   assert.doesNotMatch(run.output, /Skipping oxlint/);
 });
 
@@ -174,7 +174,7 @@ test('mixed change set lints only the non-ignored path', () => {
 
   assert.equal(run.status, 0, run.output);
   const invocation = oxlintInvocation(run.log);
-  assert.match(invocation, /packages\/contracts\/src\/index\.ts/);
+  assert.match(invocation, /packages\/nexus-contracts\/src\/index\.ts/);
   assert.doesNotMatch(invocation, /generated/);
   assert.doesNotMatch(run.output, /Skipping oxlint/);
 });
@@ -197,7 +197,7 @@ test('ambient Git env cannot redirect or restyle the fixture', () => {
     const run = push(head, prev);
 
     assert.equal(run.status, 0, run.output);
-    assert.match(oxlintInvocation(run.log), /packages\/contracts\/src\/index\.ts/);
+    assert.match(oxlintInvocation(run.log), /packages\/nexus-contracts\/src\/index\.ts/);
     assert.equal(git('rev-parse', 'HEAD'), head, 'commit must land in the disposable repo');
     assert.equal(
       realpathSync(git('rev-parse', '--show-toplevel')),

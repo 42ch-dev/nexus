@@ -1,5 +1,5 @@
 ---
-module: crates/nexus-core (execution/compute), nexus-spoke-adapter, apps/nexus-service error boundary
+module: crates/nexus-core (owner/compute.rs), nexus-spoke-adapter, apps/nexus-service error boundary
 date: 2026-10-07
 problem_type: api_design
 category: api-design

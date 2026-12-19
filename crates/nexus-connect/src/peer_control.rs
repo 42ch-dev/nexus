@@ -6,7 +6,7 @@
 //! holds the lane's state, and never becomes a second registry.
 //!
 //! The `ExecutionHandle` entry points that own a lane (`start_peer_control`,
-//! `peer_control`) stay in `nexus-core`'s `execution/handle_ops.rs` — Rust
+//! `peer_control`) stay in `nexus-core`'s `owner/handle_ops.rs` — Rust
 //! cannot write an inherent impl for a foreign type. The four lane operations
 //! they need across the boundary ([`PeerControlLane::new`],
 //! [`PeerControlLane::set_enabled`], [`PeerControlLane::allow`],
