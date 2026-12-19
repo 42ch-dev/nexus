@@ -7,11 +7,13 @@ group, mode, ACL and extended access attributes it had.
 
 ## Key Rules
 
-- **This crate is the workspace's only `unsafe` exception.** It does not inherit
-  the workspace lint table (Cargo cannot combine `[lints] workspace = true` with
-  a local override); it declares `unsafe_code = "allow"`, keeps
+- **This crate and `nexus-storage-guard` are the workspace's two explicit
+  `unsafe_code = "allow"` exceptions.** It does not inherit the workspace lint
+  table (Cargo cannot combine `[lints] workspace = true` with a local
+  override); it declares `unsafe_code = "allow"`, keeps
   `unsafe_op_in_unsafe_fn = "deny"`, and reproduces the workspace Clippy table
-  verbatim. Every other crate keeps the inherited `unsafe_code = "forbid"`.
+  verbatim. `nexus-core-node` declares `unsafe_code = "deny"`; every other
+  crate keeps the inherited `unsafe_code = "forbid"`.
 - Every `unsafe` block either wraps exactly one documented OS call and carries
   an English SAFETY comment naming the descriptor/buffer contract it relies on,
   or is one of the three bounded non-call reads in the credential DACL walk

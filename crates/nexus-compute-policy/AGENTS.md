@@ -8,7 +8,7 @@ runtime: this crate decides *amounts*, never enforcement.
 
 - **Private, not SDK.** `publish = false`. It is not part of any public module
   SDK or wire schema, and no consumer may re-export it as a compatibility shim.
-  `nexus-wasm-host` and `nexus-orchestration` depend on it directly.
+  `nexus-wasm-host`, `nexus-capability`, and `nexus-core` depend on it directly.
 - **Overrides tighten only.** `SandboxConfig::resolve` clamps every present
   override with `min(override, base)`. A module or descriptor can never raise
   the host's configured ceiling.
@@ -17,7 +17,9 @@ runtime: this crate decides *amounts*, never enforcement.
   and `Duration` caps), not the global default.
 - **No enforcement here.** Fuel consumption, traps, `StoreLimits` and the epoch
   watchdog stay in `nexus-wasm-host`; descriptor validation and admission
-  refusals stay in `nexus-orchestration`.
+  refusals stay in `nexus-capability` (`src/admission.rs`), and sandbox
+  override resolution (`resolve_sandbox_overrides`) stays in `nexus-capability`
+  (`src/user_capability.rs`).
 
 ## Pre-release Note
 
