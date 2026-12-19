@@ -50,7 +50,7 @@ pub const DEFAULT_CONNECT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_INVOKE_TIMEOUT_MS: u64 = 5000;
 
 /// The spoke baseline capability every peer-tools responder declares.
-pub const CAPABILITY_SPOKE_BASELINE: &str = "spoke-baseline";
+pub(crate) const CAPABILITY_SPOKE_BASELINE: &str = "spoke-baseline";
 
 /// KE capabilities a **tools-only** responder must never declare
 /// (v1.191 P1 T14, durable §9).
@@ -61,14 +61,14 @@ pub const CAPABILITY_SPOKE_BASELINE: &str = "spoke-baseline";
 /// `ke-extraction` are the two existing KE capability names; neither may
 /// appear, and the operator allowlist can never carry one (see
 /// [`validate_allowlist_entry`]).
-pub const KE_CAPABILITIES: [&str; 2] = ["ke-ownership", "ke-extraction"];
+pub(crate) const KE_CAPABILITIES: [&str; 2] = ["ke-ownership", "ke-extraction"];
 
 /// The six KE operation families (durable §9).
 ///
 /// Served only by a fully enforced KE host (the Connect host CLI), never by
 /// this tools-only responder. Named here so an operator entry that mistakes a
 /// family name for a tool id fails config load with the truthful reason.
-pub const KE_OPERATION_FAMILIES: [&str; 6] = [
+pub(crate) const KE_OPERATION_FAMILIES: [&str; 6] = [
     "upsert", "promote", "relate", "check", "assemble", "compute",
 ];
 
