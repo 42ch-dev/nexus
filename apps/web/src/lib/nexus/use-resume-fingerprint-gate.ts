@@ -29,7 +29,9 @@ function shouldVerify(config: ConnectionConfig | null): boolean {
 }
 
 /**
- * Resume-time TOFU verification gate (daemon-runtime.md §16.2 Phases 2–3).
+ * Resume-time TOFU verification gate. The current desktop contract keeps the
+ * fingerprint/TOFU mismatch gate with no TLS error bypass
+ * (`docs/specs/surfaces/desktop-shell.md` §5).
  *
  * When the active connection config carries a `pinnedFingerprint`, fetch the
  * currently-served fingerprint over the unauthenticated endpoint and compare it

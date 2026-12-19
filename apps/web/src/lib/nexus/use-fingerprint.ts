@@ -23,8 +23,9 @@ interface UseFingerprintOptions {
 /**
  * Fetch the daemon's TLS certificate fingerprint for TOFU confirmation.
  *
- * The fingerprint endpoint is unauthenticated by design (daemon-runtime.md
- * §15.4). We use a throw-away {@link BrowserClient} so the API key is never
+ * The fingerprint endpoint is unguarded by design — it is exempt from the
+ * API-key gate only, after `checkOrigin` (`docs/specs/runtime/web-ui-static-serve.md`
+ * §3/§9). We use a throw-away {@link BrowserClient} so the API key is never
  * sent during verification.
  */
 export function useFingerprint(options: UseFingerprintOptions = {}) {

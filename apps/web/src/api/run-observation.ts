@@ -138,7 +138,8 @@ const MAX_RECONNECT_ATTEMPTS = 3;
 /** Backoff before reconnect attempt N (index N-1); one entry per attempt. */
 const RECONNECT_BACKOFF_MS = [200, 400, 800];
 
-/** Frames retained per run — the server ring's own window (`daemon-runtime` §20.2). */
+/** Frames retained per run — the server ring's own window
+ * (`docs/specs/architecture/rust-core-service-boundary.md` §14: 256 records/run). */
 const MAX_RETAINED_EVENTS = 256;
 
 const RETAINED_IDLE_TTL_MS = 5 * 60_000;
