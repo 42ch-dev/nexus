@@ -88,7 +88,7 @@ and consumed by the screens. Remaining gaps the UI adapts around:
 
 - **Library:** `i18next` + `react-i18next`.
 - **Catalog location:** `src/locales/{en,zh-CN}/`.
-- **Namespaces (nine):**
+- **Namespaces (21):**
 
   | Namespace | Scope |
   |-----------|-------|
@@ -101,6 +101,25 @@ and consumed by the screens. Remaining gaps the UI adapts around:
   | `findings` | Findings list/detail chrome (P1) |
   | `memory` | Memory, soul, and chapters chrome (P1) |
   | `commands` | Command-palette action labels and group headings (P1) |
+  | `works` | Works hub, work rail, and work create/detail labels |
+  | `schedule` | Schedule page and create-schedule dialog |
+  | `sessions` | Sessions list and session run view |
+  | `strategies` | Strategies page, preset list/detail, validation dialog, and profile bar |
+  | `capabilities` | Developer capabilities page: filters, schemas, and admission-gate labels |
+  | `characters` | Developer characters page and character detail/binding labels |
+  | `modules` | Developer modules page and Compute Run Studio module select/detail labels |
+  | `worlds` | Worlds list, sidebar, and world app/overview chrome |
+  | `inspector` | Moment/assembly inspector: trace, slot map, budget, and directive blocks |
+  | `pack` | Pack panel, import/export dialogs, and results |
+  | `worldFindings` | World findings page and panel |
+  | `worldRules` | World rules section and rule form |
+
+- **Locale files:** one JSON file per namespace per locale under
+  `src/locales/{en,zh-CN}/`. File names are kebab-case (`world-findings.json`,
+  `world-rules.json`) while the i18next namespace keys are camelCase
+  (`worldFindings`, `worldRules`). Both locales carry the same 21 namespace
+  files; pluralized leaf keys are locale-specific (English uses i18next
+  `_one`/`_other` suffixes where `zh-CN` may use a base key).
 
 - **Key convention:** dot-separated within the namespace file, e.g.
   `settings.appearance.language.label` or `shell.nav.works`. English source

@@ -5,9 +5,10 @@ trait, `CapabilityError`, `CapabilityOrigin`, `ToolPolicy`, the prompt port
 (`PromptExecutor`, `PromptRequest`, `PromptResult`,
 `PromptPermissionScope`), the workspace ports (`WorkspaceExecutor`,
 `WorkspaceStateProvider`), `DaemonToolDispatch`, and
-`resolve_session_cancellation`. The registry, builtins, admission/scan/watch
-and quality-loop scheduling still live in `nexus-orchestration` until they
-migrate in later slices.
+`resolve_session_cancellation`. The registry, builtins and admission/scan/watch
+machinery live in this crate (moved from `nexus-orchestration` in v249 C2);
+quality-loop scheduling still lives in `nexus-orchestration`
+(`crates/nexus-orchestration/src/quality_loop.rs`).
 
 ## Key Rules
 
