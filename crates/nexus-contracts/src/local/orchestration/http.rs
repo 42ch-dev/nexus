@@ -60,13 +60,6 @@ pub struct SessionSummary {
     pub execution: Option<ExecutionProjection>,
 }
 
-/// Response body for `GET /v1/daemon/orchestration/sessions/{id}`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetSessionResponse {
-    pub session: SessionSummary,
-}
-
 /// Shared durable execution projection (`A2/A7`) — the single operator-facing
 /// classification used by session and schedule inspection.
 ///
@@ -140,18 +133,6 @@ pub struct CreateSessionRequest {
     pub agent_bindings: Option<std::collections::HashMap<String, SessionAgentBindingDto>>,
 }
 
-/// Response body for `POST /v1/daemon/orchestration/sessions` (schedule start).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateSessionResponse {
-    /// The created session ID.
-    pub session_id: String,
-}
-
-/// Request body for `POST /v1/daemon/orchestration/presets/{id}:reload`.
-#[derive(Debug, Clone, Deserialize)]
-pub struct ReloadPresetRequest {}
-
 /// Response body for `POST /v1/daemon/orchestration/presets/{id}:reload`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -160,18 +141,6 @@ pub struct ReloadPresetResponse {
     pub preset_id: String,
     /// New source hash after reload.
     pub source_hash: String,
-}
-
-/// Request body for `POST /v1/daemon/orchestration/sessions/{id}/signal`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SignalSessionRequest {
-    /// One of `pause`, `resume`, `cancel`, `advance`, `continue`.
-    pub signal: String,
-    /// Exact durable wait token for `continue` (A4). Required for
-    /// `signal: "continue"`; ignored/absent for other signals.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wait_id: Option<String>,
 }
 
 /// Query parameters for `GET /v1/daemon/orchestration/capabilities`.
