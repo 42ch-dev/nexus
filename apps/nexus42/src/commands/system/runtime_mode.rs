@@ -54,28 +54,6 @@ fn show(config: &CliConfig) {
         }
     );
 
-    if let Some(snapshot) = config.degradation_snapshot() {
-        println!();
-        println!("--- Degradation Status ---");
-        println!("State: {}", snapshot.state.display_label());
-        println!("Failure count: {}", snapshot.failure_count);
-        if let Some(hc) = &snapshot.last_health_check {
-            let time_str = chrono::DateTime::parse_from_rfc3339(&hc.checked_at).map_or_else(
-                |_| hc.checked_at.clone(),
-                |dt| dt.format("%H:%M:%S").to_string(),
-            );
-            println!(
-                "Last health check: {} ({})",
-                time_str,
-                if hc.is_healthy {
-                    "healthy"
-                } else {
-                    "unhealthy"
-                }
-            );
-        }
-    }
-
     println!();
     if mode.is_local_only() {
         println!(
@@ -112,27 +90,6 @@ fn set(config: &CliConfig, mode_str: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::degradation::{DegradationSnapshot, DegradationState, HealthCheckSnapshot};
-
-    /// Helper: build a `CliConfig` with a degradation snapshot.
-    fn config_with_degradation(
-        state: DegradationState,
-        failure_count: u32,
-        last_healthy: Option<bool>,
-    ) -> CliConfig {
-        CliConfig {
-            degradation_snapshot: Some(DegradationSnapshot {
-                state,
-                failure_count,
-                last_health_check: last_healthy.map(|is_healthy| HealthCheckSnapshot {
-                    is_healthy,
-                    checked_at: "2026-04-15T10:30:00Z".to_string(),
-                }),
-                last_upgrade_attempt: None,
-            }),
-            ..Default::default()
-        }
-    }
 
     #[test]
     fn show_without_degradation_outputs_basic_info() {
@@ -143,41 +100,6 @@ mod tests {
         assert!(output.contains("Runtime mode: local_only"));
         assert!(output.contains("Platform dependency: prohibited"));
         assert!(output.contains("Blocked operations:"));
-        assert!(!output.contains("Degradation Status"));
-    }
-
-    #[test]
-    fn show_with_normal_degradation_outputs_section() {
-        let config = config_with_degradation(DegradationState::Normal, 0, Some(true));
-        let mut buf = Vec::new();
-        show_to(&config, &mut buf).expect("show_to");
-        let output = String::from_utf8(buf).expect("utf8 output");
-        assert!(output.contains("--- Degradation Status ---"));
-        assert!(output.contains("State: Normal"));
-        assert!(output.contains("Failure count: 0"));
-        assert!(output.contains("Last health check:"));
-        assert!(output.contains("healthy"));
-    }
-
-    #[test]
-    fn show_with_degraded_state_outputs_labels() {
-        let config = config_with_degradation(DegradationState::DegradedLevel1, 3, Some(false));
-        let mut buf = Vec::new();
-        show_to(&config, &mut buf).expect("show_to");
-        let output = String::from_utf8(buf).expect("utf8 output");
-        assert!(output.contains("State: Degraded (Level 1)"));
-        assert!(output.contains("Failure count: 3"));
-        assert!(output.contains("unhealthy"));
-    }
-
-    #[test]
-    fn show_forced_local_only_outputs_label() {
-        let config = config_with_degradation(DegradationState::ForcedLocalOnly, 0, None);
-        let mut buf = Vec::new();
-        show_to(&config, &mut buf).expect("show_to");
-        let output = String::from_utf8(buf).expect("utf8 output");
-        assert!(output.contains("State: Forced local_only"));
-        assert!(!output.contains("Last health check:"));
     }
 
     /// Write `show()` output to a `dyn Write` instead of stdout (for testing).
@@ -203,29 +125,6 @@ mod tests {
                 "prohibited"
             }
         )?;
-
-        if let Some(snapshot) = config.degradation_snapshot() {
-            writeln!(w)?;
-            writeln!(w, "--- Degradation Status ---")?;
-            writeln!(w, "State: {}", snapshot.state.display_label())?;
-            writeln!(w, "Failure count: {}", snapshot.failure_count)?;
-            if let Some(hc) = &snapshot.last_health_check {
-                let time_str = chrono::DateTime::parse_from_rfc3339(&hc.checked_at).map_or_else(
-                    |_| hc.checked_at.clone(),
-                    |dt| dt.format("%H:%M:%S").to_string(),
-                );
-                writeln!(
-                    w,
-                    "Last health check: {} ({})",
-                    time_str,
-                    if hc.is_healthy {
-                        "healthy"
-                    } else {
-                        "unhealthy"
-                    }
-                )?;
-            }
-        }
 
         writeln!(w)?;
         if mode.is_local_only() {

@@ -1,7 +1,5 @@
 //! Nexus CLI Configuration
 
-#[cfg(feature = "cli")]
-use crate::domain::DegradationSnapshot;
 use crate::domain::DomainRuntimeMode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -46,17 +44,6 @@ pub struct CliConfig {
     #[serde(default)]
     pub setup_completed: Option<bool>,
 
-    /// Persisted degradation guard state (inline in config.toml for V1.2 MVP).
-    /// Written by the runtime when degradation occurs; read-only for CLI display.
-    ///
-    /// v1.193 P2-T13: `cli`-only (the sole remaining producer/consumer); the
-    /// Connect cohort keeps `chrono` out of its tree, and serde ignores this key
-    /// when the field is absent (no `deny_unknown_fields`), so an existing
-    /// config.toml still loads unchanged.
-    #[cfg(feature = "cli")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub degradation_snapshot: Option<DegradationSnapshot>,
-
     /// Persistent machine identifier (UUID v4) for rate-limiting and device tracking.
     /// Not serialized to config.toml — resolved at startup from `~/.nexus42/device-id`.
     #[serde(skip)]
@@ -82,8 +69,6 @@ impl Default for CliConfig {
             daemon_url: default_daemon_url(),
             runtime_mode: default_runtime_mode(),
             setup_completed: None,
-            #[cfg(feature = "cli")]
-            degradation_snapshot: None,
             device_id: String::new(),
             extra: toml::Table::new(),
         }
@@ -384,13 +369,6 @@ impl CliConfig {
     #[must_use]
     pub const fn runtime_mode(&self) -> DomainRuntimeMode {
         self.runtime_mode
-    }
-
-    /// Persisted degradation guard snapshot, if available.
-    #[cfg(feature = "cli")]
-    #[must_use]
-    pub const fn degradation_snapshot(&self) -> Option<&DegradationSnapshot> {
-        self.degradation_snapshot.as_ref()
     }
 
     /// Path to the configuration file.
@@ -705,51 +683,6 @@ mod tests {
         let toml_str = "runtime_mode = \"local_first\"";
         let c: CliConfig = toml::from_str(toml_str).unwrap();
         assert_eq!(c.runtime_mode().to_string(), "local_first");
-    }
-
-    #[cfg(feature = "cli")]
-    #[test]
-    fn degradation_snapshot_defaults_to_none() {
-        let c = CliConfig::default();
-        assert!(c.degradation_snapshot().is_none());
-    }
-
-    #[cfg(feature = "cli")]
-    #[test]
-    fn degradation_snapshot_roundtrips_via_toml() {
-        use crate::domain::degradation::DegradationState;
-        use crate::domain::HealthCheckSnapshot;
-
-        let c = CliConfig {
-            degradation_snapshot: Some(DegradationSnapshot {
-                state: DegradationState::DegradedLevel1,
-                failure_count: 3,
-                last_health_check: Some(HealthCheckSnapshot {
-                    is_healthy: false,
-                    checked_at: "2026-04-15T10:30:00Z".to_string(),
-                }),
-                last_upgrade_attempt: None,
-            }),
-            ..Default::default()
-        };
-
-        let toml_str = toml::to_string(&c).expect("toml serialize");
-        let back: CliConfig = toml::from_str(&toml_str).expect("toml deserialize");
-
-        let snap = back.degradation_snapshot().expect("degradation_snapshot");
-        assert_eq!(snap.state, DegradationState::DegradedLevel1);
-        assert_eq!(snap.failure_count, 3);
-        let hc = snap.last_health_check.as_ref().expect("health_check");
-        assert!(!hc.is_healthy);
-        assert_eq!(hc.checked_at, "2026-04-15T10:30:00Z");
-    }
-
-    #[cfg(feature = "cli")]
-    #[test]
-    fn degradation_snapshot_absent_key_loads_as_none() {
-        let toml_str = "runtime_mode = \"local_only\"";
-        let c: CliConfig = toml::from_str(toml_str).unwrap();
-        assert!(c.degradation_snapshot().is_none());
     }
 
     #[test]
