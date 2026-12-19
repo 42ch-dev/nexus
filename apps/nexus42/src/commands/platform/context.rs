@@ -17,10 +17,8 @@ use nexus_moment_context_assembly::{
     MomentRequest, Stage0Assembly,
 };
 
-use crate::domain::DegradationGuard;
-
 #[cfg(test)]
-use crate::domain::{DegradationPolicy, DomainRuntimeMode};
+use crate::domain::DomainRuntimeMode;
 #[cfg(test)]
 use nexus_contracts::local::domain::RuntimeMode;
 #[cfg(test)]
@@ -193,25 +191,6 @@ pub async fn run(cmd: ContextCommand, config: &CliConfig) -> Result<()> {
             Ok(())
         }
     }
-}
-
-/// Create a `DegradationGuard` from config, restoring from persisted snapshot if available.
-#[must_use]
-pub fn create_degradation_guard(config: &CliConfig) -> DegradationGuard {
-    let mode = config.runtime_mode();
-
-    if let Some(snap) = config.degradation_snapshot() {
-        if snap.state != crate::domain::degradation::DegradationState::Normal {
-            return DegradationGuard::restore_from_snapshot(snap, mode);
-        }
-        let mut guard = DegradationGuard::with_defaults(mode);
-        for _ in 0..snap.failure_count {
-            guard.record_platform_result(false, None);
-        }
-        return guard;
-    }
-
-    DegradationGuard::with_defaults(mode)
 }
 
 /// Build a `Stage0Assembly` from local sources (SOUL.md, memories, fragments).
@@ -1007,8 +986,6 @@ mod tests {
     /// T6.8: `local_only` mode uses `Stage0Assembly` directly.
     #[tokio::test]
     async fn context_assemble_local_only_uses_stage0() {
-        let mode = DomainRuntimeMode::new(RuntimeMode::LocalOnly);
-        let guard = DegradationGuard::with_defaults(mode);
         let stage0 = make_test_stage0();
 
         let output = stage0.assemble();
@@ -1027,23 +1004,15 @@ mod tests {
             !output.contains("### Timeline Events"),
             "Stage0 output should not contain timeline section"
         );
-
-        assert_eq!(
-            guard.degradation_state(),
-            crate::domain::degradation::DegradationState::Normal
-        );
-        assert_eq!(guard.failure_count(), 0);
     }
 
     /// T6.8: `cloud_enhanced` mode attempts `TwoStageAssembly` with platform data.
     #[tokio::test]
     async fn context_assemble_cloud_enhanced_attempts_two_stage() {
         let mode = DomainRuntimeMode::new(RuntimeMode::CloudEnhanced);
-        let mut guard = DegradationGuard::with_defaults(mode);
         let stage0 = make_test_stage0();
         let platform_response = make_platform_response();
 
-        guard.record_platform_result(true, None);
         let two_stage = build_two_stage_from_local(&stage0, platform_response, mode);
         let output = two_stage.assemble();
 
@@ -1064,22 +1033,13 @@ mod tests {
             output.contains("### Timeline Events"),
             "TwoStage output should contain timeline section"
         );
-
-        assert_eq!(
-            guard.degradation_state(),
-            crate::domain::degradation::DegradationState::Normal
-        );
-        assert_eq!(guard.failure_count(), 0);
     }
 
     /// T6.7: Fallback to Stage0 when platform call fails.
     #[tokio::test]
     async fn context_assemble_fallback_on_platform_failure() {
-        let mode = DomainRuntimeMode::new(RuntimeMode::CloudEnhanced);
-        let mut guard = DegradationGuard::with_defaults(mode);
         let stage0 = make_test_stage0();
 
-        guard.record_platform_result(false, Some("assemble unavailable".to_string()));
         let output = stage0.assemble();
 
         assert!(output.contains("## Personality"));
@@ -1089,49 +1049,6 @@ mod tests {
         assert!(
             !output.contains("### Platform Memory Items"),
             "Fallback output should not contain platform memory section"
-        );
-
-        assert_eq!(guard.failure_count(), 1);
-        assert_eq!(
-            guard.degradation_state(),
-            crate::domain::degradation::DegradationState::Normal
-        );
-    }
-
-    #[tokio::test]
-    async fn context_assemble_degradation_triggers_after_threshold() {
-        let mode = DomainRuntimeMode::new(RuntimeMode::CloudEnhanced);
-        let policy = DegradationPolicy::new(5000, 3, 60, 300, 2);
-        let mut guard = DegradationGuard::new(policy, mode);
-
-        for i in 0..3 {
-            guard.record_platform_result(false, Some(format!("failure {i}")));
-        }
-
-        assert_eq!(
-            guard.degradation_state(),
-            crate::domain::degradation::DegradationState::DegradedLevel1
-        );
-        assert_eq!(guard.failure_count(), 0);
-
-        assert_eq!(
-            *guard.current_mode(),
-            DomainRuntimeMode::new(RuntimeMode::LocalFirst)
-        );
-    }
-
-    /// `local_first` mode falls back to Stage0 on platform failure.
-    #[tokio::test]
-    async fn context_assemble_local_first_fallback() {
-        let mode = DomainRuntimeMode::new(RuntimeMode::LocalFirst);
-        let mut guard = DegradationGuard::with_defaults(mode);
-
-        guard.record_platform_result(false, Some("connection refused".to_string()));
-
-        assert_eq!(guard.failure_count(), 1);
-        assert_eq!(
-            guard.degradation_state(),
-            crate::domain::degradation::DegradationState::Normal
         );
     }
 
@@ -1150,46 +1067,6 @@ mod tests {
         assert_eq!(two_stage.fragment_keywords, vec!["plot".to_string()]);
         assert_eq!(two_stage.user_prompt, "Write chapter 3.");
         assert_eq!(two_stage.runtime_mode, RuntimeMode::LocalFirst);
-    }
-
-    /// `create_degradation_guard` restores from persisted snapshot.
-    ///
-    /// C-001: For non-Normal state, restoration must NOT replay failures
-    /// (which would trigger unintended re-degradation).
-    #[test]
-    fn create_guard_restores_from_snapshot() {
-        use crate::domain::degradation::DegradationState;
-
-        let mut config = CliConfig::default();
-        config.runtime_mode = DomainRuntimeMode::new(RuntimeMode::CloudEnhanced);
-        config.degradation_snapshot = Some(crate::domain::DegradationSnapshot {
-            state: DegradationState::DegradedLevel1,
-            failure_count: 2,
-            last_health_check: None,
-            last_upgrade_attempt: None,
-        });
-
-        let guard = create_degradation_guard(&config);
-
-        assert_eq!(guard.degradation_state(), DegradationState::DegradedLevel1);
-        assert_eq!(guard.failure_count(), 2);
-        assert_eq!(
-            *guard.current_mode(),
-            DomainRuntimeMode::new(RuntimeMode::LocalFirst)
-        );
-
-        let mut config2 = CliConfig::default();
-        config2.runtime_mode = DomainRuntimeMode::new(RuntimeMode::CloudEnhanced);
-        config2.degradation_snapshot = Some(crate::domain::DegradationSnapshot {
-            state: DegradationState::Normal,
-            failure_count: 1,
-            last_health_check: None,
-            last_upgrade_attempt: None,
-        });
-
-        let guard2 = create_degradation_guard(&config2);
-        assert_eq!(guard2.degradation_state(), DegradationState::Normal);
-        assert_eq!(guard2.failure_count(), 1);
     }
 
     #[test]
