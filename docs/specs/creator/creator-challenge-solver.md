@@ -302,12 +302,7 @@ The normative constraints for this surface are stated in §Current state; a chan
 - `apps/nexus42/src/challenge/mod.rs`
 - `apps/nexus42/src/commands/creator/mod.rs`
 - `crates/nexus-creator/src/creator.rs`
-- `packages/cli/src/skills/challenge-solver.md`
 - `apps/nexus42/src/challenge`
-- `packages/cli`
-- `packages/cli/src/commands/creator/register.ts`
-- `packages/cli/src/lib/challenge-solver.ts`
-- `packages/cli/src/commands/creator/__tests__/register.test.ts`
 
 ## Change obligations
 
