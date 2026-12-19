@@ -1,11 +1,11 @@
 /**
  *
- * Spec: web-ui-design-requirements §6.4 + DESIGN.md "Desktop Context Menu".
- *
- * Entry order (§6.4): **Copy Path** (browser + desktop) → **Open With…**
- * (desktop only) → **Reveal in Finder** (desktop only). Browser build renders
- * Copy Path only — **no greyed-out teasing** of unavailable native actions
- * (carries V1.65 §5.3 rule forward).
+ * Contract: `docs/specs/surfaces/desktop-shell.md` §9 authoritative path guard
+ * and file actions (Copy path remains browser clipboard behavior). Entry
+ * order: **Copy Path** (browser + desktop) → **Open With…** (desktop only) →
+ * **Reveal in Finder** (desktop only). Browser build renders Copy Path only —
+ * **no greyed-out teasing** of unavailable native actions. The historical
+ * record of the retired spec is `.agents/adr/archived/feature/2026-10-22-web-ui-design-requirements-historical-notes.md`.
  *
  * Desktop actions are surfaced only when {@link useDesktopCapabilities} returns a
  * non-null capability object (i.e. inside the desktop shell). The authoritative

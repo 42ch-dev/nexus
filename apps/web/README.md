@@ -66,7 +66,7 @@ Screens depend only on the interface, never on `fetch`/IPC directly.
 - **V1.65+** — structural preset/findings closures, DESIGN.md → Production
   completeness.
 
-See `web-ui.md` §9 for the full roadmap.
+See `docs/specs/surfaces/web-rebuild-access.md` (Web Access Model — Shipped) and `docs/specs/surfaces/desktop-shell.md` (Desktop Shell — Product and Host Contract) for the current web-surface contract.
 
 ## Stack notes
 
