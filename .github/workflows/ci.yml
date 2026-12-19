@@ -83,14 +83,18 @@ jobs:
               - 'docs/specs/**'
               - 'tooling/check-docs-specs.py'
               - '.github/workflows/ci.yml'
-            # Prompt and template markdown are product content: embedded presets
-            # are compiled via include_dir!, and strategy samples are validated
-            # by sample_self_check. Keep this markdown-only so non-markdown
-            # changes stay with the rust filter, and include first-workflow
-            # plus this workflow itself.
+            # Prompt and template markdown are product content: embedded presets,
+            # rules, skills and pattern fixtures are compiled via include_dir!/include_str!,
+            # and strategy samples are validated by sample_self_check. Keep this
+            # markdown-only so non-markdown changes stay with the rust filter, and
+            # include first-workflow plus this workflow itself.
             preset-content:
               - 'crates/nexus-preset/embedded-presets/**/*.md'
               - 'strategy-samples/**/*.md'
+              - 'crates/nexus-capability/embedded-rules/**/*.md'
+              - 'crates/nexus-orchestration/embedded-rules/**/*.md'
+              - 'crates/nexus-orchestration/embedded-skills/**/*.md'
+              - 'crates/nexus-pattern/tests/fixtures/patterns/**/*.md'
               - 'examples/first-workflow/**'
               - '.github/workflows/ci.yml'
             rust:
@@ -1266,6 +1270,13 @@ jobs:
           cargo test -p nexus-workflow-simulate --lib
           cargo test -p nexus-orchestration --lib preset_runtime::tests::parity
           cargo test -p nexus-orchestration --test embedded_preset_trajectory --test sample_trajectory
+      - name: Run embedded rule, skill and pattern content checks
+        timeout-minutes: 10
+        run: |
+          cargo test -p nexus-capability --lib rules_layers
+          cargo test -p nexus-orchestration --lib embedded_rules
+          cargo test -p nexus-orchestration --lib embedded_skills
+          cargo test -p nexus-pattern --test fixtures
 
   # R-V1193-P1T7-CI-CONNECT-HOST-TESTS (v1.193 P2-T14). The retirement left
   # exactly two shipped app cohorts: the ordinary `cli` default (covered by
