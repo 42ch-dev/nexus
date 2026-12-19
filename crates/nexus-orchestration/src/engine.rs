@@ -5003,8 +5003,6 @@ impl OrchestrationEngine for GraphFlowEngine {
     }
 }
 
-pub use EngineSharedState as SharedState;
-
 /// Scripted [`PromptExecutor`] for the A5 cleanup-retry tests: `finalize_run`
 /// pops from a scripted queue of outcomes and records every call's run id.
 #[cfg(test)]

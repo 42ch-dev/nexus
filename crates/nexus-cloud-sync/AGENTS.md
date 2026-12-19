@@ -19,7 +19,7 @@ crate keeps transport only.
 
 | Flag | Default | Purpose |
 |------|---------|---------|
-| `legacy-sync` | off | Enables outbox, sync_client, platform_client, pull_apply, pool, partial_apply modules |
+| `legacy-sync` | off | Enables outbox, sync_client, platform_client, pool, partial_apply modules |
 
 When `legacy-sync` is off, the following modules are available:
 - `command`, `conflict`, `delta_bundle`, `device_flow_client`, `device_id`, `errors`
@@ -39,6 +39,5 @@ When `legacy-sync` is off, the following modules are available:
 - **outbox**: SQLite-backed local operation queue
 - **sync_client**: HTTP client for platform sync API
 - **platform_client**: HTTP client for creator registration/verification
-- **pull_apply**: Apply platform pull responses to local outbox
 - **pool**: SQLite connection pool for outbox
 - **partial_apply**: Phase A/B partial success semantics

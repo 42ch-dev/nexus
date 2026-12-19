@@ -23,7 +23,4 @@ pub use errors::CreatorError;
 
 pub use local_identity::{generate_anonymous_id, generate_local_id, is_valid_creator_id};
 
-pub use nexus_contracts::{
-    CreatorId, CreatorStatus as ContractCreatorStatus,
-    RegistrationSource as ContractRegistrationSource,
-};
+pub use nexus_contracts::CreatorId;

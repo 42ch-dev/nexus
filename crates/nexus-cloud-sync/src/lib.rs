@@ -30,7 +30,6 @@
 //! - [`outbox`]: SQLite-backed outbox for local operation queue
 //! - [`sync_client`]: HTTP client for platform sync API
 //! - [`platform_client`]: HTTP client for platform registration/verification
-//! - [`pull_apply`]: Apply platform pull responses to local outbox
 //! - [`pool`]: `SQLite` connection pool for outbox
 //! - [`partial_apply`]: Partial apply semantics (Phase A/B)
 
@@ -51,8 +50,6 @@ pub mod platform_client;
 #[cfg(feature = "legacy-sync")]
 pub mod pool;
 #[cfg(feature = "legacy-sync")]
-pub mod pull_apply;
-#[cfg(feature = "legacy-sync")]
 pub mod sync_client;
 
 pub use nexus_contracts::{
@@ -65,5 +62,3 @@ pub use errors::{SyncError, SyncResult};
 
 #[cfg(feature = "legacy-sync")]
 pub use platform_client::{classify_platform_error, StagedPlatformError};
-#[cfg(feature = "legacy-sync")]
-pub use pull_apply::{apply_pull_response_to_outbox, PullApplySummary};
