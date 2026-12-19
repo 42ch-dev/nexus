@@ -485,9 +485,6 @@ where
     }
 }
 
-/// The [`WsTransport`] end type alias used by the accept/dial helpers.
-pub type WsTcpTransport = WsTransport<tokio::net::TcpStream>;
-
 #[cfg(test)]
 mod tests {
     use super::*;
