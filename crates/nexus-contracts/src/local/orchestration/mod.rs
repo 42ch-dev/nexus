@@ -360,9 +360,3 @@ pub const FL_E_STAGES: &[&str] = &["intake", "research", "produce", "review", "p
 pub fn stage_index(stage: &str) -> Option<usize> {
     FL_E_STAGES.iter().position(|&s| s == stage)
 }
-
-/// Checks whether a stage string is a known FL-E stage.
-#[must_use]
-pub fn is_valid_stage(stage: &str) -> bool {
-    FL_E_STAGES.contains(&stage)
-}

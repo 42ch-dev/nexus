@@ -83,7 +83,7 @@ schemas/
 - `schemas/cli-sync/` — → `platform/sync/` (via the former `cloud-sync/`)
 - `schemas/cloud-sync/` — → `platform/sync/`
 - `schemas/compute/` — compute envelopes now live under `daemon-api/compute/`; entity-attributes/entity-state **deleted** (per-module shapes → `modules/<id>/manifest.json`)
-- Daemon `/v1/daemon/*` DTOs consumed across the TypeScript boundary live under `schemas/daemon-api/<concern>/`. Internal types (orchestration internals, ACP registry, daemon status) remain in `crates/nexus-contracts/src/local/`.
+- Daemon `/v1/daemon/*` DTOs consumed across the TypeScript boundary live under `schemas/daemon-api/<concern>/`. Internal types (orchestration internals, ACP registry) remain in `crates/nexus-contracts/src/local/`.
 
 ---
 

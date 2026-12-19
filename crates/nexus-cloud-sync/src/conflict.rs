@@ -327,28 +327,6 @@ impl ConflictResolver {
             ConflictResolution::ManualReview
         }
     }
-
-    /// Log a conflict for user review.
-    ///
-    /// Returns a formatted log entry string.
-    pub fn log_conflict(conflict: &ConflictResponse) -> String {
-        let resolution = Self::resolve(conflict);
-        let mut log = format!(
-            "[CONFLICT] type={} resolution={}\n",
-            conflict.conflict_type.as_str(),
-            resolution.as_str()
-        );
-        log.push_str(&conflict.summary());
-
-        tracing::warn!(
-            conflict_type = %conflict.conflict_type,
-            resolution = %resolution.as_str(),
-            conflict_count = conflict.conflicts.len(),
-            "Sync conflict detected"
-        );
-
-        log
-    }
 }
 
 #[cfg(test)]
