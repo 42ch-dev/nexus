@@ -2,7 +2,8 @@
 # check-creator-id-surface.sh — creator-id rule ownership guard.
 #
 # `nexus-creator` owns creator-id generation and shape validation
-# (crates/nexus-creator/src/lib.rs:10; entity-scope-model.md ownership table).
+# (crates/nexus-creator/src/local_identity.rs:197,210,221, re-exported from
+# crates/nexus-creator/src/lib.rs:24; entity-scope-model.md ownership table).
 # This gate asserts, over tracked Rust sources:
 #   1. exactly one definition of each helper, in
 #      `crates/nexus-creator/src/local_identity.rs`, declared exactly `pub`;
