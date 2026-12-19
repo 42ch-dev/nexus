@@ -13,8 +13,10 @@ Per-moment context assembly for ACP sessions. Three strategies:
 
 ## Key Rules
 
-- **`assemble_moment` is the SSOT** — there is no separate `assemble-local` command. Stage0 /
-  degradation / optional two-stage behavior are flags on `assemble-moment`.
+- **`assemble_moment` is the SSOT** — there is no separate `assemble-local` command.
+  Stage0 inputs come from `request.stage0`; `assemble_moment` itself takes no behavior flags.
+  Two-stage behavior is gated by the `cloud-stage` feature (`TwoStageAssembly`); degradation
+  notes live in `hygiene.rs`, not behind a flag.
 - **No cloud-sync dependency by default** — daemon builds use Stage-0 only.
 - `cloud-stage` feature gate adds `TwoStageAssembly`.
 - Token budget / truncation uses chars/4 heuristic (spec §9.3).
