@@ -101,12 +101,6 @@ impl ConflictResolution {
             ))),
         }
     }
-
-    /// Whether this resolution requires user interaction.
-    #[must_use]
-    pub const fn requires_manual_review(&self) -> bool {
-        matches!(self, Self::ManualReview)
-    }
 }
 
 /// A single conflict detail within a conflict response.
