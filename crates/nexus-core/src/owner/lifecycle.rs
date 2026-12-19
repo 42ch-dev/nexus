@@ -505,7 +505,7 @@ impl ExecutionHandle {
     ///
     /// # Errors
     /// `NotFound` when the establishing service has already been dropped.
-    pub fn linked_core(&self) -> crate::CoreResult<Arc<crate::service::CoreService>> {
+    pub(crate) fn linked_core(&self) -> crate::CoreResult<Arc<crate::service::CoreService>> {
         self.service
             .upgrade()
             .map(|inner| std::sync::Arc::new(crate::service::CoreService { inner }))

@@ -513,7 +513,7 @@ impl ActorSessionRegistry {
     ///
     /// Returns `invalid_input` when the path is relative, traverses, or
     /// cannot be resolved.
-    pub fn canonicalize_cwd(cwd: &Path) -> CoreResult<PathBuf> {
+    fn canonicalize_cwd(cwd: &Path) -> CoreResult<PathBuf> {
         nexus_agent_host::config::validate_workspace_path(cwd).map_err(|e| {
             CoreError::InvalidInput {
                 field: "cwd".into(),
@@ -635,7 +635,11 @@ impl ActorSessionRegistry {
 
     /// Record an indexed Actor operation for fail-closed cancel authorization
     /// when the Host has not yet bound `active_op_id`.
-    pub fn register_indexed_operation(&self, op_id: HostOperationId, session_id: HostSessionId) {
+    pub(crate) fn register_indexed_operation(
+        &self,
+        op_id: HostOperationId,
+        session_id: HostSessionId,
+    ) {
         if self.is_actor_session(&session_id) {
             self.maps().indexed_operations.insert(op_id, session_id);
         }
@@ -644,7 +648,7 @@ impl ActorSessionRegistry {
     /// Resolve a cancel target to its indexed Actor session when Host listing
     /// has not yet bound `active_op_id`.
     #[must_use]
-    pub fn resolve_indexed_operation_session(
+    pub(crate) fn resolve_indexed_operation_session(
         &self,
         op_id: &HostOperationId,
     ) -> Option<HostSessionId> {
@@ -780,7 +784,7 @@ impl ActorSessionRegistry {
     /// `owner_creator_id` — the owner-scoped gate the control path applies
     /// before any mutation. A missing or foreign id is `false`, never a leak.
     #[must_use]
-    pub fn operation_owned_by(
+    pub(crate) fn operation_owned_by(
         &self,
         owner_creator_id: &str,
         operation_id: &HostOperationId,
@@ -806,7 +810,7 @@ impl ActorSessionRegistry {
     /// The nonterminal operations recorded for one session — the work a
     /// session shutdown cancels before it tears the session down.
     #[must_use]
-    pub fn nonterminal_operations_for_session(
+    pub(crate) fn nonterminal_operations_for_session(
         &self,
         session_id: &HostSessionId,
     ) -> Vec<HostOperationId> {
@@ -899,7 +903,7 @@ impl ActorSessionRegistry {
     ///
     /// Returns `NotFound` or `interrupted` (`actor_operation_finished`) when
     /// cancel is invalid.
-    pub fn latch_provisional_operation_cancel(
+    pub(crate) fn latch_provisional_operation_cancel(
         &self,
         owner_creator_id: &str,
         operation_id: &HostOperationId,
@@ -916,7 +920,7 @@ impl ActorSessionRegistry {
     /// UNCONFIRMED intent never won the drain's race (see
     /// [`Self::latch_provisional_operation_cancel`]), that recorded outcome is
     /// the run's own terminal, never a fabricated `cancelled`.
-    pub fn rollback_operation_cancel(&self, operation_id: &HostOperationId) {
+    pub(crate) fn rollback_operation_cancel(&self, operation_id: &HostOperationId) {
         let mut maps = self.maps();
         let phase = maps.character_operations.get_mut(operation_id);
         if let Some(record) = phase {
@@ -1007,7 +1011,7 @@ impl ActorSessionRegistry {
     }
 
     #[must_use]
-    pub fn operation_owner(&self, operation_id: &HostOperationId) -> Option<String> {
+    pub(crate) fn operation_owner(&self, operation_id: &HostOperationId) -> Option<String> {
         self.maps()
             .character_operations
             .get(operation_id)
@@ -1015,7 +1019,10 @@ impl ActorSessionRegistry {
     }
 
     #[must_use]
-    pub fn operation_session_id(&self, operation_id: &HostOperationId) -> Option<HostSessionId> {
+    pub(crate) fn operation_session_id(
+        &self,
+        operation_id: &HostOperationId,
+    ) -> Option<HostSessionId> {
         self.maps()
             .character_operations
             .get(operation_id)
@@ -1023,7 +1030,7 @@ impl ActorSessionRegistry {
     }
 
     /// Drop a registered indexed operation after cancel or terminal completion.
-    pub fn clear_indexed_operation(&self, op_id: &HostOperationId) {
+    pub(crate) fn clear_indexed_operation(&self, op_id: &HostOperationId) {
         self.maps().indexed_operations.remove(op_id);
     }
 

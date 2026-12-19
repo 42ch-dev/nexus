@@ -8,7 +8,7 @@
 //! error type.
 
 /// Longest accepted slug, in characters (not bytes).
-pub const MAX_SLUG_LEN: usize = 80;
+const MAX_SLUG_LEN: usize = 80;
 
 /// Windows reserved device names (case-insensitive): a slug that would create
 /// an unopenable directory on Windows is refused on every platform.
