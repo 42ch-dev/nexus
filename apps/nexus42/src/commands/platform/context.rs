@@ -1,7 +1,7 @@
 //! Context Command — `nexus42 platform context assemble-moment`.
 //!
 //! V1.28: `assemble-moment` is the single local assembly SSOT.
-//! Stage0 / degradation / optional two-stage behavior are flags on that command.
+//! Stage0 and optional two-stage behavior are flags on that command.
 //!
 //! v1.193 P1-T5: the deferred `assemble` (platform) subcommand was removed along
 //! with its guidance/exit-2 arm; `assemble-moment` is the only context leaf.

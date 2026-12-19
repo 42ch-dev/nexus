@@ -10,5 +10,5 @@ pub mod errors;
 pub mod runtime_guard;
 pub mod runtime_mode;
 pub use errors::DomainError;
-pub use runtime_guard::{check_operation, classify_operation, require_platform};
+pub use runtime_guard::require_platform;
 pub use runtime_mode::DomainRuntimeMode;
