@@ -21,7 +21,7 @@ The pull-request gate is deliberately split between checks that need no native c
 | `Native Artifacts` — macOS desktop proof | not triggered | not triggered | nightly schedule and `workflow_dispatch` | Runs the complete desktop host suite on macOS from the `darwin-arm64` artifact |
 | `RFT Native Package Proof` | not triggered | runs on native-proof paths | nightly schedule and `workflow_dispatch` | Four-platform native package, inspection and install proof |
 
-`Platform Behaviour` on a pull request therefore has two jobs at most: `Classify changed files` and the Linux `Desktop clean-home tests` job. That Linux job excludes `verify-launch.test.mjs`, which exercises the macOS-only direct-exec probe through `plutil`; the nightly macOS desktop proof runs the complete `apps/desktop-electron/tests/*.test.mjs` and `apps/desktop-electron/scripts/*.test.mjs` list after the `darwin-arm64` artifact has been produced.
+`Platform Behaviour` on a pull request therefore has two jobs at most: `Classify changed files` and the Linux `Desktop clean-home tests` job. That Linux job runs `pnpm --filter nexus-desktop-electron run test` (the explicit file list in `apps/desktop-electron/package.json` is the single source and excludes `verify-launch.test.mjs`, which exercises the macOS-only direct-exec probe through `plutil`), and the nightly macOS desktop proof runs `pnpm --filter nexus-desktop-electron run test:macos` (that same explicit list plus `tests/verify-launch.test.mjs`) after the `darwin-arm64` artifact has been produced; new desktop test files must be manually registered in that package's `test`/`test:macos` scripts rather than being auto-discovered by globs.
 
 ### 2. Native artifact lane
 
