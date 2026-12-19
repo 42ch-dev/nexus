@@ -58,7 +58,6 @@ futures-util = { workspace = true, optional = true }
 nix = { version = "0.32.0", features = ["fs"] }
 
 [dev-dependencies]
-serial_test = "4"
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 parking_lot = "0.13"

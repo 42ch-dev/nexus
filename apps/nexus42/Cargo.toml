@@ -226,9 +226,6 @@ async-trait = { workspace = true }
 # crate, which `nexus-core` no longer hosts.
 nexus-memory-provider = { path = "../../crates/nexus-memory-provider" }
 spoke-connect = { workspace = true, features = ["remote-adapter"] }
-# The host half of the signed session signs with the fixture's Ed25519 identity;
-# the client half's seed lives in the credential file the CLI open loads.
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 # v1.193 P2-T13: the final feature lattice is the two real product
 # cohorts from technical contracts §3. `cli` is the ordinary one-shot
