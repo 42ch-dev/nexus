@@ -510,7 +510,7 @@ async function executableCli(root, declarations, provenance) {
   const tempHome = await mkdtemp(join(tmpdir(), 'rft-inventory-'));
   const cohorts = [];
   try {
-    for (const features of [[], ['connect-host', 'connect-client']]) {
+    for (const features of [[], ['connect-host']]) {
       const args = ['build', '--offline', '--locked', '-p', 'nexus42', '--bin', 'nexus42'];
       if (features.length) args.push('--features', features.join(','));
       const build = await exec('cargo', args, { cwd: root, env: { ...process.env, CARGO_TARGET_DIR: target, SQLX_OFFLINE: 'true' }, maxBuffer: 16 * 1024 * 1024 });
