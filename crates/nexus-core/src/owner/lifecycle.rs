@@ -337,13 +337,6 @@ impl ExecutionHandle {
         Arc::clone(&self.engine) as Arc<dyn OrchestrationEngine>
     }
 
-    /// The concrete engine, for callers that need the inherent surface
-    /// (e.g. the transport's outer-graph builder / system-preset startup).
-    #[must_use]
-    pub fn engine_concrete(&self) -> Arc<GraphFlowEngine> {
-        Arc::clone(&self.engine)
-    }
-
     /// The owned run coordinator.
     #[must_use]
     pub fn coordinator(&self) -> Arc<WorkflowRunCoordinator> {
