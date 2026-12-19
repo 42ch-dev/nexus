@@ -47,9 +47,9 @@ use nexus_workflow_ir::{
 };
 
 /// Manifest file every package directory carries.
-pub const MANIFEST_FILE: &str = "pattern.toml";
+pub(crate) const MANIFEST_FILE: &str = "pattern.toml";
 /// IR fragment file every package directory carries.
-pub const FRAGMENT_FILE: &str = "workflow.ir.json";
+pub(crate) const FRAGMENT_FILE: &str = "workflow.ir.json";
 /// Largest member file the reader loads.
 ///
 /// A manifest is a few hundred bytes and a fragment a few kilobytes; the ceiling is what keeps a
