@@ -1,10 +1,10 @@
-//! Cloud-line domain modules (runtime mode, guard).
+//! Cloud-line domain modules (runtime mode, guard, errors).
 //!
 //! These modules belong to the cloud line (CLI) per architecture spec §8:
-//! `runtime_mode` and platform health probing belong to the
-//! cloud line (CLI / cloud-stage builds), not the shared runtime request
-//! path (spec §8's "daemon hot path" wording predates the v1.193 P2 daemon
-//! retirement; the CLI/Connect boundary itself is unchanged).
+//! `runtime_mode` and the runtime guard belong to the cloud line (CLI /
+//! cloud-stage builds), not the shared runtime request path (spec §8's
+//! "daemon hot path" wording predates the v1.193 P2 daemon retirement; the
+//! CLI/Connect boundary itself is unchanged).
 
 pub mod errors;
 pub mod runtime_guard;
