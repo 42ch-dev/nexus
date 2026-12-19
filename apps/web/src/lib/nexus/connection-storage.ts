@@ -8,7 +8,7 @@
  *     save passes the ephemeral user-entered key once as a credential update
  *     (`keep` / `replace`, empty value explicitly clears).
  *
- * Spec: daemon-runtime.md §16.1, §16.5.
+ * Spec: docs/specs/surfaces/desktop-shell.md §5 (connection config and credential storage).
  */
 import {
   getDesktopBridge,
@@ -42,13 +42,14 @@ const STORAGE_KEY = 'nexus-connection-config-v1';
 
 /**
  *
- * Trust-boundary note (daemon-runtime.md §16.5):
+ * Trust-boundary note:
  * - `localStorage` is readable by any script on the SPA origin, so an XSS
  *   attacker could read the stored `apiKey`.
  * - This is an accepted trade-off for the local-first web build: the API key
  *   is user-entered and the trust boundary is the SPA itself.
- * - The desktop build stores this value in the OS keychain / credential
- *   manager instead; see the desktop shell's connection-config module.
+ * - The desktop build stores this value with Electron safeStorage encryption
+ *   and owner-only permissions instead; see the desktop shell's
+ *   connection-config module (`docs/specs/surfaces/desktop-shell.md` §5).
  */
 class WebConnectionStorage implements ConnectionStorage {
   async load(): Promise<ConnectionConfig | null> {

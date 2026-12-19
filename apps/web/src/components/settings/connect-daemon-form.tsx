@@ -2,8 +2,8 @@
  *
  * Hosted under Settings → Advanced (Connection section; route consolidated to
  * `/settings/advanced#connection` in V1.106 — legacy `/settings/connection`
- * now redirects here). Implements the four author-visible states locked in
- * daemon-runtime.md §16.2. Post activate/revert stays on
+ * now redirects here). Implements the four author-visible states.
+ * Post activate/revert stays on
  * `/settings/advanced#connection` (toast only — no navigate away).
  *
  * Author-facing copy: settings-connection-section.md.
