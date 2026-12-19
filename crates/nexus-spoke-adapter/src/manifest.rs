@@ -58,7 +58,7 @@ pub use spoke_schemas::connect::connect_hello::HostCapabilityManifest as Connect
 
 /// Wire schema version of this manifest (`NonZeroU64`, matches every spoke
 /// 0.8.2 fixture and the previous static manifest).
-pub const MANIFEST_SCHEMA_VERSION: NonZeroU64 = NonZeroU64::MIN;
+const MANIFEST_SCHEMA_VERSION: NonZeroU64 = NonZeroU64::MIN;
 
 /// Roles declared by the local host (N-C2 E2, V1.154 P2).
 ///
@@ -69,7 +69,8 @@ pub const MANIFEST_SCHEMA_VERSION: NonZeroU64 = NonZeroU64::MIN;
 /// `"reasoning-complete"` string stays absent per the product lock, spec
 /// §4/§6.6 — the role vocabulary is open-string per the
 /// host-capability-manifest schema, verified not invented).
-pub const LOCAL_ROLES: [&str; 4] = ["data-store", "checker", "assembler", "computable-engine"];
+pub(crate) const LOCAL_ROLES: [&str; 4] =
+    ["data-store", "checker", "assembler", "computable-engine"];
 
 /// User-locked tool ops this host serves over Connect (V1.173 T0 lock —
 /// spec §2.1 C-1/C-2; the T0 gate rejects any other `tools.*` name).
@@ -129,7 +130,7 @@ pub fn compute_owned_name(name: &str) -> bool {
 /// `serde_json::from_value` parse into the generated newtypes cannot fail;
 /// the `expect` exists because parsing runs at runtime.
 #[must_use]
-pub fn local_tool_descriptors() -> Vec<ToolDescriptor> {
+fn local_tool_descriptors() -> Vec<ToolDescriptor> {
     [
         json!({
             "schema_version": 1,
@@ -207,7 +208,7 @@ pub fn local_tool_descriptors() -> Vec<ToolDescriptor> {
 /// [`CAPABILITY_KE_EXTRACTION`] — the daemon peer-tools hello is derived
 /// separately (`nexus-core` `connect::accept::daemon_manifest`), so a
 /// tools-only composition cannot inherit this list.
-pub const CAPABILITY_KE_OWNERSHIP: &str = "ke-ownership";
+pub(crate) const CAPABILITY_KE_OWNERSHIP: &str = "ke-ownership";
 
 /// The extraction capability — **never advertised by this host**.
 ///
@@ -223,7 +224,7 @@ pub const CAPABILITY_KE_EXTRACTION: &str = "ke-extraction";
 /// Each maps to a production adapter port (the honesty test asserts the
 /// compile-time proof). Tool ids are NOT baselines (AR-46): they join
 /// only through the [`LOCAL_TOOL_OPS`] composition below.
-pub const BASELINE_CAPABILITIES: [&str; 3] = ["spoke-baseline", "l2-computable", "l5-fork"];
+const BASELINE_CAPABILITIES: [&str; 3] = ["spoke-baseline", "l2-computable", "l5-fork"];
 
 /// Capabilities advertised by the local host: the baseline 3, then
 /// [`CAPABILITY_KE_OWNERSHIP`] (durable §9 — the guards are wired), then
@@ -253,7 +254,7 @@ pub const LOCAL_CAPABILITIES: [&str; BASELINE_CAPABILITIES.len() + 1 + LOCAL_TOO
 };
 
 /// Namespaces owned by the local host.
-pub const LOCAL_NAMESPACES: [&str; 1] = ["nexus"];
+const LOCAL_NAMESPACES: [&str; 1] = ["nexus"];
 
 /// The six core Connect ops (N-C1 writes → N-C2 read half → P2 compute).
 /// Core ops are NOT tools (AR-56): they never gain `tools.nexus.*` aliases.

@@ -192,7 +192,7 @@ fn relation_not_found<T>(relation_id: &str) -> SpokeResult<T> {
 /// a keyset cursor on `(updated_at, relationship_id)`. Callers that only use
 /// the default first page keep the pre-pagination truncate-at-10_000
 /// behavior (the `cap + 1` probe row is dropped).
-pub const HOP_EDGE_LIST_LIMIT: i64 = 10_000;
+const HOP_EDGE_LIST_LIMIT: i64 = 10_000;
 
 /// One page of hop edges plus the keyset cursor for the next page
 /// (V1.158 P2 T3, R-V1149P1-001).

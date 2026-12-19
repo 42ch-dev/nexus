@@ -258,7 +258,7 @@ pub fn get_provenance(entry: &KnowledgeEntry) -> (Option<&str>, Option<i64>, Opt
 ///
 /// Never in practice: the single `.expect` is guarded by the
 /// `claims.len() == 1` match arm.
-pub fn get_owner(entry: &KnowledgeEntry) -> Result<KnowledgeOwnerRef, KbError> {
+pub(crate) fn get_owner(entry: &KnowledgeEntry) -> Result<KnowledgeOwnerRef, KbError> {
     let ns = nexus_namespace(entry).ok_or(KbError::MissingOwner)?;
     let mut claims: Vec<(&str, &str)> = Vec::with_capacity(3);
     for key in ["world_id", "character_id", "actor_world_binding_id"] {
@@ -305,7 +305,7 @@ pub fn get_owner(entry: &KnowledgeEntry) -> Result<KnowledgeOwnerRef, KbError> {
 /// carries a `world_id` key (no fabricated World id). The retired legacy
 /// `creator_only` key is removed (durable §5 — never a passthrough). Unknown
 /// keys already present in `extensions.nexus` are preserved verbatim.
-pub fn set_owner(entry: &mut KnowledgeEntry, owner: &KnowledgeOwnerRef) {
+pub(crate) fn set_owner(entry: &mut KnowledgeEntry, owner: &KnowledgeOwnerRef) {
     let ns = entry.extensions.entry(nexus_key()).or_default();
     ns.remove("world_id");
     ns.remove("character_id");
@@ -468,7 +468,7 @@ pub fn set_nexus_body(entry: &mut KnowledgeEntry, body: Option<&Value>) {
 /// accidentally stashes one on a non-MCA path is caught at test time. Unlike
 /// [`take_nexus_body`], this does not mutate.
 #[must_use]
-pub fn has_nexus_body(entry: &KnowledgeEntry) -> bool {
+pub(crate) fn has_nexus_body(entry: &KnowledgeEntry) -> bool {
     entry
         .extensions
         .get(&nexus_key())
@@ -482,7 +482,7 @@ pub fn has_nexus_body(entry: &KnowledgeEntry) -> bool {
 /// body losslessly. Taking (rather than borrowing) ensures the carrier does
 /// not leak into [`get_nexus_extras`] or the persisted `extensions` column.
 #[must_use]
-pub fn take_nexus_body(entry: &mut KnowledgeEntry) -> Option<Value> {
+pub(crate) fn take_nexus_body(entry: &mut KnowledgeEntry) -> Option<Value> {
     entry
         .extensions
         .get_mut(&nexus_key())?

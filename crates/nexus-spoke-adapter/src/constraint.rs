@@ -252,7 +252,7 @@ pub fn parse_carrier_json_member(value: &Value) -> Result<Constraint, CarrierErr
 /// `unknown family "tone"; expected module_presence | module_absence |
 /// required_field | observer_cardinality`) for any shape violation. The
 /// caller (CLI) prefixes it with `--constraint:`.
-pub fn parse_carrier_json(value: &Value) -> Result<Constraint, String> {
+fn parse_carrier_json(value: &Value) -> Result<Constraint, String> {
     parse_carrier_json_member(value).map_err(|e| e.reason)
 }
 
