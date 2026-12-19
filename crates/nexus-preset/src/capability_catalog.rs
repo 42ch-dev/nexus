@@ -134,7 +134,7 @@ pub fn builtin_input_schema(name: &str) -> Option<&'static str> {
 /// Observed but out of scope: `judge.llm`, `context.summarize`, and
 /// `nexus.llm.extract` are not entered as plain capability actions today —
 /// add them here only when they are.
-pub const PROMPT_EXECUTING_CAPABILITIES: &[&str] = &["acp.prompt"];
+pub(crate) const PROMPT_EXECUTING_CAPABILITIES: &[&str] = &["acp.prompt"];
 
 /// Input schema for `acp.prompt`.
 pub const ACP_PROMPT_INPUT_SCHEMA: &str = r#"{

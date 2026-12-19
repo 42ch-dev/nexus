@@ -177,7 +177,7 @@ pub fn list_user_preset_ids(result: &UserPresetScanResult) -> Vec<String> {
 
 /// Find a user preset entry by ID using O(1) `HashMap` lookup.
 #[must_use]
-pub fn find_user_preset<'a>(
+pub(crate) fn find_user_preset<'a>(
     result: &'a UserPresetScanResult,
     id: &str,
 ) -> Option<&'a UserPresetEntry> {

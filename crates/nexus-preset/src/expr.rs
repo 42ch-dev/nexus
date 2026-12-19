@@ -41,7 +41,7 @@ use std::fmt;
 
 /// Maximum expression nesting depth to prevent stack overflow from deeply
 /// nested `when:` expressions in user-installable presets (V1.56 P2 fix-wave, W-003).
-pub const MAX_EXPR_DEPTH: u32 = 32;
+pub(crate) const MAX_EXPR_DEPTH: u32 = 32;
 
 /// Expression AST node.
 #[derive(Debug, Clone, PartialEq)]
