@@ -75,7 +75,7 @@ export function assertNoSigningEnvironment(env = process.env) {
   }
 }
 
-export function sha256Bytes(bytes) {
+function sha256Bytes(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
