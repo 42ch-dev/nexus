@@ -2,15 +2,15 @@
 
 ## Embedded Presets
 
-Presets are orchestration strategies — state machines with transitions, prompt templates, and capability bindings — compiled into the binary at build time via `include_dir!`. Any subdirectory under `embedded-presets/` containing a `preset.yaml` is automatically discovered. No Rust code changes needed to add a preset.
+Presets (implemented in `crates/nexus-preset/`) are orchestration strategies — state machines with transitions, prompt templates, and capability bindings — compiled into the binary at build time via `include_dir!` (`crates/nexus-preset/src/lib.rs`). Any subdirectory under `crates/nexus-preset/embedded-presets/` containing a `preset.yaml` is automatically discovered. No Rust code changes needed to add a preset.
 
-## Validation Rules (loader.rs)
+## Validation Rules (`crates/nexus-preset/src/loader.rs`)
 
 The loader enforces these constraints at load time:
 
 - All `requires_capabilities` must exist in the `CapabilityRegistry`
 - `initial` and `terminal` must reference valid `states[].id` values
-- `next` must reference a valid state ID (conditional/`Conditional` form is rejected in V1.4)
+- `next` must reference a valid state ID (legacy `kind: conditional` and `branches` forms are accepted and target-validated)
 - Terminal states cannot have `next`
 - Inner graphs must be cycle-free
 - Inner graph `depends_on` must reference valid node IDs within the same graph
@@ -27,12 +27,12 @@ User-installed presets are fully supported. The composable search order (highest
 
 ### Preset Resolution
 
-`resolve_preset()` in `mod.rs` implements the composable search order:
-- `scan_user_presets()` discovers and loads user presets from `~/.nexus42/presets/`
-- `find_user_preset()` provides O(1) lookup via a `HashMap` index built at scan time
-- Cache invalidation is based on file modification time (mtime) — `is_scan_cache_fresh()`
+`resolve_preset()` (`crates/nexus-preset/src/lib.rs`) implements the composable search order:
+- `scan_user_presets()` (`crates/nexus-preset/src/user_preset_dir.rs`) discovers and loads user presets from `~/.nexus42/presets/`
+- `find_user_preset()` (same file) provides O(1) lookup via a `HashMap` index built at scan time
+- Cache invalidation is based on file modification time (mtime) — `is_scan_cache_fresh()` (same file)
 
-### YAML Hardening
+### YAML Hardening (`crates/nexus-preset/src/loader.rs`)
 
 `load_preset_from_str_with_limits()` enforces:
 - Maximum file size (default 1 MiB, `DEFAULT_MAX_YAML_SIZE`)
@@ -41,7 +41,7 @@ User-installed presets are fully supported. The composable search order (highest
 
 ### Validation Surfaces
 
-The current shipped CLI has **no** top-level `nexus42 preset validate <path>` command. Preset validation is available through the Daemon API (`POST /v1/daemon/presets:validate`) and through loader/tests in `nexus-orchestration`. If a future plan adds a CLI wrapper, update `cli-spec.md`, command-surface tests, and this file in the same change.
+Preset validation is available locally through the hidden top-level `preset` group: `nexus42 preset validate <path>` (`apps/nexus42/src/commands/preset/mod.rs`, hidden from root `--help` — same posture as `capability`/`ops`, `docs/specs/cli/cli-spec.md` §6.3A). It is also available through the Daemon API (`POST /v1/daemon/presets:validate`, `apps/nexus-service/src/presets.ts`) and through the `nexus-preset` loader/validation tests (also exercised by `nexus-orchestration` tests).
 
 The validation path should check a preset YAML/bundle for:
 - Valid YAML syntax
@@ -50,4 +50,4 @@ The validation path should check a preset YAML/bundle for:
 
 ## Design Reference
 
-Full design: `docs/specs/orchestration/orchestration-engine.md` (sections 7–9 cover presets, loader, validation).
+Full design: `docs/specs/orchestration/orchestration-engine.md` (sections 7–8 cover presets, loader, validation).

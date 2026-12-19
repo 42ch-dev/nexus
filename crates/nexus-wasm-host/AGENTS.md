@@ -15,7 +15,7 @@ into. It does **not** wire itself into the daemon — that is P-last.
 | --- | --- |
 | Q1 Runtime | `wasmtime` (Bytecode Alliance) |
 | Q6 Sandbox | **Per-invocation sandbox.** Stateless pure function. Fresh instance per `compute()` call. |
-| Q6 Limits | **Fuel** (default 10M instructions) + **memory cap** (default 64 MiB via `ResourceLimiter`) + **wall-time** (default 30s via epoch-interruption watchdog). |
+| Q6 Limits | **Fuel** (default 10M instructions) + **memory cap** (default 64 MiB via wasmtime `StoreLimits` — `StoreLimitsBuilder::memory_size(sandbox.max_memory_bytes)` in `compute.rs`, default from `nexus-compute-policy`'s `DEFAULT_MEMORY_MIB`) + **wall-time** (default 30s via epoch-interruption watchdog). |
 | Q8 Output | Standard 4-part envelope from `schemas/daemon-api/compute/`. |
 
 ## Module ABI (V1 envelope)
@@ -37,21 +37,22 @@ The host whitelists two imported host functions (module namespace `nexus`):
 
 ## Key Rules
 
-- **Contracts-first**: `ComputeInput` / `ComputeOutput` / `KnowledgeEntry` / `TimelineEvent`
-  come from `nexus-contracts` (generated). Do not hand-write duplicate DTOs.
+- **Contracts-first**: `ComputeInput` / `ComputeOutput` / `NexusTimelineEvent`
+  come from `nexus-contracts` (generated); `key_blocks` entries stay opaque JSON
+  carrying the serialized spoke record. Do not hand-write duplicate DTOs.
 - **No cross-call state**: each `compute()` builds a fresh `Store` + `Instance`.
   Never cache instance state across calls.
 - **Embedded modules are compiled from source at build time**: the `.wasm`
   blobs under `embedded-modules/` are **generated** (gitignored) by `build.rs`,
-  which compiles each module from `modules/<id>/` via
+  which compiles each module from repo-root `modules/<id>/` via
   `cargo build --release --target wasm32-unknown-unknown` when the embedded copy
   is missing or stale. `build.rs` also injects the manifest's `wasm_sha256`
   field, computed from the compiled `.wasm` bytes, so the embedded manifest↔wasm
   pair is always content-consistent (the loader's pairing check — Greptile P1 —
   can never reject an embedded module). The `wasm32-unknown-unknown` target is
   therefore **required** to build this crate: `rustup target add wasm32-unknown-unknown`.
-  CI installs it via the `targets:` input on `dtolnay/rust-toolchain` in every
-  Rust job (`.github/workflows/ci.yml`). Module authoring: see `modules/README.md`.
+  CI installs it in the Rust jobs that build this crate (`.github/workflows/ci.yml`).
+  Module authoring: see repo-root `modules/README.md`.
 - **Sandbox limits are non-negotiable**: a module that exhausts fuel, exceeds the
   memory cap, or runs past the wall-time deadline traps and is reported as a
   `ComputeError`, never crashing the host.
