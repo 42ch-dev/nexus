@@ -30,6 +30,7 @@ jobs:
       design-tokens: ${{ steps.filter.outputs['design-tokens'] }}
       docs-specs: ${{ steps.filter.outputs['docs-specs'] }}
       scripts-hermetic: ${{ steps.filter.outputs['scripts-hermetic'] }}
+      preset-content: ${{ steps.filter.outputs['preset-content'] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -82,6 +83,12 @@ jobs:
               - 'docs/specs/**'
               - 'tooling/check-docs-specs.py'
               - '.github/workflows/ci.yml'
+            # Prompt and template markdown are product content: embedded presets
+            # are compiled via include_dir!, and strategy samples are validated
+            # by sample_self_check. Unlike rust/typescript, do not exclude *.md.
+            preset-content:
+              - 'crates/nexus-preset/embedded-presets/**'
+              - 'strategy-samples/**'
             rust:
               - '**/*.rs'
               - '**/Cargo.toml'
@@ -1216,6 +1223,45 @@ jobs:
         # A row may carry `features` (e.g. --features wasm); rows without it
         # expand to an empty string.
         run: cargo test ${{ matrix.packages }} ${{ matrix.features }}
+
+  preset-content-checks:
+    name: Preset content checks
+    runs-on: ubuntu-latest
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs['preset-content'] == 'true'
+    env:
+      SQLX_OFFLINE: "true"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          filter: blob:none
+      - uses: ./.github/actions/free-disk-space
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8  # stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Read workspace version for cargo cache key
+        id: workspace-version
+        run: |
+          v=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926  # v2
+        with:
+          shared-key: nexus-rust-${{ steps.workspace-version.outputs.version }}-preset-content
+          workspaces: .
+          cache-all-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+      - name: Run sample self-check (preset.yaml equals its workflow.json export)
+        run: cargo test -p nexus-orchestration --test sample_self_check
+      - name: Run preset simulation and projection suites
+        timeout-minutes: 10
+        run: |
+          cargo test -p nexus-preset
+          cargo test -p nexus-workflow-simulate --lib
+          cargo test -p nexus-orchestration --lib preset_runtime::tests::parity
+          cargo test -p nexus-orchestration --test embedded_preset_trajectory --test sample_trajectory
 
   # R-V1193-P1T7-CI-CONNECT-HOST-TESTS (v1.193 P2-T14). The retirement left
   # exactly two shipped app cohorts: the ordinary `cli` default (covered by
