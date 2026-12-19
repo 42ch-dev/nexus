@@ -49,10 +49,7 @@ pub use narrative_compute::NarrativeCompute;
 pub use novel_chapter_transition::NovelChapterTransition;
 pub use novel_scaffold::NovelProjectScaffold;
 pub use outbox::{OutboxCompact, OutboxFlush};
-pub use registry::{
-    embedded_snapshot_capabilities, embedded_snapshot_version, validate_cdn_url_static, CdnConfig,
-    CdnError, RegistryRefresh,
-};
+pub use registry::{CdnConfig, CdnError, RegistryRefresh};
 pub use script_scaffold::ScriptProjectScaffold;
 pub use script_section_status::ScriptSectionStatusUpdate;
 pub use soul_experience_aggregate::SoulExperienceAggregate;

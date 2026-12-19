@@ -203,26 +203,6 @@ impl CliConfigSnapshot {
     }
 }
 
-/// Resolve workspace `state.db` under ADR-014.
-///
-/// # Errors
-///
-/// Returns an error when loading the CLI config fails (see
-/// [`CliConfigSnapshot::load`]) or when no active creator is configured.
-pub fn resolve_state_db_path(
-    user_home: &Path,
-    nexus_root: &Path,
-) -> Result<PathBuf, anyhow::Error> {
-    let cfg = CliConfigSnapshot::load(nexus_root)?;
-    let cid = cfg.active_creator_id.as_deref().ok_or_else(|| {
-        anyhow::anyhow!(
-            "No active creator in ~/.nexus42/config.toml. Run `nexus42 init workspace` or `nexus42 creator use <id>`."
-        )
-    })?;
-    let slug = cfg.workspace_slug_for_creator(cid);
-    Ok(crate::workspace_state_db_path(user_home, cid, &slug))
-}
-
 /// Read the active `creator_id` from CLI config (migration-aware).
 #[must_use]
 pub fn read_active_creator_id(nexus_home: &Path) -> Option<String> {
