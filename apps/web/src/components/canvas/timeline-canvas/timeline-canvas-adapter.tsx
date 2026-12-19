@@ -1165,7 +1165,7 @@ function computeEventToTimelineNodeData(
  * consume `source_entity_id` / `target_entity_id` verbatim — same contract
  * as `world-kb/relationship-projection.ts::deriveRelationshipEdges`.
  */
-export function deriveTimelineEdges(
+function deriveTimelineEdges(
   relationships: WorldKbRelationshipProjection[],
 ): Edge<TimelineEdgeData>[] {
   return relationships.map((rel) => {
