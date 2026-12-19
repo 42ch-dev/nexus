@@ -85,10 +85,14 @@ jobs:
               - '.github/workflows/ci.yml'
             # Prompt and template markdown are product content: embedded presets
             # are compiled via include_dir!, and strategy samples are validated
-            # by sample_self_check. Unlike rust/typescript, do not exclude *.md.
+            # by sample_self_check. Keep this markdown-only so non-markdown
+            # changes stay with the rust filter, and include first-workflow
+            # plus this workflow itself.
             preset-content:
-              - 'crates/nexus-preset/embedded-presets/**'
-              - 'strategy-samples/**'
+              - 'crates/nexus-preset/embedded-presets/**/*.md'
+              - 'strategy-samples/**/*.md'
+              - 'examples/first-workflow/**'
+              - '.github/workflows/ci.yml'
             rust:
               - '**/*.rs'
               - '**/Cargo.toml'
