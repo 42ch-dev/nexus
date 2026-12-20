@@ -73,7 +73,7 @@ See `docs/specs/surfaces/web-rebuild-access.md` (Web Access Model — Shipped) a
 - **TailwindCSS v3 + CSS variables.** DESIGN.md tokens are projected to CSS
   custom properties in `src/index.css`; `tailwind.config.ts` references those
   variables. Dark mode swaps the variables under `.dark` (token names identical).
-- **shadcn/ui primitives** are copied in under `src/components/ui/` and styled
-  from the DESIGN.md component tables — no opaque runtime dependency. Add more
-  with `npx shadcn@latest add <component>` (configure via `components.json`) or
-  copy in manually to keep them on the design tokens.
+- **shadcn/ui primitives** are copied manually into `apps/web/src/components/ui/`
+  and styled from the DESIGN.md component tables — no opaque runtime dependency.
+  Add more by copying component source into that directory so they stay on the
+  design tokens.
