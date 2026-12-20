@@ -637,7 +637,7 @@ The term `KB` MUST be qualified in architecture/spec text when ambiguity matters
 
 #### 5.5 World KB promotion state machine (normative)
 
-> **Status**: Normative — the World KB promotion state machine. Migration `202606180002_kb_extract_jobs.sql` carries `kb_extract_jobs`; the review-time extraction hook is wired end-to-end.
+> **Status**: Normative — the World KB promotion state machine. Migration `crates/nexus-local-db/migrations/20260527_kb_extract_jobs.sql` carries `kb_extract_jobs`; the review-time extraction hook is wired end-to-end.
 > **Plan**: 
 > **Cross-refs**: [workflow-profile.md §11.5](../novel-writing/workflow-profile.md#115-auto-chronology-per-work-opt-in) — auto-advance logs auto-promotion status; [quality-loop.md §3](../novel-writing/quality-loop.md) — review-time extraction hook.
 

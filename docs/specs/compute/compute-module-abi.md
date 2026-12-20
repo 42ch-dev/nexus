@@ -526,7 +526,6 @@ The normative constraints for this surface are stated in §Current state; a chan
 - `schemas/daemon-api/compute/compute-output.schema.json`
 - `schemas/domain/timeline-event.schema.json`
 - `schemas/daemon-api/compute/`
-- `schemas/local-api/compute/`
 - `crates/nexus-wasm-host/AGENTS.md`
 
 ## Change obligations

@@ -975,14 +975,7 @@ load_world → compute → apply_delta → advance_timeline → done
 
 **Primary capabilities:** `narrative.compute`
 
-**Prompt templates (per state, under `embedded-presets/combat-engine/prompts/`):**
-
-| State | Template | Purpose |
-| --- | --- | --- |
-| `load_world` | `prompts/load-world.md` | World context assembly prompt (combatant selection, narrative framing). |
-| `compute` | (none — invokes capability directly) | The `compute` state delegates entirely to `narrative.compute`. |
-| `apply_delta` | `prompts/apply-delta.md` | Summarize the applied deltas for the user. |
-| `advance_timeline` | `prompts/advance-timeline.md` | Narrative framing for the combat outcome timeline event. |
+**Prompt templates:** none — `crates/nexus-preset/embedded-presets/combat-engine/` contains only `preset.yaml` (capability-only; no prompt templates).
 
 **Registration:** `combat-engine` is registered in `preset_version_for_id` and
 included in the preset sync test suite. The preset is filesystem-loaded from

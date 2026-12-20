@@ -57,7 +57,7 @@ duplicate  → (terminal)
 
 **Self-loop rejection**: `status: "<current>"` (e.g. `open → open`) is rejected as `INVALID_TRANSITION`. Callers that only want to refresh `updated_at` must omit `status` from the patch body entirely.
 
-**Enforcement site**: `crates/nexus-local-db/src/findings.rs:172-189` (`is_valid_transition()`) + `findings.rs:863-895` (`enforce_status_transition()`) + `findings.rs:974-976` (called from `update_finding()`). Handler mapping: `handlers/findings.rs:402-421`.
+**Enforcement site**: `crates/nexus-local-db/src/findings.rs:172-189` (`is_valid_transition()`) + `findings.rs:863-895` (`enforce_status_transition()`) + `findings.rs:974-976` (called from `update_finding()`). Handler mapping: `apps/nexus-service/src/knowledge.ts`.
 
 #### 2.3 Enum membership validation
 
