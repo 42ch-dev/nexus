@@ -452,6 +452,8 @@ bash tooling/check-schema-drift.sh
 bash tooling/check-wire-drift.sh
 bash tooling/check-kb-stub-surface.sh
 bash tooling/check-kb-stub-surface.sh --selftest
+bash tooling/check-creator-id-surface.sh
+bash tooling/check-creator-id-surface.sh --selftest
 bash tooling/check-graph-pins.sh
 bash tooling/check-graph-pins.sh --cohort domain
 bash tooling/check-graph-pins.sh --cohort policy
