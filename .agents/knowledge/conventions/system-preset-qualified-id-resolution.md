@@ -22,7 +22,7 @@ tags:
 System presets are embedded under `crates/nexus-preset/embedded-presets/<name>/preset.yaml` and materialized at runtime under `<nexus_home>/presets/_system/<name>/preset.yaml`. Their ids are **qualified** with the `_system.` prefix (e.g. `_system.maintenance`). The on-disk directory is the **stripped** name (`maintenance`), not the qualified id. Two subsystems rely on this mapping:
 
 - **Preset handlers** (`crates/nexus-core/src/presets.rs`): `locate_preset` / `reload_preset` resolve an id to a filesystem bundle.
-- **Sessions list** (`crates/nexus-session-storage/src/storage/sqlite.rs` `list_non_terminal_sessions`): daemon auto-starts `_system.*` sessions at boot (`crates/nexus-orchestration/src/engine.rs` `recover_sessions` WS-D); these are hidden from the author-facing Sessions list via a `preset_id.starts_with("_system.")` filter (daemon primary + `filterVisibleSessions` client defensive).
+- **Sessions list** (`crates/nexus-core/src/owner/handle_ops.rs` `list_workflow_sessions`): daemon auto-starts `_system.*` sessions at boot (WS-D); these are hidden from the author-facing Sessions list via a `preset_id.starts_with("_system.")` filter (`filterVisibleSessions` client defensive).
 
 ## Guidance
 

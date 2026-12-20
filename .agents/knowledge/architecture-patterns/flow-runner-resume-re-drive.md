@@ -65,7 +65,7 @@ edges.
    waits on every boot. Require a **non-Null** join-key value for
    class-positive (`is_converge_merge_chain`, shared
    `nexus-orchestration::resume_rules` since the v1.182 P1 QC wave; consumed
-   by both `crates/nexus-execution/src/workflow.rs` (`drive_preset_run`) and the `ops inspect` CLI).
+   by both `crates/nexus-execution/src/workflow.rs` (`resume_driven_sessions`) and the `ops inspect` CLI).
 
 3. **Typed-failure must filter before re-drive.** `SqliteSessionStorage::save`
    inserts `status='running'` and `ON CONFLICT` never updates it — a
