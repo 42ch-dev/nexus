@@ -43,8 +43,10 @@ released independently (see
 `nexus-module-test` in `[dev-dependencies]` of a host-side test target only —
 never in a `wasm32` guest, which cannot compile Wasmtime. Each crate advances on
 its own version (its `CHANGELOG.md` says when), so a caret bound is the
-compatibility contract; a local checkout is selected with a `path` override
-alongside that bound.
+compatibility contract; a local checkout is selected with a `path` override.
+The in-repo `_template` and `basic-combat` examples use the path-only form,
+while the publishable `nexus-module-test` keeps the version bound alongside
+the path.
 
 **This repository declares no published version for these crates, provides no
 publication path, and does not query the registry; whether crates.io carries

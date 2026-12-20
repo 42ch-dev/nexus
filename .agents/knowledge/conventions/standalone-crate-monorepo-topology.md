@@ -53,7 +53,7 @@ exclude = ["modules/nexus-module-manifest"]
 
 | Condition | Needs root `exclude`? |
 | --- | --- |
-| Workspace members path-depend on it (`nexus-module-manifest` ← `nexus-wasm-host` `[dependencies]` + `[build-dependencies]`, `apps/nexus42`) | **Yes** |
+| Workspace members path-depend on it (`nexus-module-manifest` ← `nexus-capability`, `nexus-orchestration`, `nexus-wasm-host` `[dependencies]` + `[build-dependencies]`, `apps/nexus42`) | **Yes** |
 | Only other non-workspace crates depend on it (`nexus-module-sdk` consumed by module crates; `nexus-module-test` dev-dep of module crates) | **No** — a path dep between two non-workspace crates cannot join the root workspace |
 | Nothing in the workspace touches it | No |
 
@@ -61,7 +61,7 @@ exclude = ["modules/nexus-module-manifest"]
 
 ### 3. Never put them in the root `members` list
 
-No standalone crate is a workspace member. Consequences by construction: independent `version = "0.1.0"` in each manifest (`version.workspace = true` is impossible), and workspace-level pin inheritance is unavailable — standalone manifests carry literal pins that must be kept aligned with workspace pins manually (`sha2 = "0.11"` matching the workspace pin; `wasmtime = "48"` matching `nexus-wasm-host`, both hosts resolving 48.0.1 in lockstep).
+No standalone crate is a workspace member. Consequences by construction: independent `version = "0.1.0"` in each manifest (`version.workspace = true` is impossible), and workspace-level pin inheritance is unavailable — standalone manifests carry literal pins that must be kept aligned with workspace pins manually (`sha2 = "0.11"` matching the workspace pin; `wasmtime = "51"` matching `nexus-wasm-host`, both hosts resolving 51.0.1 in lockstep).
 
 ### 4. Consumption: crates.io form vs path form
 
@@ -116,5 +116,5 @@ exclude = ["modules/nexus-module-manifest"]
 ## References
 
 - Normative ABI: `docs/specs/compute/compute-module-abi.md`
-- Iteration spec: v1.170 (`v1.170-computable-dx-locks.md`) AR-1
+- Iteration spec: v1.170 (`v1.170-computable-dx-locks.md`) AR-1 — archived, no copy in this repository; its AR-2..AR-12 references survive in [`2026-10-13-compute-module-sdk-authoring-pattern-historical-notes.md`](../../adr/archived/architecture/2026-10-13-compute-module-sdk-authoring-pattern-historical-notes.md)
 - Workspace dependency hygiene (members only): [../crate-selection-best-practices.md](../crate-selection-best-practices.md)
