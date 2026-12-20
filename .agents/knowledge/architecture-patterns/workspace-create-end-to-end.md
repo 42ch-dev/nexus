@@ -84,6 +84,6 @@ typecheck of every consumer app before any deletion. Reusable record:
 
 - Live code: `crates/nexus-core/src/home.rs` (`create_workspace`, `CREATE_LOCK`),
   `apps/nexus-service/src/workspaces.ts`, `apps/web/src/components/shell/workspace-create-panel.tsx`.
-- Companion spec (promoted): `specs/active/architecture/agent-profile-service-persistence.md`
+- Companion spec (promoted): `docs/specs/architecture/agent-profile-service-persistence.md`
   (the name-scoped preserve-on-omit rule, §2 Merge semantics).
 - QC record: `.mstar/sdd/v1220-workspace-create/review/qc-consolidated.md`.

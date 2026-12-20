@@ -22,11 +22,11 @@ tags:
 System presets are embedded under `crates/nexus-preset/embedded-presets/<name>/preset.yaml` and materialized at runtime under `<nexus_home>/presets/_system/<name>/preset.yaml`. Their ids are **qualified** with the `_system.` prefix (e.g. `_system.maintenance`). The on-disk directory is the **stripped** name (`maintenance`), not the qualified id. Two subsystems rely on this mapping:
 
 - **Preset handlers** (`crates/nexus-core/src/presets.rs`): `locate_preset` / `reload_preset` resolve an id to a filesystem bundle.
-- **Sessions list** (`handlers/orchestration/sessions.rs`): daemon auto-starts `_system.*` sessions at boot (`boot.rs` WS-D); these are hidden from the author-facing Sessions list via a `preset_id.starts_with("_system.")` filter (daemon primary + `filterVisibleSessions` client defensive).
+- **Sessions list** (`crates/nexus-core/src/owner/handle_ops.rs` `list_workflow_sessions`): daemon auto-starts `_system.*` sessions at boot (WS-D); these are hidden from the author-facing Sessions list by the client-side `filterVisibleSessions` (`apps/web/src/api/queries.ts`), not by the daemon handler (its SQL has no `_system.` predicate).
 
 ## Guidance
 
-- **Resolve** a qualified id with the canonical helper: strip the `_system.` prefix, then delegate to `nexus_orchestration::system_preset_dir::system_preset_bundle_dir`. SSOT: `system_preset_dir_for_id` in `preset_management.rs`. Never join the qualified id literally (`presets/_system/_system.maintenance/` does not exist → false `NotFound`).
+- **Resolve** a qualified id with the canonical helper: strip the `_system.` prefix, then delegate to `nexus_preset::system_preset_dir::system_preset_bundle_dir`. SSOT: `system_preset_dir_for_id` in `crates/nexus-core/src/presets.rs`. Never join the qualified id literally (`presets/_system/_system.maintenance/` does not exist → false `NotFound`).
 - **Classify** a session/preset as system with `starts_with("_system.")` — the same predicate on both daemon and client.
 - Any **new** id→path lookup must reuse the helper; check `strategy.rs:145`-style literal joins when touching preset paths (known residual R-V1120P0QC2-S002).
 

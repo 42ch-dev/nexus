@@ -83,7 +83,7 @@ Validating overrides at admit and dropping them produces a **silent no-op**:
 the author writes `sandbox: { fuel: 1_000_000 }` and the invocation still
 runs at host/manifest defaults. Re-clamp in `UserCapability::new` so a
 direct constructor cannot carry un-clamped bounds. Do not change
-`sandbox.rs`.
+`crates/nexus-capability/src/user_capability.rs` (`clamp_sandbox`, `resolve_sandbox_overrides`) or the default policy in `crates/nexus-compute-policy`.
 
 ### 4. Re-verify `wasm_sha256` on every lazy load (TOCTOU)
 

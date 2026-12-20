@@ -129,7 +129,7 @@ InReview,
 
 - Implemented in: `apps/nexus42/src/commands/preset/patch.rs`,
   `creator/works/outline.rs` (ValueEnum pins + route-family guard),
-  `creator/world/kb/daemon.rs` (`block_type`), `creator/world/fork.rs`,
+  `apps/nexus42/src/commands/creator/world/kb/mod.rs` (`block_type`), `creator/world/fork.rs`,
   `creator/works/mod.rs` (`VALID_STATUSES`), shared
   `DaemonClient::parse_error_response` (CAS 409 family + validation-summary
   rendering); tests `tests/strategy_patch_cli.rs`, `tests/outline_cli.rs`,

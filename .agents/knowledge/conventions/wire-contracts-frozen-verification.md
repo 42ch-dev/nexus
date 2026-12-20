@@ -105,7 +105,7 @@ exemptions**:
 | 5 | codegen clean on clean checkout | binding |
 
 New DTOs land in `crates/nexus-contracts/src/local/**` (hand-coded local tier,
-`schemas-boundary.md` §3) — never in `schemas/`. Record the pass table per-plan
+`docs/specs/architecture/schemas-external-consumer-boundary.md` "Rule (authoritative)") — never in `schemas/`. Record the pass table per-plan
 in `## Review Gate Summary` with the exemptions listed. A plan that is
 frontend-only (e.g. V1.171 P1) still runs the full gate unmodified.
 
