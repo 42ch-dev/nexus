@@ -13,7 +13,7 @@ export interface CanvasSurfaceQueryResult<TGraph> {
   refetch: () => void;
 }
 
-export interface UseCanvasSurfaceResult<TNodeData extends Record<string, unknown>, TEdgeData extends Record<string, unknown>> {
+interface UseCanvasSurfaceResult<TNodeData extends Record<string, unknown>, TEdgeData extends Record<string, unknown>> {
   nodes: Node<TNodeData>[];
   edges: Edge<TEdgeData>[];
   nodeTypes: import('@xyflow/react').NodeTypes;

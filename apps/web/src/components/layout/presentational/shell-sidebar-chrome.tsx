@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 
 export type ShellSidebarTab = 'creator' | 'orchestrator';
 
-export interface ShellNavItem {
+interface ShellNavItem {
   to: string;
   label: string;
   icon: LucideIcon;

@@ -34,7 +34,7 @@ import {
 } from './world-kb.js';
 
 /** `GET /v1/daemon/narrative/worlds`. */
-export function listWorlds(service: ServiceCore): Promise<NarrativeWorldsListResponse> {
+function listWorlds(service: ServiceCore): Promise<NarrativeWorldsListResponse> {
   return withPrincipal(service, (principal) => service.core.narrativeListWorlds(principal));
 }
 
