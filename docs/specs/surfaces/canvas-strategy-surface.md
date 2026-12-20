@@ -601,7 +601,7 @@ Canvas surfaces address and validate individual nodes/edges — never whole-file
 
 ##### Conflict policy vs host tool body writes
 
-Orchestration may write prose or artifacts through host-tool paths such as `host_tool_handlers.rs` `body_path`. The canvas must not concurrently mutate those same raw files. Draft policy:
+Orchestration may write prose or artifacts through host-tool paths such as `body_path` (guarded by `crates/nexus-core/src/content.rs`). The canvas must not concurrently mutate those same raw files. Draft policy:
 
 1. Canvas saves carry a base revision (`graphRevision`, `nodeRevision`, or equivalent domain version) from the last canonical projection.
 2. Daemon rejects stale node/edge operations with a structured conflict error that identifies the changed node/file/object and recovery action.

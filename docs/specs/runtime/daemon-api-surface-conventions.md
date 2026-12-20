@@ -113,8 +113,8 @@ Inner detail fields:
 > `code`/`message`/`details` from `body.error`, not from the top level. Ad-hoc
 > `(StatusCode, String)` bodies are not an allowed Daemon API surface; a shared
 > error-mapping helper puts every route — including the orchestration handlers
-> (`schedules.rs` / `sessions.rs` / `presets.rs`) — onto this canonical
-> envelope, so clients do not need an `http_<status>` fallback.
+> (`apps/nexus-service/src/execution.ts` / `apps/nexus-service/src/presets.ts`)
+> — onto this canonical envelope, so clients do not need an `http_<status>` fallback.
 
 #### 3.2 Error-code naming
 
@@ -306,8 +306,9 @@ until resolved. Every outline/body read or write route MUST:
    through to an arbitrary filesystem error.
 
 This mirrors the W-002 defense-in-depth guard in
-`host_tool_handlers.rs` for body reads and applies it to outline writes (the
-`outline.patch_chapter set.content` path — see §6.2).
+`crates/nexus-core/src/content.rs` (`resolve_guarded_path` /
+`resolve_guarded_path_async`) for body reads and applies it to outline writes
+(the `outline.patch_chapter set.content` path — see §6.2).
 
 #### 6.6 Soft concurrency semantics
 

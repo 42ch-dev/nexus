@@ -162,7 +162,7 @@ Wire entities aligned with platform `data-model-v1` §5–§10. Current inventor
 
 #### 3.4 `common/`
 
-- `common.schema.json` — identifiers and enums (data-model §7). Definitions-only; codegen emits `generated/common/common_types.rs` + `CommonTypes.ts`.
+- `common.schema.json` — identifiers and enums (data-model §7). Definitions-only; the Rust companion is the hand-maintained `crates/nexus-contracts/src/common_types.rs` (not typify-generated), while codegen emits TS `packages/nexus-contracts/src/generated/common/CommonTypes.ts`.
 - `source-anchor.schema.json`, `version-ref.schema.json` — value objects §6. `SourceAnchor` is emitted into `common_types`.
 - Do not add local-only enums here; if no external client observes an enum, put it in `src/local/`.
 
@@ -278,13 +278,8 @@ The normative constraints for this surface are stated in §Current state; a chan
 
 - `schemas/daemon-api/`
 - `schemas/domain/`
-- `schemas/acp-runtime/`
 - `crates/nexus-contracts/src/local/acp_runtime/`
-- `schemas/meta/`
 - `crates/nexus-contracts/src/local/meta.rs`
-- `schemas/cli-sync/`
-- `schemas/cloud-sync/`
-- `schemas/compute/`
 - `modules/<id>/manifest.json`
 
 ## Change obligations
