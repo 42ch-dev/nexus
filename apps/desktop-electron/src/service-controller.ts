@@ -31,9 +31,9 @@ import { crashBackoffDelayMs, isConfirmedCloseReport, isStaleGeneration } from '
 /** §9 frozen total close budget; the service owns the same constant for its own close. */
 export const SERVICE_CLOSE_BUDGET_MS = 5_000;
 /** Readiness / attach probe deadline for authenticated discovery plus health. */
-export const READINESS_DEADLINE_MS = 15_000;
+const READINESS_DEADLINE_MS = 15_000;
 /** Per-request probe timeout inside that deadline. */
-export const PROBE_REQUEST_TIMEOUT_MS = 2_000;
+const PROBE_REQUEST_TIMEOUT_MS = 2_000;
 /** Bound on waiting for a stopped attached service to release its port. */
 const PORT_RELEASE_DEADLINE_MS = 3_000;
 /**
@@ -219,7 +219,7 @@ export interface UtilityChildProcess {
 }
 
 /** Time seam: tests drive readiness, backoff and close budgets deterministically. */
-export interface ControllerClock {
+interface ControllerClock {
   now(): number;
   sleep(ms: number): Promise<void>;
 }

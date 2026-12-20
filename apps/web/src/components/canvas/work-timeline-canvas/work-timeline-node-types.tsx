@@ -30,7 +30,7 @@ import {
 import { DirectedAxisSpine } from '../timeline-canvas/directed-axis-spine';
 import type { WorkTimelineNodeData } from './work-timeline-canvas-adapter';
 
-export const WorkTimelineNarrativeEventNode = memo(function WorkTimelineNarrativeEventNode({
+const WorkTimelineNarrativeEventNode = memo(function WorkTimelineNarrativeEventNode({
   data,
   selected,
   dragging,
