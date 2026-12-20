@@ -10,10 +10,12 @@
 Historical OFL binaries for the former DESIGN.md v0.4 display typography tier
 (`typography.font-display`, plan `2026-07-17-v1.121-design-language-foundation` T3).
 
-The files in this directory are provenance + regeneration history for inert
-packaged assets; nothing here is served at runtime. Any vendored copies under
-`apps/*/public/fonts/source-serif-4/` are likewise inactive leftovers and must
-not be wired back into an active `@font-face` without updating DESIGN.md first.
+The files in this directory are provenance + regeneration history; nothing here
+is served directly at runtime. Vendored copies under
+`apps/*/public/fonts/source-serif-4/` have no active `@font-face`, but existing
+preload links in apps such as `apps/web/index.html` are still present and
+outside this provenance note's scope. Do not wire them back into an active
+`@font-face` without updating DESIGN.md first.
 
 ## Source
 
@@ -46,7 +48,7 @@ part of the active typography pipeline.
 
 1. `npm pack @fontsource/source-serif-4@5.2.9` (or fetch the tarball from the npm registry).
 2. Extract; copy `package/files/source-serif-4-latin-{400,600}-normal.woff2` into this directory.
-3. Historical copies also exist under `apps/web/public/fonts/source-serif-4/`; keep them inactive.
+3. Historical copies also exist under `apps/web/public/fonts/source-serif-4/`; they have no active `@font-face` (existing `apps/web/index.html` preload links are tracked separately).
 4. Verify `shasum -a 256` matches the table above; re-measure the gzip gate.
 5. Bump the pinned version in this README if the historical acquisition version changes.
 
