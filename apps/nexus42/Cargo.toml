@@ -155,7 +155,6 @@ tracing-subscriber = { workspace = true }
 thiserror = { workspace = true }
 url = { workspace = true }
 sha2 = { workspace = true, optional = true }
-hex = { version = "0.4", optional = true }
 dialoguer = { version = "0.12", optional = true }
 tempfile = { version = "3", optional = true }
 regex = { version = "1", optional = true }
@@ -166,11 +165,6 @@ chrono-tz = { workspace = true, optional = true }
 # docs/specs/agents/acp-client-tech-spec.md §1.1)
 # agent-client-protocol = "=0.10.4"  — REMOVED: consumed through nexus-acp-host
 # tokio-util, async-trait, async-broadcast — consumed through nexus-acp-host
-# nix was used directly by the deleted daemon.rs process management; no
-# direct caller remains since v1.193 P2-T13 (kept optional, unlinked by the
-# retained cohorts).
-[target.'cfg(unix)'.dependencies]
-nix = { version = "0.32.0", features = ["signal", "process"], optional = true }
 
 [dev-dependencies]
 assert_cmd = "2.0"
@@ -273,14 +267,12 @@ cli = [
   "dep:uuid",
   "dep:chrono",
   "dep:sha2",
-  "dep:hex",
   "dep:dialoguer",
   "dep:tempfile",
   "dep:regex",
   "dep:base64",
   "dep:cron",
   "dep:chrono-tz",
-  "dep:nix",
 ]
 connect-host = [
   # v1.207 P2: the WS accept loop + peer-tools event lane live in
