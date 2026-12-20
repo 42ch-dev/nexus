@@ -369,11 +369,15 @@ node packages/nexus-native/scripts/build.mjs
 test -s packages/nexus-native-linux-x64-gnu/native/nexus_core_node.node
 test -s packages/nexus-native-linux-x64-gnu/native/compatibility.json
 cargo build --locked -p nexus42 --bin nexus42
-pnpm --filter @42ch/nexus-service run test
+cargo build --locked -p nexus-core-node --bin native-wire-fixture-seed
+test -x target/debug/nexus42
+test -x target/debug/native-wire-fixture-seed
+pnpm --filter @42ch/nexus-service run test:ci
 node apps/nexus-service/tooling/run-service-tests.mjs --self-test
 node apps/nexus-service/tooling/check-service-test-discovery.mjs --self-test
 node apps/nexus-service/tooling/check-service-test-discovery.mjs
-node --test packages/nexus-native/tests/config-publication.test.mjs
+pnpm --filter @42ch/nexus-native run test
+pnpm --filter @42ch/nexus-provider-acp run test
 ```
 
 ### web-build
