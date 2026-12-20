@@ -27,7 +27,6 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "pr
 sqlx = { workspace = true }
 chrono = { workspace = true }
 tokio-util = { workspace = true }
-futures-util = "0.3"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }
@@ -54,13 +53,14 @@ cron = { workspace = true }
 chrono-tz = { workspace = true }
 # V1.50 T-B P1: review-time KB candidate extraction heuristic (quality_loop).
 regex = { workspace = true }
-blake3 = { workspace = true }
 include_dir = "0.7"
 handlebars = { workspace = true }
 anyhow = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+blake3 = { workspace = true }
+futures-util = "0.3"
 # The trajectory targets walk real preset IR through the private pure simulator;
 # both are test-only edges (no production consumer in this crate).
 nexus-workflow-ir = { path = "../nexus-workflow-ir" }
