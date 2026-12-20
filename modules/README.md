@@ -60,9 +60,11 @@ nexus-module-manifest = "0.1" # manifest contract + validation
 `nexus-module-test` is a **dev-dependency** for host-side ABI conformance tests
 (it needs Wasmtime, so it never belongs in a wasm32 guest). Each crate carries
 its own `CHANGELOG.md` and versions independently of the product and of its
-siblings; a local checkout is selected with a `path` override
-(`nexus-module-sdk = { version = "0.1", path = "../nexus-module-sdk" }`), which
-is how this repository consumes them.
+siblings; a local checkout is selected with a `path` override. The in-repo
+example modules (`_template`, `basic-combat`) use the path-only form
+(`nexus-module-sdk = { path = "../nexus-module-sdk" }`), while the publishable
+`nexus-module-test` keeps the version bound alongside the path
+(`{ version = "0.1.0", path = "../nexus-module-sdk" }`).
 
 Release *planning* is implemented, not executed: a package release would use the
 `crate-release` label and `crate/<name>/v<version>` tags — never the product

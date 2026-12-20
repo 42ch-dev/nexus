@@ -87,8 +87,8 @@ The mirror strategy is hand-maintained types + a drift guard (typify-codegen-pub
 Three layers, each machine-checked:
 
 1. **Golden fixtures in the SDK crate** — `tests/fixtures/compute-{input,output}.golden.json` extracted from canonical envelope samples; a round-trip test deserializes → reserializes → value-compares and asserts **typed-field survival** (not just opaque round-trip).
-2. **Structural mirror-gap gate** — `tooling/check-module-sdk-drift.sh` (python3 parses the compute schemas' `properties` keys, greps the SDK mirror structs, fails when a wire field has no SDK counterpart). Registered as a third script in the existing `schema-consistency-check` CI leg — extends existing tooling, no new gate system.
-3. **Behavioral parity leg** — the `module-dx` CI job compiles `basic-combat` against the current SDK and re-runs the real-host fixtures **plus** the mini-host round-trip on the same compiled artifact; the wasm round-trip is ground truth.
+2. **Structural mirror-gap gate** — `tooling/check-module-sdk-drift.sh` (python3 parses the compute schemas' `properties` keys, greps the SDK mirror structs, fails when a wire field has no SDK counterpart). Registered in the `module-dx` CI job — extends existing tooling, no new gate system.
+3. **Behavioral parity leg** — the `module-dx` CI job compiles `basic-combat` and `_template` for `wasm32` against the current SDK and runs the mini-host `fixture_conformance` round-trip against each freshly built artifact (`real_basic_combat_artifact_conformance` / `real_template_artifact_conformance`), then runs the real-host byte-compat gate (`cargo test -p nexus-wasm-host --test basic_combat`, which exercises the host-embedded modules rather than the fresh artifacts); the wasm round-trip is ground truth. The `rust-tests` matrix also runs `cargo test --manifest-path modules/nexus-module-manifest/Cargo.toml`.
 
 ### 6. Validator mirroring with a shared corpus
 
