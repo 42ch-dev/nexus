@@ -391,8 +391,7 @@ node --test \
   scripts/public-first-workflow-request-guard.test.mjs \
   scripts/dev-backend-manifest.test.mjs \
   scripts/dev-cli-web.test.mjs \
-  scripts/proof-rft-dx.test.mjs \
-  scripts/rft-inventory.test.mjs
+  scripts/proof-rft-dx.test.mjs
 ```
 
 ### scripts-hermetic

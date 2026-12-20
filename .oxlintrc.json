@@ -73,8 +73,7 @@
         "apps/desktop-electron/src/native-smoke.mjs",
         "packages/nexus-native/scripts/build.mjs",
         "scripts/proof-rft-dx.mjs",
-        "scripts/refresh-dev-backend.mjs",
-        "scripts/rft-inventory.mjs"
+        "scripts/refresh-dev-backend.mjs"
       ],
       "rules": {
         "no-console": "off"
