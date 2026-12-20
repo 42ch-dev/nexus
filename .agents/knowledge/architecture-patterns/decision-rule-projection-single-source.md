@@ -43,5 +43,5 @@ A copied decision rule desyncs silently: each surface compiles and passes its ow
 
 ## Examples
 
-- `crates/nexus-orchestration/src/resume_rules.rs` (v1.182): single projection consumed by `preset_run.rs` (boot re-drive) and `apps/nexus42/src/commands/ops.rs` (ops inspect detail + list), with `ResumeDecision`-mirroring enum and unit-tested rule→verdict mapping.
+- `crates/nexus-orchestration/src/resume_rules.rs` (v1.182): single projection consumed by `crates/nexus-execution/src/workflow.rs` (`drive_preset_run`, boot re-drive) and `apps/nexus42/src/commands/ops.rs` (ops inspect detail + list), with `ResumeDecision`-mirroring enum and unit-tested rule→verdict mapping.
 - Anti-example (pre-fix): ops.rs restating rules 1–3 inline — rule 1 was dropped and a cancelled session reported resumable.

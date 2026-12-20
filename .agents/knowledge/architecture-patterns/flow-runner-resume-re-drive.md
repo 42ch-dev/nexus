@@ -30,8 +30,8 @@ executes **one** task then `save()`s (`load → execute-one → save`,
 `runner.rs:380-390`), and `SqliteSessionStorage` upserts
 `orchestration_sessions` per step (`current_task_id` + `context_json`
 including `_converge_arrivals_*` / `_join_wait_start_*` keys). Boot
-recovery also already exists (`boot.rs` → `list_non_terminal_sessions` →
-`recover_sessions` → `reconstruct_runner`).
+recovery also already exists (`crates/nexus-execution/src/workflow.rs` → `list_non_terminal_sessions` →
+`crates/nexus-orchestration/src/engine.rs` (`recover_sessions` → `reconstruct_runner`)).
 
 The actual v1.180 gap was **no production driver**: HTTP routes only
 create/list/get/signal (signal flips status without stepping); the
@@ -65,7 +65,7 @@ edges.
    waits on every boot. Require a **non-Null** join-key value for
    class-positive (`is_converge_merge_chain`, shared
    `nexus-orchestration::resume_rules` since the v1.182 P1 QC wave; consumed
-   by both `preset_run.rs` and the `ops inspect` CLI).
+   by both `crates/nexus-execution/src/workflow.rs` (`drive_preset_run`) and the `ops inspect` CLI).
 
 3. **Typed-failure must filter before re-drive.** `SqliteSessionStorage::save`
    inserts `status='running'` and `ON CONFLICT` never updates it — a
