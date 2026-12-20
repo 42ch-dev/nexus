@@ -633,7 +633,7 @@ impl CoreContextManager {
         let version_i64 = i64::from(version.0);
         let row = sqlx::query_as!(
             CoreContextVersionRow,
-            "SELECT schedule_id, version, payload_kind, content,
+            "SELECT schedule_id, version, content,
                     derivation_kind, derivation_detail,
                     created_at, created_by_kind, created_by_user_id
              FROM core_context_versions
@@ -730,8 +730,6 @@ impl CoreContextManager {
 struct CoreContextVersionRow {
     schedule_id: String,
     version: i64,
-    #[allow(dead_code)]
-    payload_kind: String,
     content: Vec<u8>,
     derivation_kind: String,
     derivation_detail: Option<Vec<u8>>,
@@ -783,7 +781,7 @@ async fn read_version_in_tx(
 ) -> Result<CoreContextRecord, CoreContextError> {
     let version_i64 = i64::from(version.0);
     let row = sqlx::query_as::<_, CoreContextVersionRow>(
-        "SELECT schedule_id, version, payload_kind, content,
+        "SELECT schedule_id, version, content,
                 derivation_kind, derivation_detail,
                 created_at, created_by_kind, created_by_user_id
          FROM core_context_versions
