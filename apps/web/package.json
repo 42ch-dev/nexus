@@ -47,7 +47,6 @@
     "@tailwindcss/postcss": "^4.3.5",
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/coverage-v8": "^5.1.2",
-    "autoprefixer": "^10.7.1",
     "jsdom": "^31.3.0",
     "msw": "^3.0.11",
     "postcss": "^8.5.35",
