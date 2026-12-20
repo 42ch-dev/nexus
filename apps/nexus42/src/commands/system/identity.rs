@@ -1,7 +1,7 @@
 //! Identity Command Module
 //!
 //! Local-only identity management for `local_only` mode.
-//! Subcommands: list, create, use, link, unlink.
+//! Subcommands: list, create, use.
 //!
 //! Anonymous identities (`ctr_anon*`) are ephemeral.
 //! Persistent identities (`ctr_local*`) are stored in `SQLite`.
@@ -10,13 +10,10 @@ use crate::commands::local_creator_bootstrap::{
     bootstrap_local_creator, open_global_db, validate_display_name,
 };
 use crate::config::CliConfig;
-use crate::domain::DomainError;
 use crate::errors::{CliError, Result};
 use clap::Subcommand;
-use nexus_creator::local_identity::{is_valid_creator_id, LocalIdentity, LocalIdentityType};
-use nexus_local_db::{
-    get_local_identity, link_to_platform, list_local_identities, unlink_from_platform,
-};
+use nexus_creator::local_identity::{LocalIdentity, LocalIdentityType};
+use nexus_local_db::{get_local_identity, list_local_identities};
 use std::str::FromStr;
 
 #[derive(Debug, Subcommand)]
@@ -40,21 +37,6 @@ pub enum IdentityCommand {
         /// Creator ID of the identity to activate
         creator_id: String,
     },
-
-    /// Link a local identity to a platform Creator
-    Link {
-        /// Local creator ID to link
-        creator_id: String,
-        /// Platform Creator ID to link to
-        #[arg(long)]
-        platform_id: String,
-    },
-
-    /// Unlink a local identity from its platform Creator
-    Unlink {
-        /// Local creator ID to unlink
-        creator_id: String,
-    },
 }
 
 #[derive(Debug, Clone, clap::ValueEnum)]
@@ -75,11 +57,6 @@ pub async fn run(cmd: IdentityCommand, _config: &CliConfig) -> Result<()> {
         IdentityCommand::List => list_identities().await,
         IdentityCommand::Create { kind, name } => create_identity(kind, name).await,
         IdentityCommand::Use { creator_id } => use_identity(creator_id).await,
-        IdentityCommand::Link {
-            creator_id,
-            platform_id,
-        } => link_identity(creator_id, platform_id).await,
-        IdentityCommand::Unlink { creator_id } => unlink_identity(creator_id).await,
     }
 }
 
@@ -219,29 +196,6 @@ async fn use_identity(creator_id: String) -> Result<()> {
     Ok(())
 }
 
-async fn link_identity(creator_id: String, platform_id: String) -> Result<()> {
-    if !is_valid_creator_id(&platform_id) {
-        return Err(DomainError::InvalidIdFormat(format!(
-            "platform_id '{platform_id}' does not match CreatorId pattern (expected: ctr_ followed by alphanumeric characters)"
-        ))
-        .into());
-    }
-
-    let pool = open_global_db().await?;
-    link_to_platform(&pool, &creator_id, &platform_id).await?;
-
-    println!("Linked {creator_id} to platform creator: {platform_id}");
-    Ok(())
-}
-
-async fn unlink_identity(creator_id: String) -> Result<()> {
-    let pool = open_global_db().await?;
-    unlink_from_platform(&pool, &creator_id).await?;
-
-    println!("Unlinked {creator_id} from platform creator.");
-    Ok(())
-}
-
 /// Resolve the active local identity for the current session.
 ///
 /// Resolution order:
@@ -341,14 +295,6 @@ mod tests {
     }
 
     #[test]
-    fn test_link_identity_rejects_invalid_platform_id() {
-        assert!(!is_valid_creator_id("invalid_id"));
-        assert!(!is_valid_creator_id("ctr_"));
-        assert!(!is_valid_creator_id("ctr_abc_def"));
-        assert!(is_valid_creator_id("ctr_Platform123"));
-    }
-
-    #[test]
     fn test_identity_kind_arg_variants() {
         let _ = IdentityKindArg::Anonymous;
         let _ = IdentityKindArg::Persistent;
@@ -363,13 +309,6 @@ mod tests {
         };
         let _ = IdentityCommand::Use {
             creator_id: "ctr_test123".to_string(),
-        };
-        let _ = IdentityCommand::Link {
-            creator_id: "ctr_local1".to_string(),
-            platform_id: "ctr_Platform1".to_string(),
-        };
-        let _ = IdentityCommand::Unlink {
-            creator_id: "ctr_local1".to_string(),
         };
     }
 
