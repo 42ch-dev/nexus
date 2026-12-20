@@ -36,12 +36,9 @@ execution = [
     "dep:graph-flow",
     "dep:tokio-util",
     "operation-id",
-    # The durable workspace commit authority moved out of the daemon: the
-    # intent/digest/recovery protocol hashes content (via `operation-id`'s
-    # sha2/hex), decodes base64 manifest bodies and uses renameat/linkat for
-    # the atomic file apply. The rest are execution-only edges.
-    "dep:base64",
-    "dep:nix",
+    # The durable workspace commit authority's base64 decode and Unix atomic
+    # apply live in `nexus-execution` (`crates/nexus-execution/Cargo.toml`);
+    # this crate uses base64 and nix only in its own test fixtures.
     # v1.245 extraction: the durable run engine. The owner half composes it;
     # nothing in `nexus-execution` names core.
     "dep:nexus-execution",
@@ -173,15 +170,13 @@ async-trait = { workspace = true }
 # boundary itself is named once here.
 spoke-operations.workspace = true
 # The durable workspace commit authority (v1.190 P3-T2) moved out of the
-# daemon with its module set. These edges are `execution`-only:
+# daemon with its module set. The implementation's base64 decode and Unix
+# renameat/linkat/flock edges live in `nexus-execution`
+# (`crates/nexus-execution/Cargo.toml`); this crate uses them only in its
+# own test fixtures. The remaining `execution`-only hashing edges are:
 #   sha2   — content-addressed OCC hashes for the snapshot/intent digest
 #   hex    — lowercase-hex rendering of those digests
-#   base64 — manifest `contentBase64` body decode
-#   nix    — renameat/linkat + flock for the atomic file apply and the
-#            workspace-authority lease. Unix-only, so it is declared under
-#            `cfg(unix)` and its `dep:nix` edge only resolves there.
 hex = { version = "0.4", optional = true }
-base64 = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 serde.workspace = true
 # §3.2 endpoint discipline: the raw endpoint is validated with the same
@@ -200,10 +195,6 @@ uuid.workspace = true
 serde_yaml = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-# Descriptor-relative atomic mutation (openat/renameat/linkat/unlinkat) and the
-# advisory workspace-authority lease. Every use site is `cfg(unix)`-gated, so
-# the edge is scoped to Unix rather than linked on every target.
-nix = { version = "0.32.0", features = ["fs"], optional = true }
 # §3.1 credential-file opening: `O_NOFOLLOW | O_NONBLOCK` flags make the
 # symlink/special-file refusal atomic with the open. Constants only; `libc`
 # is already resolved in the workspace lock through `nix`.
@@ -241,6 +232,7 @@ nexus-core = { path = ".", features = [
 ] }
 serial_test = "4"
 tempfile = "3"
+base64 = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 # Only `parking_lot` needs a dev-dep: the relocated execution regression module
 # builds one scripted engine fixture with interior mutability, and parking_lot
@@ -274,3 +266,10 @@ allocation-counter = "0.8"
 # functions installed but no registration row — the exact "outside the guard"
 # writer shape — so it needs the audited FFI boundary directly.
 nexus-storage-guard = { path = "../nexus-storage-guard" }
+
+[target.'cfg(unix)'.dev-dependencies]
+# Descriptor-relative atomic mutation (openat/renameat/linkat/unlinkat) and the
+# advisory workspace-authority lease implementation live in `nexus-execution`
+# (`crates/nexus-execution/Cargo.toml`); nexus-core uses nix only in its own
+# `cfg(unix)` test fixtures.
+nix = { version = "0.32.0", features = ["fs"] }
