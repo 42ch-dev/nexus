@@ -63,9 +63,6 @@ pub enum SkillSyncError {
         /// Underlying I/O error.
         error: std::io::Error,
     },
-    /// Failed to read from the embedded skill data source.
-    #[error("failed to read embedded skill: {0}")]
-    ReadEmbedded(String),
 }
 
 ///
