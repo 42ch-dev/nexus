@@ -750,7 +750,7 @@ fn doctor_check_shows_version_compatibility() {
 #[test]
 fn identity_help() {
     let help = help_text(&["system", "identity"]);
-    for subcmd in ["list", "create", "use", "link", "unlink"] {
+    for subcmd in ["list", "create", "use"] {
         assert!(
             cli_help::advertises(&help, subcmd),
             "identity help must advertise '{subcmd}': {help}"
@@ -759,33 +759,23 @@ fn identity_help() {
 }
 
 #[test]
-fn identity_unlink_requires_creator_id() {
+fn identity_link_unlink_are_unknown() {
     let tmp = TempDir::new().unwrap();
-    Command::cargo_bin("nexus42")
-        .unwrap()
-        .arg("system")
-        .arg("identity")
-        .arg("unlink")
-        .env("HOME", tmp.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("CREATOR_ID"));
-}
-
-/// Test identity unlink with nonexistent `creator_id` (local database exists but identity not found)
-#[test]
-fn identity_unlink_nonexistent_creator() {
-    let tmp = TempDir::new().unwrap();
-    Command::cargo_bin("nexus42")
-        .unwrap()
-        .arg("system")
-        .arg("identity")
-        .arg("unlink")
-        .arg("ctr_nonexistent")
-        .env("HOME", tmp.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("not found"));
+    for subcmd in ["link", "unlink"] {
+        let output = Command::cargo_bin("nexus42")
+            .unwrap()
+            .args(["system", "identity", subcmd])
+            .env("HOME", tmp.path())
+            .assert()
+            .code(2)
+            .get_output()
+            .clone();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("unrecognized subcommand"),
+            "`system identity {subcmd}` must be an unknown subcommand: {stderr}"
+        );
+    }
 }
 
 /// `system identity create --persistent --name <n>` reaches the same

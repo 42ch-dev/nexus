@@ -24,10 +24,9 @@ use nexus_contracts::{
     WorkInspirationAddResponse, WorkInspirationListResponse, WorkPoolListResponse,
 };
 use nexus_core::{
-    AddInspirationRequest, ArchiveInspirationRequest, ArchivePoolRequest, CoreService,
-    ListFindingsQuery, ListInspirationQuery, ListPoolQuery, Principal, PromoteInspirationRequest,
-    PromotePoolRequest, ReconcileDryRunQuery, StaleFindingsResponse as CoreStaleFindingsResponse,
-    WorkReconcileReport,
+    AddInspirationRequest, ArchivePoolRequest, CoreService, ListFindingsQuery,
+    ListInspirationQuery, ListPoolQuery, Principal, PromoteInspirationRequest, PromotePoolRequest,
+    ReconcileDryRunQuery, StaleFindingsResponse as CoreStaleFindingsResponse, WorkReconcileReport,
 };
 use nexus_home_layout;
 
@@ -467,13 +466,6 @@ pub enum InspirationAction {
         /// Also set as CLI default via `works use`
         #[arg(long, default_value_t = false)]
         set_default: bool,
-    },
-    /// Archive an inspiration item.
-    ///
-    /// Pool-level item; distinct from per-Work `works.inspiration_log`.
-    Archive {
-        /// Inspiration item ID (npi_...) to archive
-        item_id: String,
     },
 }
 
@@ -1289,10 +1281,10 @@ async fn handle_completion_lock(config: &CliConfig, cmd: CompletionLockCommand) 
 /// Handle `creator works pool` — the selection pool and the pool-level
 /// inspiration store, each on its own typed core producer.
 ///
-/// The four pool-inspiration methods
+/// The three pool-inspiration methods
 /// ([`CoreService::add_work_inspiration`], `list_work_inspiration`,
-/// `promote_work_inspiration`, `archive_work_inspiration`) address the
-/// `inspiration_items` store and are distinct from the per-Work
+/// `promote_work_inspiration`) address the `inspiration_items` store and are
+/// distinct from the per-Work
 /// `works.inspiration_log` that [`handle_inspire`] appends to through
 /// [`CoreService::append_work_inspiration`]. The promotion itself stays the
 /// core's single atomic transaction (Work create + pool promote + item
@@ -1451,9 +1443,6 @@ async fn handle_inspiration(
             idea,
             set_default,
         } => handle_inspiration_promote(core, principal, &item_id, idea, set_default).await,
-        InspirationAction::Archive { item_id } => {
-            handle_inspiration_archive(core, principal, &item_id).await
-        }
     }
 }
 
@@ -1575,23 +1564,6 @@ async fn handle_inspiration_promote(
     }
 
     Ok(Some(lines.join("\n")))
-}
-
-async fn handle_inspiration_archive(
-    core: &CoreService,
-    principal: &Principal,
-    item_id: &str,
-) -> Result<Option<String>> {
-    core.archive_work_inspiration(
-        principal,
-        ArchiveInspirationRequest {
-            item_id: item_id.to_string(),
-        },
-    )
-    .await
-    .map_err(map_core_error)?;
-
-    Ok(Some(format!("Inspiration item {item_id} archived.")))
 }
 
 /// Schema-owned pool-list element (`--json` only).

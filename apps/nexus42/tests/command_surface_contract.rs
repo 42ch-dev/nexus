@@ -241,7 +241,7 @@ fn v2_target_platform_subcommands() {
 /// V2 Target: `system` command group subcommands (extended).
 ///
 /// Expected: version, doctor, completion,
-///   config (get/set/unset/path), debug (dump-workspace)
+///   config (get/set/unset/path), debug (dump-workspace), identity, runtime-mode
 ///
 /// Active since Plan 3 extended the `system` group.
 #[test]
@@ -264,7 +264,6 @@ fn v2_target_system_subcommands() {
         "completion",
         "config",
         "debug",
-        "db",
         "identity",
         "runtime-mode",
     ] {
@@ -685,6 +684,58 @@ fn workspace_dump_never_queries_local_service() {
         probes.load(Ordering::SeqCst),
         0,
         "v1.193 P1-T4: dump-workspace must not open any connection to the configured local service ({daemon_url})"
+    );
+}
+
+#[test]
+fn retired_system_db_is_unknown() {
+    let removed = Command::cargo_bin("nexus42")
+        .unwrap()
+        .args(["system", "db", "--help"])
+        .assert()
+        .code(2)
+        .get_output()
+        .clone();
+    assert!(
+        String::from_utf8_lossy(&removed.stderr).contains("unrecognized subcommand"),
+        "`system db` must be an unknown subcommand"
+    );
+}
+
+#[test]
+fn retired_preset_export_ir_is_unknown() {
+    let removed = Command::cargo_bin("nexus42")
+        .unwrap()
+        .args(["preset", "export-ir", "bundle", "--out", "twin.json"])
+        .assert()
+        .code(2)
+        .get_output()
+        .clone();
+    assert!(
+        String::from_utf8_lossy(&removed.stderr).contains("unrecognized subcommand"),
+        "`preset export-ir` must be an unknown subcommand"
+    );
+}
+
+#[test]
+fn retired_pool_inspiration_archive_is_unknown() {
+    let removed = Command::cargo_bin("nexus42")
+        .unwrap()
+        .args([
+            "creator",
+            "works",
+            "pool",
+            "inspiration",
+            "archive",
+            "npi_1",
+        ])
+        .assert()
+        .code(2)
+        .get_output()
+        .clone();
+    assert!(
+        String::from_utf8_lossy(&removed.stderr).contains("unrecognized subcommand"),
+        "`creator works pool inspiration archive` must be an unknown subcommand"
     );
 }
 

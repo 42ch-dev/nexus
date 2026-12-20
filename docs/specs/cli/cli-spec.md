@@ -955,7 +955,10 @@ command refuses with remediation to `creator works use <work_id>`.
 The retained canonical surface is the hidden top-level `preset` group
 (`nexus42 preset ...`, callable but absent from root `--help` — the same
 posture as `capability` / `ops`, §6.0B): `list` / `show` / `validate` /
-`scaffold` / `trigger` / `patch`. `preset validate <path>` is the local
+`scaffold` / `trigger` / `patch`, plus the supported authoring leaves
+`export <dir>`, `import <dir>`, and
+`generate <strategy_id> --request <file> [--base-revision <n>] [--json]`.
+`preset validate <path>` is the local
 positional form; there is no `--offline` switch and no `preset run` CLI entry,
 while core preset/execution libraries remain. There is no `system preset`
 alias and no `daemon schedule` preset entry; the `/v1/daemon/presets*` wire
@@ -998,6 +1001,31 @@ Implementation authorities: `apps/nexus42/src/commands/ops.rs`,
 `crates/nexus-orchestration/src/resume_rules.rs`,
 `crates/nexus-session-storage/src/storage/inspect.rs`, and
 `crates/nexus-session-storage/src/storage/sqlite.rs`.
+
+#### 6.3C `nexus42 capability` — hidden local authoring group
+
+`nexus42 capability` is a hidden retained group (clap `hide = true`, absent
+from root `--help`, same posture as `preset` / `ops`). It is the daemon-free,
+Node-free local authoring/storage cohort described by
+[rust-core-service-boundary.md](../architecture/rust-core-service-boundary.md)
+§6.1: descriptor validation and one-shot installation do not open a core
+service, a local HTTP engine, or a Connect host.
+
+| Command | Contract |
+| --- | --- |
+| `nexus42 capability validate --descriptor <path> [--module <dir>] [--json]` | Validate the shared user-capability descriptor; with `--module`, also validate `manifest.json` + `<module-id>.wasm` and the descriptor/manifest/wasm identity and hash pairing. Builtin-name collision remains runtime admission, not a CLI check. |
+| `nexus42 capability install --descriptor <path> --wasm <path> --manifest <path> [--json]` | Re-verify the descriptor + manifest + wasm trio, then atomically install it under `~/.nexus42/capabilities/<name>/` as `capability.json`, `manifest.json`, and `<module-id>.wasm`. |
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Install I/O or home-resolution failure |
+| 2 | Descriptor/manifest validation failure (field-level errors; `--json` is machine-readable) |
+| 3 | `wasm_sha256` pairing mismatch |
+
+The daemon-backed `list` leaf retired with the local HTTP engine; there is no
+`capability run` or `capability scaffold` entry. Runtime loading and builtin
+collision admission remain with the capability/Connect owners.
 
 #### 6.4 `nexus42 acp`（能力协议命令组）
 

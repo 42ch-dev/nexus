@@ -6,14 +6,12 @@
 //! - `completion` — Shell completion generation
 //! - `config` — Configuration file management
 //! - `debug` — Internal debugging utilities
-//! - `db` — Database status and management
 //! - `identity` — Local identity management
 //! - `runtime-mode` — Runtime mode management
 
 #![allow(clippy::print_literal)]
 
 pub mod config;
-pub mod db;
 pub mod debug;
 pub mod identity;
 pub mod runtime_mode;
@@ -49,12 +47,6 @@ pub enum SystemCommand {
         command: debug::DebugCommand,
     },
 
-    /// Database status and management
-    Db {
-        #[command(subcommand)]
-        command: db::DbCommand,
-    },
-
     /// Local identity management
     Identity {
         #[command(subcommand)]
@@ -83,7 +75,6 @@ pub async fn run(cmd: SystemCommand, config: &CliConfig) -> Result<()> {
         SystemCommand::Completion { shell } => print_completion(&shell),
         SystemCommand::Config { command } => config::run(command, config),
         SystemCommand::Debug { command } => debug::run(command, config),
-        SystemCommand::Db { command } => db::run(command, config).await,
         SystemCommand::Identity { command } => identity::run(command, config).await,
         SystemCommand::RuntimeMode { command } => runtime_mode::run(command, config),
     }
