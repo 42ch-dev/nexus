@@ -723,7 +723,6 @@ name = "nexus-module-test"
 version = "0.1.0"
 dependencies = [
  "nexus-module-sdk",
- "serde",
  "serde_json",
  "wasmtime",
  "wat",

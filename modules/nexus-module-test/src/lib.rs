@@ -27,9 +27,9 @@
 //!
 //! [`run`] takes the SDK's typed envelope ([`ComputeInput`], [`ComputeOutput`])
 //! and manifest ([`ModuleManifest`]) so module crates — which compile against
-//! the SDK — pass their own types directly. AR-1 lists `wasmtime` +
-//! `serde`/`serde_json` for this crate; the SDK path dep is required by the
-//! AR-10 signature and is host-target only (it never lands in a wasm artifact).
+//! the SDK — pass their own types directly. This crate builds on `wasmtime` +
+//! `serde_json`; the SDK path dep is required by the AR-10 signature and is
+//! host-target only (it never lands in a wasm artifact).
 //!
 //! ## Fixture conformance
 //!
