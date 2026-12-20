@@ -31,10 +31,6 @@ pub enum CreatorError {
     /// Invalid ID format.
     #[error("invalid ID format: {0}")]
     InvalidIdFormat(String),
-
-    /// Creator quota exceeded.
-    #[error("creator quota exceeded: {0}")]
-    CreatorQuotaExceeded(String),
 }
 
 #[cfg(test)]
