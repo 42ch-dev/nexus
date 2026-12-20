@@ -1002,7 +1002,7 @@ Implementation authorities: `apps/nexus42/src/commands/ops.rs`,
 #### 6.4 `nexus42 acp`（能力协议命令组）
 
 - `nexus42 acp probe`
-- `nexus42 acp run`
+- `nexus42 acp run <agent_ref>`
 - `nexus42 acp registry list|inspect`
 - `nexus42 acp agent use|list`
 - *Removed:* no `nexus42 acp session|policy|permission` commands — ACP `request_permission` is unconditionally denied (`RejectOnce` → `RejectAlways` → cancel in the Rust host; `reject_once` → cancel in the TS provider), no host config or `PromptPermissionScope` enables ACP approval, and live sessions are inspected and shut down from Web Settings → Agent → Live Sessions over `/v1/daemon/agent-host/sessions`.
