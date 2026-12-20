@@ -408,7 +408,7 @@ pub enum CreatorCommand {
     /// Reading-depth data CRUD (V1.175 P1, group 3) — progress + annotations.
     ///
     /// Data CRUD only: export, reset, and write reading progress and
-    /// annotations from scripts/agents. Not a manuscript reader; the V1.79
+    /// annotations from agents and scripts. Not a manuscript reader; the V1.79
     /// reading surface stays web.
     Reading {
         #[command(subcommand)]
