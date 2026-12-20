@@ -17,9 +17,10 @@ runtime: this crate decides *amounts*, never enforcement.
   and `Duration` caps), not the global default.
 - **No enforcement here.** Fuel consumption, traps, `StoreLimits` and the epoch
   watchdog stay in `nexus-wasm-host`; descriptor validation and admission
-  refusals stay in `nexus-capability` (`src/admission.rs`), and sandbox
-  override resolution (`resolve_sandbox_overrides`) stays in `nexus-capability`
-  (`src/user_capability.rs`).
+  refusals stay in `nexus-capability`
+  (`crates/nexus-capability/src/admission.rs`), and sandbox override resolution
+  (`resolve_sandbox_overrides`) stays in `nexus-capability`
+  (`crates/nexus-capability/src/user_capability.rs`).
 
 ## Pre-release Note
 
