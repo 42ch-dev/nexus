@@ -32,4 +32,4 @@ Parent rules: root [`AGENTS.md`](../../AGENTS.md) ("New crate policy").
 
 ## Dev Commands
 
-No build step — `tokens.css` is a plain CSS file and `tailwind.preset.ts` is consumed at Tailwind config load time. Changes to `tokens.css` or the preset are picked up on the next `pnpm dev` or `pnpm build` in any consumer app.
+`tokens.css` is a generated artifact, not a hand-edited stylesheet: `pnpm --filter @nexus/design-tokens run generate` compiles the repo-root `DESIGN.md` / `DESIGN.dark.md` pair into `src/tokens.css`, `packages/nexus-ui/theme.css`, and `packages/nexus-ui/src/generated-brand.ts`; `pnpm --filter @nexus/design-tokens run check` verifies the checked-in outputs are current. `pnpm --filter @nexus/design-tokens run build` typechecks `tailwind.preset.ts` (`tsc --noEmit -p tsconfig.json`) and runs the check; `pnpm --filter @nexus/design-tokens run test` runs the token-compiler tests. `tailwind.preset.ts` is consumed at Tailwind config load time, so consumer apps pick up changes on their next `pnpm dev` or `pnpm build`.

@@ -4,13 +4,12 @@
 
 Before merging, run the same checks as CI (`.github/workflows/ci.yml`):
 
-1. `pnpm run validate-schemas` — validate JSON Schema files
-2. `pnpm run codegen`, then `git diff --exit-code packages/nexus-contracts/src/generated/` — the published TypeScript wire types must be committed fresh; this is a published-surface freshness check, not a version/hash gate. Then `pnpm --filter @42ch/nexus-native run build`, `pnpm --filter @42ch/nexus-provider-acp run build`, `pnpm --filter @42ch/nexus-service run build`, `pnpm --dir apps/desktop-electron run build`, and `pnpm run typecheck` — the four builds cover the consumers that expose only `build` (desktop consumes service's emitted declarations) and `pnpm run typecheck` covers the rest.
-3. `./tooling/check-wire-drift.sh` — wire schema drift detection (runs `cargo test --test schema_drift_detection`)
+1. `pnpm run validate-schemas`, then `pnpm --filter nexus-schema-validator test` — validate JSON Schema files and run the actor contract fixtures.
+2. Ensure the `wasm32-unknown-unknown` target is installed (CI's verify-codegen job sets it; `nexus-wasm-host`'s build.rs compiles embedded modules from source), then `pnpm run codegen`, `pnpm --filter nexus-codegen test`, then `git diff --exit-code packages/nexus-contracts/src/generated/` — the published TypeScript wire types must be committed fresh; this is a published-surface freshness check, not a version/hash gate. Then `pnpm --filter @42ch/nexus-native run build`, `pnpm --filter @42ch/nexus-provider-acp run build`, `pnpm --filter @42ch/nexus-service run build`, `pnpm --dir apps/desktop-electron run build`, and `pnpm run typecheck` (`pnpm -r run typecheck` in the root package) — the four builds cover the consumers that expose only `build` (desktop consumes service's emitted declarations) and `pnpm run typecheck` covers the rest. Confirm both generated trees exist: `test -d packages/nexus-contracts/src/generated && test -f packages/nexus-contracts/src/generated/index.ts`, `test -d crates/nexus-contracts/src/generated && test -f crates/nexus-contracts/src/generated/mod.rs`.
+3. `./tooling/check-wire-drift.sh` — wire schema drift detection (runs `cargo test -p nexus-contracts --test schema_drift_detection`)
 4. `bash tooling/check-codegen-callsite-coverage.sh` — compile every generated-contract callsite
-5. `cargo +nightly fmt --all -- --check` — nightly rustfmt required
-6. `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings` — lint warnings fail CI
-7. `pnpm run typecheck` — TypeScript contract package
+5. `cargo +nightly-2026-06-26 fmt --all -- --check` — pinned nightly rustfmt required (matches CI `FMT_NIGHTLY`)
+6. `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings`, then `cargo clippy -p nexus-config-metadata -p nexus-preset --target x86_64-pc-windows-msvc --no-deps --all-targets --features nexus-preset/windows-cross-lint -- -D warnings` — lint warnings fail CI; the second command covers the opted-in Windows-gated crates
 
 ## Wire Schema Drift Detection
 
