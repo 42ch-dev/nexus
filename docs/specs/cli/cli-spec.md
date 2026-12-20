@@ -227,7 +227,7 @@ V2 命令面按以下顶层执行（pre-release 允许破坏性调整）。
 - `nexus42 system doctor`
 - `nexus42 system completion`
 - `nexus42 system config get|set|unset|path`
-- `nexus42 system debug dump-workspace|replay-delta`
+- `nexus42 system debug dump-workspace`
 
 说明：原 `version/doctor/completion/config/debug` 统一归并到 `system` 顶层。
 
@@ -328,7 +328,7 @@ V2 命令面按以下顶层执行（pre-release 允许破坏性调整）。
 | `nexus42 creator workspace list` | 列出当前活跃 Creator 下的 `workspace_slug` |
 | `nexus42 creator workspace create <workspace_slug>` | 新建 workspace 登记与 operational 树 |
 | `nexus42 creator workspace use <workspace_slug>` | 切换活跃 workspace |
-| `nexus42 creator workspace init` | 在当前 `creator + workspace` 上下文登记创作根与 operational 元数据 |
+| `nexus42 creator workspace init workspace` | 在当前 `creator + workspace` 上下文登记创作根与 operational 元数据 |
 
 **Retired leaves — not part of the current surface.** The group's parser surface is exactly the four rows above: `CreatorWorkspaceCommand` (`apps/nexus42/src/commands/creator/mod.rs`) declares `List` / `Create` / `Use` / `Init` only. Invoking any removed spelling is clap's "unrecognized subcommand" error (exit 2), never a hidden or deprecated stub; `retired_creator_workspace_clone_is_unknown` (`apps/nexus42/tests/integration.rs`) pins `list` / `create` / `use` / `init` as the retained help surface and the clone spellings as unknown.
 
@@ -1001,7 +1001,8 @@ Implementation authorities: `apps/nexus42/src/commands/ops.rs`,
 
 #### 6.4 `nexus42 acp`（能力协议命令组）
 
-- `nexus42 acp status|doctor|probe`
+- `nexus42 acp probe`
+- `nexus42 acp run <agent_ref>`
 - `nexus42 acp registry list|inspect`
 - `nexus42 acp agent use|list`
 - *Removed:* no `nexus42 acp session|policy|permission` commands — ACP `request_permission` is unconditionally denied (`RejectOnce` → `RejectAlways` → cancel in the Rust host; `reject_once` → cancel in the TS provider), no host config or `PromptPermissionScope` enables ACP approval, and live sessions are inspected and shut down from Web Settings → Agent → Live Sessions over `/v1/daemon/agent-host/sessions`.
@@ -1068,7 +1069,7 @@ Implementation authorities: `apps/nexus42/src/commands/ops.rs`,
 2. `nexus42 system doctor`
 3. `nexus42 creator register --name "..."`（或复用已有 Creator）
 4. `nexus42 creator use <creator_id_or_handle>`
-5. `nexus42 creator workspace init`
+5. `nexus42 creator workspace init workspace`
 6. `nexus42 acp agent use <agent>`
 7. 本路径止于第 6 步：`creator bootstrap` 不是 CLI 入口，Work 创建能力保留给其 core/TS 消费方
 
