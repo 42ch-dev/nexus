@@ -26,7 +26,7 @@ use clap::{Parser, Subcommand};
     about = "Nexus creative world-building CLI",
     long_about = "Nexus creative world-building CLI — creator-first.\n\n\
         Quick start:\n\
-          nexus42 creator workspace init    Set up a new workspace\n\
+          nexus42 creator workspace init workspace    Set up a new workspace\n\
           nexus42 creator works status      Show your active Work\n\n\
         Platform sync (requires login):\n\
           nexus42 platform sync pull        Pull bundles from platform\n\
