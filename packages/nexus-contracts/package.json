@@ -38,7 +38,7 @@
     "publish:public": "npm publish --access public"
   },
   "devDependencies": {
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "tsup": "^9.0.0"
   },
   "peerDependencies": {},
