@@ -97,7 +97,8 @@ jobs:
         if: runner.os == 'macOS'
         id: workspace-version
         run: |
-          v=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
+          # awk instead of python tomllib: the self-hosted runner ships Python 3.9.
+          v=$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version[[:space:]]*=/{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f
