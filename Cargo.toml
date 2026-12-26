@@ -367,8 +367,8 @@ napi = { version = "~3.17.0", default-features = false, features = [
     "serde-json",
     "dyn-symbols",
 ] }
-napi-derive = "~3.8.0"
-napi-build = "~2.7.0"
+napi-derive = "~3.9.0"
+napi-build = "~2.8.0"
 
 # --- Dev profile: keep local `target/` smaller ---
 # Default `debug = true` (full) inflates deps/rlibs and test binaries. Line-limited
