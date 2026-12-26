@@ -34,10 +34,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # arm64 runs on the repository self-hosted macOS ARM64 runner;
-          # x64 has no self-hosted x64 runner and stays on hosted macos-15-intel.
+          # Both macOS rows stay on hosted runners: this job uploads large
+          # DMG/zip artifacts, which upload too slowly from the self-hosted runner.
           - arch: arm64
-            os: [self-hosted, macOS, ARM64]
+            os: macos-15
             rust-target: aarch64-apple-darwin
           - arch: x64
             os: macos-15-intel
@@ -45,12 +45,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # `lfs: true` runs `git lfs install --local`, which refuses to overwrite
-      # the repo's .githooks/pre-push (core.hooksPath=.githooks) left in the
-      # self-hosted runner workspace. Pull LFS objects explicitly instead.
-      - name: Pull Git LFS objects
-        run: git lfs pull
+        with:
+          lfs: true
 
       - name: Set up Node, pnpm, and stable Rust
         uses: ./.github/actions/setup-monorepo

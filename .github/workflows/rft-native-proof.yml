@@ -111,9 +111,8 @@ env:
   # tag on the Linux row and an at-execution-time installer download. Both are
   # now addressed by immutable identity and the identifiers are written into
   # the evidence (`proof-build-inputs-*.json`).
-  # Host rows: the toolchain installer is the SHA-pinned action below; the
-  # runner label is the pinned image identity for that OS (macOS arm64 runs on
-  # the repository self-hosted macOS ARM64 runner).
+  # Hosted rows: the toolchain installer is the SHA-pinned action below; the
+  # runner label is the pinned image identity for that OS.
   RUST_INSTALLER_ACTION: "dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8"
   # Linux row: manylinux_2_28_x86_64:latest resolved 2026-09-13 (linux/amd64).
   # The digest is the schema-2 manifest digest and equals the SHA-256 of the
@@ -152,7 +151,7 @@ jobs:
           set -euo pipefail
           all='[
             {"slug":"win32-x64-msvc","os":"windows-2022","label":"windows-2022","short":"win","target":"x86_64-pc-windows-msvc","matrix":true},
-            {"slug":"darwin-arm64","os":["self-hosted","macOS","ARM64"],"label":"self-hosted-macos-arm64","short":"macarm","target":"aarch64-apple-darwin","matrix":true},
+            {"slug":"darwin-arm64","os":"macos-15","label":"macos-15","short":"macarm","target":"aarch64-apple-darwin","matrix":true},
             {"slug":"darwin-x64","os":"macos-15-intel","label":"macos-15-intel","short":"macx64","target":"x86_64-apple-darwin","matrix":true},
             {"slug":"linux-x64-gnu","os":"ubuntu-24.04","label":"ubuntu-24.04","short":"linux","target":"x86_64-unknown-linux-gnu","matrix":false}
           ]'
@@ -215,7 +214,7 @@ jobs:
             "node": { "floor": "${NODE_FLOOR}", "cohort": "${NODE_COHORT}" },
             "pnpm": "${PNPM_VERSION}",
             "container": null,
-            "note": "pinned row: the pinned toolchain installer action plus the pinned runner label are the recorded build inputs; measured toolchain versions are recorded by inspect-binary.mjs"
+            "note": "hosted row: the pinned toolchain installer action plus the pinned runner label are the immutable inputs; measured toolchain versions are recorded by inspect-binary.mjs"
           }
           JSON
           cat "${EVIDENCE}/proof-build-inputs-${ROW_SLUG}.json"
