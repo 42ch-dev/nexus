@@ -8,7 +8,9 @@ export const PACKAGE_CONTRACT = Object.freeze({
   schemaVersion: 1,
   productName: 'Nexus',
   bundleId: 'io.nexus42.desktop',
-  electronVersion: manifest.devDependencies.electron,
+  // @electron/packager expects a bare semver; the manifest range prefix (~/^)
+  // fails its platform/arch version check and yields an empty artifact list.
+  electronVersion: manifest.devDependencies.electron.replace(/^[~^]/, ''),
   packagerVersion: manifest.devDependencies['@electron/packager'],
   minimumMacos: '13.0',
   supportedArchitectures: Object.freeze(['arm64', 'x64']),
