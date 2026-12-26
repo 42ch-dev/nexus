@@ -287,7 +287,8 @@ jobs:
       # Pin the fmt nightly so CI matches local rustfmt exactly. rustfmt
       # formatting rules drift across nightly versions, so an unpinned
       # `nightly` makes CI's `fmt --check` fail on code formatted by a
-      # different local nightly. Bump this (and AGENTS.md) when updating.
+      # different local nightly. This is the single source of truth; bump
+      # only this value when updating.
       FMT_NIGHTLY: "nightly-2026-06-26"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
