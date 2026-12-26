@@ -364,7 +364,7 @@ codex-codes = { version = "~0.169.15", default-features = false, features = ["as
 # which breaks the Windows hermetic stubs and npm-installed `dsh`; relax
 # once Windows runs a directly executable runtime.
 deepseek-harness-sdk = "=0.2.4"
-napi = { version = "~3.17.0", default-features = false, features = [
+napi = { version = "~3.18.0", default-features = false, features = [
     "napi8",
     "tokio_rt",
     "serde-json",
