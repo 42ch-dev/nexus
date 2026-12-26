@@ -61,6 +61,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    ignore:
+      # Exact-pinned at 0.2.4 in Cargo.toml: 0.2.5+ rejects non-PE Windows
+      # launch programs (npm `.cmd`/`.ps1` shims).
+      - dependency-name: deepseek-harness-sdk
     groups:
       cargo-minor-patch:
         applies-to: version-updates
