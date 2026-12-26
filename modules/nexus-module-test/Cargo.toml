@@ -24,7 +24,7 @@ publish = true
 [dependencies]
 # Matches the nexus-wasm-host pin (crates/nexus-wasm-host/Cargo.toml): both
 # hosts resolve the same wasmtime version in lockstep (see the lockfiles).
-wasmtime = "51"
+wasmtime = "52"
 serde_json = "1"
 nexus-module-sdk = { version = "0.1.0", path = "../nexus-module-sdk" }
 
