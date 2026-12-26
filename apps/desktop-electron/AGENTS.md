@@ -23,8 +23,9 @@ closure are absent. The driver accepts only `--arch`, `--out`, and `--help`.
 
 - Product identity is `Nexus` / `io.nexus42.desktop`; version comes from the root
   `package.json` and must match the Electron manifest and receipt.
-- Package jobs run natively on macOS: arm64 uses `macos-15`, x64 uses
-  `macos-15-intel`. Rosetta and universal/fat builds are not substitutes.
+- Package jobs run natively on macOS: arm64 uses the self-hosted macOS ARM64
+  runner (`[self-hosted, macOS, ARM64]`), x64 uses `macos-15-intel`. Rosetta
+  and universal/fat builds are not substitutes.
 - Renderer policy remains `sandbox=true`, `contextIsolation=true`,
   `nodeIntegration=false`, and `webSecurity=true`; native `.node` dependencies
   stay in `app.asar.unpacked` and load only from the utility-process owner.

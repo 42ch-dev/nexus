@@ -5,7 +5,7 @@ name: Runtime Build
 #
 # Each matrix leg builds natively on its host runner:
 #   windows-x64 → windows-latest / x86_64-pc-windows-msvc
-#   macos-arm64 → macos-latest   / aarch64-apple-darwin
+#   macos-arm64 → self-hosted [self-hosted, macOS, ARM64] / aarch64-apple-darwin
 #   linux-x64   → ubuntu-latest  / x86_64-unknown-linux-gnu
 # with `--no-default-features --features connect-host` (no embedded `apps/web`
 # bytes exist in the graph — the `web-embed` feature was retired with the
@@ -54,7 +54,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             bin: nexus-runtime.exe
           - slug: macos-arm64
-            os: macos-latest
+            os: [self-hosted, macOS, ARM64]
             target: aarch64-apple-darwin
             bin: nexus-runtime
           - slug: linux-x64

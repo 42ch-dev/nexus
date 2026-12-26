@@ -57,7 +57,7 @@ jobs:
               target/debug/native-wire-fixture-seed
             build_binaries: true
           - slug: darwin-arm64
-            os: macos-latest
+            os: [self-hosted, macOS, ARM64]
             package_dir: packages/nexus-native-darwin-arm64
             cache_paths: |
               packages/nexus-native/native
@@ -118,7 +118,7 @@ jobs:
     name: Desktop clean-home proof (macOS)
     needs: build-artifacts
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

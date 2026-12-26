@@ -65,7 +65,7 @@ jobs:
               - '.github/workflows/platform-behaviour.yml'
 
   platform-subset:
-    name: Platform subset (${{ matrix.os }})
+    name: Platform subset (${{ matrix.label }})
     needs: changes
     if: github.event_name != 'pull_request' && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true')
     runs-on: ${{ matrix.os }}
@@ -75,7 +75,9 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-          - os: macos-latest
+            label: windows-latest
+          - os: [self-hosted, macOS, ARM64]
+            label: macos-arm64
     env:
       SQLX_OFFLINE: "true"
       CARGO_INCREMENTAL: "0"
