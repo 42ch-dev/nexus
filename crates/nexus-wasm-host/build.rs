@@ -61,6 +61,18 @@ fn main() {
         std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by Cargo"),
     );
     let embedded_root = manifest_dir.join("embedded-modules");
+    // `embedded-modules/` is generated and gitignored; a `git clean` between
+    // builds on a persistent target dir removes it. Watching a marker inside
+    // it makes Cargo re-run this script when the tree is gone, so the
+    // `include_dir!` expansion never sees a missing directory.
+    let present_marker = embedded_root.join(".present");
+    println!("cargo:rerun-if-changed={}", present_marker.display());
+    if !present_marker.exists() {
+        create_dir_all_or_die(&embedded_root);
+        if let Err(e) = fs::write(&present_marker, "embedded-modules\n") {
+            die(&format!("failed to write {}: {e}", present_marker.display()));
+        }
+    }
 
     // Presence is decided from `sysroot/lib/rustlib/wasm32-unknown-unknown`:
     // `rustc --print sysroot --target <t>` exits 0 even without the target.
