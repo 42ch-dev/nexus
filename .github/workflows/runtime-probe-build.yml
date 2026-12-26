@@ -47,7 +47,7 @@ jobs:
           rustup toolchain install $pin --component rustfmt --no-self-update
           "FMT_NIGHTLY=$pin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f
         with:
           shared-key: nexus-runtime
           workspaces: .
