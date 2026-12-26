@@ -105,10 +105,9 @@ impl Capability for AcpPrompt {
         let tool_policy = input
             .get("tool_policy")
             .and_then(|v| v.as_str())
-            .map_or_else(
-                || Ok(ToolPolicy::AutoGrantReadOnly),
-                |s| std::str::FromStr::from_str(s).map_err(CapabilityError::InputInvalid),
-            )?;
+            .map_or(Ok(ToolPolicy::AutoGrantReadOnly), |s| {
+                std::str::FromStr::from_str(s).map_err(CapabilityError::InputInvalid)
+            })?;
 
         // Raw `creator_id`/`session_id` from user/preset input are ignored
         // to prevent cross-creator routing (IDOR).

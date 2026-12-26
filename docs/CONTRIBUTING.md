@@ -15,10 +15,11 @@ This project follows the [Contributor Covenant Code of Conduct v2.1](../.github/
 - **Node.js** 22 or newer (`engines.node` in root `package.json`)
 - **pnpm** 11 or newer (CI uses pnpm 11)
 - **Rust** stable with `clippy` (and `rustfmt` component on stable is not sufficient — see below)
-- **Pinned nightly `rustfmt`** — required so local formatting matches CI. Current pin: **`nightly-2026-06-26`** (see `FMT_NIGHTLY` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)).
+- **Pinned nightly `rustfmt`** — required so local formatting matches CI. The pin is defined once as `FMT_NIGHTLY` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
 
   ```bash
-  rustup toolchain install nightly-2026-06-26 --component rustfmt
+  export FMT_NIGHTLY=$(sed -n 's/^ *FMT_NIGHTLY: "\(.*\)"/\1/p' .github/workflows/ci.yml)
+  rustup toolchain install "$FMT_NIGHTLY" --component rustfmt
   ```
 
   Stable `cargo fmt` ignores workspace `.rustfmt.toml` `ignore` rules and can incorrectly reformat generated code under `crates/nexus-contracts/src/generated/`.
@@ -302,7 +303,7 @@ bash tooling/check-codegen-callsite-coverage.sh
 Formatting uses the **pinned** nightly rustfmt (`FMT_NIGHTLY` in the workflow):
 
 ```bash
-cargo +nightly-2026-06-26 fmt --all -- --check
+cargo +"$FMT_NIGHTLY" fmt --all -- --check
 SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings
 SQLX_OFFLINE=true cargo clippy -p nexus-config-metadata -p nexus-preset --target x86_64-pc-windows-msvc --no-deps --all-targets --features nexus-preset/windows-cross-lint -- -D warnings
 node -e 'for (const { manifest } of require("./tooling/release/version-brackets.json").contract) console.log(manifest)' \
@@ -316,7 +317,7 @@ The second clippy line is the Windows-target gate: the host clippy never compile
 To apply formatting locally (instead of check-only):
 
 ```bash
-cargo +nightly-2026-06-26 fmt --all
+cargo +"$FMT_NIGHTLY" fmt --all
 ```
 
 ### verify-sqlx-offline
@@ -689,7 +690,7 @@ cargo test -p nexus-core --features provider-host,compute \
 
 ## Code style
 
-- **Rust:** `cargo +nightly-2026-06-26 fmt --all`; `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings`. Fix all clippy warnings. Do not add `#[allow(...)]` without a brief justification comment.
+- **Rust:** `cargo +"$FMT_NIGHTLY" fmt --all`; `SQLX_OFFLINE=true cargo clippy --all --all-targets -- -D warnings`. Fix all clippy warnings. Do not add `#[allow(...)]` without a brief justification comment.
 - **TypeScript:** Strict mode in package tsconfigs. Run `pnpm run typecheck` when you touch TS; run scoped app tests when you change `apps/web`.
 
 ## Testing expectations

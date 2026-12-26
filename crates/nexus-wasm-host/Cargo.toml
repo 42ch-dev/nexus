@@ -20,9 +20,9 @@ nexus-compute-policy = { path = "../nexus-compute-policy" }
 # from this crate. Non-workspace path dep — legal because the root workspace
 # `exclude`s the crate (AR-1).
 nexus-module-manifest = { path = "../../modules/nexus-module-manifest" }
-# wasmtime: Bytecode Alliance runtime (compass Q1). Pinned to the v51 line,
-# aligned with the standalone mini-host (modules/nexus-module-test) — both
-# hosts resolve the same version in lockstep (Cargo.lock 51.0.1).
+# wasmtime: Bytecode Alliance runtime (compass Q1), aligned with the standalone
+# mini-host (modules/nexus-module-test) — both hosts resolve the same wasmtime
+# version in lockstep (see the lockfiles).
 # cranelift is the default compiler; fuel + epoch interruption provide the
 # compute-bound and wall-time sandbox guards (compass Q6). The GC /
 # function-references / exceptions proposals are explicitly disabled in

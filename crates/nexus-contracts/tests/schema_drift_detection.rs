@@ -1870,18 +1870,15 @@ fn make_dummy_from_ref(
     current_dir: &str,
     current_schema_path: &str,
 ) -> Value {
-    let (file_part, fragment) = ref_path.find('#').map_or_else(
-        || (ref_path, None),
-        |pos| {
-            let file = &ref_path[..pos];
-            let frag = &ref_path[pos + 1..];
-            if file.is_empty() {
-                ("", Some(frag))
-            } else {
-                (file, Some(frag))
-            }
-        },
-    );
+    let (file_part, fragment) = ref_path.find('#').map_or((ref_path, None), |pos| {
+        let file = &ref_path[..pos];
+        let frag = &ref_path[pos + 1..];
+        if file.is_empty() {
+            ("", Some(frag))
+        } else {
+            (file, Some(frag))
+        }
+    });
 
     let resolved_path = if file_part.is_empty() {
         current_schema_path.to_string()

@@ -199,7 +199,7 @@ fn extract_h2_sections(content: &str) -> Vec<(String, String)> {
                 sections.push((prev, current_body.trim_end().to_string()));
             }
             current_heading = Some(heading.trim().to_string());
-            current_body = String::new();
+            current_body.clear();
         } else if current_heading.is_some() {
             current_body.push_str(line);
             current_body.push('\n');

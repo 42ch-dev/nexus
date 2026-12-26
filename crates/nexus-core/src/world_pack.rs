@@ -563,8 +563,8 @@ fn governance_disposition(
         }
         return GovernanceDisposition::Shared;
     };
-    resolved_mappings.get(foreign_holder_id).map_or_else(
-        || GovernanceDisposition::Quarantine(QuarantineReason::UnresolvedHolder),
+    resolved_mappings.get(foreign_holder_id).map_or(
+        GovernanceDisposition::Quarantine(QuarantineReason::UnresolvedHolder),
         |governance| GovernanceDisposition::Adoption(governance.clone()),
     )
 }
