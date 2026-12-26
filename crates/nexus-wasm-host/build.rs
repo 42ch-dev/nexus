@@ -70,7 +70,10 @@ fn main() {
     if !present_marker.exists() {
         create_dir_all_or_die(&embedded_root);
         if let Err(e) = fs::write(&present_marker, "embedded-modules\n") {
-            die(&format!("failed to write {}: {e}", present_marker.display()));
+            die(&format!(
+                "failed to write {}: {e}",
+                present_marker.display()
+            ));
         }
     }
 

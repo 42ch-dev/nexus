@@ -43,6 +43,10 @@ env:
 jobs:
   runtime-build:
     name: ${{ matrix.slug }}
+    # The macOS leg runs on a persistent self-hosted runner; in a reusable
+    # workflow `github.repository` is the caller's, so only this repository's
+    # own callers (release.yml) may reach it.
+    if: github.repository == '42ch-dev/nexus'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:

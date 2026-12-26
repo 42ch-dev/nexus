@@ -93,20 +93,12 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
-      - name: Read workspace version for cargo cache key
-        if: runner.os == 'macOS'
-        id: workspace-version
-        run: |
-          # awk instead of python tomllib: the self-hosted runner ships Python 3.9.
-          v=$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && /^version[[:space:]]*=/{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-
       # rust-cache's post save step hangs on the self-hosted macOS runner;
       # only the hosted Windows leg caches.
       - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f
         if: runner.os != 'macOS'
         with:
-          shared-key: ${{ runner.os == 'Windows' && 'nexus-runtime' || format('nexus-rust-{0}-platform-behaviour', steps.workspace-version.outputs.version) }}
+          shared-key: nexus-runtime
           workspaces: .
           cache-all-crates: false
           cache-on-failure: false
