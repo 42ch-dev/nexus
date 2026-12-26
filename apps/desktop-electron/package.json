@@ -26,7 +26,7 @@
   "devDependencies": {
     "@electron/packager": "~20.3.1",
     "@types/node": "^26.6.12",
-    "electron": "~45.7.0",
+    "electron": "~45.8.2",
     "sharp": "~0.35.6"
   }
 }
