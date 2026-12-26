@@ -28,7 +28,7 @@ The pull-request gate is deliberately split between checks that need no native c
 `.github/workflows/native-artifacts.yml` builds two platform artifacts:
 
 - `linux-x64` on `ubuntu-latest`: `packages/nexus-native/native/{nexus_core_node.node,compatibility.json}`, `packages/nexus-native-linux-x64-gnu/native/{nexus_core_node.node,compatibility.json}`, `target/debug/nexus42` and `target/debug/native-wire-fixture-seed`.
-- `darwin-arm64` on `macos-latest`: `packages/nexus-native/native/{nexus_core_node.node,compatibility.json}` and `packages/nexus-native-darwin-arm64/native/{nexus_core_node.node,compatibility.json}`.
+- `darwin-arm64` on the self-hosted macOS ARM64 runner (`[self-hosted, macOS, ARM64]`): `packages/nexus-native/native/{nexus_core_node.node,compatibility.json}` and `packages/nexus-native-darwin-arm64/native/{nexus_core_node.node,compatibility.json}`.
 
 `scripts/native-artifact-key.mjs` computes the content identity from `git ls-files -s` blob ids of `Cargo.toml`, `Cargo.lock`, `.cargo/`, the Rust toolchain file when present, `crates/`, `modules/`, `apps/nexus42/`, `packages/nexus-native/scripts/build.mjs` and `packages/nexus-native/package.json`, combined with the active `rustc --version`. The cache key is `nexus-native-v1-<slug>-<hash>`; TypeScript and documentation commits that do not change those inputs keep the same key.
 

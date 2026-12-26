@@ -118,7 +118,7 @@ The host uses the same presentational setup/layout/settings components and share
 
 ### 11. Unsigned packaging and distribution
 
-Required artifacts for **each** macOS architecture: `Nexus.app` and `Nexus-<version>-darwin-<arch>-unsigned.dmg`; zip of app for CI transport, checksum manifest and provenance receipt. Default root `artifacts/desktop/<version>/darwin-<arch>/`. Build/layout entry and application identity are single-sourced. Native matrix labels follow existing repository precedent: arm64 `macos-15`, x64 `macos-15-intel`; assert actual native architecture, no emulation substitute.
+- Required artifacts for **each** macOS architecture: `Nexus.app` and `Nexus-<version>-darwin-<arch>-unsigned.dmg`; zip of app for CI transport, checksum manifest and provenance receipt. Default root `artifacts/desktop/<version>/darwin-<arch>/`. Build/layout entry and application identity are single-sourced. Native matrix labels follow existing repository precedent: arm64 `macos-15`, x64 `macos-15-intel`; assert actual native architecture, no emulation substitute.
 
 **No Apple credentials are required.** Ordinary unsigned packaging must succeed with none. Signing/notarization/stapling/release requests fail explicitly before staging. Remove existing proof identity/env/entitlement signing wiring, no dormant future lane. Packager20.3 must use `asarIntegrityDigest:false`, no `osxSign`/`osxNotarize`, no binary/fuse modifications: its default integrity patch can invoke ad-hoc codesign. No path in this lane may invoke codesign/notarytool/stapler. Inherited vendor/ad-hoc signatures in downloaded Electron binaries are recorded honestly; the pipeline does not strip or apply them and does not claim Developer ID/notarized trust.
 

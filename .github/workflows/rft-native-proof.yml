@@ -150,10 +150,10 @@ jobs:
         run: |
           set -euo pipefail
           all='[
-            {"slug":"win32-x64-msvc","os":"windows-2022","short":"win","target":"x86_64-pc-windows-msvc","matrix":true},
-            {"slug":"darwin-arm64","os":"macos-15","short":"macarm","target":"aarch64-apple-darwin","matrix":true},
-            {"slug":"darwin-x64","os":"macos-15-intel","short":"macx64","target":"x86_64-apple-darwin","matrix":true},
-            {"slug":"linux-x64-gnu","os":"ubuntu-24.04","short":"linux","target":"x86_64-unknown-linux-gnu","matrix":false}
+            {"slug":"win32-x64-msvc","os":"windows-2022","label":"windows-2022","short":"win","target":"x86_64-pc-windows-msvc","matrix":true},
+            {"slug":"darwin-arm64","os":"macos-15","label":"macos-15","short":"macarm","target":"aarch64-apple-darwin","matrix":true},
+            {"slug":"darwin-x64","os":"macos-15-intel","label":"macos-15-intel","short":"macx64","target":"x86_64-apple-darwin","matrix":true},
+            {"slug":"linux-x64-gnu","os":"ubuntu-24.04","label":"ubuntu-24.04","short":"linux","target":"x86_64-unknown-linux-gnu","matrix":false}
           ]'
           if [ -n "${ROWS_INPUT}" ]; then
             keep="$(printf '%s' "${ROWS_INPUT}" | jq -Rc 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))')"
@@ -195,7 +195,7 @@ jobs:
         shell: bash
         env:
           ROW_SLUG: ${{ matrix.slug }}
-          RUNNER_LABEL: ${{ matrix.os }}
+          RUNNER_LABEL: ${{ matrix.label }}
           RUST_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
