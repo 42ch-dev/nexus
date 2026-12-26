@@ -109,7 +109,7 @@ export function parseArgs(argv, env = process.env) {
   if (!out.branch || !out.headline) {
     throw new Error("Required: --branch and --message");
   }
-  if (!out.repo || !out.repo.includes("/")) {
+  if (!out.repo?.includes("/")) {
     throw new Error("Set --repo owner/name or GITHUB_REPOSITORY");
   }
 

@@ -3894,11 +3894,7 @@ impl CoreService {
         let candidate_id = legacy::pending_review_candidate_id(&pending_id);
         let pending = pending_now(&memory, &candidate_id).await?;
         let dismissed = if memory.is_local() {
-            if pending {
-                memory.dismiss_legacy(&candidate_id).await?
-            } else {
-                false
-            }
+            pending && memory.dismiss_legacy(&candidate_id).await?
         } else {
             pending
                 && memory
