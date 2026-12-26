@@ -79,7 +79,10 @@ jobs:
           # explicit `--target` below keeps the locked triple load-bearing.
           targets: wasm32-unknown-unknown
 
+      # rust-cache's post save step hangs on the self-hosted macOS runner;
+      # only the hosted rows cache.
       - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f  # v2
+        if: runner.os != 'macOS'
         with:
           shared-key: nexus-runtime
           workspaces: .
