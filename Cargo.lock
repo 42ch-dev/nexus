@@ -1363,9 +1363,9 @@ dependencies = [
 
 [[package]]
 name = "deepseek-harness-sdk"
-version = "0.2.6"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e71eef3788f4f90d0fffb5c967cf13f6734615d63cbf6b79879ca6762557aae5"
+checksum = "095fd3629645136387b9834a41d9d47554326d198064b7377f68bbf5b6e910d6"
 dependencies = [
  "nix 0.29.0",
  "serde",
@@ -1374,7 +1374,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
- "win32job",
 ]
 
 [[package]]
@@ -7267,16 +7266,6 @@ name = "widestring"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
-
-[[package]]
-name = "win32job"
-version = "2.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21b25acac91041257d64f5625690b626133e0ca9e4e17814552b5803b1a82f7c"
-dependencies = [
- "thiserror 1.0.69",
- "windows",
-]
 
 [[package]]
 name = "winapi"

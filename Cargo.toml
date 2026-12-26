@@ -359,8 +359,11 @@ codex-codes = { version = "~0.169.15", default-features = false, features = ["as
 # plain patch range, nothing to turn off (AR-3). The local SDK checkout
 # (`~/workspace/ai/deepseek/dsh-rust-sdk`) is reference only, never a path
 # dep. Consumed by `nexus-agent-host`. Version must never be mirrored in
-# `docs/` (PD-6).
-deepseek-harness-sdk = "~0.2.4"
+# `docs/` (PD-6). Exact pin at 0.2.4: 0.2.5+ rejects non-PE launch programs
+# on Windows (`validate_launch_program` refuses npm `.cmd`/`.ps1` shims),
+# which breaks the Windows hermetic stubs and npm-installed `dsh`; relax
+# once Windows runs a directly executable runtime.
+deepseek-harness-sdk = "=0.2.4"
 napi = { version = "~3.17.0", default-features = false, features = [
     "napi8",
     "tokio_rt",
