@@ -2807,6 +2807,9 @@ struct PullState {
     emitted_bytes: usize,
     terminal_pending: bool,
     terminal_delivered: bool,
+    /// A latched stream fault (for example own-stream EOF before terminal)
+    /// that keeps reporting the typed gap instead of clean completion.
+    gap: Option<ProviderEventBatchGapReason>,
 }
 
 impl PullState {
@@ -3009,6 +3012,14 @@ impl ProviderEventReader {
         cap_bytes: u32,
     ) -> PullStage {
         let mut state = self.pull_state.lock().await;
+        if let Some(reason) = state.gap {
+            return PullStage::Batch(nexus_contracts::ProviderEventBatch {
+                operation_id: operation_id.to_string(),
+                events: std::mem::take(events),
+                has_more: false,
+                gap: Some(gap(operation_id, reason)),
+            });
+        }
         while events.len() < cap_events as usize {
             let Some(front) = state.pending.front() else {
                 break;
@@ -3118,14 +3129,17 @@ impl ProviderEventReader {
                             gap: None,
                         }));
                     }
-                    state.terminal_delivered = true;
+                    // An own stream that ends before its single terminal is
+                    // a stream fault, never a clean completion: latch the
+                    // typed `interrupted` gap so later pulls keep reporting
+                    // it instead of fabricating terminal delivery.
+                    state.gap = Some(ProviderEventBatchGapReason::Interrupted);
                     drop(state);
-                    self.terminal_seen.store(true, Ordering::Release);
                     return Ok(PullStage::Batch(nexus_contracts::ProviderEventBatch {
                         operation_id: operation_id.to_string(),
                         events: std::mem::take(events),
                         has_more: false,
-                        gap: None,
+                        gap: Some(gap(operation_id, ProviderEventBatchGapReason::Interrupted)),
                     }));
                 }
             }
@@ -3665,6 +3679,33 @@ mod reader_tests {
             |event| matches!(event, NexusProviderHostEvent::MessageDelta { text, .. } if text.len() == 400)
         ));
         assert!(!next.has_more);
+    }
+
+    #[tokio::test]
+    async fn own_stream_eof_without_terminal_is_an_interrupted_gap() {
+        let reader = ProviderEventReader::new(stream_of(vec![message("partial")]));
+        let first = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("pull");
+        assert_eq!(first.events.len(), 1);
+        assert!(!first.has_more, "EOF without terminal claims no more data");
+        let gap = first
+            .gap
+            .expect("EOF before terminal must surface a gap, never completion");
+        assert_eq!(gap.reason, ProviderEventBatchGapReason::Interrupted);
+        assert!(gap.resync_required);
+
+        let second = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("later pull keeps the latched gap");
+        assert!(second.events.is_empty());
+        assert!(!second.has_more);
+        assert_eq!(
+            second.gap.map(|gap| gap.reason),
+            Some(ProviderEventBatchGapReason::Interrupted)
+        );
     }
 
     #[tokio::test]

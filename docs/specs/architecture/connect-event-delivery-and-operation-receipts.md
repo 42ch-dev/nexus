@@ -393,7 +393,7 @@ New generated type **`CoreConnectGapEvent`** (new schema
 existing `CoreStreamGap` precedent
 (`schemas/core/provider-event-batch.schema.json`; TS
 `packages/nexus-contracts/src/generated/core/provider-event-batch.ts:105-110`;
-producer `crates/nexus-agent-host/src/providers/port.rs:595-598`):
+producer `crates/nexus-core/src/host.rs:3153-3161`):
 
 | field | type | meaning |
 |-------|------|---------|
@@ -473,10 +473,10 @@ are the intersection of both hello `capabilities[]` lists
   first-writer-wins: a conflicting insert carrying a **different**
   `request_fingerprint` (§B.2) is a typed `operation_id_conflict` refusal,
   never a silent dedupe (ownership precedent:
-  `crates/nexus-agent-host/src/providers/multiplex.rs:346-349`
-  "operation_id already owned").
+  `crates/nexus-local-db/src/operation_receipts.rs:198-199`
+  typed `operation_id_conflict` first-writer-wins).
 - **Explicit non-model**: `HostOperationId::new()`
-  (`crates/nexus-agent-host/src/ids.rs:117-121`) is random-unique per
+  (`crates/nexus-core/src/host/types.rs:78-84`) is random-unique per
   attempt — stable uniqueness, not replay stability. Receipts exist
   precisely to cover what that scheme cannot.
 
@@ -680,14 +680,14 @@ beyond this table.
 - `crates/nexus-core/tests/retained_execution_contracts.rs:5842-5843` —
   control frames carry no cursor.
 - `packages/nexus-contracts/src/generated/core/provider-event-batch.ts:105-110`
-  — `CoreStreamGap` shape; `crates/nexus-agent-host/src/providers/port.rs:595-598`
+  — `CoreStreamGap` shape; `crates/nexus-core/src/host.rs:3153-3161`
   — gap producer (`resync_required: true`).
 - `crates/nexus-core-node/src/execution.rs:521-525` — `Last-Event-ID`
   header forwarding (workflow surface, out of scope here).
 - `schemas/core/core-provider-operation.schema.json:17-43` — journal
   record shape + terminal-never-downgraded contract;
-  `crates/nexus-agent-host/src/providers/multiplex.rs:346-349` —
-  operation-id ownership refusal; `crates/nexus-agent-host/src/ids.rs:117-121`
+  `crates/nexus-local-db/src/operation_receipts.rs:198-199` —
+  operation-id ownership refusal; `crates/nexus-core/src/host/types.rs:78-84`
   — random-unique id non-model.
 - `crates/nexus-local-db/src/compute_runs.rs:166-300` — compute run
   transitions; `crates/nexus-local-db/migrations/20260912000001_core_writer_protocol.sql:919-974`

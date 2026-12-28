@@ -2305,10 +2305,14 @@ mod tests {
             state.host_authority().is_none(),
             "a confirmed close releases the Host authority slot"
         );
+        let health = runtime.health().await.expect("health");
         assert_eq!(
-            runtime.health().await.expect("health").active_sessions,
-            0,
+            health.active_sessions, 0,
             "the ONE adopted runtime was settled"
+        );
+        assert!(
+            !health.running,
+            "shutdown latches the adopted runtime as not running"
         );
         let second = close_core(state.clone()).await;
         assert_eq!(second.state, CoreCloseReportState::Closed, "{second:?}");
@@ -2408,10 +2412,11 @@ mod tests {
             state.host_authority().is_none(),
             "the Actor authority is released"
         );
-        assert_eq!(
-            runtime.health().await.expect("health").active_sessions,
-            0,
-            "the Actor runtime is settled"
+        let health = runtime.health().await.expect("health");
+        assert_eq!(health.active_sessions, 0, "the Actor runtime is settled");
+        assert!(
+            !health.running,
+            "shutdown latches the Actor runtime as not running"
         );
         let refused = authority
             .character_operation(
@@ -2465,7 +2470,12 @@ mod tests {
         assert_eq!(settled.state, CoreCloseReportState::Closed, "{settled:?}");
         assert!(settled.cleanup_confirmed);
         assert!(!state.owner_slots_present());
-        assert_eq!(runtime.health().await.expect("health").active_sessions, 0);
+        let health = runtime.health().await.expect("health");
+        assert_eq!(health.active_sessions, 0);
+        assert!(
+            !health.running,
+            "the settled retry runtime is latched not running"
+        );
     }
 
     /// The environment-finalizer path settles the attached authority and —

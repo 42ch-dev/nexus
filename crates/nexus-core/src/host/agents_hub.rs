@@ -139,6 +139,8 @@ struct SessionEntry {
     owner: SessionOwner,
     session: Arc<dyn Session>,
     capabilities: CapabilityDescriptor,
+    /// Creation time stamped once when the session opens.
+    created_at: chrono::DateTime<chrono::Utc>,
     /// Every live operation on this session, in admission order.
     active_ops: Vec<HostOperationId>,
     closing: bool,
@@ -154,6 +156,9 @@ struct RuntimeState {
     operations: HashMap<HostOperationId, HostSessionId>,
     /// Opens admitted but not yet registered; counted against `max_sessions`.
     opening: usize,
+    /// Latched by `shutdown()`: health reports not running and admission
+    /// rejects new sessions or operations while cleanup may still be retried.
+    shutdown: bool,
 }
 
 /// Hub/runtime holder owning the `agents-hub` hub, retained product config and
@@ -432,6 +437,9 @@ impl HubRuntime {
 
     fn reserve_opening(&self) -> HostResult<OpeningGuard> {
         let mut state = self.lock_state();
+        if state.shutdown {
+            return Err(HostError::internal("host not started"));
+        }
         let limit = self.config.max_sessions;
         if state.entries.len() + state.opening >= limit {
             return Err(HostError::policy_denied(format!(
@@ -541,11 +549,13 @@ impl HubRuntime {
         let capabilities = CapabilityDescriptor::from_capabilities(&session.capabilities());
         let session: Arc<dyn Session> = Arc::from(session);
         let session_id = HostSessionId::new();
+        let created_at = chrono::Utc::now();
         let entry = SessionEntry {
             provider_id: provider_id.clone(),
             owner: owner.clone(),
             session,
             capabilities: capabilities.clone(),
+            created_at,
             active_ops: Vec::new(),
             closing: false,
             close: None,
@@ -555,7 +565,7 @@ impl HubRuntime {
             id: session_id,
             provider_id,
             state: SessionState::Ready,
-            created_at: chrono::Utc::now(),
+            created_at,
             active_op_id: None,
             active_op_ids: Vec::new(),
             negotiated_capabilities: capabilities,
@@ -635,6 +645,9 @@ impl HubRuntime {
         op_id: &HostOperationId,
     ) -> HostResult<(Arc<dyn Session>, ActiveOpGuard, ProviderId)> {
         let mut state = self.lock_state();
+        if state.shutdown {
+            return Err(HostError::internal("host not started"));
+        }
         let max_ops = self.config.max_ops_per_session;
         let session = {
             let entry = state.entries.get_mut(session_id).ok_or_else(|| {
@@ -813,6 +826,7 @@ impl HubRuntime {
                 owner,
                 session,
                 capabilities,
+                created_at: chrono::Utc::now(),
                 active_ops: Vec::new(),
                 closing: false,
                 close: None,
@@ -825,6 +839,9 @@ impl HubRuntime {
 #[async_trait]
 impl HostRuntime for HubRuntime {
     async fn create_session(&self, request: CreateSessionRequest) -> HostResult<HostSession> {
+        if self.lock_state().shutdown {
+            return Err(HostError::internal("host not started"));
+        }
         self.ensure_provider_enabled(&request.provider_id)?;
         let runtime = self.resolve_runtime(&request.provider_id)?;
         let row = self
@@ -858,7 +875,10 @@ impl HostRuntime for HubRuntime {
                 let (session, guard, provider_id) = self.begin_operation(&session_id, &op_id)?;
                 let broadcast = self.broadcast.clone();
                 let catalog = Arc::clone(&self.catalog);
-                let (tx, rx) = tokio::sync::mpsc::channel(MAX_PENDING_MESSAGES_PER_OP);
+                // One slot beyond the pending window is reserved for the
+                // terminal so an overflowing non-terminal burst cannot leave
+                // the turn without its single terminal event.
+                let (tx, rx) = tokio::sync::mpsc::channel(MAX_PENDING_MESSAGES_PER_OP + 1);
                 // Dropping the stream drops this sender, so the spawned turn
                 // observes receiver closure and cancels the abandoned provider
                 // work instead of running it to completion silently.
@@ -875,13 +895,21 @@ impl HostRuntime for HubRuntime {
                         session,
                         guard,
                         prompt,
-                        move |event| match tx.try_send(Ok(event)) {
-                            Ok(()) => Ok(()),
-                            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                                Err(Refused::new(Refusal::Internal, "event delivery queue full"))
+                        move |event| {
+                            if !is_terminal_wire_event(&event) && tx.capacity() <= 1 {
+                                return Err(Refused::new(
+                                    Refusal::Internal,
+                                    "event delivery queue full",
+                                ));
                             }
-                            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
-                                Err(Refused::new(Refusal::Cancelled, "event stream dropped"))
+                            match tx.try_send(Ok(event)) {
+                                Ok(()) => Ok(()),
+                                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => Err(
+                                    Refused::new(Refusal::Internal, "event delivery queue full"),
+                                ),
+                                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                                    Err(Refused::new(Refusal::Cancelled, "event stream dropped"))
+                                }
                             }
                         },
                         Some(receiver_closed_rx),
@@ -937,7 +965,7 @@ impl HostRuntime for HubRuntime {
     async fn health(&self) -> HostResult<HostHealth> {
         let state = self.lock_state();
         Ok(HostHealth {
-            running: true,
+            running: !state.shutdown,
             active_sessions: state.entries.len(),
             active_operations: state
                 .entries
@@ -948,6 +976,7 @@ impl HostRuntime for HubRuntime {
     }
 
     async fn shutdown(&self) -> HostResult<()> {
+        self.lock_state().shutdown = true;
         let results = self.close_all_sessions().await;
         let unconfirmed: Vec<String> = results
             .iter()
@@ -990,7 +1019,7 @@ impl HostRuntime for HubRuntime {
                 } else {
                     SessionState::Ready
                 },
-                created_at: chrono::Utc::now(),
+                created_at: entry.created_at,
                 active_op_id: entry.active_ops.first().cloned(),
                 active_op_ids: entry.active_ops.clone(),
                 negotiated_capabilities: entry.capabilities.clone(),
@@ -1145,8 +1174,17 @@ where
     let terminal = turn
         .finish(result)
         .map_err(|_| HostError::internal("agents-hub turn produced a duplicate terminal"))?;
-    let _ = send(terminal);
+    send(terminal).map_err(|refused| refusal_to_host_error(&refused, "terminal"))?;
     Ok(())
+}
+
+const fn is_terminal_wire_event(event: &ProviderHostEvent) -> bool {
+    matches!(
+        event,
+        ProviderHostEvent::OpFinished(_)
+            | ProviderHostEvent::OpFailed(_)
+            | ProviderHostEvent::SessionStopped(_)
+    )
 }
 
 async fn wait_for_receiver_closed(receiver: &mut Option<tokio::sync::oneshot::Receiver<()>>) {
@@ -2687,5 +2725,157 @@ mod tests {
         })
         .await
         .expect("the operation slot must be released after cancellation");
+    }
+
+    #[tokio::test]
+    async fn overflowing_turn_still_delivers_one_terminal_event() {
+        use futures_util::StreamExt;
+
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
+        let frames: Vec<TurnFrame> = (0..(MAX_PENDING_MESSAGES_PER_OP + 8))
+            .map(|index| TurnFrame::Text {
+                delta: format!("delta-{index}"),
+            })
+            .collect();
+        let mock = Arc::new(MockSession::new(frames, StopReason::EndTurn));
+        let session_id = runtime.insert_test_session(owner("creator-a", tmp.path()), mock);
+        let op_id = HostOperationId::new();
+        let stream = runtime
+            .exec(
+                session_id.clone(),
+                HostOperation::Prompt {
+                    op_id: op_id.clone(),
+                    content: vec![HostContentBlock::Text {
+                        text: "prompt".to_string(),
+                    }],
+                    permission_scope: None,
+                },
+            )
+            .await
+            .expect("prompt stream starts");
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let sessions = runtime.list_sessions().await.expect("sessions");
+                if sessions
+                    .iter()
+                    .all(|session| session.active_op_ids.is_empty())
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the overflowing turn finishes without blocking on the full queue");
+        let events: Vec<ProviderHostEvent> = stream
+            .map(|item| item.expect("stream item"))
+            .collect()
+            .await;
+        assert!(
+            matches!(events.first(), Some(ProviderHostEvent::OpStarted(_))),
+            "turn starts with OpStarted: {} events",
+            events.len()
+        );
+        assert_eq!(
+            events.iter().filter(|event| is_terminal(event)).count(),
+            1,
+            "exactly one terminal after overflow"
+        );
+        assert!(
+            events.last().is_some_and(is_terminal),
+            "the terminal is the last event"
+        );
+        assert!(
+            matches!(
+                events.last(),
+                Some(ProviderHostEvent::OpFailed(failed))
+                    if failed.error_category == "provider_error"
+            ),
+            "overflow maps to one provider_error terminal: {:?}",
+            events.last()
+        );
+    }
+
+    #[tokio::test]
+    async fn shutdown_latches_not_running_and_refuses_new_admission() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
+        let mock = Arc::new(
+            MockSession::new(Vec::new(), StopReason::EndTurn)
+                .with_close_results(vec![Ok(alive_proof())]),
+        );
+        let session_id = runtime.insert_test_session(owner("creator-a", tmp.path()), mock);
+        let err = runtime
+            .shutdown()
+            .await
+            .expect_err("an unconfirmed close is reported");
+        assert_eq!(err.category(), "cleanup_unconfirmed");
+        let health = runtime.health().await.expect("health");
+        assert!(!health.running, "shutdown latches the runtime not running");
+        assert_eq!(
+            health.active_sessions, 1,
+            "the unconfirmed session stays retained"
+        );
+
+        let provider = ProviderId::new("mock-acp");
+        let create = runtime
+            .create_session(create_request(
+                &provider,
+                &owner("creator-a", tmp.path()),
+                tmp.path(),
+            ))
+            .await
+            .expect_err("a shut-down runtime refuses new sessions");
+        assert_eq!(create.category(), "internal_host_error");
+        assert!(
+            create.to_string().contains("host not started"),
+            "unexpected create error: {create}"
+        );
+
+        let exec = runtime
+            .exec(
+                session_id,
+                HostOperation::Prompt {
+                    op_id: HostOperationId::new(),
+                    content: vec![HostContentBlock::Text {
+                        text: "prompt".to_string(),
+                    }],
+                    permission_scope: None,
+                },
+            )
+            .await
+            .err()
+            .expect("a shut-down runtime refuses new operations");
+        assert_eq!(exec.category(), "internal_host_error");
+        assert!(
+            exec.to_string().contains("host not started"),
+            "unexpected exec error: {exec}"
+        );
+    }
+
+    #[tokio::test]
+    async fn list_sessions_keeps_the_session_creation_timestamp() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
+        let session_id = runtime.insert_test_session(
+            owner("creator-a", tmp.path()),
+            Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn)),
+        );
+        let first = runtime.list_sessions().await.expect("sessions");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        let second = runtime.list_sessions().await.expect("sessions");
+        let first_row = first
+            .iter()
+            .find(|session| session.id == session_id)
+            .expect("session row");
+        let second_row = second
+            .iter()
+            .find(|session| session.id == session_id)
+            .expect("session row");
+        assert_eq!(
+            first_row.created_at, second_row.created_at,
+            "list_sessions must not fabricate created_at per query"
+        );
     }
 }
