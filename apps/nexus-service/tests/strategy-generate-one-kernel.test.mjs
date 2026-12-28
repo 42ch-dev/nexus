@@ -32,7 +32,7 @@ import { resolveNativeCommand } from '../../../scripts/native-bins.mjs';
 
 const serviceRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(serviceRoot, '..', '..');
-const acpFixture = resolve(repoRoot, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
+const acpFixture = resolve(repoRoot, 'crates/nexus-core/tests/fixtures/mock_acp_workflow.py');
 
 /** One strategy per surface, so two revisions of one id can never be confused for one kernel. */
 const CLI_STRATEGY = 'gen-cli-fixture';

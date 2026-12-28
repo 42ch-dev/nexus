@@ -31,7 +31,7 @@ Define the Nexus agent-host boundary hosted by the core/service composition (`ne
 4. **Host is not an ACP Server** — hosting agents does not make the local host an ACP Agent advertised on Registry.
 5. **Tool execution is mediated** — external clients never speak raw provider protocol; normalized host operations only.
 6. **No Nexus host library** — `nexus-agent-host` and `nexus-acp-host` are retired; there is no replacement library or maintained equivalent layer. Wiring calls `agents-hub` directly at the single `nexus-core` host location.
-7. **SDK single source of truth** — `agents-hub` owns the local third-party SDK settings and edges (`agent-client-protocol`, `claude-codes`, `codex-codes`, `deepseek-harness-sdk`). Nexus manifests keep no direct edges to those SDKs after the old crates are removed.
+7. **SDK single source of truth** — `agents-hub` owns the local third-party SDK settings and edges (`agent-client-protocol`, `claude-codes`, `codex-codes`, `deepseek-harness-sdk`). Nexus manifests keep no direct edges to those SDKs.
 8. **Fail-closed permissions** — interactive approval defaults to deny-all; no trusted grant surface is introduced by the replacement.
 
 ---
@@ -63,7 +63,7 @@ Retained communication contracts sit beside the wiring, not inside `agents-hub`:
 - daemon API routes and SSE subscription;
 - `nexus-provider-ports::ProviderPort`.
 
-Removed implementation crates: `crates/nexus-agent-host` (HostManager/HostFacade, discovery/catalog, providers/acp, providers/native_cli claude/codex/dsh, policy/admission, capability model) and `crates/nexus-acp-host` (ACP client/registry/transport/localset bridge). No equivalent Nexus-owned library is kept. During the staged migration the old crates remain declared only until the replacement runtime and consumers are proven; they are not a target for new code.
+Removed implementation crates: `crates/nexus-agent-host` (HostManager/HostFacade, discovery/catalog, providers/acp, providers/native_cli claude/codex/dsh, policy/admission, capability model) and `crates/nexus-acp-host` (ACP client/registry/transport/localset bridge). Both crates and their workspace, manifest, lockfile, CI, graph-pin and test edges are deleted; no equivalent Nexus-owned library is kept.
 
 Multica / OpenDesign are reference architectures only, not runtime dependencies.
 
@@ -142,7 +142,7 @@ The all-false permission scope uses an exclusively owned `DSH_HOME` and a closed
 
 One cleanup owner retains the session and sealed-home lease through SDK close. A caller's wait deadline neither aborts that owner nor proves the child stopped. Confirmed direct-child exit permits completion; otherwise retain actionable `Interrupted`/`cleanup_unconfirmed`. Restart without birth-verified identity must not blindly kill a PID or claim process-tree cleanup.
 
-**Windows dsh launch risk:** `deepseek-harness-sdk 0.2.6` rejects non-PE Windows launch programs through `validate_launch_program`, which breaks npm `.cmd`/`.ps1` shims and Windows hermetic stubs; the previous Nexus pin was `=0.2.4` for that reason. `agents-hub 0.5.2` requires `0.2.6`, and Cargo cannot resolve two semver-compatible versions of the crate, so the retained direct edge follows `=0.2.6` until it is removed with the old crates. Before the old crates and direct SDK edges are deleted, Windows dsh launch under `0.2.6` must be assessed explicitly: either prove a directly executable Windows runtime path, or record the unsupported shim path as a product limit/blocker. The replacement must not silently regress Windows dsh launch.
+**Windows dsh launch risk:** `deepseek-harness-sdk 0.2.6` rejects non-PE Windows launch programs through its own `validate_launch_program`; `agents-hub 0.5.2`'s `DshDriver` uses the SDK only for protocol types and framing and launches through its own supervisor, which discovers `.cmd` shims via `PATHEXT`, verifies file trust, validates batch argv (`--profile sdk` is batch-safe) and contains the tree in a Windows Job Object. The old `nexus-agent-host` direct SDK edge that called the SDK launch path is deleted, so `deepseek-harness-sdk 0.2.6` is reached only transitively through `agents-hub`. Assessment conclusion: residual-risk — the source-level launch path and the cross-platform stub test (`crates/nexus-core/tests/windows_dsh_launch.rs`) pass on Unix, and the Windows CI leg runs the same test with a `dsh.cmd` fixture; real Windows execution (`CreateProcess`/`cmd.exe` `.cmd` launch, npm global bin DACL trust, Job Object reclaim) remains unverified locally and is covered by that Windows CI leg. A Windows install whose only entry point is `dsh.ps1` stays unsupported; use `dsh.exe` or `dsh.cmd`. The replacement ADR records the full assessment.
 
 ---
 

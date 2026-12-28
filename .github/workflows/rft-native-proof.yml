@@ -83,7 +83,7 @@ on:
       - 'packages/nexus-native/**'
       - 'packages/nexus-native-*/**'
       - 'crates/nexus-core-node/**'
-      - 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py'
+      - 'crates/nexus-core/tests/fixtures/mock_acp_workflow.py'
       - '.github/workflows/rft-native-proof.yml'
 
 concurrency:

@@ -18,15 +18,18 @@ import { fileURLToPath } from 'node:url';
 const GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'check-graph-pins.sh');
 const REPO_ROOT = path.resolve(path.dirname(GUARD), '..');
 
-// The eleven planes both the domain and catalog cohorts exclude; mirrors the
-// guard's CORE_PLANE_FORBIDDEN so both fixture suites prove the same list.
+// The planes both the domain and catalog cohorts exclude; mirrors the guard's
+// CORE_PLANE_FORBIDDEN so both fixture suites prove the same list.
 const CORE_PLANE_FORBIDDEN = [
   'nexus-orchestration',
   'nexus-execution',
   'nexus-session-storage',
   'graph-flow',
-  'nexus-agent-host',
-  'nexus-acp-host',
+  'agents-hub',
+  'claude-codes',
+  'codex-codes',
+  'deepseek-harness-sdk',
+  'agent-client-protocol',
   'nexus-wasm-host',
   'nexus-connect',
   'spoke-connect',
@@ -372,7 +375,7 @@ test('authoring cohort passes and reads the checked-in consumer', () => {
     run.stdout,
     /ok: nexus-core v\S+ feats=\[execution,nexus-connect,operation-id,strategy-authoring,test-hooks\] for authoring-cohorts --features authoring/,
   );
-  assert.match(run.stdout, /ok: nexus-agent-host absent from authoring-cohorts --features authoring/);
+  assert.match(run.stdout, /ok: agents-hub absent from authoring-cohorts --features authoring/);
   assert.match(run.stdout, /ok: nexus-wasm-host absent from authoring-cohorts --features authoring/);
   assert.match(run.stdout, /graph pins OK \(cohort: authoring\)$/m);
 });
@@ -555,8 +558,11 @@ const POLICY_FORBIDDEN = [
   'nexus-execution',
   'nexus-session-storage',
   'graph-flow',
-  'nexus-agent-host',
-  'nexus-acp-host',
+  'agents-hub',
+  'claude-codes',
+  'codex-codes',
+  'deepseek-harness-sdk',
+  'agent-client-protocol',
   'nexus-wasm-host',
   'nexus-connect',
   'spoke-connect',
@@ -825,7 +831,8 @@ function capabilityCrates({ connectDeps = {}, capabilityDeps = {}, extra = {} } 
     },
     'nexus-preset': { deps: {} },
     'nexus-wasm-host': { deps: {} },
-    'nexus-agent-host': { deps: {} },
+    'agents-hub': { deps: {} },
+    'deepseek-harness-sdk': { deps: {} },
     'spoke-connect': { deps: {} },
     'nexus-core': {
       features: [
@@ -842,7 +849,8 @@ function capabilityCrates({ connectDeps = {}, capabilityDeps = {}, extra = {} } 
       deps: {
         'nexus-capability': null,
         'nexus-wasm-host': null,
-        'nexus-agent-host': null,
+        'agents-hub': null,
+        'deepseek-harness-sdk': null,
         'nexus-core':
           ', features = ["execution", "provider-host", "compute", "strategy-authoring"]',
       },
@@ -1096,8 +1104,11 @@ const CONNECT_PRODUCT_FORBIDDEN = [
   'nexus-session-storage',
   'graph-flow',
   'nexus-workflow-simulate',
-  'nexus-agent-host',
-  'nexus-acp-host',
+  'agents-hub',
+  'claude-codes',
+  'codex-codes',
+  'deepseek-harness-sdk',
+  'agent-client-protocol',
   'rmcp',
 ];
 

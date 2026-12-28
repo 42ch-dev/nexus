@@ -1,7 +1,5 @@
 [workspace]
 members = [
-    "crates/nexus-acp-host",
-    "crates/nexus-agent-host",
     "crates/nexus-compute-policy",
     "crates/nexus-capability",
     "crates/nexus-config-metadata",
@@ -134,7 +132,6 @@ graph-flow = { version = "~0.8.1", default-features = false }
 base64 = "0.23"
 rustix = { version = "1", features = ["fs", "process"] }
 handlebars = "6"
-which = "8"
 regex = "1"
 # V1.50 T-A P0 T2: cron expression parsing (novel-writing staggering spec §3.1)
 cron = "0.17"
@@ -356,30 +353,6 @@ agents-hub = { version = "0.5.2", default-features = false, features = [
     "codex",
     "dsh",
 ] }
-# V1.168 P1 (native claude/codex replace): typed Rust SDKs for the Claude Code
-# CLI stream-json protocol and the Codex app-server JSON-RPC protocol (PD-2).
-# Patch ranges (AR-1, AR-3): the T1 mapper tests lock the decode contract, so a
-# patch release that changes decoding fails those tests instead of requiring a
-# manifest edit before the upgrade can resolve.
-# `default-features = false` drops `sync-client`; claude's `auth` feature is
-# not in default and must stay off (PD-2). Consumed by `nexus-agent-host`.
-claude-codes = { version = "~2.1.335", default-features = false, features = ["async-client"] }
-codex-codes = { version = "~0.169.15", default-features = false, features = ["async-client"] }
-
-# V1.168 P2 introduced this Rust SDK for the DeepSeek Harness runtime
-# (PD-4); V1.188 P0 T1 bumps the pin to 0.2.0 (profile/dsh_bin
-# launch surface, five-field RunResult, expanded Error taxonomy). The
-# crate publishes no features (`features: {}` in the registry index) — a
-# plain patch range, nothing to turn off (AR-3). The local SDK checkout
-# (`~/workspace/ai/deepseek/dsh-rust-sdk`) is reference only, never a path
-# dep. Consumed by `nexus-agent-host`. Version must never be mirrored in
-# `docs/` (PD-6). `agents-hub 0.5.2` requires `0.2.6`, so the old direct edge
-# follows the same exact pin until it is removed with `nexus-agent-host`.
-# Risk: `0.2.6` rejects non-PE launch programs on Windows
-# (`validate_launch_program` refuses npm `.cmd`/`.ps1` shims), which breaks
-# the Windows hermetic stubs and npm-installed `dsh`; assess Windows dsh
-# launch under `0.2.6` before deleting the old crates/direct SDK edges.
-deepseek-harness-sdk = "=0.2.6"
 napi = { version = "~3.18.0", default-features = false, features = [
     "napi8",
     "tokio_rt",

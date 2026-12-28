@@ -15,7 +15,7 @@ after(() => cleanupTempDirs(async () => {}));
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const serviceRoot = join(__dirname, '..');
 const repoRoot = join(__dirname, '..', '..', '..');
-const acpFixture = join(repoRoot, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
+const acpFixture = join(repoRoot, 'crates/nexus-core/tests/fixtures/mock_acp_workflow.py');
 
 function seedHome() {
   const home = tempDir('nexus-service-actor-');
@@ -239,7 +239,7 @@ describe('actor-http (P5-T2)', () => {
 // prompt, and every terminal outcome comes from what the peer really replied.
 //
 // Deterministic peers:
-//   - `crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py` (end_turn,
+//   - `crates/nexus-core/tests/fixtures/mock_acp_workflow.py` (end_turn,
 //     plus a never-answering family for cancel/shutdown),
 //   - `actor-http-peer.py`, written into the throwaway home by this file, for
 //     mid-prompt EOF and a terminal emitted *after* an accepted cancel.

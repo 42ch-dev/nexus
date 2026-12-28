@@ -29,7 +29,7 @@ const repoRoot = join(serviceRoot, '..', '..');
 /** The repository's scripted SDK-wire runtime — the ONLY provider fixture this target uses. */
 const dshFixture = join(
   repoRoot,
-  'crates/nexus-agent-host/tests/fixtures/native_protocol/mock_dsh_agent.py',
+  'crates/nexus-core/tests/fixtures/mock_dsh_agent.py',
 );
 
 const CREATOR = 'ctr_testcreator';

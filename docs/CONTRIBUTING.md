@@ -563,7 +563,6 @@ SQLX_OFFLINE=true cargo test -p nexus-capability --features nexus-capability/was
 SQLX_OFFLINE=true cargo test -p nexus-workflow-ir
 SQLX_OFFLINE=true cargo test -p nexus-execution
 SQLX_OFFLINE=true cargo test -p nexus42
-SQLX_OFFLINE=true cargo test -p nexus-acp-host -p nexus-agent-host
 ```
 
 ### rust-connect-host

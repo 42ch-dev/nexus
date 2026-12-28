@@ -6,7 +6,7 @@
 
 - **Protocol:** ACP-first, skills-second. Talks to ACP servers as a client.
 - **Contract types:** shares generated types from `crates/nexus-contracts`. Do NOT hand-write duplicate DTOs.
-- **ACP SDK:** use the official ACP Rust SDK (via `crates/nexus-acp-host`). Do not implement custom protocol plumbing.
+- **ACP SDK:** use `agents-hub` through the `nexus-core` host APIs. Do not implement custom protocol plumbing.
 
 ## ACP Registry
 

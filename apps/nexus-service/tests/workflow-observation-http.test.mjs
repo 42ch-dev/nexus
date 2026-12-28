@@ -15,7 +15,7 @@ after(() => cleanupTempDirs(async () => {}));
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
-const acpFixture = resolve(root, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
+const acpFixture = resolve(root, 'crates/nexus-core/tests/fixtures/mock_acp_workflow.py');
 
 const CREATOR = 'ctr_testcreator';
 const SLUG = 'default';

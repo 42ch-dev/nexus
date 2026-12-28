@@ -329,9 +329,9 @@ jobs:
       # its default graph needs an MSVC C toolchain, and the native windows-latest
       # platform leg already compiles and tests its Windows surface. This is a
       # bounded gate for nexus-config-metadata and nexus-preset only; other
-      # cfg(windows) code in nexus-agent-host, nexus-acp-host, and
-      # nexus-orchestration is outside its scope and is not claimed as covered
-      # by this command.
+      # cfg(windows) code in nexus-core's host module (agents-hub wiring),
+      # nexus-memory-provider, and nexus-orchestration is outside its scope and
+      # is not claimed as covered by this command.
       - name: Run clippy (x86_64-pc-windows-msvc target)
         run: cargo clippy -p nexus-config-metadata -p nexus-preset --target x86_64-pc-windows-msvc --no-deps --all-targets --features nexus-preset/windows-cross-lint -- -D warnings
       - name: Check contract crates are packageable offline
@@ -478,11 +478,10 @@ jobs:
       - name: Run clippy (connect-host)
         run: cargo clippy -p nexus42 --features connect-host --all-targets -- -D warnings
   # v1.180 P0 (RN-OGA-1): provider stream conformance gate. Runs the neutral
-  # runner + scripted fixtures against the REAL native adapters (claude-codes /
-  # codex-codes / dsh-native) — a PR that drifts normalized stream lifecycle
-  # fails here without credentials. Separate leg from rust-tests: the fixture
-  # tests spawn python3 speakers (ubuntu-latest ships python3) and the crate
-  # is a CI/test-only gate, not part of the product test matrix.
+  # runner over wire ProviderHostEvent streams — a PR that drifts normalized
+  # stream lifecycle fails here without credentials. Separate leg from
+  # rust-tests: the crate is a CI/test-only gate, not part of the product test
+  # matrix.
   provider-conformance:
     name: Provider stream conformance
     runs-on: ubuntu-latest
@@ -783,7 +782,8 @@ jobs:
       # Model A selectors are gone; the Connect graphs resolve a single
       # spoke-operations / libp2p / spoke-connect each; rmcp survives only in
       # the core connect-client/embedded-mcp library cohorts; the shipped CLI
-      # graphs resolve a single agent-client-protocol and one featureless
+      # graphs resolve a single agents-hub, a single transitive
+      # deepseek-harness-sdk, a single agent-client-protocol and one featureless
       # graph-flow. `cargo tree` needs a Rust toolchain; setup-monorepo above
       # provides it.
       - name: Check graph pins
@@ -1157,17 +1157,11 @@ jobs:
           - group: execution
             packages: >-
               -p nexus-execution
-          # Split out of one cli-hosts group: the group's warm Run tests step
-          # measured 8m06s and nexus42's own test targets dominate it, so the
-          # combined row cannot fit the 5 min budget. Each row keeps its exact
-          # package set; both run the peer setup below.
+          # The CLI row keeps its exact package set and runs the peer setup
+          # below.
           - group: cli
             packages: >-
               -p nexus42
-          - group: hosts
-            packages: >-
-              -p nexus-acp-host
-              -p nexus-agent-host
     env:
       SQLX_OFFLINE: "true"
       CARGO_INCREMENTAL: "0"
@@ -1195,12 +1189,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Setup monorepo for provider-acp tests
-        if: matrix.group == 'hosts' || matrix.group == 'cli'
+        if: matrix.group == 'cli'
         uses: ./.github/actions/setup-monorepo
         with:
           rust-toolchain: ""
       - name: Build nexus-provider-acp test peer
-        if: matrix.group == 'hosts' || matrix.group == 'cli'
+        if: matrix.group == 'cli'
         # The peer imports `@42ch/nexus-contracts` from its built `dist`, so the
         # contracts package is built first (same order as the web job).
         run: |

@@ -14,7 +14,7 @@ after(() => cleanupTempDirs(async () => {}));
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
-const fixture = resolve(root, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
+const fixture = resolve(root, 'crates/nexus-core/tests/fixtures/mock_acp_workflow.py');
 
 function resolvePython() {
   const which = execFileSync('which', ['python3'], { encoding: 'utf8' }).trim();

@@ -46,7 +46,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '..', '..', '..');
 const serviceRoot = resolve(repoRoot, 'apps', 'nexus-service');
 const webRoot = resolve(repoRoot, 'apps', 'web');
-const nativeFixture = resolve(repoRoot, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
+const nativeFixture = resolve(repoRoot, 'crates/nexus-core/tests/fixtures/mock_acp_workflow.py');
 
 const WORLD_ID = 'wld_owned';
 const CAS_ENTITY = 'kb_cas';

@@ -4408,58 +4408,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nexus-acp-host"
-version = "0.1.0"
-dependencies = [
- "agent-client-protocol",
- "anyhow",
- "assert_cmd",
- "chrono",
- "dirs",
- "nexus-contracts",
- "nix 0.32.0",
- "predicates",
- "reqwest",
- "serde",
- "serde_json",
- "sysinfo",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "nexus-agent-host"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "claude-codes",
- "codex-codes",
- "dashmap",
- "deepseek-harness-sdk",
- "dirs",
- "futures-util",
- "nexus-acp-host",
- "nexus-contracts",
- "nexus-home-layout",
- "nexus-provider-ports",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "toml",
- "tracing",
- "uuid",
- "which",
-]
-
-[[package]]
 name = "nexus-capability"
 version = "0.1.0"
 dependencies = [
@@ -5137,15 +5085,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61807f77802ff30975e01f4f071c8ba10c022052f98b3294119f3e615d13e5be"
 
 [[package]]
-name = "ntapi"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3b335231dfd352ffb0f8017f3b6027a4917f7df785ea2143d8af2adc66980ae"
-dependencies = [
- "winapi",
-]
-
-[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5220,16 +5159,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
  "bitflags 2.13.2",
-]
-
-[[package]]
-name = "objc2-io-kit"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33fafba39597d6dc1fb709123dfa8289d39406734be322956a69f0931c73bb15"
-dependencies = [
- "libc",
- "objc2-core-foundation",
 ]
 
 [[package]]
@@ -7028,20 +6957,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "sysinfo"
-version = "0.40.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ebe31c61260d7bc4bfc204a2d096c428a4c9ef59ca48bfa693d17fec4f129ad"
-dependencies = [
- "libc",
- "memchr",
- "ntapi",
- "objc2-core-foundation",
- "objc2-io-kit",
- "windows",
 ]
 
 [[package]]

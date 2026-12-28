@@ -20,10 +20,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
 const require = createRequire(import.meta.url);
-const acpFixture = resolve(root, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
+const acpFixture = resolve(root, 'crates/nexus-core/tests/fixtures/mock_acp_workflow.py');
 const dshFixture = resolve(
   root,
-  'crates/nexus-agent-host/tests/fixtures/native_protocol/mock_dsh_agent.py',
+  'crates/nexus-core/tests/fixtures/mock_dsh_agent.py',
 );
 
 const CREATOR = 'ctr_testcreator';
