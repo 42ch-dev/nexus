@@ -226,19 +226,15 @@ impl HubRuntime {
             }
             let mut catalog = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
             for entry in &mut catalog.entries {
-                match probed.iter().find(|(id, _)| id == &entry.provider_id) {
-                    Some((_, health)) => entry.health = health.clone(),
-                    None => {
-                        entry.health.available = false;
-                        entry.health.latency_ms = None;
-                        if entry.health.message.is_none()
-                            || entry.health.message.as_deref()
-                                == Some("initialize handshake succeeded")
-                        {
-                            entry.health.message = Some("bounded probe required".to_string());
-                        }
                 if let Some((_, health)) = probed.iter().find(|(id, _)| id == &entry.provider_id) {
+                    entry.health = health.clone();
+                } else {
+                    entry.health.available = false;
+                    entry.health.latency_ms = None;
+                    if entry.health.message.is_none()
                         || entry.health.message.as_deref() == Some("initialize handshake succeeded")
+                    {
+                        entry.health.message = Some("bounded probe required".to_string());
                     }
                 }
             }
