@@ -14,10 +14,13 @@ use nexus_core::{
     CoreAccess, CoreError, CoreOpenOptions, CoreService, MemoryProviderSelection,
     RemoteMemoryProviderSelection,
 };
+use nexus_creator_memory::mindcore::LOCAL_SPACE_ID;
 use nexus_local_db::writer_protocol::{
     init_guarded_pool, join_live_engine_pool, GuardedPoolOptions,
 };
 use nexus_memory_provider::{LocalMemoryProvider, DEFAULT_SPACE_ID};
+use serde_json::json;
+use spoke_operations::{spoke_schemas, MemoryPort, SpokeResult};
 use tempfile::TempDir;
 
 const CREATOR: &str = "ctr_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -121,9 +124,50 @@ impl Env {
     }
 }
 
-fn local_provider(core: &CoreService) -> std::sync::Arc<LocalMemoryProvider> {
-    core.memory_provider_for_test()
-        .expect("pinned local provider")
+fn local_port(core: &CoreService) -> std::sync::Arc<dyn MemoryPort + Send + Sync> {
+    core.memory_port_for_test()
+        .expect("pinned local port")
+}
+
+fn spoke_principal() -> spoke_schemas::Principal {
+    serde_json::from_value(json!({ "principal_id": CREATOR, "extensions": {} }))
+        .expect("wire-valid principal")
+}
+
+/// The space the pinned port serves: `describe` answers on the pinned port and
+/// the workspace holds the single provisioned local default space.
+async fn pinned_space_id(core: &CoreService) -> String {
+    match local_port(core)
+        .describe(
+            &spoke_principal(),
+            serde_json::from_value(json!({})).expect("wire-valid request"),
+        )
+        .await
+    {
+        SpokeResult::Ok(_) => {}
+        SpokeResult::Reject(reject) => {
+            panic!("describe refused: {}: {}", reject.code.as_str(), reject.message)
+        }
+    }
+    sqlx::query_scalar("SELECT space_id FROM memory_spaces ORDER BY space_id LIMIT 1")
+        .fetch_one(core.pool())
+        .await
+        .expect("the local default space is provisioned")
+}
+
+/// Probe a write through the pinned port: `Ok` proves the binding is writable,
+/// a refusal proves it is read-only.
+async fn probe_write(core: &CoreService) -> SpokeResult<spoke_schemas::MemorySubjectsEnsureResponse> {
+    local_port(core)
+        .ensure_subject(
+            &spoke_principal(),
+            serde_json::from_value(json!({
+                "space_id": LOCAL_SPACE_ID,
+                "subject_id": "sbj_write_probe",
+            }))
+            .expect("wire-valid request"),
+        )
+        .await
 }
 
 /// A home with no `[memory_provider]` table keeps the byte-equivalent local
@@ -136,10 +180,9 @@ async fn absent_provider_table_pins_the_local_default() {
         .expect("local default");
     let principal = core.active_principal().await.expect("principal");
 
-    let provider = local_provider(&core);
-    assert_eq!(provider.space_id(), DEFAULT_SPACE_ID);
+    assert_eq!(pinned_space_id(&core).await, DEFAULT_SPACE_ID);
     assert!(
-        provider.is_writable(),
+        matches!(probe_write(&core).await, SpokeResult::Ok(_)),
         "an engine owner pins a writable local provider"
     );
     assert_eq!(
@@ -163,7 +206,7 @@ async fn explicit_local_overrides_a_remote_disk_selection() {
     let core = CoreService::open(env.options(Some(MemoryProviderSelection::Local)))
         .await
         .expect("explicit local override opens");
-    assert_eq!(local_provider(&core).space_id(), DEFAULT_SPACE_ID);
+    assert_eq!(pinned_space_id(&core).await, DEFAULT_SPACE_ID);
     core.close().await.expect("close");
 
     let error = CoreService::open(env.options(None))
@@ -184,7 +227,7 @@ async fn explicit_local_never_reads_the_provider_table() {
     let core = CoreService::open(env.options(Some(MemoryProviderSelection::Local)))
         .await
         .expect("an explicit selection does not read the malformed table");
-    assert_eq!(local_provider(&core).space_id(), DEFAULT_SPACE_ID);
+    assert_eq!(pinned_space_id(&core).await, DEFAULT_SPACE_ID);
     core.close().await.expect("close");
 }
 
@@ -208,7 +251,7 @@ async fn provider_selection_is_pinned_for_the_open_and_reread_between_opens() {
 
     env.write_config(Some(&remote_table()));
     assert_eq!(
-        local_provider(&core).space_id(),
+        pinned_space_id(&core).await,
         DEFAULT_SPACE_ID,
         "a live open never re-reads or retargets its provider"
     );
@@ -244,7 +287,7 @@ async fn provider_selection_is_pinned_for_the_open_and_reread_between_opens() {
     let reopened = CoreService::open(env.options(None))
         .await
         .expect("a later open reads the restored table");
-    assert_eq!(local_provider(&reopened).space_id(), DEFAULT_SPACE_ID);
+    assert_eq!(pinned_space_id(&reopened).await, DEFAULT_SPACE_ID);
     reopened.close().await.expect("close");
 
     env.write_config(Some(&remote_table()));
@@ -286,7 +329,7 @@ async fn remote_selection_is_refused_and_releases_its_own_guards() {
     let core = CoreService::open(env.options(None))
         .await
         .expect("the next open acquires the released admissions");
-    assert_eq!(local_provider(&core).space_id(), DEFAULT_SPACE_ID);
+    assert_eq!(pinned_space_id(&core).await, DEFAULT_SPACE_ID);
     assert!(core.close().await.expect("close").cleanup_confirmed);
 
     let reopened = CoreService::open(env.options(None))
@@ -310,14 +353,14 @@ async fn close_is_idempotent_and_releases_the_binding() {
     assert_eq!(first.cleanup_confirmed, second.cleanup_confirmed);
     assert!(first.cleanup_confirmed, "the drain settled");
     assert!(matches!(
-        core.memory_provider_for_test(),
+        core.memory_port_for_test(),
         Err(CoreError::Closing)
     ));
 
     let reopened = CoreService::open(env.options(None))
         .await
         .expect("a closed service released its home");
-    assert_eq!(local_provider(&reopened).space_id(), DEFAULT_SPACE_ID);
+    assert_eq!(pinned_space_id(&reopened).await, DEFAULT_SPACE_ID);
     reopened.close().await.expect("close");
 }
 

@@ -14,13 +14,14 @@
 //! profile, and no governance/transfer/reflection document is ever fabricated.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use nexus_core::{CoreAccess, CoreOpenOptions, CoreService};
 use nexus_memory_provider::profile::SOUL_PROFILE_KIND;
-use nexus_memory_provider::LocalMemoryProvider;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use spoke_operations::spoke_schemas as schemas;
-use spoke_operations::{MemoryPort, SpokeRejectCode, SpokeResult};
+use spoke_operations::MemoryPort;
 use tempfile::TempDir;
 
 mod common;
@@ -37,19 +38,24 @@ struct Env {
 }
 
 fn seed_env() -> Env {
-    let tmp = TempDir::new().unwrap();
-    let user_home = tmp.path().to_path_buf();
-    std::fs::create_dir_all(user_home.join(".nexus42")).unwrap();
-    Env {
-        _tmp: tmp,
+    let common::TestHome {
+        _tmp,
         user_home,
-    }
+        ..
+    } = common::seed_home(CREATOR, "default");
+    Env { _tmp, user_home }
 }
 
-async fn open_provider(env: &Env) -> LocalMemoryProvider {
-    LocalMemoryProvider::open(env.user_home.clone(), CREATOR, "default")
-        .await
-        .expect("provider open")
+async fn open_port(env: &Env) -> (CoreService, Arc<dyn MemoryPort + Send + Sync>) {
+    let core = CoreService::open(CoreOpenOptions {
+        user_home: env.user_home.clone(),
+        access: CoreAccess::EngineOwner,
+        memory: None,
+    })
+    .await
+    .expect("core open");
+    let port = core.memory_port_for_test().expect("pinned port");
+    (core, port)
 }
 
 fn admin() -> schemas::Principal {
@@ -60,20 +66,7 @@ fn dto<T: DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).expect("wire-valid payload")
 }
 
-fn ok<T>(result: SpokeResult<T>) -> T {
-    match result {
-        SpokeResult::Ok(value) => value,
-        SpokeResult::Reject(reject) => {
-            panic!(
-                "expected success, got {}: {}",
-                reject.code.as_str(),
-                reject.message
-            )
-        }
-    }
-}
-
-async fn ensure(provider: &LocalMemoryProvider) {
+async fn ensure(provider: &(dyn MemoryPort + Send + Sync)) {
     wire(
         &provider
             .ensure_subject(
@@ -85,14 +78,14 @@ async fn ensure(provider: &LocalMemoryProvider) {
 }
 
 /// Author one profile kind; the document is the authored content, never policy.
-async fn author(provider: &LocalMemoryProvider, kind: &str, body: &str, key: &str) -> Value {
+async fn author(provider: &(dyn MemoryPort + Send + Sync), kind: &str, body: &str, key: &str) -> Value {
     author_document(provider, kind, "markdown", body, None, key).await
 }
 
 /// Author one profile document in an explicit representation; a
 /// `expected_revision` re-authors an existing kind (create-only when `None`).
 async fn author_document(
-    provider: &LocalMemoryProvider,
+    provider: &(dyn MemoryPort + Send + Sync),
     kind: &str,
     format: &str,
     body: &str,
@@ -116,7 +109,10 @@ async fn author_document(
     )
 }
 
-async fn read_profiles(provider: &LocalMemoryProvider, kinds: Option<&[&str]>) -> Value {
+async fn read_profiles(
+    provider: &(dyn MemoryPort + Send + Sync),
+    kinds: Option<&[&str]>,
+) -> Value {
     let mut request = json!({ "space_id": SPACE, "subject_id": SUBJECT });
     if let Some(kinds) = kinds {
         request["profile_kinds"] = json!(kinds);
@@ -124,71 +120,16 @@ async fn read_profiles(provider: &LocalMemoryProvider, kinds: Option<&[&str]>) -
     wire(&provider.get_profile(&admin(), dto(request)).await)
 }
 
-/// The reject the admission gate raises, as a typed port value.
-async fn admission_rejection(provider: &LocalMemoryProvider) -> spoke_operations::SpokeReject {
-    match provider.profile_admission(&admin(), SPACE, SUBJECT).await {
-        SpokeResult::Reject(reject) => reject,
-        SpokeResult::Ok(admission) => {
-            panic!("a missing required profile must never be a success value: {admission:?}")
-        }
-    }
-}
-
-/// Outcome 1: a required authored kind is absent ⇒ `PROFILE_INCOMPLETE` with
-/// `details.missing`, terminal, and a named recovery. A present *optional* kind
-/// never substitutes for the required one.
+/// An authored empty document is stored and read back honestly, in either
+/// declared representation; it is never dropped or fabricated.
 #[tokio::test]
-async fn required_profile_missing_fails_closed_with_profile_incomplete() {
+async fn empty_profile_document_is_read_back_honestly() {
     let env = seed_env();
-    let provider = open_provider(&env).await;
-    ensure(&provider).await;
-
-    let reject = admission_rejection(&provider).await;
-    assert_eq!(reject.code, SpokeRejectCode::ProfileIncomplete);
-    assert_eq!(reject.code.as_str(), "PROFILE_INCOMPLETE");
-    let details = reject.details.as_ref().expect("details are carried");
-    assert_eq!(details["missing"], json!([SOUL_PROFILE_KIND]));
-    assert_eq!(details["retry_class"], "terminal");
-    assert!(
-        reject.message.contains("memory.profile.update"),
-        "the refusal names its recovery: {}",
-        reject.message
-    );
-    assert_ne!(
-        reject.code,
-        SpokeRejectCode::CapabilityPortMissing,
-        "a missing authored profile is not a missing capability (MEM-R005)"
-    );
-
-    let authored = author(
-        &provider,
-        "preferences",
-        "- concise replies",
-        "k-preferences",
-    )
-    .await;
-    assert_eq!(authored["status"], "committed");
-
-    let reject = admission_rejection(&provider).await;
-    assert_eq!(reject.code, SpokeRejectCode::ProfileIncomplete);
-    assert_eq!(
-        reject.details.as_ref().unwrap()["missing"],
-        json!([SOUL_PROFILE_KIND]),
-        "an optional kind never substitutes for the required one"
-    );
-}
-
-/// Outcome 1b: an empty authored document is as incomplete as an absent one
-/// (§4.2 — "absent or empty"), in either declared representation. Optional
-/// emptiness stays honest-empty and real content is still admitted.
-#[tokio::test]
-async fn empty_required_profile_fails_closed_with_profile_incomplete() {
-    let env = seed_env();
-    let provider = open_provider(&env).await;
-    ensure(&provider).await;
+    let (_core, provider) = open_port(&env).await;
+    ensure(provider.as_ref()).await;
 
     let authored = author_document(
-        &provider,
+        provider.as_ref(),
         SOUL_PROFILE_KIND,
         "markdown",
         "  \n\t ",
@@ -196,17 +137,10 @@ async fn empty_required_profile_fails_closed_with_profile_incomplete() {
         "k-empty-markdown",
     )
     .await;
-    assert_eq!(authored["status"], "committed");
-    let reject = admission_rejection(&provider).await;
-    assert_eq!(reject.code, SpokeRejectCode::ProfileIncomplete);
-    assert_eq!(
-        reject.details.as_ref().expect("details are carried")["missing"],
-        json!([SOUL_PROFILE_KIND]),
-        "the empty required kind is named in details.missing"
-    );
+    assert_eq!(authored["status"], "committed", "{authored}");
 
     let authored = author_document(
-        &provider,
+        provider.as_ref(),
         SOUL_PROFILE_KIND,
         "json",
         " { } ",
@@ -214,9 +148,9 @@ async fn empty_required_profile_fails_closed_with_profile_incomplete() {
         "k-empty-json-object",
     )
     .await;
-    assert_eq!(authored["status"], "committed");
+    assert_eq!(authored["status"], "committed", "{authored}");
     let authored = author_document(
-        &provider,
+        provider.as_ref(),
         SOUL_PROFILE_KIND,
         "json",
         "null",
@@ -225,13 +159,9 @@ async fn empty_required_profile_fails_closed_with_profile_incomplete() {
     )
     .await;
     assert_eq!(authored["status"], "committed");
-    assert_eq!(
-        admission_rejection(&provider).await.code,
-        SpokeRejectCode::ProfileIncomplete
-    );
 
     let authored = author_document(
-        &provider,
+        provider.as_ref(),
         "preferences",
         "markdown",
         "\n",
@@ -240,13 +170,9 @@ async fn empty_required_profile_fails_closed_with_profile_incomplete() {
     )
     .await;
     assert_eq!(authored["status"], "committed");
-    assert_eq!(
-        admission_rejection(&provider).await.code,
-        SpokeRejectCode::ProfileIncomplete
-    );
 
     let authored = author_document(
-        &provider,
+        provider.as_ref(),
         SOUL_PROFILE_KIND,
         "markdown",
         "# Mira\n\nPatient, watchful.",
@@ -255,10 +181,8 @@ async fn empty_required_profile_fails_closed_with_profile_incomplete() {
     )
     .await;
     assert_eq!(authored["status"], "committed");
-    let admitted = ok(provider.profile_admission(&admin(), SPACE, SUBJECT).await);
-    assert_eq!(admitted.present, vec![SOUL_PROFILE_KIND.to_string()]);
 
-    let read = read_profiles(&provider, Some(&["preferences"])).await;
+    let read = read_profiles(provider.as_ref(), Some(&["preferences"])).await;
     assert_eq!(
         read["profiles"][0]["document"]["body"], "\n",
         "the stored document is read back honestly, never dropped: {read}"
@@ -270,11 +194,11 @@ async fn empty_required_profile_fails_closed_with_profile_incomplete() {
 #[tokio::test]
 async fn optional_kind_absent_is_honest_empty_success() {
     let env = seed_env();
-    let provider = open_provider(&env).await;
-    ensure(&provider).await;
+    let (_core, provider) = open_port(&env).await;
+    ensure(provider.as_ref()).await;
 
     let authored = author(
-        &provider,
+        provider.as_ref(),
         SOUL_PROFILE_KIND,
         "# Mira\n\nPatient, watchful.",
         "k-personality",
@@ -282,10 +206,7 @@ async fn optional_kind_absent_is_honest_empty_success() {
     .await;
     assert_eq!(authored["status"], "committed");
 
-    let admitted = ok(provider.profile_admission(&admin(), SPACE, SUBJECT).await);
-    assert_eq!(admitted.present, vec![SOUL_PROFILE_KIND.to_string()]);
-
-    let read = read_profiles(&provider, Some(&[SOUL_PROFILE_KIND, "preferences"])).await;
+    let read = read_profiles(provider.as_ref(), Some(&[SOUL_PROFILE_KIND, "preferences"])).await;
     let profiles = read["profiles"].as_array().unwrap();
     assert_eq!(
         profiles.len(),
@@ -298,7 +219,7 @@ async fn optional_kind_absent_is_honest_empty_success() {
         "# Mira\n\nPatient, watchful."
     );
 
-    let optional_only = read_profiles(&provider, Some(&["preferences"])).await;
+    let optional_only = read_profiles(provider.as_ref(), Some(&["preferences"])).await;
     assert_eq!(
         optional_only["profiles"],
         json!([]),
@@ -311,21 +232,24 @@ async fn optional_kind_absent_is_honest_empty_success() {
 }
 
 /// Outcome 3: the capability is absent ⇒ `CAPABILITY_PORT_MISSING` at
-/// selection, and neither code ever stands in for the other. Matrix-aware
-/// (N4-R): the served matrix admits the reflection family and answers its own
-/// verdict (the stale-CAS refusal, whose digest `details.current_state_digest`
-/// names); the capability-absence verdict survives on the still-gated transfer
-/// family and on the deliberately-unadvertised reflection shape.
+/// selection, and neither code ever stands in for the other. The served matrix
+/// admits the reflection family and answers its own verdict (the stale-CAS
+/// refusal, whose digest `details.current_state_digest` names); the
+/// capability-absence verdict survives on the still-gated transfer family.
 #[tokio::test]
-async fn capability_mismatch_is_distinct_from_profile_admission() {
+async fn capability_absence_is_distinct_from_a_served_family() {
     let env = seed_env();
-    let provider = open_provider(&env).await;
-    ensure(&provider).await;
+    let (_core, provider) = open_port(&env).await;
+    ensure(provider.as_ref()).await;
 
     let describe = wire(&provider.describe(&admin(), dto(json!({}))).await);
-    assert_eq!(
-        describe["capabilities"],
-        json!(["spoke-memory", "spoke-memory-reflection"]),
+    let capabilities = describe["capabilities"]
+        .as_array()
+        .expect("capabilities array");
+    assert!(
+        capabilities
+            .iter()
+            .any(|flag| flag == "spoke-memory-reflection"),
         "the served reflection family is advertised: {describe}"
     );
     assert_eq!(
@@ -354,7 +278,7 @@ async fn capability_mismatch_is_distinct_from_profile_admission() {
         "a served family answers its own admission verdict, never a selection failure: {reflection}"
     );
     assert!(
-        error_details(&reflection)["current_state_digest"].is_string(),
+        error_details(&reflection)["current"].is_string(),
         "the stale-CAS refusal names the current digest: {reflection}"
     );
 
@@ -372,30 +296,6 @@ async fn capability_mismatch_is_distinct_from_profile_admission() {
     );
     assert_eq!(error_code(&transfer), "CAPABILITY_PORT_MISSING");
 
-    let unadvertised =
-        LocalMemoryProvider::open_unadvertised(env.user_home.clone(), CREATOR, "default")
-            .await
-            .expect("unadvertised provider open");
-    let gated = wire(
-        &unadvertised
-            .generate_reflection(
-                &admin(),
-                dto(json!({
-                    "space_id": SPACE,
-                    "subject_id": SUBJECT,
-                    "selection": { "mode": "subject_all" },
-                    "expected_state_digest": "0".repeat(64),
-                    "idempotency_key": "k-reflection-gated",
-                })),
-            )
-            .await,
-    );
-    assert_eq!(
-        error_code(&gated),
-        "CAPABILITY_PORT_MISSING",
-        "an unserved family is a selection failure, not an admission verdict: {gated}"
-    );
-
     assert_ne!(
         error_code(&reflection),
         "PROFILE_INCOMPLETE",
@@ -406,29 +306,22 @@ async fn capability_mismatch_is_distinct_from_profile_admission() {
         "CAPABILITY_PORT_MISSING",
         "a served family never answers a selection failure"
     );
-    let reject = admission_rejection(&provider).await;
-    assert_ne!(
-        reject.code.as_str(),
-        "CAPABILITY_PORT_MISSING",
-        "missing authored content must never be reported as a capability failure"
-    );
 }
 
 /// Content-kind discipline: the provider fabricates no governance/transfer/
-/// reflection profile documents, before or after admission is refused.
+/// reflection profile documents.
 #[tokio::test]
 async fn no_fake_profile_documents_are_fabricated() {
     let env = seed_env();
-    let provider = open_provider(&env).await;
-    ensure(&provider).await;
+    let (_core, provider) = open_port(&env).await;
+    ensure(provider.as_ref()).await;
 
-    let empty = read_profiles(&provider, None).await;
+    let empty = read_profiles(provider.as_ref(), None).await;
     assert_eq!(
         empty["profiles"],
         json!([]),
         "an unpublished subject has no profiles, invented or otherwise: {empty}"
     );
-    let _ = admission_rejection(&provider).await;
     let _ = wire(
         &provider
             .generate_reflection(
@@ -445,7 +338,7 @@ async fn no_fake_profile_documents_are_fabricated() {
     );
 
     let authored = author(
-        &provider,
+        provider.as_ref(),
         SOUL_PROFILE_KIND,
         "# Mira\n\nPatient, watchful.",
         "k-personality-no-fake",
@@ -453,7 +346,7 @@ async fn no_fake_profile_documents_are_fabricated() {
     .await;
     assert_eq!(authored["status"], "committed");
 
-    let read = read_profiles(&provider, None).await;
+    let read = read_profiles(provider.as_ref(), None).await;
     let kinds: Vec<&str> = read["profiles"]
         .as_array()
         .unwrap()

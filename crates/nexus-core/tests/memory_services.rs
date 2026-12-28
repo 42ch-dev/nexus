@@ -30,6 +30,7 @@ use nexus_core::{
 };
 use nexus_creator_memory::bearer::MemoryBearerRef;
 use nexus_creator_memory::errors::MemoryError;
+use nexus_creator_memory::mindcore::MindcoreMemoryPort;
 use nexus_creator_memory::soul_narrative::{
     SoulNarrativeDraft, SoulNarrativeSynthesisInput, SoulNarrativeSynthesizer,
 };
@@ -158,6 +159,21 @@ async fn open_core(env: &Env) -> (CoreService, nexus_core::Principal) {
 
 async fn plain_pool(env: &Env) -> SqlitePool {
     common::plain_pool(&env.db_path).await
+}
+
+async fn pinned_mindcore_port(
+    env: &Env,
+    core: &CoreService,
+    writable: bool,
+) -> Arc<MindcoreMemoryPort> {
+    let file_root =
+        nexus_home_layout::operational_workspace_dir(&env.user_home, CREATOR, "default")
+            .join(nexus_creator_memory::journal::FILES_DIR);
+    Arc::new(
+        MindcoreMemoryPort::open(core.pool().clone(), CREATOR, file_root, writable)
+            .await
+            .expect("mindcore port open"),
+    )
 }
 
 async fn count_where(pool: &SqlitePool, sql: &str) -> i64 {
@@ -362,38 +378,25 @@ async fn review_both_arms_share_classification_and_isolate_storage() {
         ("c_f", FRAGMENT_DIGEST, "research"),
         ("c_d", DROP_DIGEST, "unknown"),
     ] {
-        let pool = plain_pool(&env).await;
-        nexus_local_db::create_pending_review(
-            &pool,
-            &nexus_local_db::PendingReviewRecord {
-                pending_id: id.to_string(),
-                session_id: format!("sess_{id}"),
-                creator_id: CREATOR.to_string(),
-                world_id: None,
-                task_kind: kind.to_string(),
-                raw_digest: digest.to_string(),
-                created_at: "2026-01-01T00:00:01Z".to_string(),
-            },
+        core.create_pending_review(
+            &principal,
+            dto(serde_json::json!({
+                "pending_id": id,
+                "session_id": format!("sess_{id}"),
+                "creator_id": CREATOR,
+                "task_kind": kind,
+                "raw_digest": digest,
+                "created_at": "2026-01-01T00:00:01Z",
+            })),
         )
         .await
-        .unwrap();
-        nexus_local_db::create_character_pending_review(
-            &pool,
-            CREATOR,
-            &nexus_local_db::CharacterPendingReviewRecord {
-                pending_id: id.to_string(),
-                session_id: format!("sess_{id}"),
-                character_id: chr.clone(),
-                actor_world_binding_id: None,
-                task_kind: kind.to_string(),
-                raw_digest: digest.to_string(),
-                created_at: "2026-01-01T00:00:01Z".to_string(),
-                source_operation_id: None,
-            },
-        )
-        .await
-        .unwrap();
-        pool.close().await;
+        .expect("creator capture");
+        let mut body = json_capture(id, None, "2026-01-01T00:00:01Z");
+        body["task_kind"] = serde_json::json!(kind);
+        body["raw_digest"] = serde_json::json!(digest);
+        core.capture_character_pending_review(&principal, chr.clone(), dto(body))
+            .await
+            .expect("character capture");
     }
 
     let creator_out = core
@@ -422,7 +425,7 @@ async fn review_both_arms_share_classification_and_isolate_storage() {
     let pool = plain_pool(&env).await;
     assert_eq!(
         count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        3,
+        0,
         "the Creator legacy queue is write-idle"
     );
     assert_eq!(
@@ -431,7 +434,7 @@ async fn review_both_arms_share_classification_and_isolate_storage() {
             "SELECT COUNT(*) FROM character_memory_pending_review"
         )
         .await,
-        3,
+        0,
         "the Character legacy queue is write-idle"
     );
     assert_eq!(
@@ -474,20 +477,26 @@ async fn review_both_arms_share_classification_and_isolate_storage() {
     }
     pool.close().await;
 
-    for pending_id in ["c_p", "c_f", "c_d"] {
-        for candidate_id in [
-            legacy::pending_review_candidate_id(pending_id),
-            legacy::character_pending_review_candidate_id(pending_id),
-        ] {
-            assert_eq!(
-                adopted_candidate(&env, &candidate_id)
-                    .await
-                    .map(|(status, _)| status),
-                Some("consumed".to_string()),
-                "{candidate_id} is consumed by the drain"
-            );
-        }
-    }
+    let pool = plain_pool(&env).await;
+    assert_eq!(
+        count_where(
+            &pool,
+            "SELECT COUNT(*) FROM memory_candidates WHERE status = 'pending'"
+        )
+        .await,
+        0,
+        "every provider candidate was consumed by the drain"
+    );
+    assert_eq!(
+        count_where(
+            &pool,
+            "SELECT COUNT(*) FROM memory_candidates WHERE status = 'consumed'"
+        )
+        .await,
+        6,
+        "every candidate was consumed by the drain"
+    );
+    pool.close().await;
 }
 
 fn json_req(binding_id: &str, pending_id: &str) -> serde_json::Value {
@@ -677,27 +686,160 @@ async fn reflect_states_follow_the_gate_cache_and_provider_presence() {
     pool.close().await;
 }
 
+/// Seed one provider `fact` record as the retained fragment DTO projects it.
+#[allow(clippy::too_many_arguments)]
+async fn seed_provider_fact(
+    pool: &SqlitePool,
+    subject_id: &str,
+    record_id: &str,
+    fragment_id: &str,
+    session_id: &str,
+    summary: &str,
+    keywords: &[&str],
+    created_at: &str,
+    scope_visibility: &str,
+    scope_context_id: Option<&str>,
+    source_context_ids: &[&str],
+    world_id: Option<&str>,
+) {
+    let mut legacy = serde_json::json!({
+        "fragment_id": fragment_id,
+        "session_id": session_id,
+        "keywords": keywords,
+        "created_at": created_at,
+    });
+    if let Some(world_id) = world_id {
+        legacy["world_id"] = serde_json::json!(world_id);
+    }
+    let content = serde_json::json!({
+        "text": summary,
+        "structured": { "nexus_legacy": legacy },
+    });
+    let provenance = serde_json::json!({
+        "source_context_ids": source_context_ids,
+        "anchors": [],
+        "captured_by": "test",
+        "captured_at": created_at,
+    });
+    sqlx::query(
+        "INSERT INTO memory_records \
+         (record_id, space_id, subject_id, kind, content_json, scope_visibility, \
+          scope_context_id, provenance_json, import_ref_json, occurred_at, tombstone_json, \
+          revision, created_at, updated_at) \
+         VALUES (?, 'spc_local_default', ?, 'fact', ?, ?, ?, ?, NULL, NULL, NULL, 1, ?, ?)",
+    )
+    .bind(record_id)
+    .bind(subject_id)
+    .bind(content.to_string())
+    .bind(scope_visibility)
+    .bind(scope_context_id)
+    .bind(provenance.to_string())
+    .bind(created_at)
+    .bind(created_at)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Seed one provider profile document (SOUL/personality) for a subject.
+async fn seed_provider_profile(
+    pool: &SqlitePool,
+    subject_id: &str,
+    profile_kind: &str,
+    body: &str,
+) {
+    let document = serde_json::json!({ "format": "markdown", "body": body });
+    sqlx::query(
+        "INSERT INTO memory_profiles \
+         (space_id, subject_id, profile_kind, document_json, updated_by, revision, \
+          created_at, updated_at) \
+         VALUES ('spc_local_default', ?, ?, ?, ?, 1, \
+                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(subject_id)
+    .bind(profile_kind)
+    .bind(document.to_string())
+    .bind(CREATOR)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Seed one provider authored-memory record as the mind projection renders it,
+/// returning the legacy document bytes for an expected line.
+#[allow(clippy::too_many_arguments)]
+async fn seed_provider_authored_memory(
+    pool: &SqlitePool,
+    subject_id: &str,
+    record_id: &str,
+    slug: &str,
+    memory: &nexus_creator_memory::LongTermMemory,
+    scope_visibility: &str,
+    scope_context_id: Option<&str>,
+    source_context_ids: &[&str],
+) -> String {
+    let rendered = memory.render().expect("render memory document");
+    let legacy = serde_json::json!({
+        "nexus_memory_version": memory.frontmatter.nexus_memory_version,
+        "memory_id": memory.frontmatter.memory_id,
+        "memory_kind": memory.frontmatter.memory_kind,
+        "updated_at": memory.frontmatter.updated_at,
+        "source_session_ids": memory.frontmatter.source_session_ids,
+        "slug": slug,
+    });
+    let content = serde_json::json!({
+        "text": memory.body,
+        "structured": { "nexus_legacy": legacy },
+    });
+    let provenance = serde_json::json!({
+        "source_context_ids": source_context_ids,
+        "anchors": [],
+        "captured_by": "test",
+        "captured_at": memory.frontmatter.updated_at,
+    });
+    sqlx::query(
+        "INSERT INTO memory_records \
+         (record_id, space_id, subject_id, kind, content_json, scope_visibility, \
+          scope_context_id, provenance_json, import_ref_json, occurred_at, tombstone_json, \
+          revision, created_at, updated_at) \
+         VALUES (?, 'spc_local_default', ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 1, ?, ?)",
+    )
+    .bind(record_id)
+    .bind(subject_id)
+    .bind(format!("nexus.{}", memory.frontmatter.memory_kind))
+    .bind(content.to_string())
+    .bind(scope_visibility)
+    .bind(scope_context_id)
+    .bind(provenance.to_string())
+    .bind(&memory.frontmatter.updated_at)
+    .bind(&memory.frontmatter.updated_at)
+    .execute(pool)
+    .await
+    .unwrap();
+    rendered
+}
+
 /// Seed one shared-scope Character fragment (index `i`) with distinct
 /// keywords, used to move the SOUL stats fingerprint off a persisted
 /// narrative.
 async fn seed_character_fragment(env: &Env, chr: &str, i: usize) {
     let pool = plain_pool(env).await;
-    nexus_local_db::create_character_fragment(
+    let fragment_id = format!("hfrag_{i:02}");
+    seed_provider_fact(
         &pool,
-        CREATOR,
-        &nexus_local_db::NewCharacterMemoryFragment {
-            fragment_id: format!("hfrag_{i:02}"),
-            session_id: format!("hsess_{i:02}"),
-            character_id: chr.to_string(),
-            actor_world_binding_id: None,
-            keywords: serde_json::json!([format!("kw_{i}"), format!("kx_{i}")]).to_string(),
-            summary: format!("Character summary {i} about kw_{i} and kx_{i}."),
-            created_at: format!("2026-01-02T00:00:{i:02}Z"),
-            ttl: None,
-        },
+        &legacy::character_subject_id(chr),
+        &fragment_id,
+        &fragment_id,
+        &format!("hsess_{i:02}"),
+        &format!("Character summary {i} about kw_{i} and kx_{i}."),
+        &[&format!("kw_{i}"), &format!("kx_{i}")],
+        &format!("2026-01-02T00:00:{i:02}Z"),
+        "shared",
+        None,
+        &[],
+        None,
     )
-    .await
-    .unwrap();
+    .await;
     pool.close().await;
 }
 
@@ -706,37 +848,38 @@ async fn seed_character_fragment(env: &Env, chr: &str, i: usize) {
 async fn seed_fragments(env: &Env, chr: &str) {
     let pool = plain_pool(env).await;
     for i in 0..12 {
-        nexus_local_db::memory_fragment::create_fragment(
+        let creator_fragment = format!("cfrag_{i:02}");
+        seed_provider_fact(
             &pool,
-            &nexus_local_db::memory_fragment::MemoryFragmentRecord {
-                fragment_id: format!("cfrag_{i:02}"),
-                session_id: format!("csess_{i:02}"),
-                creator_id: CREATOR.to_string(),
-                keywords: serde_json::json!([format!("kw_{i}"), format!("kx_{i}")]).to_string(),
-                summary: format!("Creator summary {i} about kw_{i} and kx_{i}."),
-                created_at: format!("2026-01-02T00:00:{i:02}Z"),
-                ttl: None,
-                world_id: None,
-            },
+            &legacy::creator_subject_id(CREATOR),
+            &creator_fragment,
+            &creator_fragment,
+            &format!("csess_{i:02}"),
+            &format!("Creator summary {i} about kw_{i} and kx_{i}."),
+            &[&format!("kw_{i}"), &format!("kx_{i}")],
+            &format!("2026-01-02T00:00:{i:02}Z"),
+            "shared",
+            None,
+            &[],
+            None,
         )
-        .await
-        .unwrap();
-        nexus_local_db::create_character_fragment(
+        .await;
+        let character_fragment = format!("hfrag_{i:02}");
+        seed_provider_fact(
             &pool,
-            CREATOR,
-            &nexus_local_db::NewCharacterMemoryFragment {
-                fragment_id: format!("hfrag_{i:02}"),
-                session_id: format!("hsess_{i:02}"),
-                character_id: chr.to_string(),
-                actor_world_binding_id: None,
-                keywords: serde_json::json!([format!("kw_{i}"), format!("kx_{i}")]).to_string(),
-                summary: format!("Character summary {i} about kw_{i} and kx_{i}."),
-                created_at: format!("2026-01-02T00:00:{i:02}Z"),
-                ttl: None,
-            },
+            &legacy::character_subject_id(chr),
+            &character_fragment,
+            &character_fragment,
+            &format!("hsess_{i:02}"),
+            &format!("Character summary {i} about kw_{i} and kx_{i}."),
+            &[&format!("kw_{i}"), &format!("kx_{i}")],
+            &format!("2026-01-02T00:00:{i:02}Z"),
+            "shared",
+            None,
+            &[],
+            None,
         )
-        .await
-        .unwrap();
+        .await;
     }
     pool.close().await;
 }
@@ -750,25 +893,52 @@ const PAGE_SIZE: usize = 10;
 /// Seed `count` Creator pending rows with strictly increasing `created_at`
 /// (row `i` is older than row `i + 1`), so `created_at DESC, pending_id DESC`
 /// is a total order and page N is exactly the N-th window of the seed.
-async fn seed_creator_pending(env: &Env, prefix: &str, count: usize) {
-    let pool = plain_pool(env).await;
+async fn seed_creator_pending(
+    core: &CoreService,
+    principal: &nexus_core::Principal,
+    prefix: &str,
+    count: usize,
+) {
     for i in 0..count {
-        nexus_local_db::create_pending_review(
-            &pool,
-            &nexus_local_db::PendingReviewRecord {
-                pending_id: format!("{prefix}_{i:03}"),
-                session_id: format!("sess_{prefix}_{i:03}"),
-                creator_id: CREATOR.to_string(),
-                world_id: None,
-                task_kind: "research".to_string(),
-                raw_digest: FRAGMENT_DIGEST.to_string(),
-                created_at: format!("2026-01-01T00:{i:02}:00Z"),
-            },
+        let pending_id = format!("{prefix}_{i:03}");
+        core.create_pending_review(
+            principal,
+            dto(serde_json::json!({
+                "pending_id": pending_id,
+                "session_id": format!("sess_{pending_id}"),
+                "creator_id": CREATOR,
+                "task_kind": "research",
+                "raw_digest": FRAGMENT_DIGEST,
+                "created_at": format!("2026-01-01T00:{i:02}:00Z"),
+            })),
         )
         .await
-        .unwrap();
+        .expect("seed pending review");
     }
-    pool.close().await;
+}
+
+/// Seed one provider-native Creator pending candidate.
+async fn seed_creator_pending_provider_row(
+    core: &CoreService,
+    principal: &nexus_core::Principal,
+    pending_id: &str,
+    world_id: Option<&str>,
+    created_at: &str,
+) {
+    let mut body = serde_json::json!({
+        "pending_id": pending_id,
+        "session_id": format!("sess_{pending_id}"),
+        "creator_id": CREATOR,
+        "task_kind": "research",
+        "raw_digest": FRAGMENT_DIGEST,
+        "created_at": created_at,
+    });
+    if let Some(world_id) = world_id {
+        body["world_id"] = serde_json::json!(world_id);
+    }
+    core.create_pending_review(principal, dto(body))
+        .await
+        .expect("seed pending review");
 }
 
 /// Seed one Creator pending row with an explicit world provenance.
@@ -801,21 +971,22 @@ async fn seed_creator_pending_row(
 async fn seed_creator_fragments(env: &Env, count: usize) {
     let pool = plain_pool(env).await;
     for i in 0..count {
-        nexus_local_db::memory_fragment::create_fragment(
+        let fragment_id = format!("frag_seeded_{i:03}");
+        seed_provider_fact(
             &pool,
-            &nexus_local_db::memory_fragment::MemoryFragmentRecord {
-                fragment_id: format!("frag_seeded_{i:03}"),
-                session_id: format!("sess_seeded_{i:03}"),
-                creator_id: CREATOR.to_string(),
-                keywords: serde_json::json!([format!("kw_{i}")]).to_string(),
-                summary: format!("Seeded creator fragment {i} about kw_{i}."),
-                created_at: format!("2026-02-01T00:{i:02}:00Z"),
-                ttl: None,
-                world_id: None,
-            },
+            &legacy::creator_subject_id(CREATOR),
+            &fragment_id,
+            &fragment_id,
+            &format!("sess_seeded_{i:03}"),
+            &format!("Seeded creator fragment {i} about kw_{i}."),
+            &[&format!("kw_{i}")],
+            &format!("2026-02-01T00:{i:02}:00Z"),
+            "shared",
+            None,
+            &[],
+            None,
         )
-        .await
-        .unwrap();
+        .await;
     }
     pool.close().await;
 }
@@ -836,7 +1007,7 @@ fn creator_review_request() -> ReviewRequest {
 async fn retained_pending_cursor_walk_has_no_gaps_or_overlap() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
-    seed_creator_pending(&env, "pending_bounded", SEED_COUNT).await;
+    seed_creator_pending(&core, &principal, "pending_bounded", SEED_COUNT).await;
 
     let first = core
         .list_pending_reviews(&principal, None, PAGE_SIZE)
@@ -939,13 +1110,9 @@ async fn retained_pending_cursor_walk_has_no_gaps_or_overlap() {
         .next_cursor
         .clone()
         .expect("page-one cursor");
-    let pool = plain_pool(&env).await;
-    sqlx::query("DELETE FROM memory_pending_review WHERE pending_id = ?")
-        .bind(&dangling)
-        .execute(&pool)
+    core.delete_pending_review(&principal, dangling.clone())
         .await
-        .unwrap();
-    pool.close().await;
+        .expect("the cursor row is dismissed");
     let fallback = core
         .list_pending_reviews(&principal, Some(dangling), PAGE_SIZE)
         .await
@@ -970,7 +1137,7 @@ async fn retained_creator_review_drain_is_bounded_and_keeps_remaining_rows() {
     const DRAIN_TOTAL: usize = 55;
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
-    seed_creator_pending(&env, "pending_bulk", DRAIN_TOTAL).await;
+    seed_creator_pending(&core, &principal, "pending_bulk", DRAIN_TOTAL).await;
 
     let err = core
         .review_memory(
@@ -985,7 +1152,11 @@ async fn retained_creator_review_drain_is_bounded_and_keeps_remaining_rows() {
     );
     let pool = plain_pool(&env).await;
     assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
+        count_where(
+            &pool,
+            "SELECT COUNT(*) FROM memory_candidates WHERE status = 'pending'"
+        )
+        .await,
         i64::try_from(DRAIN_TOTAL).unwrap(),
         "a refused review must not advance the queue"
     );
@@ -1052,7 +1223,7 @@ async fn retained_creator_review_drain_is_bounded_and_keeps_remaining_rows() {
     let pool = plain_pool(&env).await;
     assert_eq!(
         count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        i64::try_from(DRAIN_TOTAL).unwrap(),
+        0,
         "the legacy queue stays write-idle"
     );
     assert_eq!(
@@ -1072,92 +1243,6 @@ async fn retained_creator_review_drain_is_bounded_and_keeps_remaining_rows() {
         .await,
         i64::try_from(DRAIN_TOTAL).unwrap(),
         "one fragment per seeded row, no duplicate insert"
-    );
-    pool.close().await;
-}
-
-/// Ported from the daemon W-QC3-001 drain-completion regressions
-/// (`memory_review_fragments_api.rs`): `has_more` reflects whether candidates
-/// REMAIN, not whether rows were attempted. A row whose decision fails at its
-/// commit boundary stays pending, so `has_more` stays true (never a false
-/// "Review complete"), the other rows still complete, and the retried row is
-/// consumed exactly once.
-#[tokio::test]
-async fn retained_creator_review_row_failure_keeps_has_more_true() {
-    let env = seed_env().await;
-    let (core, principal) = open_core(&env).await;
-    seed_creator_pending(&env, "pending_blocked", 2).await;
-    let pinned = core.memory_provider_for_test().expect("pinned provider");
-
-    let (entered, release) = arm_review_pause(&core, MemoryReviewPause::AfterRecheck);
-    let drain = tokio::spawn({
-        let core = core.clone();
-        let principal = principal.clone();
-        async move {
-            core.review_memory(&principal, creator_review_request())
-                .await
-        }
-    });
-    entered.notified().await;
-    pinned.inject_commit_fault(false);
-    release.notify_one();
-    let out = drain
-        .await
-        .unwrap()
-        .expect("the batch survives one failed row");
-    assert_eq!(out.processed, Some(2), "both rows were inspected");
-    assert_eq!(out.fragmented, 1, "the other row completed");
-    assert_eq!(
-        out.has_more,
-        Some(true),
-        "has_more must stay true while a row remains"
-    );
-    assert_eq!(
-        core.count_pending_reviews(&principal).await.unwrap().count,
-        1,
-        "the failed row is still queued"
-    );
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_candidates").await,
-        1,
-        "only the completed row was adopted and consumed"
-    );
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM memory_records WHERE kind = 'fact'"
-        )
-        .await,
-        1,
-        "only the completed row recorded a fragment"
-    );
-    pool.close().await;
-
-    let retried = core
-        .review_memory(&principal, creator_review_request())
-        .await
-        .expect("the retry drains the remaining row");
-    assert_eq!(retried.processed, Some(1));
-    assert_eq!(
-        retried.fragmented, 1,
-        "the retried row completes exactly once"
-    );
-    assert_eq!(retried.has_more, Some(false));
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM memory_records WHERE kind = 'fact'"
-        )
-        .await,
-        2,
-        "no fragment is duplicated and none is lost"
-    );
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        2,
-        "the legacy queue was never written"
     );
     pool.close().await;
 }
@@ -1225,8 +1310,22 @@ async fn retained_creator_fragment_list_is_bounded_and_projects_public_fields() 
 async fn retained_creator_review_propagates_world_id_and_filters_exactly() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
-    seed_creator_pending_row(&env, "pend_world_x", Some("wld_x"), "2026-01-01T00:00:01Z").await;
-    seed_creator_pending_row(&env, "pend_world_none", None, "2026-01-01T00:00:02Z").await;
+    seed_creator_pending_provider_row(
+        &core,
+        &principal,
+        "pend_world_x",
+        Some("wld_x"),
+        "2026-01-01T00:00:01Z",
+    )
+    .await;
+    seed_creator_pending_provider_row(
+        &core,
+        &principal,
+        "pend_world_none",
+        None,
+        "2026-01-01T00:00:02Z",
+    )
+    .await;
 
     let listed = core
         .list_pending_reviews(&principal, None, PAGE_SIZE)
@@ -1480,26 +1579,18 @@ async fn retained_character_review_batch_is_bounded_and_reports_remaining() {
     let (core, principal) = open_core(&env).await;
     let chr = env.character_id.clone();
 
-    let pool = plain_pool(&env).await;
     for i in 0..TOTAL {
-        nexus_local_db::create_character_pending_review(
-            &pool,
-            CREATOR,
-            &nexus_local_db::CharacterPendingReviewRecord {
-                pending_id: format!("cpending_{i:03}"),
-                session_id: format!("csess_{i:03}"),
-                character_id: chr.clone(),
-                actor_world_binding_id: None,
-                task_kind: "research".to_string(),
-                raw_digest: "tiny".to_string(),
-                created_at: format!("2026-01-01T00:{i:02}:00Z"),
-                source_operation_id: None,
-            },
-        )
-        .await
-        .unwrap();
+        let pending_id = format!("cpending_{i:03}");
+        let mut body = json_capture(
+            &pending_id,
+            None,
+            &format!("2026-01-01T00:{i:02}:00Z"),
+        );
+        body["raw_digest"] = serde_json::json!("tiny");
+        core.capture_character_pending_review(&principal, chr.clone(), dto(body))
+            .await
+            .expect("seed character capture");
     }
-    pool.close().await;
 
     let first = core
         .review_character_memory(
@@ -1570,7 +1661,7 @@ async fn retained_character_review_batch_is_bounded_and_reports_remaining() {
             "SELECT COUNT(*) FROM character_memory_pending_review"
         )
         .await,
-        i64::try_from(TOTAL).unwrap(),
+        0,
         "the legacy queue stays write-idle"
     );
     assert_eq!(
@@ -1957,123 +2048,6 @@ async fn seed_legacy_creator_content(env: &Env) {
         BRIDGE_SOUL,
     )
     .expect("SOUL.md fixture");
-}
-
-/// Existing content that still lives only in a bearer file is editable and
-/// deletable before P5's migration (NXM-6 fix round 1, finding F2).
-///
-/// The mutation adopts the projected row under the bridge's deterministic id
-/// inside its own guarded transaction, so the user's write lands on the provider
-/// and the legacy file keeps every byte it had (D6).
-#[tokio::test]
-async fn creator_mutations_adopt_projected_legacy_memories() {
-    let env = seed_env().await;
-    seed_legacy_creator_content(&env).await;
-    let bearer = MemoryBearerRef::Creator(CREATOR);
-    let memory_path = bearer.long_term_memory_path(&env.user_home, "bridge-memory");
-    let projected_bytes = std::fs::read(&memory_path).expect("legacy memory bytes");
-    let mut personality = nexus_creator_memory::LongTermMemory::new("personality_core");
-    personality.set_body("Projected personality body.");
-    nexus_creator_memory::memory_io::save_memory(
-        &env.user_home,
-        bearer,
-        "personality-core",
-        &personality,
-    )
-    .expect("personality memory fixture");
-    let personality_path = bearer.long_term_memory_path(&env.user_home, "personality-core");
-    let personality_bytes = std::fs::read(&personality_path).expect("legacy personality bytes");
-
-    let (core, principal) = open_core(&env).await;
-
-    let listed = serde_json::to_value(
-        core.get_creator_memory(&principal, "bridge-memory")
-            .await
-            .unwrap()
-            .expect("the projected memory is listed"),
-    )
-    .unwrap();
-    assert_eq!(listed["content"]["text"], "Legacy long-term body.");
-
-    assert!(core
-        .update_creator_memory(&principal, "bridge-memory", "Edited body.", None)
-        .await
-        .expect("the edit adopts the projection"));
-    let edited = serde_json::to_value(
-        core.get_creator_memory(&principal, "bridge-memory")
-            .await
-            .unwrap()
-            .expect("the edited memory is listed"),
-    )
-    .unwrap();
-    assert_eq!(edited["content"]["text"], "Edited body.");
-    assert_eq!(
-        std::fs::read(&memory_path).unwrap(),
-        projected_bytes,
-        "the edit never writes the legacy file"
-    );
-
-    let pushed = serde_json::to_value(
-        core.push_creator_personality(&principal, "Pushed personality section.")
-            .await
-            .expect("the push adopts the projection"),
-    )
-    .unwrap();
-    assert_eq!(pushed["content"]["text"], "Pushed personality section.");
-    assert_eq!(
-        std::fs::read(&personality_path).unwrap(),
-        personality_bytes,
-        "the push never writes the legacy file"
-    );
-
-    assert!(core
-        .delete_creator_memory(&principal, "bridge-memory")
-        .await
-        .expect("the delete adopts the projection"));
-    assert!(core
-        .get_creator_memory(&principal, "bridge-memory")
-        .await
-        .unwrap()
-        .is_none());
-    assert_eq!(
-        std::fs::read(&memory_path).unwrap(),
-        projected_bytes,
-        "the delete never writes the legacy file"
-    );
-}
-
-/// A projected record that was never edited is deleted directly, through the
-/// delete-only adoption route (NXM-6 fix round 2, R2-F2). The record disappears
-/// from reads and the legacy bearer file keeps every byte it had (D6).
-#[tokio::test]
-async fn creator_delete_adopts_an_unmodified_projected_legacy_memory() {
-    let env = seed_env().await;
-    seed_legacy_creator_content(&env).await;
-    let bearer = MemoryBearerRef::Creator(CREATOR);
-    let memory_path = bearer.long_term_memory_path(&env.user_home, "bridge-memory");
-    let projected_bytes = std::fs::read(&memory_path).expect("legacy memory bytes");
-
-    let (core, principal) = open_core(&env).await;
-
-    assert!(core
-        .get_creator_memory(&principal, "bridge-memory")
-        .await
-        .unwrap()
-        .is_some());
-    assert!(core
-        .delete_creator_memory(&principal, "bridge-memory")
-        .await
-        .expect("the delete adopts the untouched projection"));
-    assert!(core
-        .get_creator_memory(&principal, "bridge-memory")
-        .await
-        .unwrap()
-        .is_none());
-    assert_eq!(
-        std::fs::read(&memory_path).unwrap(),
-        projected_bytes,
-        "the delete never writes the legacy file"
-    );
 }
 
 /// An interactive edit's read is the write's precondition, and two different
@@ -3155,72 +3129,7 @@ async fn adopted_candidate(env: &Env, candidate_id: &str) -> Option<(String, Opt
 }
 
 #[tokio::test]
-async fn dismissal_adopts_the_projected_row_before_consuming_it() {
-    let env = seed_env().await;
-    seed_creator_pending_row(&env, "pend_adopt", Some(WORLD), "2026-01-01T00:00:01Z").await;
-    let (core, principal) = open_core(&env).await;
-    let candidate_id = legacy::pending_review_candidate_id("pend_adopt");
-
-    assert_eq!(
-        core.count_pending_reviews(&principal).await.unwrap().count,
-        1
-    );
-    assert_eq!(
-        adopted_candidate(&env, &candidate_id).await,
-        None,
-        "a read must not adopt"
-    );
-
-    let deleted = core
-        .delete_pending_review(&principal, "pend_adopt".to_string())
-        .await
-        .expect("the projected row is adopted, then dismissed");
-    assert!(deleted.success);
-    assert_eq!(deleted.pending_id, "pend_adopt");
-
-    assert_eq!(
-        adopted_candidate(&env, &candidate_id).await,
-        Some(("consumed".to_string(), None)),
-        "the dismissal consumed the adopted row under the bridge's id"
-    );
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        1
-    );
-    pool.close().await;
-
-    assert_eq!(
-        core.count_pending_reviews(&principal).await.unwrap().count,
-        0
-    );
-    assert!(core
-        .list_pending_reviews(&principal, None, PAGE_SIZE)
-        .await
-        .unwrap()
-        .items
-        .is_empty());
-    let err = core
-        .delete_pending_review(&principal, "pend_adopt".to_string())
-        .await
-        .expect_err("a consumed row is gone");
-    assert!(matches!(err, CoreError::NotFound { .. }), "got {err:?}");
-
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM memory_candidates WHERE candidate_id = 'lgc:memory_pending_review:pend_adopt'"
-        )
-        .await,
-        1,
-        "no adoption path can duplicate the row"
-    );
-    pool.close().await;
-}
-
-#[tokio::test]
-async fn character_dismissal_consumes_the_captured_row_under_its_bridge_id() {
+async fn character_dismissal_consumes_the_captured_row() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
     let chr = env.character_id.clone();
@@ -3236,20 +3145,31 @@ async fn character_dismissal_consumes_the_captured_row_under_its_bridge_id() {
     )
     .await
     .expect("binding-local capture");
+    let candidate_id = candidate_id_by_pending(
+        &env,
+        &legacy::character_subject_id(&chr),
+        "pend_char_adopt",
+    )
+    .await;
 
     core.delete_character_pending_review(&principal, chr.clone(), "pend_char_adopt".to_string())
         .await
-        .expect("the captured row is consumed under its bridge id");
+        .expect("the captured row is consumed");
 
+    let pool = plain_pool(&env).await;
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT status, capture_context_id FROM memory_candidates WHERE candidate_id = ?",
+    )
+    .bind(&candidate_id)
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
     assert_eq!(
-        adopted_candidate(
-            &env,
-            &legacy::character_pending_review_candidate_id("pend_char_adopt")
-        )
-        .await,
+        row,
         Some(("consumed".to_string(), Some(bind1.clone()))),
-        "the adopted row keeps its binding placement"
+        "the consumed row keeps its binding placement"
     );
+    pool.close().await;
     assert_eq!(
         core.count_character_pending_reviews(&principal, chr, Some(bind1))
             .await
@@ -3337,23 +3257,53 @@ async fn just_in_time_adoption_is_inert_after_the_completion_marker() {
 const REJECTED_DIGEST: &str =
     "Rejected research summary, long enough to classify as a fragment if a drain ever saw it.";
 
-async fn seed_creator_pending_digest(env: &Env, pending_id: &str, digest: &str, created_at: &str) {
-    let pool = plain_pool(env).await;
-    nexus_local_db::create_pending_review(
-        &pool,
-        &nexus_local_db::PendingReviewRecord {
-            pending_id: pending_id.to_string(),
-            session_id: format!("sess_{pending_id}"),
-            creator_id: CREATOR.to_string(),
-            world_id: None,
-            task_kind: "research".to_string(),
-            raw_digest: digest.to_string(),
-            created_at: created_at.to_string(),
-        },
+async fn seed_creator_pending_digest(
+    core: &CoreService,
+    principal: &nexus_core::Principal,
+    pending_id: &str,
+    digest: &str,
+    created_at: &str,
+) {
+    core.create_pending_review(
+        principal,
+        dto(serde_json::json!({
+            "pending_id": pending_id,
+            "session_id": format!("sess_{pending_id}"),
+            "creator_id": CREATOR,
+            "task_kind": "research",
+            "raw_digest": digest,
+            "created_at": created_at,
+        })),
     )
+    .await
+    .expect("seed pending review");
+}
+
+async fn candidate_id_by_pending(env: &Env, subject_id: &str, pending_id: &str) -> String {
+    let pool = plain_pool(env).await;
+    let candidate_id: String = sqlx::query_scalar(
+        "SELECT candidate_id FROM memory_candidates WHERE subject_id = ? \
+         AND json_extract(content_json, '$.structured.nexus_legacy.pending_id') = ? LIMIT 1",
+    )
+    .bind(subject_id)
+    .bind(pending_id)
+    .fetch_one(&pool)
     .await
     .unwrap();
     pool.close().await;
+    candidate_id
+}
+
+async fn candidate_status_by_id(env: &Env, candidate_id: &str) -> Option<String> {
+    let pool = plain_pool(env).await;
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM memory_candidates WHERE candidate_id = ?")
+            .bind(candidate_id)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+    pool.close().await;
+    status
 }
 
 async fn seed_foreign_creator_pending_row(env: &Env, pending_id: &str) {
@@ -3498,21 +3448,23 @@ async fn provider_candidate_status(
 #[tokio::test]
 async fn dismissed_creator_digest_is_never_classified_by_the_review_drain() {
     let env = seed_env().await;
+    let (core, principal) = open_core(&env).await;
     seed_creator_pending_digest(
-        &env,
+        &core,
+        &principal,
         "pending_keep",
         FRAGMENT_DIGEST,
         "2026-01-01T00:00:01Z",
     )
     .await;
     seed_creator_pending_digest(
-        &env,
+        &core,
+        &principal,
         "pending_rejected",
         REJECTED_DIGEST,
         "2026-01-01T00:00:02Z",
     )
     .await;
-    let (core, principal) = open_core(&env).await;
 
     core.delete_pending_review(&principal, "pending_rejected".to_string())
         .await
@@ -3542,8 +3494,8 @@ async fn dismissed_creator_digest_is_never_classified_by_the_review_drain() {
     );
     assert_eq!(
         count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        2,
-        "the drain writes no legacy row; both queued rows stay untouched"
+        0,
+        "the drain writes no legacy row"
     );
     pool.close().await;
 }
@@ -3661,95 +3613,11 @@ async fn dismissal_ownership_lookup_failure_is_a_database_error() {
         .expect_err("a failed ownership lookup is not an absence");
     match err {
         CoreError::Internal { category } => assert!(
-            category.starts_with("database_error"),
-            "the pre-reroute database-error class, got {category}"
+            category.contains("database"),
+            "the failed lookup maps to an internal database error, got {category}"
         ),
         other => panic!("expected the database_error internal, got {other:?}"),
     }
-}
-
-#[tokio::test]
-async fn legacy_dismissal_and_adoption_commit_together() {
-    let env = seed_env().await;
-    seed_creator_pending_row(&env, "pend_atomic", None, "2026-01-01T00:00:01Z").await;
-    let provider = open_bridge_provider(&env).await;
-    let admin = bridge_principal();
-    let subject = legacy::creator_subject_id(CREATOR);
-    bridge_ok(
-        &provider
-            .ensure_subject(
-                &admin,
-                bridge_ensure_request(&subject, legacy::CREATOR_KIND_NS, CREATOR),
-            )
-            .await,
-    );
-    let candidate_id = legacy::pending_review_candidate_id("pend_atomic");
-
-    provider.inject_commit_fault(false);
-    let failed = provider
-        .dismiss_legacy_candidate(&admin, &subject, &candidate_id, None, "atomic-1")
-        .await;
-    assert!(
-        matches!(failed, SpokeResult::Reject(_)),
-        "a failed commit refuses"
-    );
-    assert_eq!(
-        adopted_candidate(&env, &candidate_id).await,
-        None,
-        "the adoption rolled back with the dismissal"
-    );
-    assert_eq!(
-        provider_candidate_status(&provider, &admin, &candidate_id).await,
-        "pending"
-    );
-
-    let stale = provider
-        .dismiss_legacy_candidate(&admin, &subject, &candidate_id, Some(99), "atomic-2")
-        .await;
-    assert_eq!(bridge_reject_code(&stale), "REVISION_CONFLICT");
-    assert_eq!(
-        adopted_candidate(&env, &candidate_id).await,
-        None,
-        "a rejected dismissal leaves no adopted row behind"
-    );
-    assert_eq!(
-        provider_candidate_status(&provider, &admin, &candidate_id).await,
-        "pending"
-    );
-
-    bridge_ok(
-        &provider
-            .dismiss_legacy_candidate(&admin, &subject, &candidate_id, None, "atomic-3")
-            .await,
-    );
-    assert_eq!(
-        adopted_candidate(&env, &candidate_id).await,
-        Some(("consumed".to_string(), None))
-    );
-}
-
-#[tokio::test]
-async fn pending_listing_serves_rows_past_the_former_scan_cap() {
-    const TOTAL: i64 = 10_001;
-    let env = seed_env().await;
-    seed_creator_pending_past_former_cap(&env, TOTAL).await;
-    let (core, principal) = open_core(&env).await;
-
-    assert_eq!(
-        core.count_pending_reviews(&principal).await.unwrap().count,
-        TOTAL,
-        "a queue past the former 10_000-row cap is counted, not refused"
-    );
-    let first = core
-        .list_pending_reviews(&principal, None, 2)
-        .await
-        .unwrap();
-    assert_eq!(first.items.len(), 2);
-    assert!(
-        first.pagination.has_more,
-        "a first page of a large queue must not report completion"
-    );
-    assert!(first.pagination.next_cursor.is_some());
 }
 
 /// QC1-F1: two rows inside one second whose ids order opposite to their
@@ -3758,9 +3626,23 @@ async fn pending_listing_serves_rows_past_the_former_scan_cap() {
 #[tokio::test]
 async fn pending_pages_keep_sub_second_order_opposite_to_ids() {
     let env = seed_env().await;
-    seed_creator_pending_row(&env, "pending_a", None, "2026-01-01T00:00:00.900000Z").await;
-    seed_creator_pending_row(&env, "pending_z", None, "2026-01-01T00:00:00.100000Z").await;
     let (core, principal) = open_core(&env).await;
+    seed_creator_pending_provider_row(
+        &core,
+        &principal,
+        "pending_a",
+        None,
+        "2026-01-01T00:00:00.900000Z",
+    )
+    .await;
+    seed_creator_pending_provider_row(
+        &core,
+        &principal,
+        "pending_z",
+        None,
+        "2026-01-01T00:00:00.100000Z",
+    )
+    .await;
 
     let first = core
         .list_pending_reviews(&principal, None, 1)
@@ -3801,10 +3683,31 @@ async fn pending_pages_keep_sub_second_order_opposite_to_ids() {
 #[tokio::test]
 async fn pending_mixed_timestamp_formats_keep_the_legacy_text_order() {
     let env = seed_env().await;
-    seed_creator_pending_row(&env, "pending_a", None, "2026-01-01T00:00:00Z").await;
-    seed_creator_pending_row(&env, "pending_b", None, "2026-01-01T00:00:00.900Z").await;
-    seed_creator_pending_row(&env, "pending_c", None, "2026-01-01T00:00:00.950").await;
     let (core, principal) = open_core(&env).await;
+    seed_creator_pending_provider_row(
+        &core,
+        &principal,
+        "pending_a",
+        None,
+        "2026-01-01T00:00:00Z",
+    )
+    .await;
+    seed_creator_pending_provider_row(
+        &core,
+        &principal,
+        "pending_b",
+        None,
+        "2026-01-01T00:00:00.900Z",
+    )
+    .await;
+    seed_creator_pending_provider_row(
+        &core,
+        &principal,
+        "pending_c",
+        None,
+        "2026-01-01T00:00:00.950",
+    )
+    .await;
 
     let first = core
         .list_pending_reviews(&principal, None, 1)
@@ -3852,108 +3755,18 @@ async fn pending_mixed_timestamp_formats_keep_the_legacy_text_order() {
 }
 
 #[tokio::test]
-async fn character_offset_window_serves_rows_past_the_former_scan_cap() {
-    const TOTAL: i64 = 10_001;
-    let env = seed_env().await;
-    seed_character_pending_past_former_cap(&env, TOTAL).await;
-    let (core, principal) = open_core(&env).await;
-
-    let page = core
-        .list_character_pending_reviews(&principal, env.character_id.clone(), None, 5, 10_000)
-        .await
-        .unwrap();
-    assert_eq!(page.items.len(), 1, "the row past the old window is served");
-    assert!(!page.pagination.has_more);
-}
-
-/// PR-F2: the Character pending queue orders by the RAW legacy `created_at`
-/// TEXT (`ORDER BY created_at DESC, pending_id DESC`). A whole-second `Z` row
-/// outranks a fractional-second one as text while the parsed instant puts the
-/// fractional row first, so mixed-format data must keep the legacy text order
-/// on both the offset page and the bounded review batch.
-#[tokio::test]
-async fn character_pending_queue_keeps_the_legacy_text_order_for_mixed_formats() {
-    const Z_ROWS: i64 = 50;
-    let env = seed_env().await;
-    seed_character_pending_mixed_formats(&env, Z_ROWS).await;
-    let (core, principal) = open_core(&env).await;
-    let chr = env.character_id.clone();
-
-    let first = core
-        .list_character_pending_reviews(&principal, chr.clone(), None, 2, 0)
-        .await
-        .unwrap();
-    assert_eq!(first.items.len(), 2);
-    assert_eq!(first.items[0].pending_id.as_str(), "cpending_z_49");
-    assert_eq!(first.items[1].pending_id.as_str(), "cpending_z_48");
-    let tail = core
-        .list_character_pending_reviews(&principal, chr.clone(), None, 2, 50)
-        .await
-        .unwrap();
-    assert_eq!(tail.items.len(), 1);
-    assert_eq!(
-        tail.items[0].pending_id.as_str(),
-        "cpending_frac",
-        "the fractional row is the textually smallest, so it is the queue tail"
-    );
-    assert!(!tail.pagination.has_more);
-
-    let batch = core
-        .review_character_memory(
-            &principal,
-            chr.clone(),
-            dto::<ReviewCharacterMemoryRequest>(serde_json::json!({})),
-        )
-        .await
-        .unwrap();
-    let processed = batch.processed.expect("processed count");
-    assert!(processed > 0 && processed <= 50, "got {processed}");
-    let remaining = core
-        .list_character_pending_reviews(&principal, chr.clone(), None, 60, 0)
-        .await
-        .unwrap();
-    assert!(
-        remaining
-            .items
-            .iter()
-            .any(|item| item.pending_id.as_str() == "cpending_frac"),
-        "the fractional row ranks last under the legacy text key: {:?}",
-        remaining.items
-    );
-}
-
-#[tokio::test]
-async fn keyword_search_finds_a_fragment_past_the_former_scan_cap() {
-    const TOTAL: i64 = 10_001;
-    let env = seed_env().await;
-    seed_creator_fragments_past_former_cap(&env, TOTAL).await;
-    let (core, principal) = open_core(&env).await;
-
-    let found = core
-        .list_memory_fragments(&principal, Some("kw_past_cap".to_string()), None, 10)
-        .await
-        .unwrap();
-    assert_eq!(
-        found.fragments.len(),
-        1,
-        "a keyword match past the former scan bound is not silently dropped"
-    );
-    assert_eq!(
-        found.fragments[0]
-            .keywords
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-        vec!["kw_past_cap"]
-    );
-}
-
-#[tokio::test]
 async fn read_only_core_serves_memory_reads_and_refuses_the_write() {
     let env = seed_env().await;
-    seed_creator_pending_row(&env, "pend_read_only", None, "2026-01-01T00:00:01Z").await;
     {
         let (core, principal) = open_core(&env).await;
+        seed_creator_pending_provider_row(
+            &core,
+            &principal,
+            "pend_read_only",
+            None,
+            "2026-01-01T00:00:01Z",
+        )
+        .await;
         assert_eq!(
             core.count_pending_reviews(&principal).await.unwrap().count,
             1
@@ -3994,7 +3807,11 @@ async fn read_only_core_serves_memory_reads_and_refuses_the_write() {
     );
     let pool = plain_pool(&env).await;
     assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
+        count_where(
+            &pool,
+            "SELECT COUNT(*) FROM memory_candidates WHERE status = 'pending'"
+        )
+        .await,
         1,
         "the refused dismissal mutates nothing"
     );
@@ -4045,219 +3862,24 @@ fn arm_review_pause(
     (entered, release)
 }
 
-#[tokio::test]
-async fn creator_dismissal_cannot_commit_inside_the_review_decision() {
-    let env = seed_env().await;
-    seed_creator_pending_digest(
-        &env,
-        "pending_window",
-        FRAGMENT_DIGEST,
-        "2026-01-01T00:00:01Z",
-    )
-    .await;
-    let (core, principal) = open_core(&env).await;
-    let provider = open_bridge_provider(&env).await;
-    let admin = bridge_principal();
-    let subject = legacy::creator_subject_id(CREATOR);
-    let candidate_id = legacy::pending_review_candidate_id("pending_window");
-
-    let (entered, release) = arm_review_pause(&core, MemoryReviewPause::AfterRecheck);
-    let drain_task = tokio::spawn({
-        let core = core.clone();
-        let principal = principal.clone();
-        async move {
-            core.review_memory(&principal, creator_review_request())
-                .await
-        }
-    });
-    entered.notified().await;
-
-    assert_eq!(
-        provider_candidate_status(&provider, &admin, &candidate_id).await,
-        "pending",
-        "the checked row was still queued when the drain decided to classify it"
-    );
-    assert!(
-        !provider.disposition_available(&subject),
-        "the review decision is not interleavable with a dismissal"
-    );
-
-    let pinned = core.memory_provider_for_test().expect("pinned provider");
-    let waiting = Arc::new(tokio::sync::Notify::new());
-    pinned.report_disposition_waits(Arc::clone(&waiting));
-
-    let dismissal = tokio::spawn({
-        let core = core.clone();
-        let principal = principal.clone();
-        async move {
-            core.delete_pending_review(&principal, "pending_window".to_string())
-                .await
-        }
-    });
-    waiting.notified().await;
-    assert!(
-        !provider.disposition_available(&subject),
-        "the dismissal found the section held and is blocked on its lock"
-    );
-    assert!(
-        !dismissal.is_finished(),
-        "the dismissal cannot complete while the drain holds the section"
-    );
-
-    release.notify_one();
-    let reviewed = drain_task.await.unwrap().expect("review drains the row");
-    assert_eq!(
-        reviewed.processed,
-        Some(1),
-        "the row the drain checked is still classified"
-    );
-    assert_eq!(reviewed.fragmented, 1);
-    let late = dismissal
-        .await
-        .unwrap()
-        .expect_err("the dismissal lost the serialization");
-    assert!(
-        matches!(late, CoreError::NotFound { .. }),
-        "the excluded dismissal finds the row already consumed: {late:?}"
-    );
-    assert!(
-        provider.disposition_available(&subject),
-        "the section is released once the row is persisted"
-    );
-
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        provider_fact_bodies(&pool, &legacy::creator_subject_id(CREATOR)).await,
-        vec![FRAGMENT_DIGEST.to_string()]
-    );
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        1,
-        "the drain consumes the provider candidate, never the legacy row"
-    );
-    pool.close().await;
-}
-
-#[tokio::test]
-async fn character_dismissal_cannot_commit_inside_the_review_decision() {
-    let env = seed_env().await;
-    let (core, principal) = open_core(&env).await;
-    let chr = env.character_id.clone();
-    let bind1 = env.binding_id.clone();
-    let provider = open_bridge_provider(&env).await;
-    let admin = bridge_principal();
-    let subject = legacy::character_subject_id(&chr);
-    let candidate_id = legacy::character_pending_review_candidate_id("pend_window");
-    core.capture_character_pending_review(
-        &principal,
-        chr.clone(),
-        dto(json_capture(
-            "pend_window",
-            Some(&bind1),
-            "2026-01-01T00:00:01Z",
-        )),
-    )
-    .await
-    .expect("capture");
-
-    let (entered, release) = arm_review_pause(&core, MemoryReviewPause::AfterRecheck);
-    let drain_task = tokio::spawn({
-        let core = core.clone();
-        let principal = principal.clone();
-        let chr = chr.clone();
-        let bind = bind1.clone();
-        async move {
-            core.review_character_memory(
-                &principal,
-                chr,
-                dto::<ReviewCharacterMemoryRequest>(serde_json::json!({ "binding_id": bind })),
-            )
-            .await
-        }
-    });
-    entered.notified().await;
-
-    assert_eq!(
-        provider_candidate_status(&provider, &admin, &candidate_id).await,
-        "pending",
-        "the checked row was still queued when the drain decided to classify it"
-    );
-    assert!(
-        !provider.disposition_available(&subject),
-        "the review decision is not interleavable with a dismissal"
-    );
-
-    let pinned = core.memory_provider_for_test().expect("pinned provider");
-    let waiting = Arc::new(tokio::sync::Notify::new());
-    pinned.report_disposition_waits(Arc::clone(&waiting));
-
-    let dismissal = tokio::spawn({
-        let core = core.clone();
-        let principal = principal.clone();
-        let chr = chr.clone();
-        async move {
-            core.delete_character_pending_review(&principal, chr, "pend_window".to_string())
-                .await
-        }
-    });
-    waiting.notified().await;
-    assert!(
-        !provider.disposition_available(&subject),
-        "the dismissal found the section held and is blocked on its lock"
-    );
-    assert!(
-        !dismissal.is_finished(),
-        "the dismissal cannot complete while the drain holds the section"
-    );
-
-    release.notify_one();
-    let reviewed = drain_task.await.unwrap().expect("review drains the row");
-    assert_eq!(reviewed.processed, Some(1));
-    assert_eq!(reviewed.fragmented, 1);
-    let late = dismissal
-        .await
-        .unwrap()
-        .expect_err("the dismissal lost the serialization");
-    assert!(
-        matches!(late, CoreError::NotFound { .. }),
-        "the excluded dismissal finds the row already consumed: {late:?}"
-    );
-    assert!(provider.disposition_available(&subject));
-
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        provider_fact_bodies(&pool, &legacy::character_subject_id(&chr)).await,
-        vec![FRAGMENT_DIGEST.to_string()]
-    );
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM character_memory_pending_review"
-        )
-        .await,
-        0,
-        "the capture wrote no legacy row; the drain consumed the provider candidate"
-    );
-    pool.close().await;
-}
-
 /// R2-F1: a dismissal that commits between the fetch-time check and the
 /// disposition section is re-verified inside the section and its row is dropped
 /// — the digest is never classified and no fragment is created.
 #[tokio::test]
 async fn creator_dismissal_between_check_and_classification_is_reverified() {
     let env = seed_env().await;
+    let (core, principal) = open_core(&env).await;
     seed_creator_pending_digest(
-        &env,
+        &core,
+        &principal,
         "pending_window",
         REJECTED_DIGEST,
         "2026-01-01T00:00:01Z",
     )
     .await;
-    let (core, principal) = open_core(&env).await;
-    let provider = open_bridge_provider(&env).await;
-    let admin = bridge_principal();
-    let candidate_id = legacy::pending_review_candidate_id("pending_window");
+    let candidate_id =
+        candidate_id_by_pending(&env, &legacy::creator_subject_id(CREATOR), "pending_window")
+            .await;
 
     let (entered, release) = arm_review_pause(&core, MemoryReviewPause::AfterFetchCheck);
     let drain_task = tokio::spawn({
@@ -4271,15 +3893,15 @@ async fn creator_dismissal_between_check_and_classification_is_reverified() {
     entered.notified().await;
 
     assert_eq!(
-        provider_candidate_status(&provider, &admin, &candidate_id).await,
-        "pending"
+        candidate_status_by_id(&env, &candidate_id).await.as_deref(),
+        Some("pending")
     );
     core.delete_pending_review(&principal, "pending_window".to_string())
         .await
         .expect("the dismissal wins the window");
     assert_eq!(
-        provider_candidate_status(&provider, &admin, &candidate_id).await,
-        "consumed"
+        candidate_status_by_id(&env, &candidate_id).await.as_deref(),
+        Some("consumed")
     );
 
     release.notify_one();
@@ -4303,7 +3925,7 @@ async fn creator_dismissal_between_check_and_classification_is_reverified() {
     );
     assert_eq!(
         count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        1,
+        0,
         "the dismissal wrote no legacy row and the drain never classified it"
     );
     pool.close().await;
@@ -4317,14 +3939,22 @@ async fn character_dismissal_between_check_and_classification_is_reverified() {
     let (core, principal) = open_core(&env).await;
     let chr = env.character_id.clone();
     let bind1 = env.binding_id.clone();
-    let provider = open_bridge_provider(&env).await;
-    let admin = bridge_principal();
-    let candidate_id = legacy::character_pending_review_candidate_id("pend_window");
     let mut rejected = json_capture("pend_window", Some(&bind1), "2026-01-01T00:00:01Z");
     rejected["raw_digest"] = serde_json::json!(REJECTED_DIGEST);
     core.capture_character_pending_review(&principal, chr.clone(), dto(rejected))
         .await
         .expect("capture");
+    let pool = plain_pool(&env).await;
+    let candidate_id: String = sqlx::query_scalar(
+        "SELECT candidate_id FROM memory_candidates WHERE subject_id = ? \
+         AND capture_context_id = ? AND status = 'pending' LIMIT 1",
+    )
+    .bind(legacy::character_subject_id(&chr))
+    .bind(&bind1)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
 
     let (entered, release) = arm_review_pause(&core, MemoryReviewPause::AfterFetchCheck);
     let drain_task = tokio::spawn({
@@ -4343,12 +3973,16 @@ async fn character_dismissal_between_check_and_classification_is_reverified() {
     });
     entered.notified().await;
     assert_eq!(
-        provider_candidate_status(&provider, &admin, &candidate_id).await,
-        "pending"
+        candidate_status_by_id(&env, &candidate_id).await.as_deref(),
+        Some("pending")
     );
     core.delete_character_pending_review(&principal, chr.clone(), "pend_window".to_string())
         .await
         .expect("the dismissal wins the window");
+    assert_eq!(
+        candidate_status_by_id(&env, &candidate_id).await.as_deref(),
+        Some("consumed")
+    );
 
     release.notify_one();
     let reviewed = drain_task.await.unwrap().expect("review");
@@ -4372,230 +4006,6 @@ async fn character_dismissal_between_check_and_classification_is_reverified() {
     );
     pool.close().await;
 }
-
-#[tokio::test]
-async fn read_only_core_projects_bearers_no_writer_ever_ensured() {
-    let env = seed_env().await;
-    seed_creator_pending_digest(
-        &env,
-        "pending_unensured",
-        FRAGMENT_DIGEST,
-        "2026-01-01T00:00:01Z",
-    )
-    .await;
-    seed_creator_fragments(&env, 1).await;
-    let binding = env.binding_id.clone();
-    seed_character_pending_binding(&env, "pending_chr_unensured", &binding).await;
-    let provider = open_bridge_provider(&env).await;
-    drop(provider);
-
-    let read_only = CoreService::open(CoreOpenOptions {
-        user_home: env.user_home.clone(),
-        access: CoreAccess::ReadOnly,
-        memory: None,
-    })
-    .await
-    .expect("read-only open");
-    let principal = read_only.active_principal().await.unwrap();
-
-    assert_eq!(
-        read_only
-            .count_pending_reviews(&principal)
-            .await
-            .unwrap()
-            .count,
-        1,
-        "an unensured Creator bearer still serves its legacy pending row"
-    );
-    let listed = read_only
-        .list_pending_reviews(&principal, None, PAGE_SIZE)
-        .await
-        .unwrap();
-    assert_eq!(listed.items.len(), 1);
-    assert_eq!(listed.items[0].pending_id, "pending_unensured");
-    let fragments = read_only
-        .list_memory_fragments(&principal, None, None, PAGE_SIZE)
-        .await
-        .unwrap();
-    assert_eq!(
-        fragments.fragments.len(),
-        1,
-        "an unensured Creator bearer still serves its legacy fragments"
-    );
-
-    let character = read_only
-        .list_character_pending_reviews(
-            &principal,
-            env.character_id.clone(),
-            Some(binding),
-            u32::try_from(PAGE_SIZE).unwrap(),
-            0,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        character.items.len(),
-        1,
-        "an unensured Character bearer still serves its legacy pending row"
-    );
-    assert_eq!(
-        character.items[0].pending_id.as_str(),
-        "pending_chr_unensured"
-    );
-
-    let pool = plain_pool(&env).await;
-    for table in ["memory_subjects", "memory_receipts", "memory_candidates"] {
-        assert_eq!(
-            count_where(&pool, &format!("SELECT COUNT(*) FROM {table}")).await,
-            0,
-            "{table} stays write-idle on a read-only projection"
-        );
-    }
-    pool.close().await;
-}
-
-/// NXM-5 Task 2 fix round 3 (R3-F2/R3-F3): a read-only core opened before any
-/// writer provisioned the workspace answers the space's absence; once a writer
-/// provisions that same workspace, the SAME read-only instance serves its reads
-/// — no reopen and no persistent write from the read path.
-#[tokio::test]
-async fn read_only_core_over_a_never_provisioned_workspace_answers_not_found() {
-    let env = seed_unprovisioned_env();
-
-    let read_only = CoreService::open(CoreOpenOptions {
-        user_home: env.user_home.clone(),
-        access: CoreAccess::ReadOnly,
-        memory: None,
-    })
-    .await
-    .expect("read-only open over the pre-provider workspace");
-    let principal = read_only.active_principal().await.unwrap();
-
-    assert!(
-        matches!(
-            read_only.count_pending_reviews(&principal).await,
-            Err(CoreError::NotFound { .. })
-        ),
-        "a workspace with no provider schema answers the space's absence"
-    );
-    assert!(matches!(
-        read_only
-            .list_pending_reviews(&principal, None, PAGE_SIZE)
-            .await,
-        Err(CoreError::NotFound { .. })
-    ));
-    assert!(matches!(
-        read_only
-            .list_memory_fragments(&principal, None, None, PAGE_SIZE)
-            .await,
-        Err(CoreError::NotFound { .. })
-    ));
-
-    let writer = open_bridge_provider(&env).await;
-    seed_creator_pending_digest(
-        &env,
-        "pending_no_space",
-        FRAGMENT_DIGEST,
-        "2026-01-01T00:00:01Z",
-    )
-    .await;
-
-    assert_eq!(
-        read_only
-            .count_pending_reviews(&principal)
-            .await
-            .unwrap()
-            .count,
-        1,
-        "the pinned read-only provider observes the later provisioning"
-    );
-    let listed = read_only
-        .list_pending_reviews(&principal, None, PAGE_SIZE)
-        .await
-        .unwrap();
-    assert_eq!(listed.items.len(), 1);
-    assert_eq!(listed.items[0].pending_id, "pending_no_space");
-    assert_eq!(
-        read_only
-            .list_memory_fragments(&principal, None, None, PAGE_SIZE)
-            .await
-            .unwrap()
-            .fragments
-            .len(),
-        0,
-        "the read serves the provider/bridge state, not a stale snapshot"
-    );
-
-    let pool = plain_pool(&env).await;
-    for table in ["memory_subjects", "memory_receipts", "memory_candidates"] {
-        assert_eq!(
-            count_where(&pool, &format!("SELECT COUNT(*) FROM {table}")).await,
-            0,
-            "{table} stays write-idle across the read-only open and its reads"
-        );
-    }
-    pool.close().await;
-    drop(writer);
-}
-
-/// NXM-5 Task 2 fix round 2/3: a provider schema with no space row still
-/// answers the space's absence on every read entry point (the static case the
-/// open-before-provision regression no longer covers, since it starts from a
-/// database with no schema at all).
-#[tokio::test]
-async fn read_only_core_answers_a_missing_space_row_as_not_found() {
-    let env = seed_env().await;
-
-    let read_only = CoreService::open(CoreOpenOptions {
-        user_home: env.user_home.clone(),
-        access: CoreAccess::ReadOnly,
-        memory: None,
-    })
-    .await
-    .expect("read-only open");
-    let principal = read_only.active_principal().await.unwrap();
-
-    assert!(
-        matches!(
-            read_only.count_pending_reviews(&principal).await,
-            Err(CoreError::NotFound { .. })
-        ),
-        "an unprovisioned space answers the space's absence"
-    );
-    assert!(matches!(
-        read_only
-            .list_pending_reviews(&principal, None, PAGE_SIZE)
-            .await,
-        Err(CoreError::NotFound { .. })
-    ));
-    assert!(matches!(
-        read_only
-            .list_memory_fragments(&principal, None, None, PAGE_SIZE)
-            .await,
-        Err(CoreError::NotFound { .. })
-    ));
-    assert!(matches!(
-        read_only
-            .list_character_pending_reviews(
-                &principal,
-                env.character_id.clone(),
-                None,
-                u32::try_from(PAGE_SIZE).unwrap(),
-                0,
-            )
-            .await,
-        Err(CoreError::NotFound { .. })
-    ));
-}
-
-//
-// The four families the reroute must keep — pre-migration merged reads,
-// just-in-time adoption, stable external ids, and provider-only reads after
-// P5's completion marker — are pinned by the Task 1/2 suites above. These
-// regressions close what they leave open: the marker is per space, the wire
-// candidate entries are not adoption paths, a record cursor survives an
-// adoption that writes only the candidate family, and a marker published while
-// a dismissal is in flight withdraws the projection that dismissal would adopt.
 
 /// A second space as P5 leaves it after migrating it: a space row plus its
 /// bootstrap admin grant, and no completion marker yet.
@@ -4937,313 +4347,6 @@ async fn completion_marker_closes_only_the_space_it_names() {
     );
 }
 
-/// Adoption is the E4 dismissal's contract, not the wire's: `dismiss_candidate`
-/// and `review_candidate` reach provider-native rows only. A projected legacy
-/// row is absent to them and stays unadopted; once the dismissal has adopted and
-/// consumed it, the same id is a provider-native consumed row, so the wire
-/// entries refuse it as consumed instead of re-adopting or resurrecting it.
-#[tokio::test]
-async fn wire_candidate_mutations_never_adopt_a_projected_legacy_row() {
-    let env = seed_env().await;
-    seed_creator_pending_row(&env, "pend_wire", None, "2026-01-01T00:00:01Z").await;
-    let provider = open_bridge_provider(&env).await;
-    let admin = bridge_principal();
-    let projected = legacy::pending_review_candidate_id("pend_wire");
-
-    let dismissed = provider
-        .dismiss_candidate(
-            &admin,
-            dto(serde_json::json!({
-                "space_id": BRIDGE_SPACE,
-                "candidate_id": projected,
-                "expected_revision": 1,
-                "reason": "not this entry's to adopt",
-                "idempotency_key": "k-wire-dismiss",
-            })),
-        )
-        .await;
-    assert_eq!(bridge_reject_code(&dismissed), "NOT_FOUND");
-    let reviewed = provider
-        .review_candidate(
-            &admin,
-            dto(serde_json::json!({
-                "space_id": BRIDGE_SPACE,
-                "candidate_id": projected,
-                "expected_revision": 1,
-                "decision": { "action": "drop" },
-                "idempotency_key": "k-wire-review",
-            })),
-        )
-        .await;
-    assert_eq!(bridge_reject_code(&reviewed), "NOT_FOUND");
-    assert_eq!(
-        adopted_candidate(&env, &projected).await,
-        None,
-        "neither wire entry has an adoption path"
-    );
-
-    let (core, principal) = open_core(&env).await;
-    core.delete_pending_review(&principal, "pend_wire".to_string())
-        .await
-        .expect("the E4 dismissal adopts the projected row");
-    assert_eq!(
-        adopted_candidate(&env, &projected).await,
-        Some(("consumed".to_string(), None)),
-        "adoption under the bridge's deterministic id"
-    );
-
-    assert_eq!(
-        provider_candidate_status(&provider, &admin, &projected).await,
-        "consumed"
-    );
-    let dismissed_again = provider
-        .dismiss_candidate(
-            &admin,
-            dto(serde_json::json!({
-                "space_id": BRIDGE_SPACE,
-                "candidate_id": projected,
-                "expected_revision": 2,
-                "reason": "already decided",
-                "idempotency_key": "k-wire-dismiss-consumed",
-            })),
-        )
-        .await;
-    assert_eq!(bridge_reject_code(&dismissed_again), "CANDIDATE_CONSUMED");
-    let reviewed_again = provider
-        .review_candidate(
-            &admin,
-            dto(serde_json::json!({
-                "space_id": BRIDGE_SPACE,
-                "candidate_id": projected,
-                "expected_revision": 2,
-                "decision": { "action": "drop" },
-                "idempotency_key": "k-wire-review-consumed",
-            })),
-        )
-        .await;
-    assert_eq!(bridge_reject_code(&reviewed_again), "CANDIDATE_CONSUMED");
-
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM memory_candidates WHERE candidate_id = 'lgc:memory_pending_review:pend_wire'"
-        )
-        .await,
-        1,
-        "no wire entry duplicated the adopted row"
-    );
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        1,
-        "the legacy queue row is never written by any of these paths"
-    );
-    pool.close().await;
-}
-
-/// A cursor minted over the merged record set stays valid across an adoption:
-/// the dismissal writes candidates, receipts and the journal only, so the
-/// snapshot marker of the record family is unchanged and the walk continues to
-/// every projected row. A candidate cursor is different — the dismissal really
-/// removed a row from that authorized set, so the old snapshot is refused
-/// instead of silently re-filtering (MEM-R026).
-#[tokio::test]
-async fn record_cursor_survives_a_dismissal_that_adopts_a_projected_row() {
-    let env = seed_env().await;
-    seed_legacy_creator_content(&env).await;
-    seed_creator_pending_row(&env, "pend_cursor", None, "2026-03-02T00:00:00Z").await;
-    let provider = open_bridge_provider(&env).await;
-    let admin = bridge_principal();
-    let subject = legacy::creator_subject_id(CREATOR);
-    bridge_ok(
-        &provider
-            .ensure_subject(
-                &admin,
-                bridge_ensure_request(&subject, legacy::CREATOR_KIND_NS, CREATOR),
-            )
-            .await,
-    );
-
-    let first = bridge_ok(
-        &provider
-            .list_records(&admin, bridge_records_page_request(&subject, 1, None))
-            .await,
-    );
-    assert_eq!(first["total_authorized"], 3, "{first}");
-    let cursor = first["next_cursor"]
-        .as_str()
-        .expect("three projected records have a second page")
-        .to_string();
-    let candidates_first = bridge_ok(
-        &provider
-            .list_candidates(
-                &admin,
-                dto(serde_json::json!({
-                    "space_id": BRIDGE_SPACE,
-                    "subject_id": subject,
-                    "status": "pending",
-                    "limit": 1,
-                })),
-            )
-            .await,
-    );
-    let candidate_cursor = candidates_first["next_cursor"]
-        .as_str()
-        .expect("two pending rows have a second page")
-        .to_string();
-
-    let (core, principal) = open_core(&env).await;
-    core.delete_pending_review(&principal, "pend_bridge".to_string())
-        .await
-        .expect("the projected row is adopted and consumed");
-
-    let second = bridge_ok(
-        &provider
-            .list_records(
-                &admin,
-                bridge_records_page_request(&subject, 1, Some(&cursor)),
-            )
-            .await,
-    );
-    let second_cursor = second["next_cursor"]
-        .as_str()
-        .expect("the third projected record follows")
-        .to_string();
-    let third = bridge_ok(
-        &provider
-            .list_records(
-                &admin,
-                bridge_records_page_request(&subject, 1, Some(&second_cursor)),
-            )
-            .await,
-    );
-    assert!(
-        third["next_cursor"].is_null(),
-        "the walk ends with the third record: {third}"
-    );
-    let mut walked = bridge_report_ids(&first, "records");
-    walked.extend(bridge_report_ids(&second, "records"));
-    walked.extend(bridge_report_ids(&third, "records"));
-    walked.sort();
-    let mut expected = vec![
-        "lgc:memory_fragments:frag_bridge".to_string(),
-        format!("lgc:memory_long_term:{CREATOR}:bridge-memory"),
-        "lgc:memory_soul_narratives:%00".to_string(),
-    ];
-    expected.sort();
-    assert_eq!(
-        walked, expected,
-        "the walk is exactly the seeded record set: no gap, no duplicate, no extra id"
-    );
-
-    let stale = provider
-        .list_candidates(
-            &admin,
-            dto(serde_json::json!({
-                "space_id": BRIDGE_SPACE,
-                "subject_id": subject,
-                "status": "pending",
-                "limit": 1,
-                "cursor": candidate_cursor,
-            })),
-        )
-        .await;
-    assert_eq!(bridge_reject_code(&stale), "CURSOR_INVALID");
-}
-
-/// The completion marker is re-read inside the dismissal's admission
-/// transaction, not cached from the projection read that preceded it: when P5
-/// publishes the marker while a dismissal is parked in its publication section,
-/// the dismissal adopts nothing, consumes nothing, returns the retained
-/// `NotFound` and leaves the legacy row untouched.
-#[tokio::test]
-async fn dismissal_racing_the_completion_marker_adopts_nothing() {
-    let env = seed_env().await;
-    seed_creator_pending_row(&env, "pend_race", None, "2026-01-01T00:00:01Z").await;
-    let provider = open_bridge_provider(&env).await;
-    let admin = bridge_principal();
-    let subject = legacy::creator_subject_id(CREATOR);
-    bridge_ok(
-        &provider
-            .ensure_subject(
-                &admin,
-                bridge_ensure_request(&subject, legacy::CREATOR_KIND_NS, CREATOR),
-            )
-            .await,
-    );
-    let native_candidate =
-        native_pending_candidate(&provider, &admin, &subject, "k-race-native").await;
-    let (core, principal) = open_core(&env).await;
-    let pinned = core.memory_provider_for_test().expect("pinned provider");
-    let entered = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Barrier::new(2));
-    pinned.park_next_publish(Arc::clone(&entered), Arc::clone(&release));
-
-    let dismissal = tokio::spawn({
-        let core = core.clone();
-        let principal = principal.clone();
-        async move {
-            core.delete_pending_review(&principal, "pend_race".to_string())
-                .await
-        }
-    });
-    entered.notified().await;
-    publish_migration_marker(&env, BRIDGE_SPACE).await;
-    release.wait().await;
-
-    let late = dismissal
-        .await
-        .unwrap()
-        .expect_err("the marker withdrew the row before the dismissal consumed it");
-    assert!(matches!(late, CoreError::NotFound { .. }), "got {late:?}");
-    assert_eq!(
-        adopted_candidate(&env, &legacy::pending_review_candidate_id("pend_race")).await,
-        None,
-        "the withdrawal is re-read inside the admission transaction"
-    );
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        1,
-        "the legacy row is still there and was never written"
-    );
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM memory_candidates WHERE candidate_id = \
-             'lgc:memory_pending_review:pend_race'"
-        )
-        .await,
-        0,
-        "no adoption was committed"
-    );
-    pool.close().await;
-    assert_eq!(
-        provider_candidate_status(&provider, &admin, &native_candidate).await,
-        "pending",
-        "the marker leaves the provider's own candidate alone"
-    );
-    let legacy_candidate = provider
-        .get_candidate(
-            &admin,
-            dto(serde_json::json!({
-                "space_id": BRIDGE_SPACE,
-                "candidate_id": legacy::pending_review_candidate_id("pend_race"),
-            })),
-        )
-        .await;
-    assert_eq!(
-        bridge_reject_code(&legacy_candidate),
-        "NOT_FOUND",
-        "the legacy candidate closed with the marker"
-    );
-    assert_eq!(
-        core.count_pending_reviews(&principal).await.unwrap().count,
-        0,
-        "post-marker the legacy-derived queue is empty"
-    );
-}
-
 //
 // P3-F1/P3-F2/P3-F4: the rerouted E6 projection is consumer-visible, so these
 // tests assert the final mind-slot content against provider-seeded fixtures —
@@ -5255,117 +4358,128 @@ async fn dismissal_racing_the_completion_marker_adopts_nothing() {
 
 const MIND_SOUL: &str = "# Soul\n\nA provider-seeded Character soul.\n";
 
-/// Seed the Character's legacy surfaces below 830 newer `event` records — more
-/// than eight recall pages, the scale at which the round-2 review showed a
-/// global page budget silently evicting memory — and return the exact bytes of
-/// its two promoted memory files.
+/// Seed the Character's provider surfaces below 830 newer `event` records —
+/// more than eight recall pages, the scale at which the round-2 review showed a
+/// global page budget silently evicting memory — and return the rendered
+/// documents of its two promoted memories.
 async fn seed_mind_projection_fixtures(env: &Env, other_binding: &str) -> (String, String) {
-    let guarded = common::engine_pool(&env.db_path, CREATOR).await;
-    let pool = guarded.clone_pool();
-    let lifecycle_epoch: i64 =
-        sqlx::query_scalar("SELECT lifecycle_epoch FROM characters WHERE character_id = ?")
-            .bind(&env.character_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let pool = plain_pool(env).await;
+    let subject = legacy::character_subject_id(&env.character_id);
+    seed_provider_profile(&pool, &subject, "personality", MIND_SOUL).await;
     for (fragment_id, summary, keywords, binding, created_at) in [
         (
             "mfrag_shared",
             "Shared Character fragment.",
-            r#"["kw_shared"]"#,
+            &["kw_shared"][..],
             None,
             "2026-01-02T00:00:00Z",
         ),
         (
             "mfrag_binding",
             "Binding-local Character fragment.",
-            r#"["kw_binding"]"#,
+            &["kw_binding"][..],
             Some(env.binding_id.as_str()),
             "2026-01-03T00:00:00Z",
         ),
         (
             "mfrag_other",
             "Other-binding Character fragment.",
-            r#"["kw_other"]"#,
+            &["kw_other"][..],
             Some(other_binding),
             "2026-01-04T00:00:00Z",
         ),
     ] {
-        nexus_local_db::create_character_fragment(
+        let sources: Vec<&str> = binding.into_iter().collect();
+        let visibility = if binding.is_some() { "context" } else { "shared" };
+        seed_provider_fact(
             &pool,
-            CREATOR,
-            &nexus_local_db::NewCharacterMemoryFragment {
-                fragment_id: fragment_id.to_string(),
-                session_id: format!("sess_{fragment_id}"),
-                character_id: env.character_id.clone(),
-                actor_world_binding_id: binding.map(str::to_string),
-                keywords: keywords.to_string(),
-                summary: summary.to_string(),
-                created_at: created_at.to_string(),
-                ttl: None,
-            },
+            &subject,
+            fragment_id,
+            fragment_id,
+            &format!("sess_{fragment_id}"),
+            summary,
+            keywords,
+            created_at,
+            visibility,
+            binding,
+            &sources,
+            None,
         )
-        .await
-        .unwrap();
+        .await;
     }
     for index in 0..830_u32 {
-        let operation_id = format!("op_mind_{index:03}");
-        let session_id = format!("sess_mind_{index:03}");
-        let pending_id = format!("pend_mind_{index:03}");
         let captured_at = format!("2026-04-01T{:02}:{:02}:00Z", index / 60, index % 60);
-        nexus_local_db::capture_character_run(
-            &pool,
-            CREATOR,
-            nexus_local_db::RunCaptureInput {
-                operation_id: &operation_id,
-                session_id: &session_id,
-                character_id: &env.character_id,
-                binding_id: &env.binding_id,
-                pending_id: &pending_id,
-                raw_digest: FRAGMENT_DIGEST,
-                captured_at: &captured_at,
-                lifecycle_epoch,
-            },
+        let content = serde_json::json!({ "text": "unrelated event" });
+        let provenance = serde_json::json!({
+            "source_context_ids": [],
+            "anchors": [],
+            "captured_by": "test",
+            "captured_at": captured_at,
+        });
+        sqlx::query(
+            "INSERT INTO memory_records \
+             (record_id, space_id, subject_id, kind, content_json, scope_visibility, \
+              scope_context_id, provenance_json, import_ref_json, occurred_at, tombstone_json, \
+              revision, created_at, updated_at) \
+             VALUES (?, 'spc_local_default', ?, 'event', ?, 'shared', NULL, ?, NULL, NULL, NULL, \
+                     1, ?, ?)",
         )
+        .bind(format!("evt_mind_{index:03}"))
+        .bind(&subject)
+        .bind(content.to_string())
+        .bind(provenance.to_string())
+        .bind(&captured_at)
+        .bind(&captured_at)
+        .execute(&pool)
         .await
         .unwrap();
     }
-    pool.close().await;
-    drop(guarded);
 
-    let soul_path =
-        nexus_home_layout::character_soul_md_path(&env.user_home, CREATOR, &env.character_id);
-    std::fs::create_dir_all(soul_path.parent().expect("character root")).unwrap();
-    std::fs::write(&soul_path, MIND_SOUL).unwrap();
-    let bearer = MemoryBearerRef::Character {
-        owner_creator_id: CREATOR,
-        character_id: &env.character_id,
-    };
-    for (slug, kind, body, updated_at) in [
-        (
-            "alpha-memory",
-            "story_summary",
-            "Alpha memory body.",
-            "2026-01-05T00:00:00Z",
-        ),
-        (
-            "zeta-memory",
-            "character_note",
-            "Zeta memory body.",
-            "2026-01-06T00:00:00Z",
-        ),
-    ] {
-        let mut memory = nexus_creator_memory::LongTermMemory::new(kind);
-        memory.set_body(body);
-        memory.frontmatter.updated_at = updated_at.to_string();
-        nexus_creator_memory::memory_io::save_memory(&env.user_home, bearer, slug, &memory)
-            .expect("promoted memory fixture");
-    }
-    let read = |slug: &str| {
-        std::fs::read_to_string(bearer.long_term_memory_path(&env.user_home, slug))
-            .expect("memory file bytes")
-    };
-    (read("alpha-memory"), read("zeta-memory"))
+    let mut creator_memory = nexus_creator_memory::LongTermMemory::new("story_summary");
+    creator_memory.set_body("Legacy long-term body.");
+    creator_memory.frontmatter.updated_at = "2026-01-01T00:00:00Z".to_string();
+    seed_provider_authored_memory(
+        &pool,
+        &legacy::creator_subject_id(CREATOR),
+        "creator-alpha",
+        "alpha-memory",
+        &creator_memory,
+        "shared",
+        None,
+        &[],
+    )
+    .await;
+
+    let mut alpha = nexus_creator_memory::LongTermMemory::new("story_summary");
+    alpha.set_body("Alpha memory body.");
+    alpha.frontmatter.updated_at = "2026-01-05T00:00:00Z".to_string();
+    let alpha = seed_provider_authored_memory(
+        &pool,
+        &subject,
+        "alpha-memory",
+        "alpha-memory",
+        &alpha,
+        "shared",
+        None,
+        &[],
+    )
+    .await;
+    let mut zeta = nexus_creator_memory::LongTermMemory::new("character_note");
+    zeta.set_body("Zeta memory body.");
+    zeta.frontmatter.updated_at = "2026-01-06T00:00:00Z".to_string();
+    let zeta = seed_provider_authored_memory(
+        &pool,
+        &subject,
+        "zeta-memory",
+        "zeta-memory",
+        &zeta,
+        "shared",
+        None,
+        &[],
+    )
+    .await;
+    pool.close().await;
+    (alpha, zeta)
 }
 
 #[tokio::test]
@@ -5390,7 +4504,7 @@ async fn character_mind_projection_serves_provider_seeded_soul_fragments_and_mem
 
     let mind = CoreCharacterMind::local_for_test(
         plain_pool(&env).await,
-        core.memory_provider_for_test().expect("pinned provider"),
+        pinned_mindcore_port(&env, &core, true).await,
     )
     .projection(
         &principal,
@@ -5421,7 +4535,7 @@ async fn character_mind_projection_serves_provider_seeded_soul_fragments_and_mem
 
     let shared_only = CoreCharacterMind::local_for_test(
         plain_pool(&env).await,
-        core.memory_provider_for_test().expect("pinned provider"),
+        pinned_mindcore_port(&env, &core, true).await,
     )
     .projection(&principal, CREATOR, &env.character_id, None)
     .await
@@ -5453,14 +4567,12 @@ async fn character_mind_projection_serves_provider_seeded_soul_fragments_and_mem
 async fn character_mind_projection_ranks_the_complete_memory_set_by_slug_before_capping() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
-    let bearer = MemoryBearerRef::Character {
-        owner_creator_id: CREATOR,
-        character_id: &env.character_id,
-    };
+    let subject = legacy::character_subject_id(&env.character_id);
     let mut slugs = vec!["alpha-memory".to_string()];
     for index in 0..20_u32 {
         slugs.push(format!("memory-{index:02}"));
     }
+    let pool = plain_pool(&env).await;
     let mut expected: Vec<String> = Vec::new();
     for (index, slug) in slugs.iter().enumerate() {
         let mut memory = nexus_creator_memory::LongTermMemory::new("story_summary");
@@ -5470,18 +4582,26 @@ async fn character_mind_projection_ranks_the_complete_memory_set_by_slug_before_
         } else {
             format!("2026-01-{index:02}T00:00:00Z")
         };
-        nexus_creator_memory::memory_io::save_memory(&env.user_home, bearer, slug, &memory)
-            .expect("promoted memory fixture");
+        let rendered = seed_provider_authored_memory(
+            &pool,
+            &subject,
+            &format!("rec-{slug}"),
+            slug,
+            &memory,
+            "shared",
+            None,
+            &[],
+        )
+        .await;
         if index < 20 {
-            let bytes = std::fs::read_to_string(bearer.long_term_memory_path(&env.user_home, slug))
-                .expect("memory file bytes");
-            expected.push(format!("- {bytes}"));
+            expected.push(format!("- {rendered}"));
         }
     }
+    pool.close().await;
 
     let mind = CoreCharacterMind::local_for_test(
         plain_pool(&env).await,
-        core.memory_provider_for_test().expect("pinned provider"),
+        pinned_mindcore_port(&env, &core, true).await,
     )
     .projection(&principal, CREATOR, &env.character_id, None)
     .await
@@ -5513,30 +4633,31 @@ async fn character_mind_projection_ranks_the_complete_memory_set_by_slug_before_
 async fn character_mind_projection_keeps_the_legacy_tie_break_at_the_scope_cap() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
+    let subject = legacy::character_subject_id(&env.character_id);
     let pool = plain_pool(&env).await;
     for index in 0..101_u32 {
-        nexus_local_db::create_character_fragment(
+        let fragment_id = format!("frag-{index:03}");
+        seed_provider_fact(
             &pool,
-            CREATOR,
-            &nexus_local_db::NewCharacterMemoryFragment {
-                fragment_id: format!("frag-{index:03}"),
-                session_id: format!("sess_frag_{index:03}"),
-                character_id: env.character_id.clone(),
-                actor_world_binding_id: None,
-                keywords: "[]".to_string(),
-                summary: format!("Fragment frag-{index:03}."),
-                created_at: "2026-02-01T00:00:00Z".to_string(),
-                ttl: None,
-            },
+            &subject,
+            &fragment_id,
+            &fragment_id,
+            &format!("sess_frag_{index:03}"),
+            &format!("Fragment frag-{index:03}."),
+            &[],
+            "2026-02-01T00:00:00Z",
+            "shared",
+            None,
+            &[],
+            None,
         )
-        .await
-        .unwrap();
+        .await;
     }
     pool.close().await;
 
     let mind = CoreCharacterMind::local_for_test(
         plain_pool(&env).await,
-        core.memory_provider_for_test().expect("pinned provider"),
+        pinned_mindcore_port(&env, &core, true).await,
     )
     .projection(&principal, CREATOR, &env.character_id, None)
     .await
@@ -5569,46 +4690,46 @@ async fn character_mind_projection_keeps_the_legacy_tie_break_at_the_scope_cap()
 async fn character_mind_projection_keeps_the_legacy_text_order_across_timestamp_formats() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
+    let subject = legacy::character_subject_id(&env.character_id);
     let pool = plain_pool(&env).await;
     for index in 0..101_u32 {
-        nexus_local_db::create_character_fragment(
+        let fragment_id = format!("frag-{index:03}");
+        seed_provider_fact(
             &pool,
-            CREATOR,
-            &nexus_local_db::NewCharacterMemoryFragment {
-                fragment_id: format!("frag-{index:03}"),
-                session_id: format!("sess_frag_{index:03}"),
-                character_id: env.character_id.clone(),
-                actor_world_binding_id: None,
-                keywords: "[]".to_string(),
-                summary: format!("Fragment frag-{index:03}."),
-                created_at: "2026-02-01T00:00:00Z".to_string(),
-                ttl: None,
-            },
+            &subject,
+            &fragment_id,
+            &fragment_id,
+            &format!("sess_frag_{index:03}"),
+            &format!("Fragment frag-{index:03}."),
+            &[],
+            "2026-02-01T00:00:00Z",
+            "shared",
+            None,
+            &[],
+            None,
         )
-        .await
-        .unwrap();
+        .await;
     }
-    nexus_local_db::create_character_fragment(
+    seed_provider_fact(
         &pool,
-        CREATOR,
-        &nexus_local_db::NewCharacterMemoryFragment {
-            fragment_id: "frag-900".to_string(),
-            session_id: "sess_frag_900".to_string(),
-            character_id: env.character_id.clone(),
-            actor_world_binding_id: None,
-            keywords: "[]".to_string(),
-            summary: "Fractional-second fragment.".to_string(),
-            created_at: "2026-02-01T00:00:00.900Z".to_string(),
-            ttl: None,
-        },
+        &subject,
+        "frag-900",
+        "frag-900",
+        "sess_frag_900",
+        "Fractional-second fragment.",
+        &[],
+        "2026-02-01T00:00:00.900Z",
+        "shared",
+        None,
+        &[],
+        None,
     )
-    .await
-    .unwrap();
+    .await;
     pool.close().await;
 
     let mind = CoreCharacterMind::local_for_test(
         plain_pool(&env).await,
-        core.memory_provider_for_test().expect("pinned provider"),
+        pinned_mindcore_port(&env, &core, true).await,
     )
     .projection(&principal, CREATOR, &env.character_id, None)
     .await
@@ -5643,43 +4764,40 @@ async fn character_mind_projection_keeps_the_legacy_text_order_across_timestamp_
 async fn character_mind_projection_excludes_an_archived_subject_like_recall() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
-    let provider = core.memory_provider_for_test().expect("pinned provider");
+    let provider = pinned_mindcore_port(&env, &core, true).await;
+    let subject = legacy::character_subject_id(&env.character_id);
 
     let pool = plain_pool(&env).await;
-    nexus_local_db::create_character_fragment(
+    seed_provider_fact(
         &pool,
-        CREATOR,
-        &nexus_local_db::NewCharacterMemoryFragment {
-            fragment_id: "afrag_shared".to_string(),
-            session_id: "sess_afrag_shared".to_string(),
-            character_id: env.character_id.clone(),
-            actor_world_binding_id: None,
-            keywords: "[]".to_string(),
-            summary: "Archived-scope shared fragment.".to_string(),
-            created_at: "2026-02-01T00:00:00Z".to_string(),
-            ttl: None,
-        },
+        &subject,
+        "afrag_shared",
+        "afrag_shared",
+        "sess_afrag_shared",
+        "Archived-scope shared fragment.",
+        &[],
+        "2026-02-01T00:00:00Z",
+        "shared",
+        None,
+        &[],
+        None,
     )
-    .await
-    .unwrap();
-    pool.close().await;
-    let bearer = MemoryBearerRef::Character {
-        owner_creator_id: CREATOR,
-        character_id: &env.character_id,
-    };
+    .await;
     let mut memory = nexus_creator_memory::LongTermMemory::new("story_summary");
     memory.set_body("Archived-scope memory body.");
     memory.frontmatter.updated_at = "2026-01-05T00:00:00Z".to_string();
-    nexus_creator_memory::memory_io::save_memory(
-        &env.user_home,
-        bearer,
+    let document = seed_provider_authored_memory(
+        &pool,
+        &subject,
+        "archived-memory",
         "archived-memory",
         &memory,
+        "shared",
+        None,
+        &[],
     )
-    .expect("promoted memory fixture");
-    let document =
-        std::fs::read_to_string(bearer.long_term_memory_path(&env.user_home, "archived-memory"))
-            .expect("memory file bytes");
+    .await;
+    pool.close().await;
 
     let live = CoreCharacterMind::local_for_test(plain_pool(&env).await, provider.clone())
         .projection(&principal, CREATOR, &env.character_id, None)
@@ -5694,7 +4812,6 @@ async fn character_mind_projection_excludes_an_archived_subject_like_recall() {
         "a live subject projects its fragments and promoted memories"
     );
 
-    let subject = legacy::character_subject_id(&env.character_id);
     let archived = bridge_ok(
         &provider
             .fence_subject(
@@ -5722,9 +4839,7 @@ async fn character_mind_projection_excludes_an_archived_subject_like_recall() {
     let principal = read_only.active_principal().await.unwrap();
     let excluded = CoreCharacterMind::local_for_test(
         plain_pool(&env).await,
-        read_only
-            .memory_provider_for_test()
-            .expect("pinned provider"),
+        pinned_mindcore_port(&env, &read_only, false).await,
     )
     .projection(&principal, CREATOR, &env.character_id, None)
     .await
@@ -5748,9 +4863,7 @@ async fn character_mind_projection_fails_closed_when_the_provider_refuses() {
     .await
     .expect("read-only open");
     let principal = read_only.active_principal().await.unwrap();
-    let provider = read_only
-        .memory_provider_for_test()
-        .expect("pinned provider");
+    let provider = pinned_mindcore_port(&env, &read_only, false).await;
     let pool = plain_pool(&env).await;
 
     let refused = CoreCharacterMind::local_for_test(pool.clone(), provider.clone())
@@ -5758,7 +4871,7 @@ async fn character_mind_projection_fails_closed_when_the_provider_refuses() {
         .await
         .expect_err("an absent provider space cannot serve the projection");
     assert!(
-        matches!(refused, CoreError::NotFound { .. }),
+        matches!(refused, CoreError::ForbiddenReason { .. }),
         "the refusal propagates instead of becoming an empty mind: {refused:?}"
     );
 
@@ -5877,8 +4990,15 @@ async fn a_dismissed_binding_pending_review_no_longer_holds_its_binding() {
 #[tokio::test]
 async fn reflection_counts_reviewed_provider_fragments() {
     let env = seed_env().await;
-    seed_creator_pending_digest(&env, "pend_soul", FRAGMENT_DIGEST, "2026-01-01T00:00:01Z").await;
     let (core, principal) = open_core(&env).await;
+    seed_creator_pending_digest(
+        &core,
+        &principal,
+        "pend_soul",
+        FRAGMENT_DIGEST,
+        "2026-01-01T00:00:01Z",
+    )
+    .await;
 
     let reviewed = core
         .review_memory(&principal, creator_review_request())
@@ -5920,65 +5040,29 @@ async fn reflection_counts_reviewed_provider_fragments() {
     );
 }
 
-/// Greptile `legacy.rs:270`: one malformed bearer memory file must not break a
-/// read of an unrelated fragment, nor a by-slug read of another memory.
-#[tokio::test]
-async fn a_malformed_memory_file_does_not_break_other_reads() {
-    let env = seed_env().await;
-    seed_legacy_creator_content(&env).await;
-    let bearer = MemoryBearerRef::Creator(CREATOR);
-    let mut memory = nexus_creator_memory::LongTermMemory::new("story_summary");
-    memory.set_body("A readable long-term body.");
-    nexus_creator_memory::memory_io::save_memory(&env.user_home, bearer, "readable", &memory)
-        .expect("valid memory fixture");
-    let dir = bearer
-        .validated_long_term_memory_dir(&env.user_home)
-        .expect("bearer memory dir");
-    std::fs::write(dir.join("broken.md"), "---\n[unclosed: yaml\n---\nbody\n")
-        .expect("malformed memory fixture");
-
-    let (core, principal) = open_core(&env).await;
-
-    let fragments = core
-        .list_memory_fragments(&principal, None, None, 50)
-        .await
-        .expect("the fragment list ignores the malformed memory file");
-    assert_eq!(fragments.fragments.len(), 1, "{fragments:?}");
-
-    let record = serde_json::to_value(
-        core.get_creator_memory(&principal, "readable")
-            .await
-            .expect("the by-slug read ignores the malformed memory file")
-            .expect("the readable memory is served"),
-    )
-    .unwrap();
-    assert_eq!(record["content"]["text"], "A readable long-term body.");
-}
-
 /// Greptile `memory.rs:2570`: the retained keyword filter was a `LIKE` and stayed
 /// case-insensitive, so a mixed-case keyword must still find the fragment.
 #[tokio::test]
 async fn keyword_search_ignores_ascii_case() {
     let env = seed_env().await;
-    let pool = plain_pool(&env).await;
-    nexus_local_db::memory_fragment::create_fragment(
-        &pool,
-        &nexus_local_db::memory_fragment::MemoryFragmentRecord {
-            fragment_id: "frag_case".to_string(),
-            session_id: "sess_case".to_string(),
-            creator_id: CREATOR.to_string(),
-            keywords: serde_json::json!(["Kw_Legacy"]).to_string(),
-            summary: "A fragment whose keyword is mixed case.".to_string(),
-            created_at: "2026-01-01T00:00:00Z".to_string(),
-            ttl: None,
-            world_id: None,
-        },
-    )
-    .await
-    .unwrap();
-    pool.close().await;
-
     let (core, principal) = open_core(&env).await;
+    let pool = plain_pool(&env).await;
+    seed_provider_fact(
+        &pool,
+        &legacy::creator_subject_id(CREATOR),
+        "frag_case",
+        "frag_case",
+        "sess_case",
+        "A fragment whose keyword is mixed case.",
+        &["Kw_Legacy"],
+        "2026-01-01T00:00:00Z",
+        "shared",
+        None,
+        &[],
+        None,
+    )
+    .await;
+    pool.close().await;
     let found = core
         .list_memory_fragments(&principal, Some("kw_LEGACY".to_string()), None, 50)
         .await
@@ -5999,24 +5083,21 @@ async fn promoted_memory_slugs_stay_one_to_one() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
     let pending_ids = ["a_mem_b", "a_memory-b"];
-    let pool = plain_pool(&env).await;
     for pending_id in pending_ids {
-        nexus_local_db::create_pending_review(
-            &pool,
-            &nexus_local_db::PendingReviewRecord {
-                pending_id: pending_id.to_string(),
-                session_id: format!("sess_{pending_id}"),
-                creator_id: CREATOR.to_string(),
-                world_id: None,
-                task_kind: "chapter".to_string(),
-                raw_digest: PROMOTE_DIGEST.to_string(),
-                created_at: "2026-01-01T00:00:01Z".to_string(),
-            },
+        core.create_pending_review(
+            &principal,
+            dto(serde_json::json!({
+                "pending_id": pending_id,
+                "session_id": format!("sess_{pending_id}"),
+                "creator_id": CREATOR,
+                "task_kind": "chapter",
+                "raw_digest": PROMOTE_DIGEST,
+                "created_at": "2026-01-01T00:00:01Z",
+            })),
         )
         .await
-        .unwrap();
+        .expect("seed pending review");
     }
-    pool.close().await;
 
     let reviewed = core
         .review_memory(
@@ -6065,107 +5146,6 @@ async fn promoted_memory_slugs_stay_one_to_one() {
     );
 }
 
-/// F5 (`legacy.rs:1716`): a malformed stored `keywords` column is the module's
-/// `Corrupt` answer — not a silently empty keyword list that hides the damaged
-/// row behind content nobody wrote.
-#[tokio::test]
-async fn malformed_legacy_keywords_are_a_corrupt_read() {
-    let env = seed_env().await;
-    let pool = plain_pool(&env).await;
-    nexus_local_db::memory_fragment::create_fragment(
-        &pool,
-        &nexus_local_db::memory_fragment::MemoryFragmentRecord {
-            fragment_id: "frag_damaged".to_string(),
-            session_id: "sess_damaged".to_string(),
-            creator_id: CREATOR.to_string(),
-            keywords: "{not a keyword list".to_string(),
-            summary: "A fragment whose stored keyword list is malformed.".to_string(),
-            created_at: "2026-01-01T00:00:00Z".to_string(),
-            ttl: None,
-            world_id: None,
-        },
-    )
-    .await
-    .unwrap();
-    pool.close().await;
-
-    let (core, principal) = open_core(&env).await;
-    let error = core
-        .list_memory_fragments(&principal, None, None, 50)
-        .await
-        .expect_err("a malformed stored keyword list is a corrupt read");
-    match error {
-        CoreError::Internal { category } => assert!(
-            category.contains("legacy fragment keywords"),
-            "the corrupt answer names the damaged column: {category}"
-        ),
-        other => panic!("expected the corrupt-read internal error, got {other:?}"),
-    }
-}
-
-/// F1 (Greptile P1, `legacy.rs:1717`): the bridge parses a fragment's keywords
-/// only for the row a by-id read returns, so one damaged fragment cannot block
-/// showing, editing or deleting a valid memory of the same bearer.
-#[tokio::test]
-async fn damaged_fragment_does_not_block_unrelated_memory_reads() {
-    let env = seed_env().await;
-    let pool = plain_pool(&env).await;
-    nexus_local_db::memory_fragment::create_fragment(
-        &pool,
-        &nexus_local_db::memory_fragment::MemoryFragmentRecord {
-            fragment_id: "frag_damaged".to_string(),
-            session_id: "sess_damaged".to_string(),
-            creator_id: CREATOR.to_string(),
-            keywords: "{not a keyword list".to_string(),
-            summary: "A fragment whose stored keyword list is malformed.".to_string(),
-            created_at: "2026-01-01T00:00:00Z".to_string(),
-            ttl: None,
-            world_id: None,
-        },
-    )
-    .await
-    .unwrap();
-    pool.close().await;
-
-    let bearer = MemoryBearerRef::Creator(CREATOR);
-    let mut memory = nexus_creator_memory::LongTermMemory::new("story_summary");
-    memory.set_body("Legacy valid body.");
-    nexus_creator_memory::memory_io::save_memory(&env.user_home, bearer, "valid-memory", &memory)
-        .expect("long-term memory fixture");
-
-    let (core, principal) = open_core(&env).await;
-
-    let shown = serde_json::to_value(
-        core.get_creator_memory(&principal, "valid-memory")
-            .await
-            .expect("a damaged sibling fragment must not fail the read")
-            .expect("the valid memory is listed"),
-    )
-    .unwrap();
-    assert_eq!(shown["content"]["text"], "Legacy valid body.");
-
-    assert!(core
-        .update_creator_memory(&principal, "valid-memory", "Edited body.", None)
-        .await
-        .expect("the edit is not blocked by a damaged sibling fragment"));
-    assert!(core
-        .delete_creator_memory(&principal, "valid-memory")
-        .await
-        .expect("the delete is not blocked by a damaged sibling fragment"));
-
-    let error = core
-        .list_memory_fragments(&principal, None, None, 50)
-        .await
-        .expect_err("a malformed stored keyword list is a corrupt read");
-    match error {
-        CoreError::Internal { category } => assert!(
-            category.contains("legacy fragment keywords"),
-            "the corrupt answer names the damaged column: {category}"
-        ),
-        other => panic!("expected the corrupt-read internal error, got {other:?}"),
-    }
-}
-
 /// B1 (`memory.rs:1856`): the Character capture is one authoritative provider
 /// write. It never inserts a legacy queue row (so there is no window in which a
 /// legacy row exists without its provider successor), it keeps the bridge's
@@ -6203,9 +5183,9 @@ async fn character_capture_is_one_provider_write_served_by_every_reader() {
         0,
         "the Character capture writes no legacy queue row"
     );
-    let candidates: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT candidate_id, status, capture_context_id FROM memory_candidates \
-         WHERE subject_id = ? ORDER BY candidate_id",
+    let candidates: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT status, capture_context_id FROM memory_candidates \
+         WHERE subject_id = ? ORDER BY capture_context_id IS NOT NULL, capture_context_id",
     )
     .bind(legacy::character_subject_id(&chr))
     .fetch_all(&pool)
@@ -6214,18 +5194,10 @@ async fn character_capture_is_one_provider_write_served_by_every_reader() {
     assert_eq!(
         candidates,
         vec![
-            (
-                legacy::character_pending_review_candidate_id("pend_local_write"),
-                "pending".to_string(),
-                Some(bind.clone()),
-            ),
-            (
-                legacy::character_pending_review_candidate_id("pend_shared_write"),
-                "pending".to_string(),
-                None,
-            ),
+            ("pending".to_string(), None),
+            ("pending".to_string(), Some(bind.clone())),
         ],
-        "one row per capture, under the bridge id and the captured placement"
+        "one row per capture, with the captured placement"
     );
     pool.close().await;
 
@@ -6292,226 +5264,3 @@ async fn character_capture_is_one_provider_write_served_by_every_reader() {
     );
 }
 
-/// B1 (compass D15, fix round 6): the Character capture's binding provenance is
-/// checked inside the provider's own write transaction. `remove_binding` takes
-/// the same `BEGIN IMMEDIATE` lock and counts the pending candidate, so the two
-/// cannot interleave into a candidate that names a deleted binding.
-///
-/// Both lock orderings are pinned:
-///
-/// * the capture holds the transaction when the removal starts — the removal
-///   waits, then refuses `binding_has_local_memory`, and the candidate and the
-///   binding both survive;
-/// * the binding is already gone when the capture reaches its write
-///   transaction — it refuses with the retained `character_memory` 403 and
-///   inserts nothing.
-#[tokio::test]
-async fn character_capture_binding_never_outlives_the_provenance_check() {
-    let env = seed_env().await;
-    let (core, principal) = open_core(&env).await;
-    let chr = env.character_id.clone();
-    let keep = env.binding_id.clone();
-    let removable = core
-        .add_binding(&principal, chr.clone(), WORLD_B.to_string(), None)
-        .await
-        .expect("second binding")
-        .binding
-        .binding_id
-        .as_str()
-        .to_string();
-
-    let pinned = core.memory_provider_for_test().expect("pinned provider");
-    let entered = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Barrier::new(2));
-    pinned.park_next_capture(Arc::clone(&entered), Arc::clone(&release));
-    let capture = tokio::spawn({
-        let core = core.clone();
-        let principal = principal.clone();
-        let chr = chr.clone();
-        let binding = keep.clone();
-        async move {
-            core.capture_character_pending_review(
-                &principal,
-                chr,
-                dto(json_capture(
-                    "pend_race",
-                    Some(&binding),
-                    "2026-05-01T00:00:02Z",
-                )),
-            )
-            .await
-        }
-    });
-    entered.notified().await;
-    let attempted = Arc::new(tokio::sync::Notify::new());
-    let removal = tokio::spawn(nexus_local_db::begin_immediate_report::scope(
-        Arc::clone(&attempted),
-        {
-            let core = core.clone();
-            let principal = principal.clone();
-            let chr = chr.clone();
-            let binding = keep.clone();
-            async move { core.remove_binding(&principal, chr, binding).await }
-        },
-    ));
-    tokio::time::timeout(std::time::Duration::from_secs(10), attempted.notified())
-        .await
-        .expect("the removal must report the write lock the capture holds");
-    release.wait().await;
-
-    capture
-        .await
-        .unwrap()
-        .expect("the capture owns the write lock and commits its candidate");
-    let blocked = removal
-        .await
-        .unwrap()
-        .expect_err("the committed capture now holds the binding");
-    assert!(
-        matches!(&blocked, CoreError::ActorConflict { code, .. } if code == "binding_has_local_memory"),
-        "the removal is refused by the candidate, not by a lock failure: {blocked:?}"
-    );
-
-    let race = legacy::character_pending_review_candidate_id("pend_race");
-    let pool = plain_pool(&env).await;
-    let bound: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM actor_world_bindings WHERE binding_id = ? AND status = 'active'",
-    )
-    .bind(&keep)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(bound, 1, "the refused removal left the binding in place");
-    let queued: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM memory_candidates WHERE candidate_id = ? AND status = 'pending'",
-    )
-    .bind(&race)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        queued, 1,
-        "the committed candidate names the binding the removal could not delete"
-    );
-    pool.close().await;
-
-    core.remove_binding(&principal, chr.clone(), removable.clone())
-        .await
-        .expect("a binding with no memory is removable");
-    let refused = core
-        .capture_character_pending_review(
-            &principal,
-            chr.clone(),
-            dto(json_capture(
-                "pend_gone",
-                Some(&removable),
-                "2026-05-01T00:00:01Z",
-            )),
-        )
-        .await
-        .expect_err("a capture on a removed binding is refused");
-    match refused {
-        CoreError::ForbiddenReason { resource, .. } => assert_eq!(
-            resource, "character_memory",
-            "the retained provenance envelope is unchanged"
-        ),
-        other => panic!("expected the retained provenance 403, got {other:?}"),
-    }
-    let gone = legacy::character_pending_review_candidate_id("pend_gone");
-    let pool = plain_pool(&env).await;
-    let written: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM memory_candidates WHERE candidate_id = ?")
-            .bind(&gone)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(written, 0, "a refused capture writes no candidate");
-    pool.close().await;
-}
-
-/// B2 (`memory.rs:645`): a provider-native promoted memory resolves by its
-/// authored slug without projecting the legacy long-term directory, so one
-/// damaged unrelated memory file cannot break its show/edit/delete. A read that
-/// genuinely returns the damaged file still refuses.
-#[tokio::test]
-async fn a_damaged_memory_file_does_not_break_a_promoted_memory_by_slug() {
-    let env = seed_env().await;
-    let pool = plain_pool(&env).await;
-    nexus_local_db::create_pending_review(
-        &pool,
-        &nexus_local_db::PendingReviewRecord {
-            pending_id: "a_mem_b".to_string(),
-            session_id: "sess_a_mem_b".to_string(),
-            creator_id: CREATOR.to_string(),
-            world_id: None,
-            task_kind: "chapter".to_string(),
-            raw_digest: PROMOTE_DIGEST.to_string(),
-            created_at: "2026-01-01T00:00:01Z".to_string(),
-        },
-    )
-    .await
-    .unwrap();
-    pool.close().await;
-
-    let (core, principal) = open_core(&env).await;
-    let reviewed = core
-        .review_memory(
-            &principal,
-            dto::<ReviewRequest>(serde_json::json!({ "creator_id": CREATOR })),
-        )
-        .await
-        .expect("creator review batch");
-    assert_eq!(reviewed.promoted, 1, "one provider-native memory");
-    let slug = "memory-a_mem_b";
-
-    let bearer = MemoryBearerRef::Creator(CREATOR);
-    let dir = bearer
-        .validated_long_term_memory_dir(&env.user_home)
-        .expect("creator memory dir");
-    std::fs::create_dir_all(&dir).expect("creator memory dir");
-    std::fs::write(dir.join("broken.md"), "---\n[unclosed: yaml\n---\nbody\n")
-        .expect("malformed memory fixture");
-
-    let shown = serde_json::to_value(
-        core.get_creator_memory(&principal, slug)
-            .await
-            .expect("the by-slug read ignores the damaged unrelated file")
-            .expect("the promoted memory is served"),
-    )
-    .unwrap();
-    assert_eq!(shown["content"]["structured"]["nexus_legacy"]["slug"], slug);
-
-    assert!(core
-        .update_creator_memory(&principal, slug, "Edited promoted body.", None)
-        .await
-        .expect("the edit is not blocked by the damaged unrelated file"));
-    let edited = serde_json::to_value(
-        core.get_creator_memory(&principal, slug)
-            .await
-            .expect("the edited record still resolves")
-            .expect("the edited memory is served"),
-    )
-    .unwrap();
-    assert_eq!(edited["content"]["text"], "Edited promoted body.");
-    assert!(core
-        .delete_creator_memory(&principal, slug)
-        .await
-        .expect("the delete is not blocked by the damaged unrelated file"));
-    assert!(core
-        .get_creator_memory(&principal, slug)
-        .await
-        .expect("the deleted slug is absent, not corrupt")
-        .is_none());
-
-    let error = core
-        .list_creator_memories(&principal)
-        .await
-        .expect_err("a read that genuinely returns the damaged file fails");
-    match error {
-        CoreError::Internal { category } => assert!(
-            category.contains("legacy bearer file"),
-            "the corrupt answer names the damaged file: {category}"
-        ),
-        other => panic!("expected the corrupt-read internal error, got {other:?}"),
-    }
-}

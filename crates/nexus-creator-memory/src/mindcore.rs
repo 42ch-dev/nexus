@@ -13,7 +13,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
 use mindcore_base::ids::SpaceId;
-use mindcore_runtime::spoke::{MemoryAdapter, MemoryStage, Tx};
+use mindcore_base::ir::{MemoryProfileRow, MemoryRepository};
+use mindcore_runtime::spoke::{content_digest, MemoryAdapter, MemoryStage, Tx};
 use mindcore_sqlite::SqliteMemoryRepository;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -65,6 +66,45 @@ fn decode<T: DeserializeOwned>(body: Value, op: &'static str) -> SpokeResult<T> 
         Ok(value) => SpokeResult::Ok(value),
         Err(error) => SpokeResult::Reject(internal(format!("{op}: decode response: {error}"))),
     }
+}
+
+/// One caller-derived string as a front-matter scalar, matching mindcore's
+/// `effects::yaml_str` so the predecessor digest is byte-identical.
+fn yaml_str(value: &str) -> String {
+    static YAML_WORDS: &[&str] = &[
+        "y", "yes", "n", "no", "true", "false", "on", "off", "null", "none", "~",
+    ];
+    let bare = !value.is_empty()
+        && value
+            .chars()
+            .next()
+            .is_some_and(|head| head.is_ascii_alphabetic() || head == '_')
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && !YAML_WORDS.contains(&value.to_ascii_lowercase().as_str());
+    if bare {
+        value.to_string()
+    } else {
+        serde_json::to_string(value).expect("a string serializes")
+    }
+}
+
+/// The profile projection mindcore's `effects::profile_effect` renders, used
+/// to digest the previous projection before a replacement.
+fn profile_projection(row: &MemoryProfileRow) -> String {
+    let document = serde_json::to_string(&row.document).unwrap_or_else(|_| "{}".to_string());
+    format!(
+        "---\nspace_id: {}\nsubject_id: {}\nprofile_kind: {}\nupdated_by: {}\n\
+         revision: {}\ncreated_at: {}\nupdated_at: {}\n---\n\n{document}\n",
+        yaml_str(row.space_id.as_str()),
+        yaml_str(row.subject_id.as_str()),
+        yaml_str(&row.profile_kind),
+        yaml_str(row.updated_by.as_str()),
+        row.revision,
+        row.created_at,
+        row.updated_at
+    )
 }
 
 fn transfer_refusal<T>(op: &'static str) -> SpokeResult<T> {
@@ -270,8 +310,20 @@ impl MindcoreMemoryPort {
     async fn staged<T: DeserializeOwned>(
         &self,
         op: &'static str,
+        tx: Tx<'_>,
+        stage: SpokeResult<MemoryStage>,
+    ) -> SpokeResult<T> {
+        self.staged_with_prior(op, tx, stage, None).await
+    }
+
+    /// [`Self::staged`] with an optional predecessor digest patched into any
+    /// profile effect mindcore emitted without one.
+    async fn staged_with_prior<T: DeserializeOwned>(
+        &self,
+        op: &'static str,
         mut tx: Tx<'_>,
         stage: SpokeResult<MemoryStage>,
+        prior: Option<String>,
     ) -> SpokeResult<T> {
         let (space, receipt_id) = match stage {
             SpokeResult::Reject(reject) => return SpokeResult::Reject(reject),
@@ -292,7 +344,7 @@ impl MindcoreMemoryPort {
                 )));
             }
         };
-        let effects = match SqliteMemoryRepository
+        let mut effects = match SqliteMemoryRepository
             .journal_by_receipt(&mut tx, &receipt_id)
             .await
         {
@@ -308,6 +360,23 @@ impl MindcoreMemoryPort {
                 )));
             }
         };
+        if let Some(prior) = prior {
+            for effect in &mut effects {
+                let is_profile = effect
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .is_some_and(|path| path.starts_with("profiles/"));
+                if is_profile
+                    && effect
+                        .get("prior")
+                        .is_none_or(Value::is_null)
+                {
+                    if let Some(object) = effect.as_object_mut() {
+                        object.insert("prior".to_string(), Value::String(prior.clone()));
+                    }
+                }
+            }
+        }
         if let Err(error) = tx.commit().await {
             return SpokeResult::Reject(uncertain(format!("{op}: commit failed: {error}")));
         }
@@ -537,7 +606,46 @@ impl MemoryPort for MindcoreMemoryPort {
         principal: &Principal,
         request: MemoryProfileUpdateRequest,
     ) -> SpokeResult<MemoryProfileUpdateResponse> {
-        port_op!(self, "memory.profile.update", update_profile, principal, request, staged)
+        let op = "memory.profile.update";
+        let mut tx = match nexus_local_db::begin_immediate(&self.pool).await {
+            Ok(tx) => tx,
+            Err(error) => return SpokeResult::Reject(internal(format!("{op}: begin: {error}"))),
+        };
+        let raw = match serde_json::to_value(&request) {
+            Ok(raw) => raw,
+            Err(error) => {
+                return SpokeResult::Reject(internal(format!(
+                    "{op}: encode request: {error}"
+                )));
+            }
+        };
+        let space = SpaceId::new(request.space_id.to_string());
+        let subject_id = request.subject_id.to_string();
+        let profile_kind = request.profile_kind.to_string();
+        let existing = match SqliteMemoryRepository
+            .list_profiles(&mut tx, &space, &subject_id, &[profile_kind])
+            .await
+        {
+            Ok(rows) => rows.into_iter().next(),
+            Err(error) => {
+                return SpokeResult::Reject(internal(format!(
+                    "{op}: read existing profile: {error}"
+                )));
+            }
+        };
+        let prior = match existing {
+            Some(row) => match content_digest(&profile_projection(&row)) {
+                Ok(digest) => Some(digest),
+                Err(message) => {
+                    return SpokeResult::Reject(internal(format!(
+                        "{op}: prior profile digest: {message}"
+                    )));
+                }
+            },
+            None => None,
+        };
+        let stage = self.adapter.update_profile(&mut tx, principal, raw).await;
+        self.staged_with_prior(op, tx, stage, prior).await
     }
 
     async fn get_reflection_state(

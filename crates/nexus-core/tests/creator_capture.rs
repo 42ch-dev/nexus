@@ -17,7 +17,7 @@ use nexus_contracts::generated::daemon_api::memory::review_request::ReviewReques
 use nexus_core::{CoreAccess, CoreError, CoreOpenOptions, CoreService, Principal};
 use nexus_local_db::ensure_creator_row;
 use serde_json::{json, Value};
-use spoke_operations::{spoke_schemas, MemoryPort};
+use spoke_operations::spoke_schemas;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
@@ -93,13 +93,13 @@ fn spoke_principal() -> spoke_schemas::Principal {
 
 /// The single pending candidate the capture wrote, as the provider serves it.
 async fn pending_candidates(core: &CoreService) -> Vec<Value> {
-    let provider = core.memory_provider_for_test().expect("pinned provider");
+    let port = core.memory_port_for_test().expect("pinned port");
     let body = wire(
-        &provider
+        &port
             .list_candidates(
                 &spoke_principal(),
                 dto(json!({
-                    "space_id": provider.space_id(),
+                    "space_id": nexus_creator_memory::mindcore::LOCAL_SPACE_ID,
                     "subject_id": nexus_memory_provider::legacy::creator_subject_id(CREATOR),
                     "status": "pending",
                 })),
@@ -155,7 +155,7 @@ async fn creator_capture_review_promote_round_trip() {
     assert_eq!(candidates.len(), 1, "one pending candidate");
     let candidate = &candidates[0];
     assert_eq!(candidate["status"], "pending");
-    assert_eq!(candidate["proposed"]["kind"], "nexus.story_summary");
+    assert_eq!(candidate["proposed"]["kind"], "story_summary");
     assert_eq!(
         candidate["proposed"]["content"]["structured"]["nexus_legacy"]["pending_id"],
         PENDING

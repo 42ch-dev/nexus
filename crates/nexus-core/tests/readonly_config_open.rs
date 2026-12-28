@@ -20,6 +20,7 @@ use nexus_core::{
     CoreAccess, CoreError, CoreHomeService, CoreOpenOptions, CoreService, MemoryProviderSelection,
     RemoteMemoryProviderSelection,
 };
+use spoke_operations::{spoke_schemas, SpokeResult};
 use tempfile::TempDir;
 
 const CREATOR: &str = "ctr_readonly0000000000000000000000";
@@ -78,6 +79,27 @@ const fn remote_refusal_code() -> &'static str {
     {
         "memory_remote_disabled"
     }
+}
+
+fn spoke_principal() -> spoke_schemas::Principal {
+    serde_json::from_value(serde_json::json!({ "principal_id": CREATOR, "extensions": {} }))
+        .expect("wire-valid principal")
+}
+
+/// Probe a write through the pinned port: `Ok` would mean the open is
+/// writable, a refusal proves the read-only access reached the binding.
+async fn probe_write(core: &CoreService) -> SpokeResult<spoke_schemas::MemorySubjectsEnsureResponse> {
+    core.memory_port_for_test()
+        .expect("the local default is pinned")
+        .ensure_subject(
+            &spoke_principal(),
+            serde_json::from_value(serde_json::json!({
+                "space_id": nexus_creator_memory::mindcore::LOCAL_SPACE_ID,
+                "subject_id": "sbj_readonly_probe",
+            }))
+            .expect("wire-valid request"),
+        )
+        .await
 }
 
 fn assert_remote_open_refusal(error: &CoreError) {
@@ -208,11 +230,8 @@ async fn a_local_readonly_open_does_not_require_a_writable_home() {
     drop(sealed);
 
     let core = opened.expect("a read-only open must not need home writes");
-    let provider = core
-        .memory_provider_for_test()
-        .expect("the local default is pinned");
     assert!(
-        !provider.is_writable(),
+        matches!(probe_write(&core).await, SpokeResult::Reject(_)),
         "a read-only open pins a read-only provider"
     );
     core.close().await.expect("close");
@@ -261,11 +280,8 @@ async fn an_explicit_override_never_reads_the_provider_table_on_a_read_only_home
     drop(sealed);
 
     let core = opened.expect("the explicit override does not read the malformed table");
-    let provider = core
-        .memory_provider_for_test()
-        .expect("the explicit local selection is pinned");
     assert!(
-        !provider.is_writable(),
+        matches!(probe_write(&core).await, SpokeResult::Reject(_)),
         "the override keeps the read-only access"
     );
     core.close().await.expect("close");
@@ -322,10 +338,7 @@ async fn a_provider_selection_publish_never_exposes_a_partial_document() {
         .await
         .expect("the published local default opens");
     assert!(
-        !core
-            .memory_provider_for_test()
-            .expect("local provider")
-            .is_writable(),
+        matches!(probe_write(&core).await, SpokeResult::Reject(_)),
         "a read-only open pins a read-only provider"
     );
     core.close().await.expect("close");
