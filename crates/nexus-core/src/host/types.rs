@@ -1205,12 +1205,26 @@ pub struct HostSession {
     pub created_at: chrono::DateTime<chrono::Utc>,
     /// Active operation ID (if in Busy/Cancelling state).
     pub active_op_id: Option<HostOperationId>,
+    /// Every live operation ID on this session. With
+    /// `max_ops_per_session > 1` a session can carry more than the single
+    /// `active_op_id`; consumers that authorize or report per-operation
+    /// state must match this set.
+    #[serde(default)]
+    pub active_op_ids: Vec<HostOperationId>,
     /// Negotiated capabilities for this session.
     pub negotiated_capabilities: CapabilityDescriptor,
     /// Verified owner metadata.
     pub owner: SessionOwner,
     /// Opaque owned-process identity captured at launch.
     pub process_identity: Option<OwnedProcessIdentity>,
+}
+
+impl HostSession {
+    /// Whether `op_id` is one of this session's live operations.
+    #[must_use]
+    pub fn has_active_op(&self, op_id: &HostOperationId) -> bool {
+        self.active_op_ids.contains(op_id) || self.active_op_id.as_ref() == Some(op_id)
+    }
 }
 
 #[cfg(test)]

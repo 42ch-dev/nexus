@@ -494,19 +494,45 @@ pub(crate) fn resolve_executable_in_dirs(
     if command.contains('/') || command.contains('\\') {
         return None;
     }
+    let suffix_candidates = suffix_candidates(command, extensions);
     for dir in dirs {
         if let Some(resolved) = canonicalize_executable(&dir.join(command)) {
             return Some(resolved);
         }
-        for extension in extensions {
-            if let Some(resolved) =
-                canonicalize_executable(&dir.join(format!("{command}{extension}")))
-            {
+        for candidate in &suffix_candidates {
+            if let Some(resolved) = canonicalize_executable(&dir.join(candidate)) {
                 return Some(resolved);
             }
         }
     }
     None
+}
+
+/// PATHEXT matching is case-insensitive on Windows; on a case-sensitive
+/// filesystem try the as-given, lower-case and upper-case forms of both the
+/// command and each suffix (e.g. `tool.cmd` for `tool` + `.CMD`).
+fn suffix_candidates(command: &str, extensions: &[String]) -> Vec<String> {
+    let bases = [
+        command.to_string(),
+        command.to_lowercase(),
+        command.to_uppercase(),
+    ];
+    let mut candidates = Vec::new();
+    for base in &bases {
+        for extension in extensions {
+            for suffix in [
+                extension.clone(),
+                extension.to_lowercase(),
+                extension.to_uppercase(),
+            ] {
+                let name = format!("{base}{suffix}");
+                if !candidates.contains(&name) {
+                    candidates.push(name);
+                }
+            }
+        }
+    }
+    candidates
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -619,6 +645,10 @@ pub struct HostHandle {
     port: Arc<dyn ProviderPort>,
     registry: ActorSessionRegistry,
     authority: Arc<AuthorityState>,
+    /// Serializes `reload_host` swaps across every clone of this authority so
+    /// two overlapping reloads cannot both shut down the same incumbent and
+    /// drop a fresh runtime without reclaiming it.
+    reload: Arc<AsyncMutex<()>>,
 }
 
 impl CoreService {
@@ -682,6 +712,7 @@ impl CoreService {
             port,
             registry: ActorSessionRegistry::new(),
             authority: Arc::new(AuthorityState::new()),
+            reload: Arc::new(AsyncMutex::new(())),
         })
     }
 
@@ -741,6 +772,7 @@ impl CoreService {
             port,
             registry: ActorSessionRegistry::new(),
             authority: Arc::new(AuthorityState::new()),
+            reload: Arc::new(AsyncMutex::new(())),
         })
     }
 }
@@ -983,16 +1015,42 @@ impl HostHandle {
     /// Returns the same rejections [`start_host_runtime`] produces; a failed
     /// reload leaves the incumbent runtime in place.
     pub async fn reload_host(&self, config: HostStartConfig) -> HostResult<()> {
+        let _reload = self.reload.lock().await;
         let runtime = start_host_runtime(config).await?;
+        self.publish_reload(runtime).await
+    }
+
+    /// Swap an already-started replacement runtime in after the incumbent's
+    /// shutdown is confirmed. Callers hold the reload mutex.
+    async fn publish_reload(&self, runtime: Arc<dyn HostRuntime>) -> HostResult<()> {
         let previous = self.host.current();
         if let Err(err) = previous.shutdown().await {
             // The incumbent stays published until its reclaim is confirmed;
-            // the fresh, never-published runtime is reclaimed and dropped.
-            let _ = runtime.shutdown().await;
+            // the fresh, never-published runtime is reclaimed before it is
+            // dropped so no session process escapes the reclaim proof.
+            if let Err(fresh_err) = runtime.shutdown().await {
+                return Err(HostError::cleanup_unconfirmed(format!(
+                    "replacement runtime cleanup unconfirmed after incumbent shutdown failure: \
+                     {fresh_err} (incumbent: {err})"
+                )));
+            }
             return Err(err);
         }
         self.host.replace(runtime);
         Ok(())
+    }
+
+    /// Test-only: drive a reload with a caller-supplied runtime so a
+    /// concurrency test can observe the losing fresh runtime's shutdown.
+    ///
+    /// # Errors
+    ///
+    /// Returns the incumbent's shutdown refusal when its reclaim is not
+    /// confirmed (the incumbent stays published).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub async fn reload_host_with_runtime(&self, runtime: Arc<dyn HostRuntime>) -> HostResult<()> {
+        let _reload = self.reload.lock().await;
+        self.publish_reload(runtime).await
     }
 
     /// The owner-scoped authoritative outcome of one Character operation.
@@ -1886,7 +1944,7 @@ impl HostHandle {
                     let op_id = HostOperationId(uuid);
                     let native = self.sorted_sessions().await?;
                     if let Some(session) = native.iter().find(|s| {
-                        s.state.active_op_id() == Some(&op_id)
+                        s.has_active_op(&op_id)
                             && self
                                 .registry
                                 .stored_session_owner(&s.id)
@@ -1896,7 +1954,7 @@ impl HostHandle {
                             operation: Some(NexusAgentHostOperationResponse {
                                 operation_id: op_id.to_string(),
                                 session_id: session.id.to_string(),
-                                status: operation_status_wire(&session.state, &op_id).to_string(),
+                                status: operation_status_for_session(session, &op_id).to_string(),
                                 capture: None,
                             }),
                             health: None,
@@ -2721,6 +2779,21 @@ pub fn operation_status_wire(state: &SessionState, op_id: &HostOperationId) -> &
     }
 }
 
+/// Operation status for a session that may carry more than one live
+/// operation: any live id on a busy/cancelling session is `running` /
+/// `cancelling`, not only the single id carried by [`SessionState`].
+#[must_use]
+pub fn operation_status_for_session(
+    session: &RegistryHostSession,
+    op_id: &HostOperationId,
+) -> &'static str {
+    match &session.state {
+        SessionState::Busy(_) if session.has_active_op(op_id) => "running",
+        SessionState::Cancelling(_) if session.has_active_op(op_id) => "cancelling",
+        _ => operation_status_wire(&session.state, op_id),
+    }
+}
+
 struct PendingItem {
     wire: NexusProviderHostEvent,
     bytes: usize,
@@ -3454,17 +3527,25 @@ mod scan_tests {
     fn executable_resolution_applies_pathext_suffixes() {
         let dir = tempfile::tempdir().expect("tempdir");
         let candidate = dir.path().join("tool.cmd");
+        let upper = dir.path().join("OTHER.CMD");
         std::fs::write(&candidate, "stub executable").expect("write fixture");
+        std::fs::write(&upper, "stub executable").expect("write fixture");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
+            for path in [&candidate, &upper] {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+                    .expect("chmod");
+            }
         }
         let dirs = vec![dir.path().to_path_buf()];
         assert_eq!(
             resolve_executable_in_dirs("tool", &dirs, &[".CMD".to_string()]),
             Some(std::fs::canonicalize(&candidate).expect("canonical fixture"))
+        );
+        assert_eq!(
+            resolve_executable_in_dirs("other", &dirs, &[".cmd".to_string()]),
+            Some(std::fs::canonicalize(&upper).expect("canonical fixture"))
         );
         assert_eq!(resolve_executable_in_dirs("tool", &dirs, &[]), None);
     }

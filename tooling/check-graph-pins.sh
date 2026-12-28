@@ -27,8 +27,8 @@
 #     deepseek-harness-sdk exactly one version (transitive through agents-hub;
 #                             no direct Nexus manifest edge)
 #     agent-client-protocol exactly one version  (via agents-hub's `acp`
-#                             feature), resolved feature set the EMPTY default
-#                             (`feats=[default]`). SDK opt-in contract: the
+#                             feature), resolved feature set EMPTY
+#                             (`feats=[]`). SDK opt-in contract: the
 #                             pin enables no opt-in capability feature, so its
 #                             native transports stay out of the graph —
 #                             async-process (SDK `process`) and blocking

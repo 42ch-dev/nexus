@@ -1669,6 +1669,147 @@ async fn attached_host_failed_open_releases_the_shared_admission() {
     assert!(matches!(err, CoreError::OwnerBusy), "single owner: {err:?}");
 }
 
+/// Overlapping reloads are serialized: the second waits behind the first,
+/// shuts down the first replacement it would otherwise drop, and exactly one
+/// runtime survives.
+#[tokio::test]
+async fn reload_host_serializes_overlapping_swaps_and_reclaims_the_loser() {
+    let env = seed_env().await;
+    let (core, _principal) = open_core(&env).await;
+    let incumbent = control_provider(true, 0, false);
+    let slot = HostRuntimeSlot::new(incumbent.clone());
+    let handle = core
+        .attach_host_slot(slot.clone(), CountingPort::new())
+        .expect("an attached slot is admitted");
+    let incumbent_dyn: Arc<dyn HostRuntime> = incumbent.clone();
+    let first = control_provider(true, 0, false);
+    let second = control_provider(true, 0, false);
+    let first_dyn: Arc<dyn HostRuntime> = first.clone();
+    let second_dyn: Arc<dyn HostRuntime> = second.clone();
+
+    incumbent.shutdown_park.store(true, Ordering::SeqCst);
+    first.shutdown_park.store(true, Ordering::SeqCst);
+    let mut reload_a = tokio::spawn({
+        let handle = handle.clone();
+        let runtime: Arc<dyn HostRuntime> = first.clone();
+        async move { handle.reload_host_with_runtime(runtime).await }
+    });
+    wait_until(
+        || incumbent.shutdown_started.load(Ordering::SeqCst),
+        "incumbent shutdown to start",
+    )
+    .await;
+    let mut reload_b = tokio::spawn({
+        let handle = handle.clone();
+        let runtime: Arc<dyn HostRuntime> = second.clone();
+        async move { handle.reload_host_with_runtime(runtime).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(
+        Arc::ptr_eq(&slot.current(), &incumbent_dyn),
+        "the second reload waits behind the first instead of shutting down the incumbent"
+    );
+    assert_eq!(
+        second.shutdowns(),
+        0,
+        "the second reload has not touched any runtime while the first holds the lock"
+    );
+
+    incumbent.shutdown_gate.notify_one();
+    wait_until(
+        || first.shutdown_started.load(Ordering::SeqCst),
+        "the first fresh runtime shutdown to start",
+    )
+    .await;
+    assert!(
+        Arc::ptr_eq(&slot.current(), &first_dyn),
+        "the first replacement is published before the second shuts it down"
+    );
+    assert_eq!(incumbent.shutdowns(), 1, "the incumbent was shut down once");
+    first.shutdown_gate.notify_one();
+    (&mut reload_a)
+        .await
+        .expect("first reload joins")
+        .expect("first reload succeeds");
+    (&mut reload_b)
+        .await
+        .expect("second reload joins")
+        .expect("second reload succeeds");
+    assert!(
+        Arc::ptr_eq(&slot.current(), &second_dyn),
+        "exactly one runtime survives"
+    );
+    assert_eq!(
+        first.shutdowns(),
+        1,
+        "the losing fresh runtime was shut down before being dropped"
+    );
+    assert_eq!(
+        second.shutdowns(),
+        0,
+        "the surviving runtime was never shut down"
+    );
+}
+
+/// `GetOperation` resolves every live operation on a session, including the
+/// non-first ids a multi-op session can carry.
+#[tokio::test]
+async fn get_operation_matches_every_active_operation_on_a_session() {
+    let env = seed_env().await;
+    let provider = control_provider(true, 0, false);
+    let (_core, principal, _manager, handle, session_id) =
+        control_fixture(&env, Arc::clone(&provider)).await;
+    let first = HostOperationId::new();
+    let second = HostOperationId::new();
+    {
+        let mut sessions = provider.sessions.lock();
+        let session = sessions.get_mut(&session_id).expect("control session");
+        session.state = SessionState::Busy(first.clone());
+        session.active_op_id = Some(first.clone());
+        session.active_op_ids = vec![first.clone(), second.clone()];
+        drop(sessions);
+    }
+
+    for op_id in [&first, &second] {
+        let response = handle
+            .query(
+                &principal,
+                serde_json::from_value(serde_json::json!({
+                    "query": "get_operation",
+                    "operation_id": op_id.to_string(),
+                }))
+                .expect("query payload"),
+            )
+            .await
+            .expect("an active operation resolves");
+        let operation = response.operation.expect("operation payload");
+        assert_eq!(operation.operation_id, op_id.to_string());
+        assert_eq!(operation.session_id, session_id.to_string());
+        assert_eq!(operation.status, "running");
+    }
+
+    let listed = handle
+        .query(
+            &principal,
+            serde_json::from_value(serde_json::json!({ "query": "list_sessions" }))
+                .expect("list payload"),
+        )
+        .await
+        .expect("sessions list");
+    let session = listed
+        .sessions
+        .expect("session list")
+        .items
+        .into_iter()
+        .find(|row| row.session_id == session_id.to_string())
+        .expect("control session row");
+    assert_eq!(
+        session.state,
+        format!("{:?}", SessionState::Busy(first.clone()))
+    );
+    assert_eq!(session.active_op_id, Some(first.to_string()));
+}
+
 /// `reload_host` never publishes the replacement runtime before the incumbent's
 /// shutdown is confirmed: concurrent readers keep observing the incumbent while
 /// reclaim is pending and after reclaim fails, and only a confirmed shutdown
@@ -2315,6 +2456,7 @@ impl HostRuntime for ControlProvider {
             state: SessionState::Ready,
             created_at: chrono::Utc::now(),
             active_op_id: None,
+            active_op_ids: Vec::new(),
             negotiated_capabilities: self.negotiated_capabilities(),
             owner: request.owner,
             process_identity: None,
@@ -2408,6 +2550,7 @@ impl HostRuntime for ControlProvider {
 
     async fn shutdown(&self) -> HostResult<()> {
         self.shutdown_started.store(true, Ordering::SeqCst);
+        self.shutdowns.fetch_add(1, Ordering::SeqCst);
         if self.shutdown_park.load(Ordering::SeqCst) {
             self.shutdown_gate.notified().await;
         }

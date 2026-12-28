@@ -161,7 +161,9 @@ def log(entry):
 
 
 def send(obj):
-    sys.stdout.write(json.dumps(obj) + "\n")
+    # Raw UTF-8 JSON: a 384 KiB update must stay below the client's 1 MiB
+    # stdout-line bound instead of inflating past it via \uXXXX escapes.
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 
 
@@ -216,6 +218,8 @@ def await_prompt_gate():
 
 def main():
     global _descendant
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     if INVALID_STOP_REASON is not None:
         # Fail setup loudly: an unrecognized stop reason would otherwise be
         # answered as a successful turn and hide the test's own typo.

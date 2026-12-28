@@ -147,7 +147,7 @@ impl HostProviderPort {
             .map_err(|err| host_error_to_core_error(&err))?;
         if let Some(session) = sessions
             .iter()
-            .find(|session| session.active_op_id.as_ref() == Some(&op_id))
+            .find(|session| session.has_active_op(&op_id))
         {
             if !session.negotiated_capabilities.cancellation {
                 return Err(CoreError {
@@ -328,6 +328,7 @@ mod tests {
                 state: SessionState::Ready,
                 created_at: chrono::Utc::now(),
                 active_op_id: None,
+                active_op_ids: Vec::new(),
                 negotiated_capabilities: CapabilityDescriptor::acp_full(),
                 owner: request.owner,
                 process_identity: None,
@@ -556,6 +557,46 @@ mod tests {
             assert_eq!(err.http_status, Some(404));
             assert_eq!(err.message, "provider missing-provider not registered");
         }
+    }
+
+    #[tokio::test]
+    async fn cancel_capability_check_matches_every_active_operation_id() {
+        let runtime = Arc::new(FakeRuntime::new());
+        let op1 = HostOperationId::new();
+        let op2 = HostOperationId::new();
+        let session_id = HostSessionId::new();
+        runtime
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(HostSession {
+                id: session_id.clone(),
+                provider_id: ProviderId::new(PROVIDER),
+                state: SessionState::Busy(op1.clone()),
+                created_at: chrono::Utc::now(),
+                active_op_id: Some(op1.clone()),
+                active_op_ids: vec![op1, op2.clone()],
+                negotiated_capabilities: CapabilityDescriptor {
+                    cancellation: false,
+                    ..CapabilityDescriptor::acp_full()
+                },
+                owner: owner(),
+                process_identity: None,
+            });
+        let port = port(runtime.clone());
+        let err = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Cancel,
+                operation_id: Some(op2.to_string()),
+                payload: serde_json::Map::new(),
+                request_id: "r-cancel".to_string(),
+                session_id: Some(session_id.to_string()),
+            })
+            .await
+            .expect_err("a non-cancellable session refuses every active operation");
+        assert_eq!(err.code, CoreErrorCode::NotSupported);
+        assert_eq!(runtime.cancel_calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

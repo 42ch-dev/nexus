@@ -271,6 +271,7 @@ impl HostRuntime for ParkedHost {
             state: SessionState::Ready,
             created_at: chrono::Utc::now(),
             active_op_id: None,
+            active_op_ids: Vec::new(),
             negotiated_capabilities: CapabilityDescriptor::native_cli_limited(),
             owner: request.owner,
             process_identity: None,

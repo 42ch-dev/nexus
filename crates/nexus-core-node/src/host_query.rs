@@ -14,7 +14,7 @@ use nexus_contracts::core_host_query_response::{
     NexusAgentHostSessionListResponse, NexusAgentHostSessionResponse, NexusPaginationInfo,
 };
 use nexus_contracts::CoreHostQuery;
-use nexus_core::host::operation_status_wire;
+use nexus_core::host::operation_status_for_session;
 use nexus_core::host::types::{HostOperationId, HostSessionId};
 use nexus_core::{CoreError, HostHandle, Principal};
 use uuid::Uuid;
@@ -398,33 +398,30 @@ pub async fn dispatch_host_query(
             if let Ok(uuid) = Uuid::parse_str(raw) {
                 let op_id = HostOperationId(uuid);
                 let native = native_session_rows(&authority, &principal, None).await?;
-                if native
-                    .iter()
-                    .any(|row| row.active_op_id.as_deref() == Some(raw))
-                {
-                    let sessions = authority
-                        .runtime()
-                        .list_sessions()
-                        .await
-                        .map_err(core_error::open_reason_from_host)?;
-                    if let Some(session) = sessions
-                        .iter()
-                        .find(|s| s.state.active_op_id() == Some(&op_id))
-                    {
-                        return Ok(CoreHostQueryResponse {
-                            operation: Some(NexusAgentHostOperationResponse {
-                                operation_id: op_id.to_string(),
-                                session_id: session.id.to_string(),
-                                status: operation_status_wire(&session.state, &op_id).to_string(),
-                                capture: None,
-                            }),
-                            health: None,
-                            catalog: None,
-                            sessions: None,
-                            session: None,
-                            scan: None,
-                        });
-                    }
+                let sessions = authority
+                    .runtime()
+                    .list_sessions()
+                    .await
+                    .map_err(core_error::open_reason_from_host)?;
+                if let Some(session) = sessions.iter().find(|session| {
+                    session.has_active_op(&op_id)
+                        && native
+                            .iter()
+                            .any(|row| row.session_id == session.id.to_string())
+                }) {
+                    return Ok(CoreHostQueryResponse {
+                        operation: Some(NexusAgentHostOperationResponse {
+                            operation_id: op_id.to_string(),
+                            session_id: session.id.to_string(),
+                            status: operation_status_for_session(session, &op_id).to_string(),
+                            capture: None,
+                        }),
+                        health: None,
+                        catalog: None,
+                        sessions: None,
+                        session: None,
+                        scan: None,
+                    });
                 }
             }
             if let Some(op) = state.with_js_state(|s| s.operation(raw)).flatten() {

@@ -78,6 +78,7 @@ The retained `ProviderHostEvent` schema is narrower than `agents-hub`'s turn sur
 | `StopReason::EndTurn` | `OpFinished(EndTurn)` | none |
 | `StopReason::MaxTurns` | `OpFinished(MaxTurnRequests)` | closest retained finish reason |
 | `StopReason::Cancelled` | `OpFinished(Cancelled)` | none |
+| ACP `max_tokens` / `refusal` (both mapped by `agents-hub 0.5.2` to post-dispatch `Refused(Unsupported)`) | `OpFinished(MaxTokens)` | 0.5.2 limitation: the two stop reasons are indistinguishable at the Nexus boundary; reported as the incomplete `max_tokens` row, never fabricated as success |
 | unrecognized future stop reason | `OpFailed(provider_error)` | fail-closed, never fabricated as success |
 | `TurnOutcome::usage` | dropped | retained wire event has no usage field |
 | `HostContentBlock::ResourceLink` in prompt content | dropped | only `Text` blocks are forwarded to the agentic turn (joined with `\n`); `ResourceLink` has no forwarded form in this wiring |

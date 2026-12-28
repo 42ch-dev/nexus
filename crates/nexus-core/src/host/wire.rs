@@ -219,6 +219,19 @@ impl WireTurn {
         }
         let event = match result {
             Ok(outcome) => outcome_to_wire(&self.session_id, &self.op_id, outcome),
+            // agents-hub 0.5.2 maps the ACP `max_tokens` and `refusal` stop
+            // reasons to `Refused(Unsupported)` after the prompt is dispatched
+            // (`acp/shared/mod.rs` `map_stop`). The retained contract classifies
+            // those stop reasons as `incomplete`, never `failed`; without a
+            // distinguishing signal the lossy mapping reports the `max_tokens`
+            // incomplete row rather than fabricating success.
+            Err(refused) if refused.code == Refusal::Unsupported && refused.prompt_dispatched => {
+                ProviderHostEvent::OpFinished(ProviderHostEventOpFinished {
+                    session_id: self.session_id.clone(),
+                    op_id: self.op_id.clone(),
+                    reason: ProviderHostEventFinishReason::MaxTokens,
+                })
+            }
             Err(refused) => refusal_to_wire(&self.session_id, &self.op_id, &refused),
         };
         self.terminal = true;
@@ -402,6 +415,31 @@ mod tests {
                 assert_eq!(event.error_message, "deadline");
             }
             other => panic!("expected OpFailed(timeout), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn post_dispatch_unsupported_stop_maps_to_incomplete_max_tokens() {
+        let mut turn = WireTurn::new(SESSION, OP);
+        let refused = Refused::new(Refusal::Unsupported, "capability not supported")
+            .with_prompt_dispatched(true);
+        match turn.finish(Err(refused)).expect("terminal") {
+            ProviderHostEvent::OpFinished(event) => {
+                assert!(matches!(
+                    event.reason,
+                    ProviderHostEventFinishReason::MaxTokens
+                ));
+            }
+            other => panic!("expected OpFinished(MaxTokens), got {other:?}"),
+        }
+
+        let mut pre_dispatch = WireTurn::new(SESSION, OP);
+        let refused = Refused::new(Refusal::Unsupported, "unsupported content");
+        match pre_dispatch.finish(Err(refused)).expect("terminal") {
+            ProviderHostEvent::OpFailed(event) => {
+                assert_eq!(event.error_category, "provider_error");
+            }
+            other => panic!("expected OpFailed(provider_error), got {other:?}"),
         }
     }
 

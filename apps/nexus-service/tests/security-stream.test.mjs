@@ -1439,12 +1439,15 @@ describe('security-stream (P4-T2)', () => {
       // only row allowed to keep a successful transcript; `mirror: null` marks
       // the row whose terminal may not reach the transport lane at all (the
       // JSON-RPC prompt failure tears the transport down), where only "never a
-      // success" is asserted.
+      // success" is asserted. agents-hub 0.5.2 maps ACP `max_tokens` and
+      // `refusal` to the identical post-dispatch `Refused(Unsupported)`, so
+      // Nexus reports the spec-preserving incomplete/`max_tokens` outcome
+      // (never success) and cannot distinguish refusal.
       const rows = [
         { provider: 'mock-acp-end-turn', terminal: 'OpFinished', reason: 'end_turn', run: 'succeeded', finish: 'end_turn', mirror: 'finished', successful: true },
         { provider: 'mock-acp-max-tokens', terminal: 'OpFinished', reason: 'max_tokens', run: 'incomplete', finish: 'max_tokens', mirror: 'incomplete', successful: false },
         { provider: 'mock-acp-max-turn-requests', terminal: 'OpFinished', reason: 'max_turn_requests', run: 'incomplete', finish: 'max_turn_requests', mirror: 'incomplete', successful: false },
-        { provider: 'mock-acp-refusal', terminal: 'OpFailed', run: 'failed', finish: null, mirror: 'failed', successful: false },
+        { provider: 'mock-acp-refusal', terminal: 'OpFinished', reason: 'max_tokens', run: 'incomplete', finish: 'max_tokens', mirror: 'incomplete', successful: false },
         { provider: 'mock-acp-prompt-error', terminal: 'OpFailed', run: 'failed', finish: null, mirror: null, successful: false },
         { provider: 'mock-acp-cancelled', terminal: 'OpFinished', reason: 'cancelled', run: 'cancelled', finish: 'cancelled', mirror: 'cancelled', successful: false },
       ];

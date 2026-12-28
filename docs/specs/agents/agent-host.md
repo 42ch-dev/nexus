@@ -104,6 +104,7 @@ Nexus remains ACP Client and the host is not an ACP Server. CLI-only `nexus42 ac
    - `ToolCallUpdate` → `ToolCallUpdate` (only `output` maps to `content`; status, `is_error`, `exit_code` and `diff` are dropped);
    - `Status` → `Status` (`info` level; the active session id);
    - `StopReason::EndTurn` → `OpFinished(EndTurn)`; `StopReason::MaxTurns` → `OpFinished(MaxTurnRequests)`; `StopReason::Cancelled` → `OpFinished(Cancelled)`;
+   - ACP `max_tokens` and `refusal` are both mapped by `agents-hub 0.5.2` to post-dispatch `Refused(Unsupported)`; the two stop reasons are indistinguishable at the Nexus boundary, so both map to `OpFinished(MaxTokens)` (incomplete, never fabricated as success);
    - `Err(Refused)` → `OpFailed` with a retained closed `error_category` token and a 512-byte-bounded message;
    - unrecognized future frames are dropped, and unrecognized stop reasons map to `OpFailed` rather than fabricated success;
    - `TurnOutcome::usage` is dropped because the retained wire event has no usage field;

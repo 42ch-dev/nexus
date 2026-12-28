@@ -34,9 +34,9 @@ Behavior knobs (env vars):
   runtime mid-turn wait for that marker first, which keeps the death out
   of the window where `session/prompt` is still pending (that failure is
   also `Error::TransportClosed`, and is indistinguishable downstream).
-- SHUTDOWN_DELAY_MS=<ms>  delay the `shutdown` reply, so the provider's
-  close-wait timeout fires while the retained cleanup owner still runs
-  (unconfirmed-close lifecycle arm).
+- SHUTDOWN_DELAY_MS=<ms>  delay the `shutdown` reply and ignore SIGTERM for
+  the same arm, so a forced process-tree reclaim must wait out its term
+  grace and escalate to SIGKILL (unconfirmed-close lifecycle arm).
 - SHUTDOWN_GATE_FILE=<path>  HOLD the `shutdown` reply of a SEALED spawn
   (`--patch` present) until this path exists, so a caller-side deadline
   can be held to expire while the sealed close is still in flight on a
@@ -65,6 +65,7 @@ Behavior knobs (env vars):
 
 import json
 import os
+import signal
 import sys
 import time
 
@@ -309,6 +310,22 @@ def handle_request(req):
 
 def main():
     log_spawn()
+    if "--dump-config" in sys.argv:
+        # agents-hub's DSH driver resolves the default provider/model through
+        # `--profile sdk --dump-config` when a session has no explicit model.
+        sys.stdout.write(
+            "- id: agent-default-model\n"
+            "  name: '@deepseek-ai/dsh-agent-default-model'\n"
+            "  config:\n"
+            "    provider: mock-provider\n"
+            "    model: mock-model\n"
+        )
+        sys.stdout.flush()
+        return
+    if int(os.environ.get("SHUTDOWN_DELAY_MS", "0")) > 0 and hasattr(signal, "SIGTERM"):
+        # The unconfirmed-close arm must survive the host's first reclaim
+        # signal so the close budget expires before the forced escalation.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     for line in sys.stdin:
         line = line.strip()
         if not line:

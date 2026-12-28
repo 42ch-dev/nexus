@@ -34,7 +34,7 @@ use async_trait::async_trait;
 use nexus_contracts::generated::core::ProviderHostEvent;
 #[cfg(test)]
 use nexus_contracts::{CoreCloseReport, CoreCloseReportState};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use super::discovery;
 use super::types::{
@@ -124,15 +124,27 @@ pub(crate) const fn fail_closed_decision(
     }
 }
 
+/// Outcome of a session's retained close owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CloseOutcome {
+    /// Cleanup was confirmed; the session may be removed.
+    Confirmed,
+    /// Cleanup could not be confirmed; the session stays retained.
+    Unconfirmed { retryable: bool, detail: String },
+}
+
 /// One live session entry in the runtime registry.
 struct SessionEntry {
     provider_id: ProviderId,
     owner: SessionOwner,
     session: Arc<dyn Session>,
     capabilities: CapabilityDescriptor,
-    active_ops: usize,
-    active_op: Option<HostOperationId>,
+    /// Every live operation on this session, in admission order.
+    active_ops: Vec<HostOperationId>,
     closing: bool,
+    /// The session's one retained close owner; shared across caller timeouts
+    /// so a timed-out waiter never cancels an in-flight reclaim.
+    close: Option<watch::Receiver<Option<CloseOutcome>>>,
 }
 
 #[derive(Default)]
@@ -534,9 +546,9 @@ impl HubRuntime {
             owner: owner.clone(),
             session,
             capabilities: capabilities.clone(),
-            active_ops: 0,
-            active_op: None,
+            active_ops: Vec::new(),
             closing: false,
+            close: None,
         };
         self.lock_state().entries.insert(session_id.clone(), entry);
         Ok(HostSession {
@@ -545,6 +557,7 @@ impl HubRuntime {
             state: SessionState::Ready,
             created_at: chrono::Utc::now(),
             active_op_id: None,
+            active_op_ids: Vec::new(),
             negotiated_capabilities: capabilities,
             owner: owner.clone(),
             process_identity: None,
@@ -633,13 +646,12 @@ impl HubRuntime {
                     "session {session_id} is closing"
                 )));
             }
-            if entry.active_ops >= max_ops {
+            if entry.active_ops.len() >= max_ops {
                 return Err(HostError::policy_denied(format!(
                     "session {session_id} op limit reached ({max_ops})"
                 )));
             }
-            entry.active_ops += 1;
-            entry.active_op = Some(op_id.clone());
+            entry.active_ops.push(op_id.clone());
             let provider_id = entry.provider_id.clone();
             (Arc::clone(&entry.session), provider_id)
         };
@@ -700,6 +712,12 @@ impl HubRuntime {
     /// (with new operations rejected) and reports `unconfirmed`; calling
     /// [`Self::close_session`] again retries cleanup.
     ///
+    /// The close itself runs as ONE retained owner per session and every
+    /// caller waits at most the configured `shutdown_ms` budget: a waiter that
+    /// times out reports `unconfirmed` WITHOUT cancelling the in-flight
+    /// reclaim, so a retry observes the same shared completion (the retained
+    /// cleanup-ownership contract).
+    ///
     /// # Errors
     ///
     /// Returns an error only when the session id is unknown.
@@ -707,31 +725,68 @@ impl HubRuntime {
         &self,
         session_id: &HostSessionId,
     ) -> HostResult<CleanupResult> {
-        let session = self.session_handle(session_id)?;
-        {
+        let mut rx = {
             let mut state = self.lock_state();
-            if let Some(entry) = state.entries.get_mut(session_id) {
-                entry.closing = true;
-            }
-        }
-        let state = match session.close().await {
-            Ok(proof) if reclaim_confirmed(&proof) => {
+            let entry = state
+                .entries
+                .get_mut(session_id)
+                .ok_or_else(|| HostError::internal(format!("unknown session {session_id}")))?;
+            entry.closing = true;
+            let rx = if let Some(rx) = entry.close.as_ref() {
+                rx.clone()
+            } else {
+                let session = Arc::clone(&entry.session);
+                let (tx, rx) = watch::channel(None);
+                tokio::spawn(async move {
+                    let outcome = close_outcome(session).await;
+                    let _ = tx.send(Some(outcome));
+                });
+                entry.close = Some(rx.clone());
+                rx
+            };
+            drop(state);
+            rx
+        };
+        let waited = tokio::time::timeout(self.config.timeouts.shutdown_duration(), async {
+            rx.wait_for(Option::is_some)
+                .await
+                .ok()
+                .and_then(|value| (*value).clone())
+                .unwrap_or_else(|| CloseOutcome::Unconfirmed {
+                    retryable: true,
+                    detail: "close owner ended without a result".to_owned(),
+                })
+        })
+        .await;
+        let state = match waited {
+            Ok(CloseOutcome::Confirmed) => {
                 self.lock_state().entries.remove(session_id);
                 ReclaimState::Confirmed
             }
-            Ok(proof) => ReclaimState::Unconfirmed {
+            Ok(CloseOutcome::Unconfirmed { retryable, detail }) => {
+                self.clear_completed_close(session_id);
+                ReclaimState::Unconfirmed { retryable, detail }
+            }
+            Err(_) => ReclaimState::Unconfirmed {
                 retryable: true,
-                detail: reclaim_unconfirmed_detail(&proof),
-            },
-            Err(refused) => ReclaimState::Unconfirmed {
-                retryable: !matches!(refused.code, Refusal::HandleClosed),
-                detail: discovery::safe_refusal_message(&refused),
+                detail: "close was not confirmed within the shutdown budget".to_owned(),
             },
         };
         Ok(CleanupResult {
             session_id: session_id.clone(),
             state,
         })
+    }
+
+    /// Drop a completed close owner after an observed unconfirmed result so a
+    /// later close retries `Session::close`; an in-flight owner is retained.
+    fn clear_completed_close(&self, session_id: &HostSessionId) {
+        let mut state = self.lock_state();
+        if let Some(entry) = state.entries.get_mut(session_id) {
+            if entry.close.as_ref().is_some_and(|rx| rx.borrow().is_some()) {
+                entry.close = None;
+            }
+        }
     }
 
     /// Attempt to close every retained session, returning one cleanup result
@@ -758,9 +813,9 @@ impl HubRuntime {
                 owner,
                 session,
                 capabilities,
-                active_ops: 0,
-                active_op: None,
+                active_ops: Vec::new(),
                 closing: false,
+                close: None,
             },
         );
         session_id
@@ -884,7 +939,11 @@ impl HostRuntime for HubRuntime {
         Ok(HostHealth {
             running: true,
             active_sessions: state.entries.len(),
-            active_operations: state.entries.values().map(|entry| entry.active_ops).sum(),
+            active_operations: state
+                .entries
+                .values()
+                .map(|entry| entry.active_ops.len())
+                .sum(),
         })
     }
 
@@ -926,13 +985,14 @@ impl HostRuntime for HubRuntime {
                 provider_id: entry.provider_id.clone(),
                 state: if entry.closing {
                     SessionState::Stopping
-                } else if let Some(op_id) = &entry.active_op {
+                } else if let Some(op_id) = entry.active_ops.first() {
                     SessionState::Busy(op_id.clone())
                 } else {
                     SessionState::Ready
                 },
                 created_at: chrono::Utc::now(),
-                active_op_id: entry.active_op.clone(),
+                active_op_id: entry.active_ops.first().cloned(),
+                active_op_ids: entry.active_ops.clone(),
                 negotiated_capabilities: entry.capabilities.clone(),
                 owner: entry.owner.clone(),
                 process_identity: None,
@@ -1022,10 +1082,7 @@ impl Drop for ActiveOpGuard {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.operations.remove(&self.op_id);
         if let Some(entry) = state.entries.get_mut(&self.session_id) {
-            entry.active_ops = entry.active_ops.saturating_sub(1);
-            if entry.active_op.as_ref() == Some(&self.op_id) {
-                entry.active_op = None;
-            }
+            entry.active_ops.retain(|op_id| op_id != &self.op_id);
         }
     }
 }
@@ -1253,6 +1310,20 @@ fn invalidate_catalog_health(
         .is_some_and(|entry| discovery::invalidate_health(&mut entry.health, error))
 }
 
+async fn close_outcome(session: Arc<dyn Session>) -> CloseOutcome {
+    match session.close().await {
+        Ok(proof) if reclaim_confirmed(&proof) => CloseOutcome::Confirmed,
+        Ok(proof) => CloseOutcome::Unconfirmed {
+            retryable: true,
+            detail: reclaim_unconfirmed_detail(&proof),
+        },
+        Err(refused) => CloseOutcome::Unconfirmed {
+            retryable: !matches!(refused.code, Refusal::HandleClosed),
+            detail: discovery::safe_refusal_message(&refused),
+        },
+    }
+}
+
 fn reclaim_unconfirmed_detail(proof: &ReclaimProof) -> String {
     match &proof.cleanup {
         Cleanup::Failed { .. } => "cleanup failed".to_owned(),
@@ -1385,6 +1456,7 @@ mod tests {
         turn_refusal: Option<(Refusal, String)>,
         set_model_supported: bool,
         hang_turn: bool,
+        close_delay: Duration,
         turn_started: Arc<tokio::sync::Notify>,
         cancel_results: Mutex<VecDeque<Result<(), Refused>>>,
         close_results: Mutex<VecDeque<Result<ReclaimProof, Refused>>>,
@@ -1408,6 +1480,7 @@ mod tests {
                 turn_refusal: None,
                 set_model_supported: false,
                 hang_turn: false,
+                close_delay: Duration::ZERO,
                 turn_started: Arc::new(tokio::sync::Notify::new()),
                 cancel_results: Mutex::new(VecDeque::new()),
                 close_results: Mutex::new(VecDeque::new()),
@@ -1423,6 +1496,11 @@ mod tests {
 
         const fn with_hanging_turn(mut self) -> Self {
             self.hang_turn = true;
+            self
+        }
+
+        const fn with_close_delay(mut self, delay: Duration) -> Self {
+            self.close_delay = delay;
             self
         }
 
@@ -1496,6 +1574,9 @@ mod tests {
 
         async fn close(&self) -> Result<ReclaimProof, Refused> {
             self.closed.store(true, Ordering::SeqCst);
+            if !self.close_delay.is_zero() {
+                tokio::time::sleep(self.close_delay).await;
+            }
             self.close_results
                 .lock()
                 .expect("close results")
@@ -1729,6 +1810,144 @@ mod tests {
             }
             other => panic!("expected OpFailed, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn every_active_operation_is_tracked_when_session_allows_multiple_ops() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let config = AgentHostConfig {
+            max_ops_per_session: 2,
+            ..AgentHostConfig::default()
+        };
+        let runtime = temp_runtime(tmp.path(), config);
+        let mock = Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn).with_hanging_turn());
+        let session_id = runtime.insert_test_session(owner("creator-a", tmp.path()), mock);
+        let first = HostOperationId::new();
+        let second = HostOperationId::new();
+        let stream_a = runtime
+            .exec(
+                session_id.clone(),
+                HostOperation::Prompt {
+                    op_id: first.clone(),
+                    content: vec![HostContentBlock::Text {
+                        text: "first".to_string(),
+                    }],
+                    permission_scope: None,
+                },
+            )
+            .await
+            .expect("first op starts");
+        let stream_b = runtime
+            .exec(
+                session_id.clone(),
+                HostOperation::Prompt {
+                    op_id: second.clone(),
+                    content: vec![HostContentBlock::Text {
+                        text: "second".to_string(),
+                    }],
+                    permission_scope: None,
+                },
+            )
+            .await
+            .expect("second op starts");
+
+        let sessions = runtime.list_sessions().await.expect("sessions");
+        let session = sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .expect("session row");
+        assert_eq!(session.active_op_ids, vec![first.clone(), second.clone()]);
+        assert_eq!(session.active_op_id.as_ref(), Some(&first));
+        assert!(matches!(&session.state, SessionState::Busy(op) if op == &first));
+        assert!(session.has_active_op(&first));
+        assert!(session.has_active_op(&second));
+        assert_eq!(runtime.health().await.expect("health").active_operations, 2);
+        let err = runtime
+            .exec(
+                session_id.clone(),
+                HostOperation::Prompt {
+                    op_id: HostOperationId::new(),
+                    content: vec![],
+                    permission_scope: None,
+                },
+            )
+            .await
+            .err()
+            .expect("the session op limit still bounds concurrent ops");
+        assert_eq!(err.category(), "policy_denied");
+
+        drop(stream_a);
+        drop(stream_b);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let sessions = runtime.list_sessions().await.expect("sessions");
+                if sessions
+                    .iter()
+                    .all(|session| session.active_op_ids.is_empty())
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("both op slots are released");
+    }
+
+    #[tokio::test]
+    async fn close_timeout_keeps_the_retained_owner_and_retry_confirms() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let config = AgentHostConfig {
+            timeouts: crate::host::types::TimeoutConfig {
+                shutdown_ms: 20,
+                ..crate::host::types::TimeoutConfig::default()
+            },
+            ..AgentHostConfig::default()
+        };
+        let runtime = temp_runtime(tmp.path(), config);
+        let mock = Arc::new(
+            MockSession::new(Vec::new(), StopReason::EndTurn)
+                .with_close_delay(Duration::from_millis(80)),
+        );
+        let session: Arc<dyn Session> = mock.clone();
+        let session_id = runtime.insert_test_session(owner("creator-a", tmp.path()), session);
+
+        let first = runtime
+            .close_session(&session_id)
+            .await
+            .expect("first close");
+        assert!(
+            !first.is_confirmed(),
+            "a close past the budget is unconfirmed"
+        );
+        assert!(matches!(
+            &first.state,
+            ReclaimState::Unconfirmed {
+                retryable: true,
+                ..
+            }
+        ));
+        assert!(
+            runtime.contains_session(&session_id),
+            "the session stays retained while the close owner runs"
+        );
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let retry = runtime
+                    .close_session(&session_id)
+                    .await
+                    .expect("retry close");
+                if retry.is_confirmed() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the retained close owner confirms on retry");
+        assert!(!runtime.contains_session(&session_id));
+        assert!(mock.closed.load(Ordering::SeqCst));
     }
 
     #[tokio::test]
