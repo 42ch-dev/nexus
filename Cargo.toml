@@ -347,6 +347,15 @@ libp2p = { version = "=0.57.1", features = ["ed25519"] }
 # non-loopback providers over TLS, and tungstenite only compiles a TLS
 # connector when a roots feature is selected.
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+# Agent harness implementation layer (discovery, supervision, process glue and
+# third-party SDK drivers). `agents-hub` is the sole SSOT for the local ACP and
+# native SDK edges; Nexus keeps its wire contracts and product semantics.
+agents-hub = { version = "0.5.2", default-features = false, features = [
+    "acp",
+    "claude",
+    "codex",
+    "dsh",
+] }
 # V1.168 P1 (native claude/codex replace): typed Rust SDKs for the Claude Code
 # CLI stream-json protocol and the Codex app-server JSON-RPC protocol (PD-2).
 # Patch ranges (AR-1, AR-3): the T1 mapper tests lock the decode contract, so a
@@ -364,11 +373,13 @@ codex-codes = { version = "~0.169.15", default-features = false, features = ["as
 # plain patch range, nothing to turn off (AR-3). The local SDK checkout
 # (`~/workspace/ai/deepseek/dsh-rust-sdk`) is reference only, never a path
 # dep. Consumed by `nexus-agent-host`. Version must never be mirrored in
-# `docs/` (PD-6). Exact pin at 0.2.4: 0.2.5+ rejects non-PE launch programs
-# on Windows (`validate_launch_program` refuses npm `.cmd`/`.ps1` shims),
-# which breaks the Windows hermetic stubs and npm-installed `dsh`; relax
-# once Windows runs a directly executable runtime.
-deepseek-harness-sdk = "=0.2.4"
+# `docs/` (PD-6). `agents-hub 0.5.2` requires `0.2.6`, so the old direct edge
+# follows the same exact pin until it is removed with `nexus-agent-host`.
+# Risk: `0.2.6` rejects non-PE launch programs on Windows
+# (`validate_launch_program` refuses npm `.cmd`/`.ps1` shims), which breaks
+# the Windows hermetic stubs and npm-installed `dsh`; assess Windows dsh
+# launch under `0.2.6` before deleting the old crates/direct SDK edges.
+deepseek-harness-sdk = "=0.2.6"
 napi = { version = "~3.18.0", default-features = false, features = [
     "napi8",
     "tokio_rt",

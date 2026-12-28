@@ -1,0 +1,430 @@
+//! Mapping from the `agents-hub` turn surface to the retained Nexus wire
+//! `ProviderHostEvent` contract.
+//!
+//! The mapping is intentionally lossy where the retained wire schema has no
+//! field: tool input, tool lifecycle metadata, status level and turn usage are
+//! dropped. See the replacement ADR and `docs/specs/agents/agent-host.md`.
+//!
+//! Every mapped turn produces exactly one terminal event (`OpFinished` or
+//! `OpFailed`). [`WireTurn`] latches the terminal so a later frame or a second
+//! finish is rejected instead of being appended after the terminal.
+
+#![allow(dead_code)] // Wired into HostHandle by the host runtime migration.
+
+use agents_hub::{Refusal, Refused, StopReason, TurnFrame, TurnOutcome};
+use nexus_contracts::generated::core::provider_host_event::{
+    ProviderHostEventFinishReason, ProviderHostEventOpFailed, ProviderHostEventOpFinished,
+    ProviderHostEventPlanUpdate, ProviderHostEventStatus, ProviderHostEventStatusLevel,
+    ProviderHostEventTextDelta, ProviderHostEventToolCall, ProviderHostEventToolCallUpdate,
+};
+use nexus_contracts::generated::core::ProviderHostEvent;
+
+/// Maximum `OpFailed::error_message` bytes retained by the wire contract.
+const MAX_ERROR_MESSAGE_BYTES: usize = 512;
+
+/// A wire-stream invariant violation detected before emitting an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WireMapError {
+    /// A frame arrived after the turn's terminal event was emitted.
+    AfterTerminal,
+    /// A second terminal was requested for the same turn.
+    DuplicateTerminal,
+}
+
+/// Map one `agents-hub` turn frame to the retained wire event.
+///
+/// Returns `None` for an unrecognized future frame variant: the wire schema
+/// has no representation for it, and dropping it is preferable to fabricating
+/// a different event.
+///
+/// Lossy fields:
+/// - `ToolCall::input` is dropped (`ProviderHostEventToolCall` has no input).
+/// - `ToolCallUpdate::{status, is_error, exit_code, diff}` are dropped; only
+///   `output` maps to `content`.
+/// - `Status` has no level in `agents-hub` and maps to `Info`.
+pub(crate) fn frame_to_wire(
+    session_id: &str,
+    op_id: &str,
+    frame: &TurnFrame,
+) -> Option<ProviderHostEvent> {
+    match frame {
+        TurnFrame::Text { delta } => Some(ProviderHostEvent::MessageDelta(
+            ProviderHostEventTextDelta {
+                session_id: session_id.to_owned(),
+                op_id: op_id.to_owned(),
+                text: delta.clone(),
+            },
+        )),
+        TurnFrame::Thought { delta } => Some(ProviderHostEvent::ThoughtDelta(
+            ProviderHostEventTextDelta {
+                session_id: session_id.to_owned(),
+                op_id: op_id.to_owned(),
+                text: delta.clone(),
+            },
+        )),
+        TurnFrame::ToolCall { id, name, .. } => {
+            Some(ProviderHostEvent::ToolCall(ProviderHostEventToolCall {
+                session_id: session_id.to_owned(),
+                op_id: op_id.to_owned(),
+                tool_call_id: id.clone(),
+                tool_name: name.clone(),
+            }))
+        }
+        TurnFrame::ToolCallUpdate { id, output, .. } => Some(ProviderHostEvent::ToolCallUpdate(
+            ProviderHostEventToolCallUpdate {
+                session_id: session_id.to_owned(),
+                op_id: op_id.to_owned(),
+                tool_call_id: id.clone(),
+                content: output.clone(),
+            },
+        )),
+        TurnFrame::Status { message } => Some(ProviderHostEvent::Status(ProviderHostEventStatus {
+            session_id: Some(session_id.to_owned()),
+            level: ProviderHostEventStatusLevel::Info,
+            message: message.clone(),
+        })),
+        TurnFrame::Plan { text } => {
+            Some(ProviderHostEvent::PlanUpdate(ProviderHostEventPlanUpdate {
+                session_id: session_id.to_owned(),
+                op_id: op_id.to_owned(),
+                content: text.clone(),
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// Map one completed turn outcome to exactly one terminal wire event.
+///
+/// `TurnOutcome::usage` is dropped because the retained wire event has no
+/// usage field. An unrecognized future stop reason maps to `OpFailed` rather
+/// than fabricating a successful `OpFinished`.
+pub(crate) fn outcome_to_wire(
+    session_id: &str,
+    op_id: &str,
+    outcome: TurnOutcome,
+) -> ProviderHostEvent {
+    let reason = match outcome.stop {
+        StopReason::EndTurn => ProviderHostEventFinishReason::EndTurn,
+        StopReason::MaxTurns => ProviderHostEventFinishReason::MaxTurnRequests,
+        StopReason::Cancelled => ProviderHostEventFinishReason::Cancelled,
+        _ => {
+            return ProviderHostEvent::OpFailed(ProviderHostEventOpFailed {
+                session_id: session_id.to_owned(),
+                op_id: op_id.to_owned(),
+                error_category: "provider_error".to_owned(),
+                error_message: "agents-hub returned an unrecognized stop reason".to_owned(),
+            });
+        }
+    };
+    ProviderHostEvent::OpFinished(ProviderHostEventOpFinished {
+        session_id: session_id.to_owned(),
+        op_id: op_id.to_owned(),
+        reason,
+    })
+}
+
+/// Map a refused turn to exactly one `OpFailed` terminal wire event.
+///
+/// The refusal code maps onto the retained closed `error_category` token set,
+/// and the message is capped to the retained 512-byte wire bound.
+pub(crate) fn refusal_to_wire(
+    session_id: &str,
+    op_id: &str,
+    refused: &Refused,
+) -> ProviderHostEvent {
+    ProviderHostEvent::OpFailed(ProviderHostEventOpFailed {
+        session_id: session_id.to_owned(),
+        op_id: op_id.to_owned(),
+        error_category: refusal_category(refused.code).to_owned(),
+        error_message: bounded_error_message(&refused.message),
+    })
+}
+
+const fn refusal_category(code: Refusal) -> &'static str {
+    match code {
+        Refusal::Timeout => "timeout",
+        Refusal::Cancelled => "stream_closed",
+        Refusal::NotInstalled
+        | Refusal::UntrustedFile
+        | Refusal::UnknownRuntime
+        | Refusal::SpawnFailed
+        | Refusal::HandleClosed => "io_error",
+        _ => "provider_error",
+    }
+}
+
+fn bounded_error_message(message: &str) -> String {
+    if message.len() <= MAX_ERROR_MESSAGE_BYTES {
+        return message.to_owned();
+    }
+    let mut end = MAX_ERROR_MESSAGE_BYTES;
+    while !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    message[..end].to_owned()
+}
+
+/// One turn's wire-emission state, enforcing the retained terminal invariants.
+///
+/// `op_started` opens the operation; `frame` maps non-terminal frames only
+/// before the terminal; `finish` emits exactly one terminal event.
+pub(crate) struct WireTurn {
+    session_id: String,
+    op_id: String,
+    terminal: bool,
+}
+
+impl WireTurn {
+    pub(crate) fn new(session_id: impl Into<String>, op_id: impl Into<String>) -> Self {
+        Self {
+            session_id: session_id.into(),
+            op_id: op_id.into(),
+            terminal: false,
+        }
+    }
+
+    /// The opening event for the operation.
+    pub(crate) fn op_started(&self) -> ProviderHostEvent {
+        ProviderHostEvent::OpStarted(
+            nexus_contracts::generated::core::provider_host_event::ProviderHostEventOpStarted {
+                session_id: self.session_id.clone(),
+                op_id: self.op_id.clone(),
+            },
+        )
+    }
+
+    /// Map one frame, rejecting any frame after the terminal was emitted.
+    pub(crate) fn frame(
+        &mut self,
+        frame: &TurnFrame,
+    ) -> Result<Option<ProviderHostEvent>, WireMapError> {
+        if self.terminal {
+            return Err(WireMapError::AfterTerminal);
+        }
+        Ok(frame_to_wire(&self.session_id, &self.op_id, frame))
+    }
+
+    /// Emit the one terminal event for this turn.
+    pub(crate) fn finish(
+        &mut self,
+        result: Result<TurnOutcome, Refused>,
+    ) -> Result<ProviderHostEvent, WireMapError> {
+        if self.terminal {
+            return Err(WireMapError::DuplicateTerminal);
+        }
+        let event = match result {
+            Ok(outcome) => outcome_to_wire(&self.session_id, &self.op_id, outcome),
+            Err(refused) => refusal_to_wire(&self.session_id, &self.op_id, &refused),
+        };
+        self.terminal = true;
+        Ok(event)
+    }
+
+    /// Whether the turn's terminal event has been emitted.
+    pub(crate) const fn terminal_emitted(&self) -> bool {
+        self.terminal
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SESSION: &str = "session-1";
+    const OP: &str = "op-1";
+
+    fn outcome(stop: StopReason) -> TurnOutcome {
+        TurnOutcome { stop, usage: None }
+    }
+
+    fn is_terminal(event: &ProviderHostEvent) -> bool {
+        matches!(
+            event,
+            ProviderHostEvent::OpFinished(_)
+                | ProviderHostEvent::OpFailed(_)
+                | ProviderHostEvent::SessionStopped(_)
+        )
+    }
+
+    #[test]
+    fn frame_mapping_covers_text_thought_tool_call_and_plan() {
+        match frame_to_wire(SESSION, OP, &TurnFrame::Text { delta: "hi".into() }) {
+            Some(ProviderHostEvent::MessageDelta(event)) => {
+                assert_eq!(event.session_id, SESSION);
+                assert_eq!(event.op_id, OP);
+                assert_eq!(event.text, "hi");
+            }
+            other => panic!("expected MessageDelta, got {other:?}"),
+        }
+
+        match frame_to_wire(SESSION, OP, &TurnFrame::Thought { delta: "think".into() }) {
+            Some(ProviderHostEvent::ThoughtDelta(event)) => {
+                assert_eq!(event.session_id, SESSION);
+                assert_eq!(event.op_id, OP);
+                assert_eq!(event.text, "think");
+            }
+            other => panic!("expected ThoughtDelta, got {other:?}"),
+        }
+
+        match frame_to_wire(
+            SESSION,
+            OP,
+            &TurnFrame::ToolCall {
+                id: "call-1".into(),
+                name: "read".into(),
+                input: serde_json::json!({"path": "a"}),
+            },
+        ) {
+            Some(ProviderHostEvent::ToolCall(event)) => {
+                assert_eq!(event.session_id, SESSION);
+                assert_eq!(event.op_id, OP);
+                assert_eq!(event.tool_call_id, "call-1");
+                assert_eq!(event.tool_name, "read");
+            }
+            other => panic!("expected ToolCall, got {other:?}"),
+        }
+
+        match frame_to_wire(SESSION, OP, &TurnFrame::Plan { text: "plan".into() }) {
+            Some(ProviderHostEvent::PlanUpdate(event)) => {
+                assert_eq!(event.session_id, SESSION);
+                assert_eq!(event.op_id, OP);
+                assert_eq!(event.content, "plan");
+            }
+            other => panic!("expected PlanUpdate, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tool_update_and_status_map_with_documented_losses() {
+        match frame_to_wire(
+            SESSION,
+            OP,
+            &TurnFrame::ToolCallUpdate {
+                id: "call-1".into(),
+                output: "done".into(),
+                status: Some(agents_hub::ToolCallStatus::Completed),
+                is_error: Some(false),
+                exit_code: Some(0),
+                diff: Some("diff".into()),
+            },
+        ) {
+            Some(ProviderHostEvent::ToolCallUpdate(event)) => {
+                assert_eq!(event.tool_call_id, "call-1");
+                assert_eq!(event.content, "done");
+            }
+            other => panic!("expected ToolCallUpdate, got {other:?}"),
+        }
+
+        match frame_to_wire(SESSION, OP, &TurnFrame::Status { message: "ok".into() }) {
+            Some(ProviderHostEvent::Status(event)) => {
+                assert_eq!(event.session_id.as_deref(), Some(SESSION));
+                assert!(matches!(event.level, ProviderHostEventStatusLevel::Info));
+                assert_eq!(event.message, "ok");
+            }
+            other => panic!("expected Status, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn end_turn_outcome_maps_to_op_finished_end_turn() {
+        match outcome_to_wire(SESSION, OP, outcome(StopReason::EndTurn)) {
+            ProviderHostEvent::OpFinished(event) => {
+                assert_eq!(event.session_id, SESSION);
+                assert_eq!(event.op_id, OP);
+                assert!(matches!(
+                    event.reason,
+                    ProviderHostEventFinishReason::EndTurn
+                ));
+            }
+            other => panic!("expected OpFinished(EndTurn), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cancelled_limit_and_refused_terminals_map_without_fabricating_success() {
+        match outcome_to_wire(SESSION, OP, outcome(StopReason::Cancelled)) {
+            ProviderHostEvent::OpFinished(event) => {
+                assert!(matches!(
+                    event.reason,
+                    ProviderHostEventFinishReason::Cancelled
+                ));
+            }
+            other => panic!("expected OpFinished(Cancelled), got {other:?}"),
+        }
+
+        match outcome_to_wire(SESSION, OP, outcome(StopReason::MaxTurns)) {
+            ProviderHostEvent::OpFinished(event) => {
+                assert!(matches!(
+                    event.reason,
+                    ProviderHostEventFinishReason::MaxTurnRequests
+                ));
+            }
+            other => panic!("expected OpFinished(MaxTurnRequests), got {other:?}"),
+        }
+
+        let refused = Refused::new(Refusal::Unsupported, "not supported");
+        match refusal_to_wire(SESSION, OP, &refused) {
+            ProviderHostEvent::OpFailed(event) => {
+                assert_eq!(event.error_category, "provider_error");
+                assert_eq!(event.error_message, "not supported");
+            }
+            other => panic!("expected OpFailed, got {other:?}"),
+        }
+
+        let timed_out = Refused::new(Refusal::Timeout, "deadline");
+        match refusal_to_wire(SESSION, OP, &timed_out) {
+            ProviderHostEvent::OpFailed(event) => {
+                assert_eq!(event.error_category, "timeout");
+                assert_eq!(event.error_message, "deadline");
+            }
+            other => panic!("expected OpFailed(timeout), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn error_message_is_bounded_to_wire_limit() {
+        let long = "x".repeat(MAX_ERROR_MESSAGE_BYTES + 100);
+        let refused = Refused::new(Refusal::Internal, long);
+        match refusal_to_wire(SESSION, OP, &refused) {
+            ProviderHostEvent::OpFailed(event) => {
+                assert_eq!(event.error_message.len(), MAX_ERROR_MESSAGE_BYTES);
+            }
+            other => panic!("expected OpFailed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn wire_turn_has_exactly_one_terminal_and_no_post_terminal_events() {
+        let mut turn = WireTurn::new(SESSION, OP);
+        let mut events = vec![turn.op_started()];
+        events.extend(
+            turn.frame(&TurnFrame::Text { delta: "hi".into() })
+                .expect("frame before terminal"),
+        );
+        events.push(
+            turn.finish(Ok(outcome(StopReason::EndTurn)))
+                .expect("first terminal"),
+        );
+
+        assert_eq!(
+            events.iter().filter(|event| is_terminal(event)).count(),
+            1,
+            "exactly one terminal event"
+        );
+        assert!(
+            is_terminal(events.last().expect("events")),
+            "terminal must be last"
+        );
+        assert!(turn.terminal_emitted());
+
+        assert!(matches!(
+            turn.frame(&TurnFrame::Text { delta: "late".into() }),
+            Err(WireMapError::AfterTerminal)
+        ));
+        assert!(matches!(
+            turn.finish(Ok(outcome(StopReason::EndTurn))),
+            Err(WireMapError::DuplicateTerminal)
+        ));
+    }
+}

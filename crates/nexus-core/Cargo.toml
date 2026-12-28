@@ -19,7 +19,7 @@ default = []
 # v1.190 architecture §Cohorts — optional edges. The default/domain cohort
 # pulls none of these; each `dep:` edge stays inert until its feature is
 # requested. `compute` is never enabled by default/domain/Connect-host.
-provider-host = ["dep:nexus-agent-host", "dep:nexus-acp-host", "dep:nexus-provider-ports", "dep:futures-util", "nexus-execution?/provider-host"]
+provider-host = ["dep:agents-hub", "dep:nexus-agent-host", "dep:nexus-acp-host", "dep:nexus-provider-ports", "dep:futures-util", "nexus-execution?/provider-host"]
 # v1.207 P3-T1 (spec §B.1): the stable durable operation id layer alone. It
 # needs only the hashing edge, and the Connect host — which links neither
 # `execution` nor `compute` — resolves ids through it, so it is its own
@@ -122,6 +122,7 @@ nexus-provider-ports = { path = "../nexus-provider-ports", optional = true }
 # `SessionStorage` directly (the engine trait surface does not re-export it).
 graph-flow = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
+agents-hub = { workspace = true, optional = true }
 nexus-agent-host = { path = "../nexus-agent-host", optional = true }
 nexus-acp-host = { path = "../nexus-acp-host", optional = true }
 # v1.190 P4-T2: the Host authority composes the selected provider port and
