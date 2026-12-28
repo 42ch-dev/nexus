@@ -116,8 +116,9 @@
 //! `memory/long-term/*.md`), which D11/Global Constraints keep byte-identical,
 //! and they are the artifact N4 transfer tooling stages.
 //!
-//! The digest is `jcs_sha256_hex` over the rendered markdown as a JSON string,
-//! so journal, publish and recovery all compare one computation.
+//! The digest is `jcs_sha256_hex` over `{"content": <rendered markdown>}`, the
+//! same computation mindcore 0.4.0 `FileEffect::new` uses, so journal, publish
+//! and recovery all compare one computation.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -358,7 +359,7 @@ enum Point {
 }
 
 fn digest_of(content: &str) -> Result<String, MemoryError> {
-    match spoke_operations::jcs_sha256_hex(&Value::String(content.to_string())) {
+    match spoke_operations::jcs_sha256_hex(&serde_json::json!({ "content": content })) {
         spoke_operations::SpokeResult::Ok(digest) => Ok(digest),
         spoke_operations::SpokeResult::Reject(reject) => Err(MemoryError::Journal(reject.message)),
     }

@@ -13,6 +13,7 @@ pub mod journal;
 pub mod long_term_memory;
 pub mod memory_io;
 pub mod memory_item;
+pub mod mindcore;
 pub mod personality_sync;
 pub mod review;
 pub mod review_quality;
