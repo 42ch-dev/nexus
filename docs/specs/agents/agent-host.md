@@ -130,6 +130,8 @@ Discovery uses `agents-hub` discovery/manifest/probe surfaces while retaining th
 - Later launch/initialize/session failure invalidates that same health; a prompt-content timeout after initialization does not. Public setup followed by daemon/Host restart is the existing re-probe path, not a new retry daemon.
 - Public health diagnostics contain static safe categories, never raw SDK/subprocess/config/env text. `GET /v1/daemon/agent-host/providers` keeps its existing wire fields.
 
+**Known residual (Task 7):** the provider-only raw lane (`providerCall`/`nextProviderEvents`) is backed only by an installed JS provider callback port; without JS callbacks it returns `not_supported` because native providers execute solely through the `agents-hub` Host runtime. `reload_host` replaces the runtime and shuts down sessions on the previous runtime instead of migrating them. See the replacement ADR residual record for PM disposition.
+
 ---
 
 ### 7. dsh runtime and Windows launch risk

@@ -557,6 +557,10 @@ impl CoreService {
         let runtime = Arc::new(HubRuntime::new(hub, host_config));
         runtime.start_discovery().await.map_err(host_err)?;
         runtime.set_catalog(admitted_catalog);
+        runtime
+            .apply_readiness_probe(None)
+            .await
+            .map_err(host_err)?;
         Ok(HostHandle {
             core: self.clone(),
             host: Arc::new(RwLock::new(runtime)),
@@ -648,6 +652,9 @@ pub async fn start_host_runtime(config: HostStartConfig) -> HostResult<Arc<dyn H
     let runtime = HubRuntime::new(hub, host_config);
     runtime.start_discovery().await?;
     runtime.set_catalog(admitted_catalog);
+    runtime
+        .apply_readiness_probe(config.probe_owner.as_ref())
+        .await?;
     Ok(Arc::new(runtime))
 }
 

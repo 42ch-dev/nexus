@@ -53,6 +53,13 @@ The wiring location is single and inside the existing `nexus-core` host module: 
 
 The migration is staged: the ADR/spec, dependency edge and mapping skeleton land first; runtime/discovery/session migration and consumer/test migration follow; deletion and old-SDK-edge cleanup land last so the workspace stays compiling until the replacement is proven.
 
+### Task 7 residual record: provider-only lane and reload_host
+
+Two behavior differences from the old `HostManager` path are recorded for PM disposition:
+
+- **Provider-only lane without JS callbacks.** The old no-JS path built `ProviderPortAdapter` over `HostManager`'s registered native adapters (`HostManager::build_provider_port`), so `providerCall`/`nextProviderEvents` drove native providers through that raw port. The replacement drives native providers only through the `agents-hub` `HostRuntime` (the single Host execution path); with no JS provider callbacks installed, `nexus-core-node` composes `UnavailableProviderPort`, whose `call`/`next` return `not_supported` ("provider port unavailable without JS provider callbacks"). `AdmittingProviderPort` still wraps an installed JS callback port. Rationale: `agents-hub` exposes no raw `ProviderCall`/`ProviderReply` port, and a second native port would duplicate session state and bypass the single Host. Residual: any caller that used the provider-only lane with native providers and no JS callbacks now receives `not_supported`; accepting this or specifying a native `ProviderPort` projection is a PM disposition.
+- **`reload_host` session replacement.** Old `HostManager::reload` cleared the provider set and re-ran `start` in place, leaving existing sessions registered across the provider swap. New `HostHandle::reload_host` builds a fresh `HubRuntime` (with its own bounded probe) and swaps it in, then calls `previous.shutdown()` so sessions on the previous runtime do not survive; a non-confirmed previous shutdown is not surfaced by `reload_host` (`let _ =`). Rationale: an `agents-hub` session is bound to its hub/runtime handle and cannot move across hubs; `restart_execution_owner` already retires the execution owner before reloading. Residual: provider-config reload is a session boundary (active sessions are closed, not migrated) and unconfirmed old-session cleanup is not reported by `reload_host`; PM disposition is needed if cross-reload session survival or surfacing unconfirmed cleanup is required.
+
 ### Lossy wire mapping
 
 The retained `ProviderHostEvent` schema is narrower than `agents-hub`'s turn surface. The mapping in `crates/nexus-core/src/host/wire.rs` is explicit about what is dropped and never fabricates success:

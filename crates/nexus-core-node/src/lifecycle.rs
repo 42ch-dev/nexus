@@ -2567,4 +2567,187 @@ mod tests {
             elapsed
         );
     }
+
+    #[tokio::test]
+    async fn unavailable_provider_port_refuses_the_provider_only_lane() {
+        use nexus_contracts::provider_call::ProviderCallMethod;
+
+        let port = UnavailableProviderPort;
+        let request = nexus_contracts::ProviderCall {
+            deadline_ms: 1_000,
+            method: ProviderCallMethod::Probe,
+            operation_id: None,
+            payload: Default::default(),
+            request_id: "r1".to_string(),
+            session_id: None,
+        };
+        let err = port.call(request).await.expect_err("no JS callbacks");
+        assert_eq!(err.code, nexus_contracts::CoreErrorCode::NotSupported);
+        let err = port
+            .next("op-1".to_string(), 1, 1)
+            .await
+            .expect_err("no JS callbacks");
+        assert_eq!(err.code, nexus_contracts::CoreErrorCode::NotSupported);
+    }
+
+    struct FixedHostRuntime {
+        config: AgentHostConfig,
+        catalog: nexus_core::host::discovery::ProviderCatalog,
+    }
+
+    #[async_trait::async_trait]
+    impl HostRuntime for FixedHostRuntime {
+        async fn create_session(
+            &self,
+            _request: nexus_core::host::types::CreateSessionRequest,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostSession> {
+            Err(HostError::internal("unused"))
+        }
+
+        async fn exec(
+            &self,
+            _session_id: nexus_core::host::types::HostSessionId,
+            _op: nexus_core::host::types::HostOperation,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostEventStream> {
+            Err(HostError::internal("unused"))
+        }
+
+        async fn cancel(
+            &self,
+            _op_id: nexus_core::host::types::HostOperationId,
+        ) -> nexus_core::host::types::HostResult<()> {
+            Ok(())
+        }
+
+        async fn health(&self) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostHealth> {
+            Ok(nexus_core::host::types::HostHealth {
+                running: true,
+                active_sessions: 0,
+                active_operations: 0,
+            })
+        }
+
+        async fn shutdown(&self) -> nexus_core::host::types::HostResult<()> {
+            Ok(())
+        }
+
+        async fn shutdown_session(
+            &self,
+            _session_id: nexus_core::host::types::HostSessionId,
+        ) -> nexus_core::host::types::HostResult<()> {
+            Ok(())
+        }
+
+        async fn list_sessions(
+            &self,
+        ) -> nexus_core::host::types::HostResult<Vec<nexus_core::host::types::HostSession>> {
+            Ok(Vec::new())
+        }
+
+        async fn provider_catalog(
+            &self,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::discovery::ProviderCatalog> {
+            Ok(self.catalog.clone())
+        }
+
+        fn subscribe_events(
+            &self,
+            _session_id: nexus_core::host::types::HostSessionId,
+        ) -> tokio::sync::broadcast::Receiver<nexus_contracts::ProviderHostEvent> {
+            tokio::sync::broadcast::channel(1).0.subscribe()
+        }
+
+        fn agent_config(&self) -> AgentHostConfig {
+            self.config.clone()
+        }
+    }
+
+    async fn provider_ready_for_catalog(available: bool) -> bool {
+        use crate::wire_fixture::seed_wire_home;
+        use nexus_core::host::discovery::ProviderCatalog;
+        use nexus_core::host::types::{
+            CapabilityDescriptor, DiscoverySource, LaunchStrategy, ProviderCatalogEntry,
+            ProviderConfig, ProviderHealth, ProviderId, ProtocolKind, TrustLevel,
+        };
+        use nexus_core::{CoreAccess, CoreOpenOptions, CoreService};
+        use tempfile::tempdir;
+
+        let dir = tempdir().expect("tempdir");
+        seed_wire_home(dir.path()).await;
+        let core = Arc::new(
+            CoreService::open(CoreOpenOptions {
+                user_home: dir.path().to_path_buf(),
+                access: CoreAccess::EngineOwner,
+                memory: None,
+            })
+            .await
+            .expect("open core"),
+        );
+        let provider_id = ProviderId::new("mock-acp");
+        let config = AgentHostConfig {
+            providers: vec![ProviderConfig {
+                id: "mock-acp".to_string(),
+                protocol: "acp".to_string(),
+                command: Some("/bin/true".to_string()),
+                args: Vec::new(),
+                env: std::collections::HashMap::new(),
+                enabled: true,
+            }],
+            ..AgentHostConfig::default()
+        };
+        let catalog = ProviderCatalog {
+            entries: vec![ProviderCatalogEntry {
+                provider_id: provider_id.clone(),
+                display_name: "mock-acp".to_string(),
+                protocol_kind: ProtocolKind::Acp,
+                launch: LaunchStrategy::Acp {
+                    command: "/bin/true".to_string(),
+                    args: Vec::new(),
+                    env: std::collections::HashMap::new(),
+                },
+                source: DiscoverySource::Config,
+                trust: TrustLevel::Explicit,
+                capabilities: CapabilityDescriptor::acp_full(),
+                health: ProviderHealth {
+                    provider_id,
+                    available,
+                    latency_ms: None,
+                    message: None,
+                },
+            }],
+        };
+        let runtime = Arc::new(FixedHostRuntime { config, catalog });
+        let port: Arc<dyn ProviderPort> = Arc::new(UnavailableProviderPort);
+        let handle = Arc::new(core.attach_host(runtime, port.clone()).expect("attach"));
+        let state = Arc::new(EnvState::new());
+        *state.core.lock().expect("core") = Some(core.clone());
+        *state.host.lock().expect("host") = Some(handle);
+        *state.provider_port.lock().expect("port") = Some(port);
+        let native = crate::NativeCore { inner: state.clone() };
+        let buffer = native
+            .start_execution_owner()
+            .await
+            .expect("start execution owner");
+        let value: serde_json::Value =
+            serde_json::from_slice(buffer.as_ref()).expect("owner facts");
+        let ready = value
+            .get("provider_ready")
+            .and_then(serde_json::Value::as_bool)
+            .expect("provider_ready bool");
+        let _ = close_core(state.clone()).await;
+        ready
+    }
+
+    #[tokio::test]
+    async fn start_execution_owner_reports_provider_ready_from_catalog_health() {
+        let _seams = forcing::seam_lock::acquire().await;
+        assert!(
+            provider_ready_for_catalog(true).await,
+            "a selected provider whose catalog health is available is ready"
+        );
+        assert!(
+            !provider_ready_for_catalog(false).await,
+            "a selected provider whose catalog health is unavailable is not ready"
+        );
+    }
 }

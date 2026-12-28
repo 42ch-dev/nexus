@@ -166,7 +166,7 @@ pub struct HubRuntime {
     config: AgentHostConfig,
     state: Arc<Mutex<RuntimeState>>,
     runtimes: Mutex<HashMap<String, RuntimeHandle>>,
-    catalog: Mutex<discovery::ProviderCatalog>,
+    catalog: Arc<Mutex<discovery::ProviderCatalog>>,
     broadcast: broadcast::Sender<ProviderHostEvent>,
 }
 
@@ -180,7 +180,7 @@ impl HubRuntime {
             config,
             state: Arc::new(Mutex::new(RuntimeState::default())),
             runtimes: Mutex::new(HashMap::new()),
-            catalog: Mutex::new(discovery::ProviderCatalog::new()),
+            catalog: Arc::new(Mutex::new(discovery::ProviderCatalog::new())),
             broadcast,
         }
     }
@@ -199,6 +199,72 @@ impl HubRuntime {
             .catalog
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = discovery::ProviderCatalog { entries };
+    }
+
+    /// Apply the bounded readiness-probe policy to the retained catalog.
+    ///
+    /// With a verified owner every registered runtime is probed once through
+    /// `agents-hub` using the initialize budget; catalog health is replaced by
+    /// the probe outcome. Entries without a registered runtime never stay
+    /// ready. Without an owner every entry is marked
+    /// `probe_context_unavailable` so stale readiness never survives a
+    /// restart.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::PolicyDenied`] when the owner workspace escapes the
+    /// host workspace boundary.
+    pub async fn apply_readiness_probe(
+        &self,
+        probe_owner: Option<&SessionOwner>,
+    ) -> HostResult<()> {
+        if let Some(owner) = probe_owner {
+            discovery::validate_probe_owner(owner, self.hub.cwd())?;
+            let timeout_ms = discovery::probe_timeout_ms(&self.config.timeouts);
+            let mut runtimes: Vec<(ProviderId, RuntimeHandle)> = self
+                .runtimes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .map(|(id, handle)| (ProviderId::new(id.clone()), handle.clone()))
+                .collect();
+            runtimes.sort_by(|a, b| a.0.0.cmp(&b.0.0));
+            let mut probed = Vec::with_capacity(runtimes.len());
+            for (provider_id, runtime) in runtimes {
+                let outcome = discovery::probe_runtime(
+                    &self.hub,
+                    &provider_id,
+                    &runtime,
+                    SessionProfile::Agentic,
+                    None,
+                    timeout_ms,
+                )
+                .await;
+                probed.push((provider_id, outcome.health));
+            }
+            let mut catalog = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
+            for entry in &mut catalog.entries {
+                match probed.iter().find(|(id, _)| id == &entry.provider_id) {
+                    Some((_, health)) => entry.health = health.clone(),
+                    None => {
+                        entry.health.available = false;
+                        entry.health.latency_ms = None;
+                        if entry.health.message.is_none()
+                            || entry.health.message.as_deref()
+                                == Some("initialize handshake succeeded")
+                        {
+                            entry.health.message = Some("bounded probe required".to_string());
+                        }
+                    }
+                }
+            }
+        } else {
+            let mut catalog = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
+            for entry in &mut catalog.entries {
+                discovery::mark_probe_context_unavailable(&mut entry.health);
+            }
+        }
+        Ok(())
     }
 
     /// Runs agents-hub discovery and registers verified runtimes, plus enabled
@@ -394,12 +460,15 @@ impl HubRuntime {
             .await
         {
             Ok(Ok(session)) => session,
-            Ok(Err(refused)) => return Err(refusal_to_host_error(&refused, "session")),
+            Ok(Err(refused)) => {
+                let error = refusal_to_host_error(&refused, "session");
+                invalidate_catalog_health(self.catalog.as_ref(), &provider_id, &error);
+                return Err(error);
+            }
             Err(_) => {
-                return Err(HostError::timeout(
-                    "session",
-                    "session creation timed out",
-                ));
+                let error = HostError::timeout("session", "session creation timed out");
+                invalidate_catalog_health(self.catalog.as_ref(), &provider_id, &error);
+                return Err(error);
             }
         };
         let capabilities = CapabilityDescriptor::from_capabilities(&session.capabilities());
@@ -479,11 +548,13 @@ impl HubRuntime {
     where
         F: FnMut(ProviderHostEvent) + Send,
     {
-        let (session, guard) = self.begin_operation(session_id, op_id)?;
+        let (session, guard, provider_id) = self.begin_operation(session_id, op_id)?;
         run_turn_emitting_with(
             self.broadcast.clone(),
             session,
             guard,
+            provider_id,
+            self.catalog.clone(),
             session_id,
             op_id,
             prompt,
@@ -496,7 +567,7 @@ impl HubRuntime {
         &self,
         session_id: &HostSessionId,
         op_id: &HostOperationId,
-    ) -> HostResult<(Arc<dyn Session>, ActiveOpGuard)> {
+    ) -> HostResult<(Arc<dyn Session>, ActiveOpGuard, ProviderId)> {
         let mut state = self.lock_state();
         let max_ops = self.config.max_ops_per_session;
         let session = {
@@ -516,17 +587,19 @@ impl HubRuntime {
             }
             entry.active_ops += 1;
             entry.active_op = Some(op_id.clone());
-            Arc::clone(&entry.session)
+            let provider_id = entry.provider_id.clone();
+            (Arc::clone(&entry.session), provider_id)
         };
         state.operations.insert(op_id.clone(), session_id.clone());
         drop(state);
         Ok((
-            session,
+            session.0,
             ActiveOpGuard {
                 state: Arc::clone(&self.state),
                 session_id: session_id.clone(),
                 op_id: op_id.clone(),
             },
+            session.1,
         ))
     }
 
@@ -682,14 +755,17 @@ impl HostRuntime for HubRuntime {
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                let (session, guard) = self.begin_operation(&session_id, &op_id)?;
+                let (session, guard, provider_id) = self.begin_operation(&session_id, &op_id)?;
                 let broadcast = self.broadcast.clone();
+                let catalog = Arc::clone(&self.catalog);
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
                 tokio::spawn(async move {
                     let _ = run_turn_emitting_with(
                         broadcast,
                         session,
                         guard,
+                        provider_id,
+                        catalog,
                         &session_id,
                         &op_id,
                         prompt,
@@ -850,6 +926,8 @@ async fn run_turn_emitting_with<F>(
     broadcast: broadcast::Sender<ProviderHostEvent>,
     session: Arc<dyn Session>,
     _guard: ActiveOpGuard,
+    provider_id: ProviderId,
+    catalog: Arc<Mutex<discovery::ProviderCatalog>>,
     session_id: &HostSessionId,
     op_id: &HostOperationId,
     prompt: String,
@@ -873,6 +951,10 @@ where
             .turn(TurnRequest::Agentic { prompt }, &mut sink)
             .await
     };
+    if let Err(refused) = &result {
+        let error = refusal_to_host_error(refused, "prompt");
+        invalidate_catalog_health(catalog.as_ref(), &provider_id, &error);
+    }
     let terminal = turn
         .finish(result)
         .map_err(|_| HostError::internal("agents-hub turn produced a duplicate terminal"))?;
@@ -963,6 +1045,19 @@ pub(crate) fn reclaim_confirmed(proof: &ReclaimProof) -> bool {
     }
 }
 
+fn invalidate_catalog_health(
+    catalog: &Mutex<discovery::ProviderCatalog>,
+    provider_id: &ProviderId,
+    error: &HostError,
+) -> bool {
+    let mut catalog = catalog.lock().unwrap_or_else(PoisonError::into_inner);
+    catalog
+        .entries
+        .iter_mut()
+        .find(|entry| &entry.provider_id == provider_id)
+        .is_some_and(|entry| discovery::invalidate_health(&mut entry.health, error))
+}
+
 fn reclaim_unconfirmed_detail(proof: &ReclaimProof) -> String {
     match &proof.cleanup {
         Cleanup::Failed { .. } => "cleanup failed".to_owned(),
@@ -1002,8 +1097,14 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use agents_hub::{
-        AbortObservation, ApprovalKind, Attestation, Capabilities, LeaderExit, ReclaimReason,
-        SessionHandle, StopReason, Survivor, ToolCallStatus, TurnOutcome,
+        AbortObservation, ApprovalKind, Attestation, Capabilities, CapabilitySupport,
+        CapabilitySupportSet, Driver, DriverId, HostAuthStatus, LeaderExit, ProbeReport,
+        ProfileBinding, PureReasoningSupport, ReclaimReason, RuntimeRegistry, SessionHandle,
+        SessionOptions, StopReason, StructuredShotSupport, Survivor, ToolCallStatus, Transport,
+        TurnOutcome, VerifiedRuntime,
+    };
+    use crate::host::types::{
+        DiscoverySource, LaunchStrategy, ProtocolKind, ProviderHealth, TrustLevel,
     };
     use nexus_contracts::generated::core::provider_host_event::ProviderHostEventFinishReason;
 
@@ -1551,5 +1652,330 @@ mod tests {
             .negotiate_capabilities(&RuntimeHandle::mint())
             .expect_err("unknown runtime must be refused");
         assert_eq!(err.category(), "provider_unavailable");
+    }
+
+    #[cfg(unix)]
+    fn write_executable(path: &Path, contents: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, contents).expect("write fixture");
+        let mut perms = std::fs::metadata(path).expect("metadata").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(path, perms).expect("set executable");
+    }
+
+    #[cfg(not(unix))]
+    fn write_executable(path: &Path, contents: &str) {
+        std::fs::write(path, contents).expect("write fixture");
+    }
+
+    struct ProbeDriver {
+        host_auth: HostAuthStatus,
+        probe_error: Option<Refusal>,
+        open_refusal: Option<Refusal>,
+        turn_refusal: Option<Refusal>,
+    }
+
+    impl ProbeDriver {
+        fn ready() -> Self {
+            Self {
+                host_auth: HostAuthStatus::Ready,
+                probe_error: None,
+                open_refusal: None,
+                turn_refusal: None,
+            }
+        }
+
+        fn with_probe_error(mut self, code: Refusal) -> Self {
+            self.probe_error = Some(code);
+            self
+        }
+
+        fn with_open_refusal(mut self, code: Refusal) -> Self {
+            self.open_refusal = Some(code);
+            self
+        }
+
+        fn with_turn_refusal(mut self, code: Refusal) -> Self {
+            self.turn_refusal = Some(code);
+            self
+        }
+    }
+
+    #[async_trait]
+    impl Driver for ProbeDriver {
+        fn id(&self) -> DriverId {
+            DriverId::Acp
+        }
+
+        fn transport(&self) -> Transport {
+            Transport::Acp { args: Vec::new() }
+        }
+
+        fn declared(&self) -> Capabilities {
+            Capabilities {
+                streaming: true,
+                cancel: true,
+                permission_policy: false,
+                mcp_injection: false,
+                resume: true,
+            }
+        }
+
+        async fn probe(
+            &self,
+            runtime: &RuntimeHandle,
+            _registry: &RuntimeRegistry,
+            profile: SessionProfile,
+        ) -> Result<ProbeReport, Refused> {
+            if let Some(code) = self.probe_error {
+                return Err(Refused::new(code, "mock probe refusal"));
+            }
+            let declared = self.declared();
+            Ok(ProbeReport::new(
+                runtime.clone(),
+                DriverId::Acp,
+                profile,
+                declared,
+                CapabilitySupportSet::from_capabilities(declared),
+                vec![SessionProfile::Agentic],
+                PureReasoningSupport::all(CapabilitySupport::ProtocolUnsupported),
+                StructuredShotSupport::all(CapabilitySupport::ProtocolUnsupported),
+                self.host_auth,
+                Duration::from_millis(1),
+            ))
+        }
+
+        async fn open(
+            &self,
+            _runtime: &RuntimeHandle,
+            _registry: &RuntimeRegistry,
+            _options: SessionOptions,
+        ) -> Result<Box<dyn Session>, Refused> {
+            if let Some(code) = self.open_refusal {
+                return Err(Refused::new(code, "mock open refusal"));
+            }
+            let mut session = MockSession::new(Vec::new(), StopReason::EndTurn);
+            if let Some(code) = self.turn_refusal {
+                session = session.with_turn_refusal(code, "mock turn refusal");
+            }
+            Ok(Box::new(session))
+        }
+    }
+
+    fn catalog_entry(provider_id: &ProviderId) -> ProviderCatalogEntry {
+        ProviderCatalogEntry {
+            provider_id: provider_id.clone(),
+            display_name: provider_id.0.clone(),
+            protocol_kind: ProtocolKind::Acp,
+            launch: LaunchStrategy::Acp {
+                command: "/bin/true".to_string(),
+                args: Vec::new(),
+                env: HashMap::new(),
+            },
+            source: DiscoverySource::Config,
+            trust: TrustLevel::Explicit,
+            capabilities: CapabilityDescriptor::acp_full(),
+            health: discovery::candidate_unavailable_health(
+                provider_id,
+                "configured candidate; bounded probe required",
+            ),
+        }
+    }
+
+    fn probed_runtime(
+        root: &Path,
+        driver: ProbeDriver,
+    ) -> (HubRuntime, ProviderId) {
+        let path = root.join("mock-agent");
+        write_executable(&path, "stub executable\n");
+        let driver: Arc<dyn Driver> = Arc::new(driver);
+        let binding = ProfileBinding::new(
+            "agentic".to_string(),
+            vec![SessionProfile::Agentic],
+            driver.transport(),
+        );
+        let verified =
+            VerifiedRuntime::verify("mock-acp".to_string(), vec![binding], None, &path)
+                .expect("verify fixture runtime");
+        let hub = AgentsHub::with_drivers(vec![driver], root.to_path_buf());
+        let handle = hub.registry().issue(verified);
+        let runtime = HubRuntime::new(hub, AgentHostConfig::default());
+        let provider_id = ProviderId::new("mock-acp");
+        runtime.register_runtime(provider_id.0.clone(), handle);
+        runtime.set_catalog(vec![catalog_entry(&provider_id)]);
+        (runtime, provider_id)
+    }
+
+    fn create_request(
+        provider_id: &ProviderId,
+        owner: &SessionOwner,
+        cwd: &Path,
+    ) -> CreateSessionRequest {
+        CreateSessionRequest {
+            provider_id: provider_id.clone(),
+            cwd: cwd.to_path_buf(),
+            model: None,
+            mode: None,
+            mcp_servers: Vec::new(),
+            metadata: serde_json::Value::Null,
+            owner: owner.clone(),
+        }
+    }
+
+    async fn catalog_health(runtime: &HubRuntime, provider_id: &ProviderId) -> ProviderHealth {
+        runtime
+            .provider_catalog()
+            .await
+            .expect("catalog")
+            .find(provider_id)
+            .expect("provider in catalog")
+            .health
+            .clone()
+    }
+
+    #[tokio::test]
+    async fn readiness_probe_updates_catalog_health_and_ownerless_marks_unavailable() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace");
+        let (runtime, provider_id) = probed_runtime(&root, ProbeDriver::ready());
+        let probe_owner = owner("creator-a", &root);
+
+        runtime
+            .apply_readiness_probe(Some(&probe_owner))
+            .await
+            .expect("probe");
+        let health = catalog_health(&runtime, &provider_id).await;
+        assert!(health.available);
+        assert!(health.latency_ms.is_some());
+        assert_eq!(
+            health.message.as_deref(),
+            Some("initialize handshake succeeded")
+        );
+
+        runtime
+            .apply_readiness_probe(None)
+            .await
+            .expect("ownerless probe");
+        let health = catalog_health(&runtime, &provider_id).await;
+        assert!(!health.available);
+        assert!(health.latency_ms.is_none());
+        assert_eq!(
+            health.message.as_deref(),
+            Some("probe_context_unavailable")
+        );
+    }
+
+    #[tokio::test]
+    async fn readiness_probe_keeps_unavailable_host_auth_and_refusal_unavailable() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace");
+        let probe_owner = owner("creator-a", &root);
+
+        let (runtime, provider_id) = probed_runtime(
+            &root,
+            ProbeDriver {
+                host_auth: HostAuthStatus::Unavailable,
+                ..ProbeDriver::ready()
+            },
+        );
+        runtime
+            .apply_readiness_probe(Some(&probe_owner))
+            .await
+            .expect("probe");
+        let health = catalog_health(&runtime, &provider_id).await;
+        assert!(!health.available);
+        assert_eq!(health.message.as_deref(), Some("host_auth_unavailable"));
+
+        let (runtime, provider_id) = probed_runtime(
+            &root,
+            ProbeDriver::ready().with_probe_error(Refusal::ReclaimUnverified),
+        );
+        runtime
+            .apply_readiness_probe(Some(&probe_owner))
+            .await
+            .expect("probe");
+        let health = catalog_health(&runtime, &provider_id).await;
+        assert!(!health.available);
+        assert_eq!(health.message.as_deref(), Some("cleanup unconfirmed"));
+
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let foreign = owner("creator-a", &outside);
+        let err = runtime
+            .apply_readiness_probe(Some(&foreign))
+            .await
+            .expect_err("foreign owner workspace must be refused");
+        assert_eq!(err.category(), "policy_denied");
+    }
+
+    #[tokio::test]
+    async fn launch_class_failure_invalidates_health_and_prompt_timeout_does_not() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace");
+        let owner = owner("creator-a", &root);
+
+        let (runtime, provider_id) = probed_runtime(
+            &root,
+            ProbeDriver::ready().with_open_refusal(Refusal::SpawnFailed),
+        );
+        runtime
+            .apply_readiness_probe(Some(&owner))
+            .await
+            .expect("probe");
+        assert!(catalog_health(&runtime, &provider_id).await.available);
+        let err = runtime
+            .create_session(create_request(&provider_id, &owner, &root))
+            .await
+            .expect_err("launch failure must be refused");
+        assert_eq!(err.category(), "launch_failed");
+        let health = catalog_health(&runtime, &provider_id).await;
+        assert!(!health.available);
+        assert_eq!(health.message.as_deref(), Some("launch failed"));
+
+        let (runtime, provider_id) = probed_runtime(
+            &root,
+            ProbeDriver::ready().with_turn_refusal(Refusal::Timeout),
+        );
+        runtime
+            .apply_readiness_probe(Some(&owner))
+            .await
+            .expect("probe");
+        let session = runtime
+            .create_session(create_request(&provider_id, &owner, &root))
+            .await
+            .expect("session");
+        let events = runtime
+            .run_turn(&session.id, &HostOperationId::new(), "prompt".into())
+            .await
+            .expect("prompt timeout maps to a terminal event");
+        assert!(events.iter().any(is_terminal));
+        let health = catalog_health(&runtime, &provider_id).await;
+        assert!(
+            health.available,
+            "a prompt-content timeout must not invalidate a probed-ready provider"
+        );
+
+        let (runtime, provider_id) = probed_runtime(
+            &root,
+            ProbeDriver::ready().with_turn_refusal(Refusal::DescendantsAlive),
+        );
+        runtime
+            .apply_readiness_probe(Some(&owner))
+            .await
+            .expect("probe");
+        let session = runtime
+            .create_session(create_request(&provider_id, &owner, &root))
+            .await
+            .expect("session");
+        runtime
+            .run_turn(&session.id, &HostOperationId::new(), "prompt".into())
+            .await
+            .expect("cleanup failure maps to a terminal event");
+        let health = catalog_health(&runtime, &provider_id).await;
+        assert!(!health.available);
+        assert_eq!(health.message.as_deref(), Some("cleanup unconfirmed"));
     }
 }
