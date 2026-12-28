@@ -19,14 +19,13 @@ mod direct;
 mod direct_actor;
 
 use assert_cmd::cargo::CommandCargoExt;
-use cli_support::{json_stdout, stderr, stdout};
+use cli_support::{stderr, stdout};
 use direct::DirectFixture;
 use direct_actor::fixture_creator_id;
 use nexus_contracts::{CreatePendingReviewRequest, ReviewRequest};
 use nexus_core::{CoreAccess, CoreOpenOptions, CoreService, Principal};
 use nexus_home_layout::workspace_state_db_path;
 use nexus_local_db::writer_protocol::release_retained_writer_guards;
-use std::path::PathBuf;
 use std::process::{Command, Output};
 
 /// Workspace the fixture materializes and selects.
@@ -66,32 +65,6 @@ async fn fresh_env() -> MemoryEnv {
     MemoryEnv {
         fixture,
         creator_id,
-    }
-}
-
-/// The released workspace state DB, opened for seeding only.
-///
-/// [`release`](WorkspaceSeed::release) hands the workspace back: the real CLI
-/// child must never start while a seed writer is still admitted.
-struct WorkspaceSeed {
-    pool: sqlx::SqlitePool,
-    db_path: PathBuf,
-}
-
-impl WorkspaceSeed {
-    async fn open(env: &MemoryEnv) -> Self {
-        let db_path =
-            workspace_state_db_path(env.fixture.home.path(), &env.creator_id, WORKSPACE_SLUG);
-        let pool = nexus_local_db::init_engine_pool(&db_path)
-            .await
-            .expect("workspace pool")
-            .clone_pool();
-        Self { pool, db_path }
-    }
-
-    async fn release(self) {
-        self.pool.close().await;
-        release_retained_writer_guards(&self.db_path);
     }
 }
 
@@ -194,22 +167,6 @@ async fn seed_port_fragment(env: &MemoryEnv) -> &'static str {
     assert_eq!(reviewed.fragmented, 1, "seed digest must fragment");
     close_seed_core(env, core).await;
     DIGEST
-}
-
-/// Seed one legacy `memory_fragments` row for the `migrate-legacy` fixture.
-async fn seed_fragment(env: &MemoryEnv) {
-    let seed = WorkspaceSeed::open(env).await;
-    sqlx::query(
-        "INSERT INTO memory_fragments \
-         (fragment_id, session_id, creator_id, keywords, summary, created_at, ttl) \
-         VALUES ('frag_test_1', 'sess_test_1', ?, '[]', \
-                 'A test fragment summary', datetime('now'), NULL)",
-    )
-    .bind(&env.creator_id)
-    .execute(&seed.pool)
-    .await
-    .expect("seed memory fragment");
-    seed.release().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -416,54 +373,5 @@ async fn pending_show_missing_id_past_first_page_fails_closed() {
     assert!(
         err.contains("not found"),
         "stderr should surface not-found: {err}"
-    );
-}
-
-/// `creator memory migrate-legacy` runs the P5 pass on the real binary and is
-/// idempotent: the first call migrates the legacy rows and the bearer file, the
-/// second verifies the recorded manifest and reports no change.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn migrate_legacy_migrates_then_verifies() {
-    let env = fresh_env().await;
-    seed_fragment(&env).await;
-    let bearer = nexus_creator_memory::bearer::MemoryBearerRef::Creator(&env.creator_id);
-    let mut memory = nexus_creator_memory::LongTermMemory::new("story_summary");
-    memory.set_body("Legacy long-term memory body.");
-    nexus_creator_memory::memory_io::save_memory(
-        env.fixture.home.path(),
-        bearer,
-        "legacy-cli",
-        &memory,
-    )
-    .expect("seed long-term memory");
-
-    let out = env.cli(&["creator", "memory", "migrate-legacy", "--json"]);
-    assert!(out.status.success(), "stderr: {}", stderr(&out));
-    let report = json_stdout(&out);
-    assert_eq!(report["status"], "migrated", "{report}");
-    assert_eq!(
-        report["records"], 2,
-        "fragment + long-term memory: {report}"
-    );
-    assert_eq!(report["candidates"], 0, "{report}");
-    assert_eq!(report["profiles"], 0, "{report}");
-    assert_eq!(report["families"]["memory_fragments"], 1, "{report}");
-    assert_eq!(report["families"]["memory_long_term"], 1, "{report}");
-
-    let listed = env.cli(&["creator", "memory", "list"]);
-    assert!(listed.status.success(), "stderr: {}", stderr(&listed));
-    assert!(
-        stdout(&listed).contains("legacy-cli"),
-        "the migrated memory is listed: {}",
-        stdout(&listed)
-    );
-
-    let again = env.cli(&["creator", "memory", "migrate-legacy", "--json"]);
-    assert!(again.status.success(), "stderr: {}", stderr(&again));
-    let report = json_stdout(&again);
-    assert_eq!(report["status"], "already_complete", "{report}");
-    assert_eq!(
-        report["records"], 2,
-        "a re-run reports the recorded counts: {report}"
     );
 }

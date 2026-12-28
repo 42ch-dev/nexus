@@ -4773,25 +4773,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nexus-memory-provider"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "nexus-creator-memory",
- "nexus-home-layout",
- "nexus-local-db",
- "serde",
- "serde_json",
- "spoke-operations",
- "sqlx",
- "tempfile",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "nexus-module-manifest"
 version = "0.1.0"
 dependencies = [
@@ -5037,7 +5018,6 @@ dependencies = [
  "nexus-home-layout",
  "nexus-knowledge",
  "nexus-local-db",
- "nexus-memory-provider",
  "nexus-module-manifest",
  "nexus-moment-context-assembly",
  "nexus-narrative",

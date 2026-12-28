@@ -89,7 +89,7 @@ nexus-home-layout = { path = "../../crates/nexus-home-layout" }
 nexus-core = { path = "../../crates/nexus-core" }
 # v1.244 extraction: the Connect protocol stack (`start_peer_tools_lane`, the
 # event lane, the WS transport) is `nexus-connect`'s. Optional: only the
-# `connect-host` and `memory-remote` cohorts link it.
+# `connect-host` cohort links it.
 nexus-connect = { path = "../../crates/nexus-connect", optional = true }
 nexus-preset = { path = "../../crates/nexus-preset" }
 # The `preset validate` IR leg runs the crate's Q2 structural checks
@@ -216,9 +216,6 @@ tokio-tungstenite = { workspace = true }
 # trait — the same `async-trait` the connect harness uses. Dev-only
 # again; no runtime dependency.
 async-trait = { workspace = true }
-# v1.245 extraction: the C-111 leg's legacy projections come from the provider
-# crate, which `nexus-core` no longer hosts.
-nexus-memory-provider = { path = "../../crates/nexus-memory-provider" }
 spoke-connect = { workspace = true, features = ["remote-adapter"] }
 
 # v1.193 P2-T13: the final feature lattice is the two real product
