@@ -126,8 +126,12 @@ pub(crate) fn outcome_to_wire(
 
 /// Map a refused turn to exactly one `OpFailed` terminal wire event.
 ///
-/// The refusal code maps onto the retained closed `error_category` token set,
-/// and the message is capped to the retained 512-byte wire bound.
+/// The refusal code maps onto the retained closed `error_category` token set
+/// (`timeout`, `stream_closed`, `io_error`, `protocol_error`,
+/// `cleanup_unconfirmed`, `provider_error`), and the message is capped to the
+/// retained 512-byte wire bound. `Refused::source` and
+/// `Refused::prompt_dispatched` are dropped because the retained wire event
+/// has no field for them.
 pub(crate) fn refusal_to_wire(
     session_id: &str,
     op_id: &str,
@@ -150,6 +154,8 @@ const fn refusal_category(code: Refusal) -> &'static str {
         | Refusal::UnknownRuntime
         | Refusal::SpawnFailed
         | Refusal::HandleClosed => "io_error",
+        Refusal::ProtocolError => "protocol_error",
+        Refusal::DescendantsAlive | Refusal::ReclaimUnverified => "cleanup_unconfirmed",
         _ => "provider_error",
     }
 }
@@ -392,6 +398,45 @@ mod tests {
             }
             other => panic!("expected OpFailed, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn protocol_and_reclaim_refusals_map_to_closed_categories() {
+        let protocol = Refused::new(Refusal::ProtocolError, "bad frame");
+        match refusal_to_wire(SESSION, OP, &protocol) {
+            ProviderHostEvent::OpFailed(event) => {
+                assert_eq!(event.error_category, "protocol_error");
+                assert_eq!(event.error_message, "bad frame");
+            }
+            other => panic!("expected OpFailed, got {other:?}"),
+        }
+
+        for refusal in [Refusal::DescendantsAlive, Refusal::ReclaimUnverified] {
+            let refused = Refused::new(refusal, "cleanup");
+            match refusal_to_wire(SESSION, OP, &refused) {
+                ProviderHostEvent::OpFailed(event) => {
+                    assert_eq!(event.error_category, "cleanup_unconfirmed");
+                }
+                other => panic!("expected OpFailed, got {other:?}"),
+            }
+        }
+
+        let closed = Refused::new(Refusal::HandleClosed, "closed");
+        match refusal_to_wire(SESSION, OP, &closed) {
+            ProviderHostEvent::OpFailed(event) => {
+                assert_eq!(event.error_category, "io_error");
+            }
+            other => panic!("expected OpFailed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn bounded_message_never_splits_a_multibyte_character() {
+        let message = format!("{}é", "x".repeat(MAX_ERROR_MESSAGE_BYTES - 1));
+        let bounded = bounded_error_message(&message);
+        assert!(bounded.len() <= MAX_ERROR_MESSAGE_BYTES);
+        assert!(bounded.is_char_boundary(bounded.len()));
+        assert_eq!(bounded, "x".repeat(MAX_ERROR_MESSAGE_BYTES - 1));
     }
 
     #[test]

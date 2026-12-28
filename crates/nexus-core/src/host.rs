@@ -11,6 +11,7 @@
 //! Actor/viewpoint creates and `set_model`/`set_mode` operations route into
 //! the real Host authority here — there is no `not_migrated` fallback.
 
+pub(crate) mod agents_hub;
 pub(crate) mod discovery;
 pub(crate) mod types;
 pub(crate) mod wire;

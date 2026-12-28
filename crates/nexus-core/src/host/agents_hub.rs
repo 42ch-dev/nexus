@@ -1,0 +1,1207 @@
+//! Session/turn/approval/reclaim runtime over `agents-hub 0.5.2`.
+//!
+//! This module is the self-contained replacement wiring for the live
+//! `nexus-agent-host` session runtime. It owns the [`AgentsHub`], the retained
+//! product policy/config (session/op caps and timeouts) and the in-memory
+//! session registry. `HostHandle` is switched to this runtime by a later task;
+//! until then the existing `HostHandle`/`HostManager` path stays untouched.
+//!
+//! Retained guarantees:
+//! - a session binds a verified [`SessionOwner`] and a canonical cwd inside the
+//!   owner workspace; a foreign owner or out-of-workspace cwd is rejected
+//!   before any provider effect;
+//! - permission requests stay fail-closed (`PermissionMode::DenyAll` plus a
+//!   deny-all approval handler);
+//! - every turn maps through [`super::wire`] to exactly one `OpStarted`, then
+//!   frames, then exactly one terminal (`OpFinished`/`OpFailed`), with no event
+//!   after the terminal;
+//! - close maps `ReclaimProof` to a retained confirmed/unconfirmed cleanup
+//!   result; unconfirmed cleanup keeps the session entry retained and retryable
+//!   and never reports success.
+
+#![allow(dead_code)] // Wired into HostHandle by the host runtime migration.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use agents_hub::{
+    AgentsHub, ApprovalDecision, ApprovalHandler, ApprovalRequest, Cleanup, FrameSink,
+    PermissionMode, ReclaimProof, Refusal, Refused, RuntimeHandle, Session, SessionOptions,
+    SessionProfile, TreeExit, TurnFrame, TurnRequest,
+};
+use async_trait::async_trait;
+use nexus_contracts::generated::core::ProviderHostEvent;
+use nexus_contracts::{CoreCloseReport, CoreCloseReportState};
+
+use super::discovery;
+use super::types::{
+    AgentHostConfig, CapabilityDescriptor, HostError, HostOperationId, HostResult, HostSessionId,
+    SessionOwner,
+};
+use super::wire::{WireMapError, WireTurn};
+
+/// The retained result of opening a session through the runtime.
+#[derive(Debug, Clone)]
+pub(crate) struct OpenedSession {
+    /// Nexus-owned session identity bound to the agents-hub session.
+    pub(crate) session_id: HostSessionId,
+    /// Verified owner bound to this session.
+    pub(crate) owner: SessionOwner,
+    /// Canonical working directory inside the owner workspace.
+    pub(crate) cwd: PathBuf,
+    /// Retained capability descriptor translated from the open session.
+    pub(crate) capabilities: CapabilityDescriptor,
+    /// Native resume token when the driver exposes one.
+    pub(crate) resume_token: Option<String>,
+}
+
+/// Confirmed vs unconfirmed cleanup state of one session close.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReclaimState {
+    /// The owned tree is confirmed gone and cleanup finished (or was never
+    /// needed because nothing was spawned).
+    Confirmed,
+    /// Cleanup could not be proven; the session stays retained for retry.
+    Unconfirmed {
+        /// Whether a later close attempt may still confirm cleanup.
+        retryable: bool,
+        /// Safe static diagnostic category (never raw provider text).
+        detail: String,
+    },
+}
+
+/// Retained cleanup result for one session close.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CleanupResult {
+    /// Session whose cleanup was attempted.
+    pub(crate) session_id: HostSessionId,
+    /// Confirmed or unconfirmed cleanup state.
+    pub(crate) state: ReclaimState,
+}
+
+impl CleanupResult {
+    /// Whether cleanup was confirmed.
+    pub(crate) const fn is_confirmed(&self) -> bool {
+        matches!(&self.state, ReclaimState::Confirmed)
+    }
+
+    /// Map this result onto the retained close report shape: only a confirmed
+    /// cleanup reports `closed`; an unconfirmed one reports `interrupted` with
+    /// the retained session pending.
+    pub(crate) fn close_report(&self) -> CoreCloseReport {
+        match &self.state {
+            ReclaimState::Confirmed => CoreCloseReport {
+                state: CoreCloseReportState::Closed,
+                cleanup_confirmed: true,
+                pending_operations: Vec::new(),
+                reason: None,
+            },
+            ReclaimState::Unconfirmed { .. } => CoreCloseReport {
+                state: CoreCloseReportState::Interrupted,
+                cleanup_confirmed: false,
+                pending_operations: vec![format!("session: {}", self.session_id)],
+                reason: None,
+            },
+        }
+    }
+}
+
+/// Deny-all approval handler retained for every session.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FailClosedApprovalHandler;
+
+#[async_trait]
+impl ApprovalHandler for FailClosedApprovalHandler {
+    async fn approve(&self, _request: ApprovalRequest) -> Result<ApprovalDecision, Refused> {
+        Ok(fail_closed_decision(Ok(ApprovalDecision::DenyOnce)))
+    }
+}
+
+/// Normalize any approval outcome to a fail-closed decision.
+///
+/// Only explicit deny/cancel decisions survive; a handler error, a timeout
+/// refusal, a cancel request or any allow result becomes `DenyOnce`. A missing
+/// handler is enforced by `agents-hub` itself and stays closed there.
+pub(crate) fn fail_closed_decision(
+    result: Result<ApprovalDecision, Refused>,
+) -> ApprovalDecision {
+    match result {
+        Ok(ApprovalDecision::DenyOnce) => ApprovalDecision::DenyOnce,
+        Ok(ApprovalDecision::DenyAlways) => ApprovalDecision::DenyAlways,
+        Ok(ApprovalDecision::Cancel) => ApprovalDecision::Cancel,
+        _ => ApprovalDecision::DenyOnce,
+    }
+}
+
+/// One live session entry in the runtime registry.
+struct SessionEntry {
+    owner: SessionOwner,
+    cwd: PathBuf,
+    session: Arc<dyn Session>,
+    capabilities: CapabilityDescriptor,
+    active_ops: usize,
+    closing: bool,
+}
+
+#[derive(Default)]
+struct RuntimeState {
+    entries: HashMap<HostSessionId, SessionEntry>,
+    /// Opens admitted but not yet registered; counted against `max_sessions`.
+    opening: usize,
+}
+
+/// Hub/runtime holder owning the `agents-hub` hub, retained product config and
+/// the in-memory session registry.
+pub(crate) struct HubRuntime {
+    hub: AgentsHub,
+    config: AgentHostConfig,
+    state: Arc<Mutex<RuntimeState>>,
+}
+
+impl HubRuntime {
+    /// Creates a runtime over an existing hub and retained product config.
+    pub(crate) fn new(hub: AgentsHub, config: AgentHostConfig) -> Self {
+        Self {
+            hub,
+            config,
+            state: Arc::new(Mutex::new(RuntimeState::default())),
+        }
+    }
+
+    /// The underlying `agents-hub` hub.
+    pub(crate) fn hub(&self) -> &AgentsHub {
+        &self.hub
+    }
+
+    /// The retained product config (caps, timeouts, policy).
+    pub(crate) fn config(&self) -> &AgentHostConfig {
+        &self.config
+    }
+
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, RuntimeState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Number of live sessions retained by this runtime.
+    pub(crate) fn session_count(&self) -> usize {
+        self.lock_state().entries.len()
+    }
+
+    /// Whether a session is currently retained (including unconfirmed close).
+    pub(crate) fn contains_session(&self, session_id: &HostSessionId) -> bool {
+        self.lock_state().entries.contains_key(session_id)
+    }
+
+    /// The verified owner bound to a retained session.
+    pub(crate) fn session_owner(&self, session_id: &HostSessionId) -> Option<SessionOwner> {
+        self.lock_state()
+            .entries
+            .get(session_id)
+            .map(|entry| entry.owner.clone())
+    }
+
+    /// The canonical cwd bound to a retained session.
+    pub(crate) fn session_cwd(&self, session_id: &HostSessionId) -> Option<PathBuf> {
+        self.lock_state()
+            .entries
+            .get(session_id)
+            .map(|entry| entry.cwd.clone())
+    }
+
+    /// The negotiated capability descriptor of a retained session.
+    pub(crate) fn session_capabilities(
+        &self,
+        session_id: &HostSessionId,
+    ) -> Option<CapabilityDescriptor> {
+        self.lock_state()
+            .entries
+            .get(session_id)
+            .map(|entry| entry.capabilities.clone())
+    }
+
+    /// Translate agents-hub capability support into the retained descriptor.
+    ///
+    /// Only proven `CapabilitySupport::Supported` capabilities become `true`;
+    /// unproven or unsupported capabilities stay `false`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the mapped host refusal when the runtime handle or agentic
+    /// profile binding cannot be resolved.
+    pub(crate) fn negotiate_capabilities(
+        &self,
+        runtime: &RuntimeHandle,
+    ) -> HostResult<CapabilityDescriptor> {
+        let support = self
+            .hub
+            .capability_support_for(runtime, SessionProfile::Agentic)
+            .map_err(|refused| refusal_to_host_error(&refused, "capability"))?;
+        Ok(discovery::capability_descriptor_from_support(&support))
+    }
+
+    fn reserve_opening(&self) -> HostResult<OpeningGuard> {
+        let mut state = self.lock_state();
+        let limit = self.config.max_sessions;
+        if state.entries.len() + state.opening >= limit {
+            return Err(HostError::policy_denied(format!(
+                "session limit reached ({limit})"
+            )));
+        }
+        state.opening += 1;
+        Ok(OpeningGuard {
+            state: Arc::clone(&self.state),
+        })
+    }
+
+    /// Validate ownership/workspace bounds and open a session through
+    /// `agents-hub` with agentic profile, deny-all permissions and a fail-closed
+    /// approval handler.
+    ///
+    /// # Errors
+    ///
+    /// Returns a policy/ownership refusal before any provider effect when the
+    /// owner is blank, the owner workspace is outside the host workspace
+    /// boundary, or the cwd is outside the owner workspace. Session caps,
+    /// `agents-hub` open refusals and the retained session timeout are also
+    /// returned as mapped [`HostError`] values.
+    pub(crate) async fn open_session(
+        &self,
+        runtime: &RuntimeHandle,
+        owner: &SessionOwner,
+        cwd: &Path,
+    ) -> HostResult<OpenedSession> {
+        let canonical_cwd = validate_session_owner(owner, cwd, self.hub.cwd())?;
+        let _opening = self.reserve_opening()?;
+        let options = session_options(&canonical_cwd, &self.config);
+        let open = self.hub.open_session(runtime, options);
+        let session = match tokio::time::timeout(self.config.timeouts.session_duration(), open)
+            .await
+        {
+            Ok(Ok(session)) => session,
+            Ok(Err(refused)) => return Err(refusal_to_host_error(&refused, "session")),
+            Err(_) => {
+                return Err(HostError::timeout(
+                    "session",
+                    "session creation timed out",
+                ));
+            }
+        };
+        let capabilities = CapabilityDescriptor::from_capabilities(&session.capabilities());
+        let resume_token = session.resume_token();
+        let session: Arc<dyn Session> = Arc::from(session);
+        let session_id = HostSessionId::new();
+        let entry = SessionEntry {
+            owner: owner.clone(),
+            cwd: canonical_cwd.clone(),
+            session,
+            capabilities: capabilities.clone(),
+            active_ops: 0,
+            closing: false,
+        };
+        self.lock_state().entries.insert(session_id.clone(), entry);
+        Ok(OpenedSession {
+            session_id,
+            owner: owner.clone(),
+            cwd: canonical_cwd,
+            capabilities,
+            resume_token,
+        })
+    }
+
+    /// Run one agentic turn and collect its retained wire events.
+    ///
+    /// Events are `OpStarted`, the mapped non-terminal frames, and exactly one
+    /// terminal (`OpFinished` or `OpFailed`). A refused turn is represented by
+    /// its `OpFailed` terminal; only pre-turn policy/state failures return
+    /// `Err`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a policy/state error when the session is unknown, closing or at
+    /// its op cap.
+    pub(crate) async fn run_turn(
+        &self,
+        session_id: &HostSessionId,
+        op_id: &HostOperationId,
+        prompt: String,
+    ) -> HostResult<Vec<ProviderHostEvent>> {
+        let mut events = Vec::new();
+        self.run_turn_emitting(session_id, op_id, prompt, |event| events.push(event))
+            .await?;
+        Ok(events)
+    }
+
+    /// Run one agentic turn, emitting each retained wire event to `on_event`.
+    ///
+    /// The sink latches the terminal through [`WireTurn`], so no frame can be
+    /// emitted after the terminal and a duplicate terminal is rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns a policy/state error when the session is unknown, closing or at
+    /// its op cap, or an internal error if a duplicate terminal is observed.
+    pub(crate) async fn run_turn_emitting<F>(
+        &self,
+        session_id: &HostSessionId,
+        op_id: &HostOperationId,
+        prompt: String,
+        mut on_event: F,
+    ) -> HostResult<()>
+    where
+        F: FnMut(ProviderHostEvent) + Send,
+    {
+        let (session, _guard) = self.begin_operation(session_id)?;
+        let mut turn = WireTurn::new(session_id.to_string(), op_id.to_string());
+        on_event(turn.op_started());
+        let result = {
+            let mut sink = WireSink {
+                turn: &mut turn,
+                emit: &mut on_event,
+            };
+            session
+                .turn(TurnRequest::Agentic { prompt }, &mut sink)
+                .await
+        };
+        let terminal = turn
+            .finish(result)
+            .map_err(|_| HostError::internal("agents-hub turn produced a duplicate terminal"))?;
+        on_event(terminal);
+        Ok(())
+    }
+
+    fn begin_operation(
+        &self,
+        session_id: &HostSessionId,
+    ) -> HostResult<(Arc<dyn Session>, ActiveOpGuard)> {
+        let mut state = self.lock_state();
+        let max_ops = self.config.max_ops_per_session;
+        let entry = state
+            .entries
+            .get_mut(session_id)
+            .ok_or_else(|| HostError::internal(format!("unknown session {session_id}")))?;
+        if entry.closing {
+            return Err(HostError::policy_denied(format!(
+                "session {session_id} is closing"
+            )));
+        }
+        if entry.active_ops >= max_ops {
+            return Err(HostError::policy_denied(format!(
+                "session {session_id} op limit reached ({max_ops})"
+            )));
+        }
+        entry.active_ops += 1;
+        let session = Arc::clone(&entry.session);
+        drop(state);
+        Ok((
+            session,
+            ActiveOpGuard {
+                state: Arc::clone(&self.state),
+                session_id: session_id.clone(),
+            },
+        ))
+    }
+
+    fn session_handle(&self, session_id: &HostSessionId) -> HostResult<Arc<dyn Session>> {
+        self.lock_state()
+            .entries
+            .get(session_id)
+            .map(|entry| Arc::clone(&entry.session))
+            .ok_or_else(|| HostError::internal(format!("unknown session {session_id}")))
+    }
+
+    /// Request cancellation of the session's active turn through `agents-hub`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the mapped host refusal when the session is unknown or
+    /// cancellation cannot be confirmed.
+    pub(crate) async fn cancel_session(&self, session_id: &HostSessionId) -> HostResult<()> {
+        let session = self.session_handle(session_id)?;
+        session
+            .cancel()
+            .await
+            .map_err(|refused| refusal_to_host_error(&refused, "cancel"))
+    }
+
+    /// Close a session and map the `agents-hub` reclaim proof to a retained
+    /// cleanup result.
+    ///
+    /// A confirmed cleanup removes the session entry and reports `confirmed`.
+    /// An unconfirmed proof or a close refusal keeps the session entry retained
+    /// (with new operations rejected) and reports `unconfirmed`; calling
+    /// [`Self::close_session`] again retries cleanup.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only when the session id is unknown.
+    pub(crate) async fn close_session(
+        &self,
+        session_id: &HostSessionId,
+    ) -> HostResult<CleanupResult> {
+        let session = self.session_handle(session_id)?;
+        {
+            let mut state = self.lock_state();
+            if let Some(entry) = state.entries.get_mut(session_id) {
+                entry.closing = true;
+            }
+        }
+        let state = match session.close().await {
+            Ok(proof) if reclaim_confirmed(&proof) => {
+                self.lock_state().entries.remove(session_id);
+                ReclaimState::Confirmed
+            }
+            Ok(proof) => ReclaimState::Unconfirmed {
+                retryable: true,
+                detail: reclaim_unconfirmed_detail(&proof),
+            },
+            Err(refused) => ReclaimState::Unconfirmed {
+                retryable: !matches!(refused.code, Refusal::HandleClosed),
+                detail: discovery::safe_refusal_message(&refused),
+            },
+        };
+        Ok(CleanupResult {
+            session_id: session_id.clone(),
+            state,
+        })
+    }
+
+    /// Attempt to close every retained session, returning one cleanup result
+    /// per session. Unconfirmed entries stay retained for a later retry.
+    pub(crate) async fn close_all_sessions(&self) -> Vec<CleanupResult> {
+        let ids: Vec<HostSessionId> = self.lock_state().entries.keys().cloned().collect();
+        let mut results = Vec::with_capacity(ids.len());
+        for session_id in ids {
+            if let Ok(result) = self.close_session(&session_id).await {
+                results.push(result);
+            }
+        }
+        results
+    }
+
+    #[cfg(test)]
+    fn insert_test_session(
+        &self,
+        owner: SessionOwner,
+        cwd: PathBuf,
+        session: Arc<dyn Session>,
+    ) -> HostSessionId {
+        let session_id = HostSessionId::new();
+        let capabilities = CapabilityDescriptor::from_capabilities(&session.capabilities());
+        self.lock_state().entries.insert(
+            session_id.clone(),
+            SessionEntry {
+                owner,
+                cwd,
+                session,
+                capabilities,
+                active_ops: 0,
+                closing: false,
+            },
+        );
+        session_id
+    }
+}
+
+/// Admission reservation for one in-flight open; dropping it releases the
+/// session-cap slot even when the open future is cancelled.
+struct OpeningGuard {
+    state: Arc<Mutex<RuntimeState>>,
+}
+
+impl Drop for OpeningGuard {
+    fn drop(&mut self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.opening = state.opening.saturating_sub(1);
+    }
+}
+
+/// Active-operation accounting; dropping it releases the session's op slot.
+struct ActiveOpGuard {
+    state: Arc<Mutex<RuntimeState>>,
+    session_id: HostSessionId,
+}
+
+impl Drop for ActiveOpGuard {
+    fn drop(&mut self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = state.entries.get_mut(&self.session_id) {
+            entry.active_ops = entry.active_ops.saturating_sub(1);
+        }
+    }
+}
+
+struct WireSink<'a, F: FnMut(ProviderHostEvent)> {
+    turn: &'a mut WireTurn,
+    emit: &'a mut F,
+}
+
+impl<F> FrameSink for WireSink<'_, F>
+where
+    F: FnMut(ProviderHostEvent) + Send,
+{
+    fn push(&mut self, frame: TurnFrame) -> Result<(), Refused> {
+        match self.turn.frame(&frame) {
+            Ok(Some(event)) => {
+                (self.emit)(event);
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(WireMapError::AfterTerminal | WireMapError::DuplicateTerminal) => Err(Refused::new(
+                Refusal::ProtocolError,
+                "frame emitted after turn terminal",
+            )),
+        }
+    }
+}
+
+/// Validate a verified session owner and its canonical cwd before any spawn.
+///
+/// Mirrors the retained Host admission order: the owner workspace and the cwd
+/// must both resolve under the host workspace boundary, and the cwd must be
+/// inside the owner workspace. A blank creator id is rejected as policy-denied.
+///
+/// # Errors
+///
+/// Returns `policy_denied` for a blank creator, a non-resolvable or escaping
+/// workspace/cwd, or an owner workspace outside the host boundary;
+/// `owner_workspace_mismatch` when the cwd is outside the owner workspace.
+pub(crate) fn validate_session_owner(
+    owner: &SessionOwner,
+    cwd: &Path,
+    workspace_root: &Path,
+) -> HostResult<PathBuf> {
+    if owner.creator_id.trim().is_empty() {
+        return Err(HostError::policy_denied(
+            "session owner creator_id must not be blank",
+        ));
+    }
+    let owner_workspace =
+        discovery::validate_workspace_path_under(&owner.workspace_root, workspace_root)?;
+    let canonical_cwd = discovery::validate_workspace_path_under(cwd, workspace_root)?;
+    if !canonical_cwd.starts_with(&owner_workspace) {
+        return Err(HostError::owner_workspace_mismatch(format!(
+            "session cwd '{}' is outside verified Creator workspace '{}'",
+            canonical_cwd.display(),
+            owner_workspace.display()
+        )));
+    }
+    Ok(canonical_cwd)
+}
+
+/// Build the retained agentic session options with deny-all permissions and a
+/// fail-closed approval handler.
+pub(crate) fn session_options(cwd: &Path, config: &AgentHostConfig) -> SessionOptions {
+    let prompt_timeout = Duration::from_millis(config.timeouts.prompt_ms);
+    SessionOptions::new(cwd)
+        .with_profile(SessionProfile::Agentic)
+        .with_permission_mode(PermissionMode::DenyAll)
+        .with_approval_handler(Some(Arc::new(FailClosedApprovalHandler)))
+        .with_timeout((config.timeouts.prompt_ms > 0).then_some(prompt_timeout))
+}
+
+/// Whether a reclaim proof confirms the owned tree is gone and cleanup
+/// finished (or was never needed for a never-spawned tree).
+pub(crate) fn reclaim_confirmed(proof: &ReclaimProof) -> bool {
+    let tree_gone = matches!(&proof.tree_exit, TreeExit::Gone | TreeExit::ZombiesOnly);
+    match &proof.cleanup {
+        Cleanup::Done { .. } => tree_gone,
+        Cleanup::NotNeeded => {
+            proof.pgid.is_none() && matches!(&proof.tree_exit, TreeExit::Gone)
+        }
+        Cleanup::Failed { .. } => false,
+        _ => false,
+    }
+}
+
+fn reclaim_unconfirmed_detail(proof: &ReclaimProof) -> String {
+    match &proof.cleanup {
+        Cleanup::Failed { .. } => "cleanup failed".to_owned(),
+        Cleanup::Done { .. } => match &proof.tree_exit {
+            TreeExit::Alive { .. } => "descendants_alive".to_owned(),
+            TreeExit::Unverified => "reclaim_unverified".to_owned(),
+            _ => "reclaim_unconfirmed".to_owned(),
+        },
+        _ => "reclaim_unverified".to_owned(),
+    }
+}
+
+fn refusal_to_host_error(refused: &Refused, stage: &str) -> HostError {
+    let message = discovery::safe_refusal_message(refused);
+    match refused.code {
+        Refusal::Timeout => HostError::timeout(stage, message),
+        Refusal::Cancelled => HostError::cancelled(message),
+        Refusal::DescendantsAlive | Refusal::ReclaimUnverified => {
+            HostError::cleanup_unconfirmed(message)
+        }
+        Refusal::InvalidInput | Refusal::Unsupported | Refusal::CapabilityUnproven => {
+            HostError::policy_denied(message)
+        }
+        Refusal::SpawnFailed => HostError::launch_failed("agents-hub", message, None),
+        Refusal::NotInstalled
+        | Refusal::UntrustedFile
+        | Refusal::UnknownRuntime
+        | Refusal::HandleClosed => HostError::provider_unavailable("agents-hub", message),
+        _ => HostError::protocol_error(message, Some(refused.code.as_str().to_owned())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use agents_hub::{
+        AbortObservation, ApprovalKind, Attestation, Capabilities, LeaderExit, ReclaimReason,
+        SessionHandle, StopReason, Survivor, ToolCallStatus, TurnOutcome,
+    };
+    use nexus_contracts::generated::core::provider_host_event::ProviderHostEventFinishReason;
+
+    fn temp_runtime(root: &Path, config: AgentHostConfig) -> HubRuntime {
+        HubRuntime::new(AgentsHub::with_drivers(Vec::new(), root), config)
+    }
+
+    fn owner(creator: &str, workspace_root: &Path) -> SessionOwner {
+        SessionOwner {
+            creator_id: creator.to_owned(),
+            workspace_root: workspace_root.to_path_buf(),
+            orchestration_run_id: None,
+        }
+    }
+
+    fn confirmed_proof() -> ReclaimProof {
+        ReclaimProof::new(
+            Some(42),
+            ReclaimReason::Shutdown,
+            LeaderExit::Exited,
+            TreeExit::Gone,
+            AbortObservation::NotRequested,
+            Cleanup::Done {
+                escalated_to_kill: false,
+            },
+        )
+    }
+
+    fn never_spawned_proof() -> ReclaimProof {
+        ReclaimProof::new(
+            None,
+            ReclaimReason::Shutdown,
+            LeaderExit::NotObserved,
+            TreeExit::Gone,
+            AbortObservation::NotRequested,
+            Cleanup::NotNeeded,
+        )
+    }
+
+    fn alive_proof() -> ReclaimProof {
+        ReclaimProof::new(
+            Some(42),
+            ReclaimReason::Shutdown,
+            LeaderExit::Exited,
+            TreeExit::Alive {
+                survivors: vec![Survivor::new(43, 42, "child")],
+            },
+            AbortObservation::Requested,
+            Cleanup::Done {
+                escalated_to_kill: true,
+            },
+        )
+    }
+
+    fn failed_proof() -> ReclaimProof {
+        ReclaimProof::new(
+            Some(42),
+            ReclaimReason::Shutdown,
+            LeaderExit::NotObserved,
+            TreeExit::Gone,
+            AbortObservation::Requested,
+            Cleanup::Failed {
+                detail: "cleanup failed".to_owned(),
+            },
+        )
+    }
+
+    fn is_terminal(event: &ProviderHostEvent) -> bool {
+        matches!(
+            event,
+            ProviderHostEvent::OpFinished(_)
+                | ProviderHostEvent::OpFailed(_)
+                | ProviderHostEvent::SessionStopped(_)
+        )
+    }
+
+    struct MockSession {
+        handle: SessionHandle,
+        capabilities: Capabilities,
+        frames: Vec<TurnFrame>,
+        stop: StopReason,
+        turn_refusal: Option<(Refusal, String)>,
+        cancel_results: Mutex<VecDeque<Result<(), Refused>>>,
+        close_results: Mutex<VecDeque<Result<ReclaimProof, Refused>>>,
+        cancelled: AtomicBool,
+        closed: AtomicBool,
+    }
+
+    impl MockSession {
+        fn new(frames: Vec<TurnFrame>, stop: StopReason) -> Self {
+            Self {
+                handle: SessionHandle::mint(),
+                capabilities: Capabilities {
+                    streaming: true,
+                    cancel: true,
+                    permission_policy: false,
+                    mcp_injection: false,
+                    resume: true,
+                },
+                frames,
+                stop,
+                turn_refusal: None,
+                cancel_results: Mutex::new(VecDeque::new()),
+                close_results: Mutex::new(VecDeque::new()),
+                cancelled: AtomicBool::new(false),
+                closed: AtomicBool::new(false),
+            }
+        }
+
+        fn with_turn_refusal(mut self, code: Refusal, message: &str) -> Self {
+            self.turn_refusal = Some((code, message.to_owned()));
+            self
+        }
+
+        fn with_cancel_results(self, results: Vec<Result<(), Refused>>) -> Self {
+            *self.cancel_results.lock().expect("cancel results") = results.into();
+            self
+        }
+
+        fn with_close_results(self, results: Vec<Result<ReclaimProof, Refused>>) -> Self {
+            *self.close_results.lock().expect("close results") = results.into();
+            self
+        }
+    }
+
+    #[async_trait]
+    impl Session for MockSession {
+        fn id(&self) -> SessionHandle {
+            self.handle.clone()
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            self.capabilities
+        }
+
+        async fn attest(&self) -> Result<Attestation, Refused> {
+            Err(Refusal::Unsupported.into())
+        }
+
+        async fn turn(
+            &self,
+            _request: TurnRequest,
+            sink: &mut dyn FrameSink,
+        ) -> Result<TurnOutcome, Refused> {
+            for frame in &self.frames {
+                sink.push(frame.clone())?;
+            }
+            if let Some((code, message)) = &self.turn_refusal {
+                return Err(Refused::new(*code, message.clone()));
+            }
+            Ok(TurnOutcome {
+                stop: self.stop,
+                usage: None,
+            })
+        }
+
+        async fn cancel(&self) -> Result<(), Refused> {
+            self.cancelled.store(true, Ordering::SeqCst);
+            match self.cancel_results.lock().expect("cancel results").pop_front() {
+                Some(result) => result,
+                None => Ok(()),
+            }
+        }
+
+        async fn close(&self) -> Result<ReclaimProof, Refused> {
+            self.closed.store(true, Ordering::SeqCst);
+            match self.close_results.lock().expect("close results").pop_front() {
+                Some(result) => result,
+                None => Ok(confirmed_proof()),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn ownership_rejects_cwd_outside_workspace_and_foreign_owner_before_spawn() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let host_root = tmp.path().join("host");
+        let creator_ws = host_root.join("creator-a");
+        let other_ws = host_root.join("creator-b");
+        std::fs::create_dir_all(&creator_ws).expect("creator ws");
+        std::fs::create_dir_all(&other_ws).expect("other ws");
+        let runtime = temp_runtime(&host_root, AgentHostConfig::default());
+        let handle = RuntimeHandle::mint();
+        let valid_owner = owner("creator-a", &creator_ws);
+
+        let err = runtime
+            .open_session(&handle, &valid_owner, &other_ws)
+            .await
+            .expect_err("cwd outside owner workspace must be rejected");
+        assert_eq!(err.category(), "owner_workspace_mismatch");
+        assert_eq!(runtime.session_count(), 0);
+
+        let foreign_root = tmp.path().join("foreign");
+        std::fs::create_dir_all(&foreign_root).expect("foreign root");
+        let foreign_owner = owner("creator-x", &foreign_root);
+        let err = runtime
+            .open_session(&handle, &foreign_owner, &foreign_root)
+            .await
+            .expect_err("foreign owner must be rejected");
+        assert_eq!(err.category(), "policy_denied");
+
+        let blank_owner = owner("   ", &creator_ws);
+        let err = runtime
+            .open_session(&handle, &blank_owner, &creator_ws)
+            .await
+            .expect_err("blank creator must be rejected");
+        assert_eq!(err.category(), "policy_denied");
+
+        let traversal = creator_ws.join("..").join("creator-b");
+        let err = runtime
+            .open_session(&handle, &valid_owner, &traversal)
+            .await
+            .expect_err("traversal cwd must be rejected");
+        assert_eq!(err.category(), "policy_denied");
+
+        assert_eq!(runtime.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn approval_handler_denies_every_request_and_errors_stay_closed() {
+        let handler = FailClosedApprovalHandler;
+        for kind in [
+            ApprovalKind::ToolCall,
+            ApprovalKind::CommandExecution,
+            ApprovalKind::FileChange,
+            ApprovalKind::Permissions,
+            ApprovalKind::UserInput,
+            ApprovalKind::Other,
+        ] {
+            let request = ApprovalRequest::new("req-1", kind, "test");
+            let decision = handler
+                .approve(request)
+                .await
+                .expect("deny is not an error");
+            assert!(matches!(decision, ApprovalDecision::DenyOnce));
+        }
+
+        assert!(matches!(
+            fail_closed_decision(Err(Refused::new(Refusal::Timeout, "timeout"))),
+            ApprovalDecision::DenyOnce
+        ));
+        assert!(matches!(
+            fail_closed_decision(Ok(ApprovalDecision::AllowOnce)),
+            ApprovalDecision::DenyOnce
+        ));
+        assert!(matches!(
+            fail_closed_decision(Ok(ApprovalDecision::AllowAlways)),
+            ApprovalDecision::DenyOnce
+        ));
+        assert!(matches!(
+            fail_closed_decision(Ok(ApprovalDecision::Cancel)),
+            ApprovalDecision::Cancel
+        ));
+        assert!(matches!(
+            fail_closed_decision(Ok(ApprovalDecision::DenyAlways)),
+            ApprovalDecision::DenyAlways
+        ));
+    }
+
+    #[test]
+    fn session_options_are_agentic_deny_all_with_fail_closed_handler() {
+        let config = AgentHostConfig::default();
+        let options = session_options(Path::new("/tmp/work"), &config);
+        assert!(matches!(options.profile, SessionProfile::Agentic));
+        assert!(matches!(options.permission_mode, PermissionMode::DenyAll));
+        assert!(options.approval_handler.is_some());
+        assert_eq!(
+            options.timeout,
+            Some(Duration::from_millis(config.timeouts.prompt_ms))
+        );
+        assert_eq!(options.cwd, PathBuf::from("/tmp/work"));
+    }
+
+    #[tokio::test]
+    async fn turn_maps_frames_to_wire_events_with_exactly_one_terminal() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
+        let session = MockSession::new(
+            vec![
+                TurnFrame::Text {
+                    delta: "hello".into(),
+                },
+                TurnFrame::Thought {
+                    delta: "think".into(),
+                },
+                TurnFrame::ToolCall {
+                    id: "call-1".into(),
+                    name: "read".into(),
+                    input: serde_json::json!({"path": "a"}),
+                },
+                TurnFrame::ToolCallUpdate {
+                    id: "call-1".into(),
+                    output: "done".into(),
+                    status: Some(ToolCallStatus::Completed),
+                    is_error: Some(false),
+                    exit_code: Some(0),
+                    diff: None,
+                },
+                TurnFrame::Status {
+                    message: "working".into(),
+                },
+                TurnFrame::Plan {
+                    text: "plan".into(),
+                },
+            ],
+            StopReason::EndTurn,
+        );
+        let session_id = runtime.insert_test_session(
+            owner("creator-a", tmp.path()),
+            tmp.path().to_path_buf(),
+            Arc::new(session),
+        );
+        let op_id = HostOperationId::new();
+
+        let events = runtime
+            .run_turn(&session_id, &op_id, "prompt".into())
+            .await
+            .expect("turn succeeds");
+
+        assert!(matches!(events.first(), Some(ProviderHostEvent::OpStarted(_))));
+        assert_eq!(events.iter().filter(|event| is_terminal(event)).count(), 1);
+        assert!(events.last().is_some_and(is_terminal));
+        assert!(matches!(
+            &events[1],
+            ProviderHostEvent::MessageDelta(event) if event.text == "hello"
+        ));
+        assert!(matches!(
+            &events[2],
+            ProviderHostEvent::ThoughtDelta(event) if event.text == "think"
+        ));
+        assert!(matches!(
+            &events[3],
+            ProviderHostEvent::ToolCall(event)
+                if event.tool_call_id == "call-1" && event.tool_name == "read"
+        ));
+        assert!(matches!(
+            &events[4],
+            ProviderHostEvent::ToolCallUpdate(event) if event.content == "done"
+        ));
+        assert!(matches!(
+            &events[5],
+            ProviderHostEvent::Status(event) if event.message == "working"
+        ));
+        assert!(matches!(
+            &events[6],
+            ProviderHostEvent::PlanUpdate(event) if event.content == "plan"
+        ));
+        match events.last().expect("terminal") {
+            ProviderHostEvent::OpFinished(event) => {
+                assert_eq!(event.session_id, session_id.to_string());
+                assert_eq!(event.op_id, op_id.to_string());
+                assert!(matches!(
+                    event.reason,
+                    ProviderHostEventFinishReason::EndTurn
+                ));
+            }
+            other => panic!("expected OpFinished, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn refused_turn_emits_one_failed_terminal_after_partial_frames() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
+        let session = MockSession::new(
+            vec![TurnFrame::Text {
+                delta: "partial".into(),
+            }],
+            StopReason::EndTurn,
+        )
+        .with_turn_refusal(Refusal::Timeout, "deadline elapsed");
+        let session_id = runtime.insert_test_session(
+            owner("creator-a", tmp.path()),
+            tmp.path().to_path_buf(),
+            Arc::new(session),
+        );
+        let op_id = HostOperationId::new();
+
+        let events = runtime
+            .run_turn(&session_id, &op_id, "prompt".into())
+            .await
+            .expect("refused turn is still a terminal event stream");
+
+        assert!(matches!(events.first(), Some(ProviderHostEvent::OpStarted(_))));
+        assert!(matches!(
+            &events[1],
+            ProviderHostEvent::MessageDelta(event) if event.text == "partial"
+        ));
+        assert_eq!(events.iter().filter(|event| is_terminal(event)).count(), 1);
+        match events.last().expect("terminal") {
+            ProviderHostEvent::OpFailed(event) => {
+                assert_eq!(event.session_id, session_id.to_string());
+                assert_eq!(event.op_id, op_id.to_string());
+                assert_eq!(event.error_category, "timeout");
+                assert_eq!(event.error_message, "deadline elapsed");
+            }
+            other => panic!("expected OpFailed, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn cancel_and_close_keep_unconfirmed_cleanup_retained_until_confirmed() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
+        let mock = Arc::new(
+            MockSession::new(Vec::new(), StopReason::EndTurn)
+                .with_cancel_results(vec![
+                    Err(Refused::new(Refusal::Timeout, "cancel deadline")),
+                    Ok(()),
+                ])
+                .with_close_results(vec![
+                    Err(Refused::new(Refusal::ReclaimUnverified, "reclaim")),
+                    Ok(alive_proof()),
+                    Ok(confirmed_proof()),
+                ]),
+        );
+        let session_id = runtime.insert_test_session(
+            owner("creator-a", tmp.path()),
+            tmp.path().to_path_buf(),
+            mock.clone(),
+        );
+
+        let err = runtime
+            .cancel_session(&session_id)
+            .await
+            .expect_err("first cancel refusal");
+        assert_eq!(err.category(), "operation_timeout");
+        assert!(mock.cancelled.load(Ordering::SeqCst));
+        runtime
+            .cancel_session(&session_id)
+            .await
+            .expect("second cancel confirms");
+
+        let result = runtime
+            .close_session(&session_id)
+            .await
+            .expect("close result");
+        assert!(!result.is_confirmed());
+        assert!(matches!(
+            result.state,
+            ReclaimState::Unconfirmed {
+                retryable: true,
+                ..
+            }
+        ));
+        let report = result.close_report();
+        assert!(!report.cleanup_confirmed);
+        assert!(matches!(report.state, CoreCloseReportState::Interrupted));
+        assert!(runtime.contains_session(&session_id));
+
+        let result = runtime
+            .close_session(&session_id)
+            .await
+            .expect("retry close result");
+        assert!(!result.is_confirmed());
+        assert!(matches!(
+            &result.state,
+            ReclaimState::Unconfirmed { retryable: true, detail } if detail == "descendants_alive"
+        ));
+        assert!(runtime.contains_session(&session_id));
+
+        let result = runtime
+            .close_session(&session_id)
+            .await
+            .expect("confirmed close result");
+        assert!(result.is_confirmed());
+        assert!(!runtime.contains_session(&session_id));
+        let report = result.close_report();
+        assert!(report.cleanup_confirmed);
+        assert!(matches!(report.state, CoreCloseReportState::Closed));
+        assert!(mock.closed.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn reclaim_proof_requires_gone_tree_and_finished_cleanup() {
+        assert!(reclaim_confirmed(&confirmed_proof()));
+        assert!(reclaim_confirmed(&never_spawned_proof()));
+        assert!(!reclaim_confirmed(&alive_proof()));
+        assert!(!reclaim_confirmed(&failed_proof()));
+        assert!(!reclaim_confirmed(&ReclaimProof::new(
+            Some(1),
+            ReclaimReason::Shutdown,
+            LeaderExit::NotObserved,
+            TreeExit::Gone,
+            AbortObservation::NotRequested,
+            Cleanup::NotNeeded,
+        )));
+        assert!(!reclaim_confirmed(&ReclaimProof::new(
+            None,
+            ReclaimReason::Shutdown,
+            LeaderExit::NotObserved,
+            TreeExit::Unverified,
+            AbortObservation::NotRequested,
+            Cleanup::NotNeeded,
+        )));
+    }
+
+    #[tokio::test]
+    async fn session_and_op_caps_are_enforced_before_provider_work() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let mut config = AgentHostConfig::default();
+        config.max_sessions = 0;
+        let runtime = temp_runtime(tmp.path(), config);
+        let err = runtime
+            .open_session(
+                &RuntimeHandle::mint(),
+                &owner("creator-a", tmp.path()),
+                tmp.path(),
+            )
+            .await
+            .expect_err("session cap must reject before open");
+        assert_eq!(err.category(), "policy_denied");
+
+        let mut config = AgentHostConfig::default();
+        config.max_ops_per_session = 0;
+        let runtime = temp_runtime(tmp.path(), config);
+        let session_id = runtime.insert_test_session(
+            owner("creator-a", tmp.path()),
+            tmp.path().to_path_buf(),
+            Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn)),
+        );
+        let capabilities = runtime
+            .session_capabilities(&session_id)
+            .expect("session capabilities");
+        assert!(capabilities.text_prompt);
+        assert!(capabilities.streaming);
+        assert!(capabilities.cancellation);
+        assert!(capabilities.session_restore);
+        assert!(!capabilities.structured_tool_calls);
+        assert!(!capabilities.mcp_http);
+        assert!(!capabilities.set_model);
+
+        let err = runtime
+            .run_turn(&session_id, &HostOperationId::new(), "prompt".into())
+            .await
+            .expect_err("op cap must reject before turn");
+        assert_eq!(err.category(), "policy_denied");
+    }
+
+    #[test]
+    fn negotiate_capabilities_maps_unknown_runtime_refusal() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
+        let err = runtime
+            .negotiate_capabilities(&RuntimeHandle::mint())
+            .expect_err("unknown runtime must be refused");
+        assert_eq!(err.category(), "provider_unavailable");
+    }
+}
