@@ -1,12 +1,12 @@
-//! Per-invariant conformance checks over a collected `HostEvent` stream.
+//! Per-invariant conformance checks over a collected `ProviderHostEvent` stream.
 //!
-//! Each module owns one invariant from the plan (v1.180 P0, RN-OGA-1):
+//! Each module owns one invariant:
 //!
 //! - [`started`] — exactly one `OpStarted` per operation stream.
 //! - [`bounds`] — bounded event count / duration (enforced during collection).
 //! - [`ordering`] — `OpStarted` before op-scoped events; terminal last.
 //! - [`terminal`] — exactly one terminal (`OpFinished` | `OpFailed`), then the stream ends.
-//! - [`stop_reason`] — `FinishReason` / `SessionStopReason` closed-set values.
+//! - [`stop_reason`] — wire finish-reason / session-stop-reason closed sets.
 //! - [`values`] — forbidden-value exclusion (`error_category` closed set,
 //!   512-byte `error_message` cap, closed enum fields).
 

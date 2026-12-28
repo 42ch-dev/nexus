@@ -2,9 +2,6 @@
 
 use std::fmt;
 
-#[cfg(feature = "cli")]
-use nexus_acp_host::AcpError;
-
 /// Nexus CLI result type
 pub type Result<T> = std::result::Result<T, CliError>;
 
@@ -32,9 +29,6 @@ pub enum CliError {
         status: u16,
         message: String,
     },
-
-    #[cfg(feature = "cli")]
-    Acp(AcpError),
 
     /// Operation requires platform connectivity but current mode prohibits it.
     PlatformOperationProhibited {
@@ -166,8 +160,6 @@ impl std::error::Error for CliError {
             Self::Database(err) => Some(err),
             Self::Io(err) | Self::LockIo(err) => Some(err),
             Self::Json(err) => Some(err),
-            #[cfg(feature = "cli")]
-            Self::Acp(err) => Some(err),
             _ => None,
         }
     }
@@ -299,8 +291,6 @@ impl fmt::Display for CliError {
             Self::Json(err) => write!(f, "JSON error: {err}"),
             Self::Config(msg) => write!(f, "Configuration error: {msg}"),
             Self::Api { status, message } => write!(f, "API error: {status} — {message}"),
-            #[cfg(feature = "cli")]
-            Self::Acp(err) => write!(f, "ACP error: {err}"),
             Self::PlatformOperationProhibited { mode, operation } => {
                 write!(
                     f,
@@ -373,13 +363,6 @@ impl From<serde_json::Error> for CliError {
 }
 
 #[cfg(feature = "cli")]
-impl From<AcpError> for CliError {
-    fn from(err: AcpError) -> Self {
-        Self::Acp(err)
-    }
-}
-
-#[cfg(feature = "cli")]
 impl From<nexus_local_db::LocalDbError> for CliError {
     fn from(err: nexus_local_db::LocalDbError) -> Self {
         Self::Other(format!("local database error: {err}"))
@@ -429,30 +412,6 @@ impl CliError {
 #[cfg(all(test, feature = "cli"))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn acp_error_converts_to_cli_error() {
-        let acp_err = AcpError::connection_failed("test connection error");
-        let cli_err: CliError = acp_err.into();
-
-        match cli_err {
-            CliError::Acp(err) => {
-                assert!(err.to_string().contains("test connection error"));
-            }
-            _ => panic!("Expected CliError::Acp variant"),
-        }
-    }
-
-    #[test]
-    fn acp_timeout_error_message() {
-        let acp_err = AcpError::timeout("initialize", std::time::Duration::from_secs(30));
-        let cli_err: CliError = acp_err.into();
-
-        let message = cli_err.to_string();
-        assert!(message.contains("ACP error"));
-        assert!(message.contains("timed out"));
-        assert!(message.contains("initialize"));
-    }
 
     #[test]
     fn platform_operation_prohibited_display() {

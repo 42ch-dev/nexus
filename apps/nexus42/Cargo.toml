@@ -102,8 +102,10 @@ nexus-creator-memory = { path = "../../crates/nexus-creator-memory", optional = 
 nexus-creator = { path = "../../crates/nexus-creator", optional = true }
 nexus-cloud-sync = { path = "../../crates/nexus-cloud-sync", optional = true, features = ["legacy-sync"] }
 nexus-local-db = { path = "../../crates/nexus-local-db", optional = true }
-nexus-acp-host = { path = "../../crates/nexus-acp-host", optional = true }
-nexus-agent-host = { path = "../../crates/nexus-agent-host", optional = true }
+# Local agent-harness kernel: owns ACP/native driver discovery, PATH
+# enrichment and process supervision for the `cli` cohort only. The
+# Connect-only cohort stays free of this edge.
+agents-hub = { workspace = true, optional = true }
 nexus-narrative = { path = "../../crates/nexus-narrative", optional = true }
 nexus-knowledge = { path = "../../crates/nexus-knowledge", optional = true }
 # v1.193 P2-T13 (technical contracts §3): the adapter's `compute` edge is
@@ -161,10 +163,6 @@ regex = { version = "1", optional = true }
 base64 = { workspace = true, optional = true }
 cron = { workspace = true, optional = true }
 chrono-tz = { workspace = true, optional = true }
-# ACP SDK consumed via nexus-acp-host (provider-host cohort linkage — see
-# docs/specs/agents/acp-client-tech-spec.md §1.1)
-# agent-client-protocol = "=0.10.4"  — REMOVED: consumed through nexus-acp-host
-# tokio-util, async-trait, async-broadcast — consumed through nexus-acp-host
 
 [dev-dependencies]
 assert_cmd = "2.0"
@@ -190,19 +188,6 @@ nexus-core = { path = "../../crates/nexus-core", features = [
 # reaches it through `nexus-spoke-adapter/compute`; this direct dev-dep
 # makes its embedded-module registry callable from the in-crate tests.
 nexus-wasm-host = { path = "../../crates/nexus-wasm-host" }
-# V1.174 P1 T0 (AR-75 C-1): scripted in-process ACP agent probe
-# (`tests/mcp_acp_probe.rs`) — the SDK's Agent/Client roles + Channel
-# duplex run the full newSession.mcp_servers round trip without a live
-# LLM. The range below must be kept aligned by hand with the shipped
-# graph's nexus-acp-host requirement — Cargo does not derive a
-# dev-dependency version from the path dependency, so both move together in
-# the same round; the SDK enables no features by default
-# (`default = []`; `process`, `stdio`, `schemars` are opt-in and none is
-# enabled), stable protocol v1 only; dev-only, tests-only (graph pins use
-# --edges normal, dev-deps excluded). None enabled: Nexus owns child-process
-# lifecycle with Tokio + ByteStreams and its wire schemas in `schemas/`
-# (rationale: crates/nexus-acp-host/Cargo.toml).
-agent-client-protocol = "~5.10.0"
 # v1.210 P3 T2 (D6): the `connect_event_consumer` example opens the WS event
 # lane directly (it is the consumer-side transport seam — `nexus-connect`
 # exposes `WsTransport`, not a dialer), so it needs the same
@@ -251,8 +236,7 @@ cli = [
   "dep:nexus-creator",
   "dep:nexus-cloud-sync",
   "dep:nexus-local-db",
-  "dep:nexus-acp-host",
-  "dep:nexus-agent-host",
+  "dep:agents-hub",
   "dep:nexus-narrative",
   "dep:nexus-knowledge",
   "dep:nexus-spoke-adapter",

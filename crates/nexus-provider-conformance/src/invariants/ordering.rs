@@ -10,41 +10,44 @@
 //! (session-level status messages carry no `op_id`). The "terminal last" rule
 //! applies to every event kind.
 
-use nexus_agent_host::capability::model::HostEvent;
+use nexus_contracts::generated::core::ProviderHostEvent;
 
 use crate::model::{ConformanceFinding, InvariantId};
 
 /// Whether the event is operation-scoped and must follow `OpStarted`.
-const fn is_op_scoped(event: &HostEvent) -> bool {
+const fn is_op_scoped(event: &ProviderHostEvent) -> bool {
     matches!(
         event,
-        HostEvent::ThoughtDelta(_)
-            | HostEvent::MessageDelta(_)
-            | HostEvent::ToolCall(_)
-            | HostEvent::ToolCallUpdate(_)
-            | HostEvent::PlanUpdate(_)
+        ProviderHostEvent::ThoughtDelta(_)
+            | ProviderHostEvent::MessageDelta(_)
+            | ProviderHostEvent::ToolCall(_)
+            | ProviderHostEvent::ToolCallUpdate(_)
+            | ProviderHostEvent::PlanUpdate(_)
     )
 }
 
 /// Whether the event is a terminal event.
-const fn is_terminal(event: &HostEvent) -> bool {
-    matches!(event, HostEvent::OpFinished(_) | HostEvent::OpFailed(_))
+const fn is_terminal(event: &ProviderHostEvent) -> bool {
+    matches!(
+        event,
+        ProviderHostEvent::OpFinished(_) | ProviderHostEvent::OpFailed(_)
+    )
 }
 
 /// Human-readable variant name for finding messages.
-const fn variant_name(event: &HostEvent) -> &'static str {
+const fn variant_name(event: &ProviderHostEvent) -> &'static str {
     match event {
-        HostEvent::SessionCreated(_) => "SessionCreated",
-        HostEvent::OpStarted(_) => "OpStarted",
-        HostEvent::ThoughtDelta(_) => "ThoughtDelta",
-        HostEvent::MessageDelta(_) => "MessageDelta",
-        HostEvent::ToolCall(_) => "ToolCall",
-        HostEvent::ToolCallUpdate(_) => "ToolCallUpdate",
-        HostEvent::PlanUpdate(_) => "PlanUpdate",
-        HostEvent::Status(_) => "Status",
-        HostEvent::OpFinished(_) => "OpFinished",
-        HostEvent::OpFailed(_) => "OpFailed",
-        HostEvent::SessionStopped(_) => "SessionStopped",
+        ProviderHostEvent::SessionCreated(_) => "SessionCreated",
+        ProviderHostEvent::OpStarted(_) => "OpStarted",
+        ProviderHostEvent::ThoughtDelta(_) => "ThoughtDelta",
+        ProviderHostEvent::MessageDelta(_) => "MessageDelta",
+        ProviderHostEvent::ToolCall(_) => "ToolCall",
+        ProviderHostEvent::ToolCallUpdate(_) => "ToolCallUpdate",
+        ProviderHostEvent::PlanUpdate(_) => "PlanUpdate",
+        ProviderHostEvent::Status(_) => "Status",
+        ProviderHostEvent::OpFinished(_) => "OpFinished",
+        ProviderHostEvent::OpFailed(_) => "OpFailed",
+        ProviderHostEvent::SessionStopped(_) => "SessionStopped",
     }
 }
 
@@ -54,11 +57,11 @@ const fn variant_name(event: &HostEvent) -> &'static str {
 /// invariant; ordering stays silent when no `OpStarted` exists so one root
 /// cause produces one finding.
 #[must_use]
-pub fn check(events: &[HostEvent]) -> Vec<ConformanceFinding> {
+pub fn check(events: &[ProviderHostEvent]) -> Vec<ConformanceFinding> {
     let mut findings = Vec::new();
     let op_started_index = events
         .iter()
-        .position(|event| matches!(event, HostEvent::OpStarted(_)));
+        .position(|event| matches!(event, ProviderHostEvent::OpStarted(_)));
 
     if let Some(started) = op_started_index {
         for (index, event) in events.iter().enumerate() {
@@ -98,7 +101,9 @@ mod tests {
         message_delta, op_finished, op_started, plan_update, session_created, status,
         thought_delta, tool_call, tool_call_update,
     };
-    use nexus_agent_host::capability::model::{FinishReason, StatusLevel};
+    use nexus_contracts::generated::core::provider_host_event::{
+        ProviderHostEventFinishReason, ProviderHostEventStatusLevel,
+    };
 
     #[test]
     fn started_before_op_scoped_events_passes() {
@@ -109,7 +114,7 @@ mod tests {
             tool_call(),
             tool_call_update(),
             plan_update(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
         ];
         let findings = check(&events);
         assert!(findings.is_empty(), "expected no findings: {findings:?}");
@@ -120,7 +125,7 @@ mod tests {
         let events = vec![
             session_created(),
             op_started(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
         ];
         let findings = check(&events);
         assert!(findings.is_empty(), "expected no findings: {findings:?}");
@@ -129,9 +134,9 @@ mod tests {
     #[test]
     fn status_before_started_is_allowed() {
         let events = vec![
-            status(StatusLevel::Info),
+            status(ProviderHostEventStatusLevel::Info),
             op_started(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
         ];
         let findings = check(&events);
         assert!(findings.is_empty(), "expected no findings: {findings:?}");
@@ -142,7 +147,7 @@ mod tests {
         let events = vec![
             message_delta(),
             op_started(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
         ];
         let findings = check(&events);
         assert_eq!(findings.len(), 1, "expected one finding: {findings:?}");
@@ -155,7 +160,7 @@ mod tests {
         let events = vec![
             tool_call(),
             op_started(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
         ];
         let findings = check(&events);
         assert_eq!(findings.len(), 1, "expected one finding: {findings:?}");
@@ -167,7 +172,7 @@ mod tests {
         let events = vec![
             plan_update(),
             op_started(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
         ];
         let findings = check(&events);
         assert_eq!(findings.len(), 1, "expected one finding: {findings:?}");
@@ -178,7 +183,7 @@ mod tests {
     fn events_after_terminal_are_a_finding() {
         let events = vec![
             op_started(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
             message_delta(),
         ];
         let findings = check(&events);
@@ -189,7 +194,10 @@ mod tests {
 
     #[test]
     fn no_started_does_not_double_report_ordering() {
-        let events = vec![message_delta(), op_finished(FinishReason::EndTurn)];
+        let events = vec![
+            message_delta(),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
+        ];
         let findings = check(&events);
         assert!(findings.is_empty(), "expected no findings: {findings:?}");
     }

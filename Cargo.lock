@@ -4914,7 +4914,7 @@ name = "nexus-provider-conformance"
 version = "0.1.0"
 dependencies = [
  "futures-util",
- "nexus-agent-host",
+ "nexus-contracts",
  "tokio",
 ]
 
@@ -5016,7 +5016,7 @@ dependencies = [
 name = "nexus42"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
+ "agents-hub",
  "anyhow",
  "assert_cmd",
  "async-trait",
@@ -5029,8 +5029,6 @@ dependencies = [
  "dialoguer",
  "dirs",
  "libp2p",
- "nexus-acp-host",
- "nexus-agent-host",
  "nexus-capability",
  "nexus-cloud-sync",
  "nexus-connect",

@@ -12,7 +12,7 @@
 //! ```text
 //! AcpCommand ──► acp::run()
 //!     │
-//!     ├─► probe         ──► RegistryClient / AgentSpawner
+//!     ├─► probe         ──► RegistryClient / spawn_agent
 //!     ├─► Registry(List)    ──► RegistryClient::get_registry()
 //!     ├─► Registry(Inspect) ──► RegistryClient::get_registry() + find_agent()
 //!     ├─► Agent(Use)        ──► write acp-default-agent.toml
@@ -24,8 +24,292 @@ use std::path::PathBuf;
 use crate::config::CliConfig;
 use crate::errors::Result;
 use clap::Subcommand;
-use nexus_acp_host::registry::{AgentEntry, DistributionExt, RegistryClient, REGISTRY_URL};
-use nexus_acp_host::transport::AgentSpawner;
+use registry::{AgentEntry, DistributionExt, Platform, RegistryClient, REGISTRY_URL};
+
+/// Minimal ACP registry manifest reader over the retained cache contract.
+///
+/// The registry types live in `nexus-contracts`; this module keeps the
+/// CLI's local cache and CDN fetch behavior without any ACP SDK edge.
+mod registry {
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use anyhow::Context;
+    use serde::{Deserialize, Serialize};
+
+    pub use nexus_contracts::local::acp_runtime::registry_manifest::{
+        AgentEntry, Distribution, RegistryManifest as Registry,
+    };
+    #[cfg(test)]
+    pub use nexus_contracts::local::acp_runtime::registry_manifest::{
+        BinaryDistribution, NpxDistribution,
+    };
+
+    pub const REGISTRY_URL: &str =
+        "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
+
+    const CACHE_MAX_AGE: Duration = Duration::from_hours(24);
+    const CACHE_FILE: &str = "cache.json";
+    const CACHE_META_FILE: &str = "cache_meta.json";
+
+    pub trait DistributionExt {
+        fn source_kind(&self) -> &str;
+    }
+
+    impl DistributionExt for Distribution {
+        fn source_kind(&self) -> &str {
+            if self.npx.is_some() {
+                "npx"
+            } else if self.binary.is_some() {
+                "binary"
+            } else {
+                "unknown"
+            }
+        }
+    }
+
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct CacheMeta {
+        pub fetched_at: String,
+        pub registry_version: String,
+    }
+
+    impl CacheMeta {
+        fn is_fresh(&self) -> bool {
+            chrono::DateTime::parse_from_rfc3339(&self.fetched_at)
+                .ok()
+                .map(std::time::SystemTime::from)
+                .is_some_and(|fetched| {
+                    std::time::SystemTime::now()
+                        .duration_since(fetched)
+                        .unwrap_or(Duration::ZERO)
+                        < CACHE_MAX_AGE
+                })
+        }
+    }
+
+    /// ACP registry client over `$HOME/.nexus42/registry/`.
+    pub struct RegistryClient {
+        cache_dir: PathBuf,
+        http: reqwest::Client,
+    }
+
+    impl RegistryClient {
+        pub fn new() -> anyhow::Result<Self> {
+            let home =
+                dirs::home_dir().context("Cannot determine HOME directory for registry cache")?;
+            let cache_dir = home.join(".nexus42").join("registry");
+            let http = reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .context("Failed to build HTTP client")?;
+            Ok(Self { cache_dir, http })
+        }
+
+        pub fn cache_dir(&self) -> &Path {
+            &self.cache_dir
+        }
+
+        fn cache_file_path(&self) -> PathBuf {
+            self.cache_dir.join(CACHE_FILE)
+        }
+
+        fn meta_file_path(&self) -> PathBuf {
+            self.cache_dir.join(CACHE_META_FILE)
+        }
+
+        fn load_cached(&self) -> Option<Registry> {
+            let data = std::fs::read_to_string(self.cache_file_path()).ok()?;
+            serde_json::from_str(&data).ok()
+        }
+
+        fn load_meta(&self) -> Option<CacheMeta> {
+            let data = std::fs::read_to_string(self.meta_file_path()).ok()?;
+            serde_json::from_str(&data).ok()
+        }
+
+        fn save_cache(&self, registry: &Registry) -> std::io::Result<()> {
+            std::fs::create_dir_all(&self.cache_dir)?;
+            let cache_data = serde_json::to_vec_pretty(registry)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            std::fs::write(self.cache_file_path(), cache_data)?;
+            let meta = CacheMeta {
+                fetched_at: chrono::Utc::now().to_rfc3339(),
+                registry_version: registry.version.clone(),
+            };
+            let meta_data = serde_json::to_vec_pretty(&meta)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            std::fs::write(self.meta_file_path(), meta_data)?;
+            Ok(())
+        }
+
+        async fn fetch_from_cdn(&self) -> anyhow::Result<Registry> {
+            let response = self
+                .http
+                .get(REGISTRY_URL)
+                .send()
+                .await
+                .context("Failed to fetch ACP Registry from CDN")?;
+            if !response.status().is_success() {
+                anyhow::bail!(
+                    "ACP Registry fetch failed with HTTP status: {}",
+                    response.status()
+                );
+            }
+            let body = response
+                .text()
+                .await
+                .context("Failed to read ACP Registry response body")?;
+            let registry: Registry = serde_json::from_str(&body)
+                .context("Failed to parse ACP Registry JSON response")?;
+            Ok(registry)
+        }
+
+        async fn fetch_and_cache(&self) -> anyhow::Result<Registry> {
+            let registry = self.fetch_from_cdn().await?;
+            if let Err(e) = self.save_cache(&registry) {
+                tracing::warn!("Failed to save registry cache: {e}");
+            }
+            Ok(registry)
+        }
+
+        async fn refresh_cache(http: reqwest::Client, cache_dir: PathBuf) -> anyhow::Result<()> {
+            let response =
+                tokio::time::timeout(Duration::from_mins(1), http.get(REGISTRY_URL).send())
+                    .await
+                    .context("Background fetch timed out after 60s")?
+                    .context("Background fetch failed")?;
+            if !response.status().is_success() {
+                anyhow::bail!(
+                    "Background fetch failed with HTTP status: {}",
+                    response.status()
+                );
+            }
+            let body = response.text().await?;
+            let registry: Registry =
+                serde_json::from_str(&body).context("Failed to parse background fetch response")?;
+            let cache_data = serde_json::to_vec_pretty(&registry)?;
+            std::fs::create_dir_all(&cache_dir)?;
+            std::fs::write(cache_dir.join(CACHE_FILE), cache_data)?;
+            let meta = CacheMeta {
+                fetched_at: chrono::Utc::now().to_rfc3339(),
+                registry_version: registry.version.clone(),
+            };
+            std::fs::write(
+                cache_dir.join(CACHE_META_FILE),
+                serde_json::to_vec_pretty(&meta)?,
+            )?;
+            Ok(())
+        }
+
+        pub async fn get_registry(&self) -> anyhow::Result<Registry> {
+            if let Some(cached) = self.load_cached() {
+                if let Some(meta) = self.load_meta() {
+                    if meta.is_fresh() {
+                        return Ok(cached);
+                    }
+                    let cache_dir = self.cache_dir.clone();
+                    let http = self.http.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = Self::refresh_cache(http, cache_dir).await {
+                            tracing::warn!("Background registry refresh failed: {e}");
+                        }
+                    });
+                    return Ok(cached);
+                }
+                return Ok(cached);
+            }
+            self.fetch_and_cache().await
+        }
+
+        pub async fn refresh(&self) -> anyhow::Result<Registry> {
+            self.fetch_and_cache().await
+        }
+
+        pub fn find_agent<'a>(
+            &self,
+            registry: &'a Registry,
+            query: &str,
+        ) -> Option<&'a AgentEntry> {
+            let query_lower = query.to_lowercase();
+            registry
+                .agents
+                .iter()
+                .find(|agent| {
+                    agent.id.to_lowercase() == query_lower
+                        || agent.name.to_lowercase() == query_lower
+                })
+                .or_else(|| {
+                    registry.agents.iter().find(|agent| {
+                        agent.id.to_lowercase().starts_with(&query_lower)
+                            || agent.name.to_lowercase().starts_with(&query_lower)
+                    })
+                })
+                .or_else(|| {
+                    registry.agents.iter().find(|agent| {
+                        agent.id.to_lowercase().contains(&query_lower)
+                            || agent.name.to_lowercase().contains(&query_lower)
+                    })
+                })
+        }
+    }
+
+    /// Platform identifier for binary agent distribution.
+    #[allow(dead_code)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Platform {
+        DarwinAarch64,
+        DarwinX86_64,
+        LinuxAarch64,
+        LinuxX86_64,
+        WindowsX86_64,
+    }
+
+    impl Platform {
+        pub const fn current() -> Option<Self> {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            {
+                Some(Self::DarwinAarch64)
+            }
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            {
+                Some(Self::DarwinX86_64)
+            }
+            #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+            {
+                Some(Self::LinuxAarch64)
+            }
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            {
+                Some(Self::LinuxX86_64)
+            }
+            #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+            {
+                Some(Self::WindowsX86_64)
+            }
+            #[cfg(not(any(
+                all(target_os = "macos", target_arch = "aarch64"),
+                all(target_os = "macos", target_arch = "x86_64"),
+                all(target_os = "linux", target_arch = "aarch64"),
+                all(target_os = "linux", target_arch = "x86_64"),
+                all(target_os = "windows", target_arch = "x86_64")
+            )))]
+            {
+                None
+            }
+        }
+
+        pub const fn as_str(self) -> &'static str {
+            match self {
+                Self::DarwinAarch64 => "darwin-aarch64",
+                Self::DarwinX86_64 => "darwin-x86_64",
+                Self::LinuxAarch64 => "linux-aarch64",
+                Self::LinuxX86_64 => "linux-x86_64",
+                Self::WindowsX86_64 => "windows-x86_64",
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OutputFormat {
@@ -153,6 +437,58 @@ pub async fn run(cmd: AcpCommand, config: &CliConfig) -> Result<()> {
     }
 }
 
+/// Fetch the ACP registry for the `system doctor` reachability check.
+pub(crate) async fn registry_probe() -> std::result::Result<(String, usize), String> {
+    let client = RegistryClient::new().map_err(|e| e.to_string())?;
+    let registry = client.get_registry().await.map_err(|e| e.to_string())?;
+    Ok((registry.version, registry.agents.len()))
+}
+
+/// Spawn an ACP agent subprocess with piped stdio and inherited stderr.
+fn spawn_agent(
+    program: &str,
+    args: &[&str],
+    cwd: &std::path::Path,
+    env: &[(&str, &str)],
+) -> Result<(
+    tokio::process::Child,
+    tokio::process::ChildStdin,
+    tokio::process::ChildStdout,
+)> {
+    use std::process::Stdio;
+
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            crate::errors::CliError::Other(format!(
+                "required executable not found on PATH: {program}"
+            ))
+        } else {
+            crate::errors::CliError::Other(format!("failed to connect to agent: {e}"))
+        }
+    })?;
+    let stdin = child.stdin.take().ok_or_else(|| {
+        crate::errors::CliError::Other("agent stdin pipe was not configured".to_string())
+    })?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        crate::errors::CliError::Other("agent stdout pipe was not configured".to_string())
+    })?;
+    Ok((child, stdin, stdout))
+}
+
 pub(super) async fn cmd_probe(_registry_flag: bool, agent: Option<String>) -> Result<()> {
     match agent {
         Some(agent_ref) => probe_agent(&agent_ref).await,
@@ -210,17 +546,8 @@ async fn probe_agent(agent_ref: &str) -> Result<()> {
 
     let start = std::time::Instant::now();
 
-    let spawner = AgentSpawner::new(work_dir);
-
-    let (child, _stdin, _stdout) = spawner
-        .spawn(
-            &program,
-            &args
-                .iter()
-                .map(std::string::String::as_str)
-                .collect::<Vec<_>>(),
-        )
-        .map_err(|e| crate::errors::CliError::Other(e.to_string()))?;
+    let arg_refs: Vec<&str> = args.iter().map(std::string::String::as_str).collect();
+    let (child, _stdin, _stdout) = spawn_agent(&program, &arg_refs, &work_dir, &[])?;
 
     let spawn_elapsed = start.elapsed();
 
@@ -286,7 +613,7 @@ pub(super) async fn cmd_registry_list(format_str: &str) -> Result<()> {
     Ok(())
 }
 
-fn print_list_table(registry: &nexus_acp_host::registry::Registry) {
+fn print_list_table(registry: &registry::Registry) {
     if registry.agents.is_empty() {
         println!("No agents available in the registry.");
         return;
@@ -352,14 +679,11 @@ fn print_list_table(registry: &nexus_acp_host::registry::Registry) {
     );
 }
 
-fn print_list_json(
-    registry: &nexus_acp_host::registry::Registry,
-    client: &RegistryClient,
-) -> Result<()> {
+fn print_list_json(registry: &registry::Registry, client: &RegistryClient) -> Result<()> {
     let meta = client.cache_dir().join("cache_meta.json");
     let cached_at = std::fs::read_to_string(&meta)
         .ok()
-        .and_then(|data| serde_json::from_str::<nexus_acp_host::registry::CacheMeta>(&data).ok())
+        .and_then(|data| serde_json::from_str::<registry::CacheMeta>(&data).ok())
         .map_or_default(|m| m.fetched_at);
 
     let output = serde_json::json!({
@@ -560,18 +884,18 @@ pub(super) fn resolve_launch_command(agent: &AgentEntry) -> Result<(String, Vec<
         }
         Ok(("npx".to_string(), args))
     } else if let Some(ref binary) = agent.distribution.binary {
-        let platform = nexus_acp_host::transport::Platform::current().ok_or_else(|| {
+        let platform = Platform::current().ok_or_else(|| {
             crate::errors::CliError::Other(
                 "Current platform is not supported by ACP binary distribution.".to_string(),
             )
         })?;
 
         let platform_binary = match platform {
-            nexus_acp_host::transport::Platform::DarwinAarch64 => &binary.darwin_aarch64,
-            nexus_acp_host::transport::Platform::DarwinX86_64 => &binary.darwin_x86_64,
-            nexus_acp_host::transport::Platform::LinuxAarch64 => &binary.linux_aarch64,
-            nexus_acp_host::transport::Platform::LinuxX86_64 => &binary.linux_x86_64,
-            nexus_acp_host::transport::Platform::WindowsX86_64 => &binary.windows_x86_64,
+            Platform::DarwinAarch64 => &binary.darwin_aarch64,
+            Platform::DarwinX86_64 => &binary.darwin_x86_64,
+            Platform::LinuxAarch64 => &binary.linux_aarch64,
+            Platform::LinuxX86_64 => &binary.linux_x86_64,
+            Platform::WindowsX86_64 => &binary.windows_x86_64,
         };
 
         let pb = platform_binary.as_ref().ok_or_else(|| {
@@ -602,25 +926,15 @@ fn describe_distribution(agent: &AgentEntry) -> String {
         "binary" => agent.distribution.binary.as_ref().map_or_else(
             || "binary".to_string(),
             |binary| {
-                nexus_acp_host::transport::Platform::current().map_or_else(
+                Platform::current().map_or_else(
                     || "binary (unsupported platform)".to_string(),
                     |platform| {
                         let has_platform = match platform {
-                            nexus_acp_host::transport::Platform::DarwinAarch64 => {
-                                binary.darwin_aarch64.is_some()
-                            }
-                            nexus_acp_host::transport::Platform::DarwinX86_64 => {
-                                binary.darwin_x86_64.is_some()
-                            }
-                            nexus_acp_host::transport::Platform::LinuxAarch64 => {
-                                binary.linux_aarch64.is_some()
-                            }
-                            nexus_acp_host::transport::Platform::LinuxX86_64 => {
-                                binary.linux_x86_64.is_some()
-                            }
-                            nexus_acp_host::transport::Platform::WindowsX86_64 => {
-                                binary.windows_x86_64.is_some()
-                            }
+                            Platform::DarwinAarch64 => binary.darwin_aarch64.is_some(),
+                            Platform::DarwinX86_64 => binary.darwin_x86_64.is_some(),
+                            Platform::LinuxAarch64 => binary.linux_aarch64.is_some(),
+                            Platform::LinuxX86_64 => binary.linux_x86_64.is_some(),
+                            Platform::WindowsX86_64 => binary.windows_x86_64.is_some(),
                         };
                         if has_platform {
                             format!("binary ({})", platform.as_str())
@@ -723,7 +1037,7 @@ async fn cmd_run_inner(
         }
     }
 
-    let client = nexus_acp_host::registry::RegistryClient::new()?;
+    let client = RegistryClient::new()?;
     let registry = client.get_registry().await?;
 
     let agent = client.find_agent(&registry, agent_ref).ok_or_else(|| {
@@ -739,19 +1053,9 @@ async fn cmd_run_inner(
     eprintln!("Starting {} {}...", agent.name, agent.version);
     eprintln!("  Command: {} {}", program, args.join(" "));
 
-    let spawner = AgentSpawner::new(work_dir);
-
     let env_pairs = [("NEXUS_RUN_ID", run_id.0.as_str())];
-    let (child, _stdin, _stdout) = spawner
-        .spawn_with_env(
-            &program,
-            &args
-                .iter()
-                .map(std::string::String::as_str)
-                .collect::<Vec<_>>(),
-            &env_pairs,
-        )
-        .map_err(|e| crate::errors::CliError::Other(e.to_string()))?;
+    let arg_refs: Vec<&str> = args.iter().map(std::string::String::as_str).collect();
+    let (child, _stdin, _stdout) = spawn_agent(&program, &arg_refs, &work_dir, &env_pairs)?;
 
     let mut child = child;
     let cancel_tx = setup_cancel_handler(agent.id.clone());
@@ -958,7 +1262,7 @@ mod tests {
 
     #[test]
     fn describe_distribution_npx() {
-        let agent = nexus_acp_host::registry::AgentEntry {
+        let agent = registry::AgentEntry {
             id: "test".to_string(),
             name: "Test".to_string(),
             version: "1.0.0".to_string(),
@@ -967,8 +1271,8 @@ mod tests {
             authors: None,
             license: None,
             icon: None,
-            distribution: nexus_acp_host::registry::Distribution {
-                npx: Some(nexus_acp_host::registry::NpxDistribution {
+            distribution: registry::Distribution {
+                npx: Some(registry::NpxDistribution {
                     package: "@scope/pkg@1.0.0".to_string(),
                     args: None,
                     env: None,
@@ -983,7 +1287,7 @@ mod tests {
 
     #[test]
     fn describe_distribution_binary() {
-        let agent = nexus_acp_host::registry::AgentEntry {
+        let agent = registry::AgentEntry {
             id: "test".to_string(),
             name: "Test".to_string(),
             version: "1.0.0".to_string(),
@@ -992,9 +1296,9 @@ mod tests {
             authors: None,
             license: None,
             icon: None,
-            distribution: nexus_acp_host::registry::Distribution {
+            distribution: registry::Distribution {
                 npx: None,
-                binary: Some(nexus_acp_host::registry::BinaryDistribution {
+                binary: Some(registry::BinaryDistribution {
                     darwin_aarch64: None,
                     darwin_x86_64: None,
                     linux_aarch64: None,

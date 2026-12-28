@@ -8,15 +8,16 @@
 use std::time::Instant;
 
 use futures_util::StreamExt;
-use nexus_agent_host::capability::model::{HostEvent, HostEventStream};
+use nexus_contracts::generated::core::ProviderHostEvent;
 
 use crate::model::{ConformanceConfig, ConformanceFinding, InvariantId};
+use crate::ProviderHostEventStream;
 
 /// The outcome of bounded stream collection.
 #[derive(Debug)]
 pub struct CollectedStream {
     /// Events collected before the stream ended or was truncated.
-    pub events: Vec<HostEvent>,
+    pub events: Vec<ProviderHostEvent>,
     /// Bounded-stream findings (empty when the stream ended within bounds).
     pub findings: Vec<ConformanceFinding>,
     /// Whether collection stopped early due to a bound.
@@ -30,9 +31,12 @@ pub struct CollectedStream {
 /// Stops on stream end, on a bound hit, or on the first `Err` item. A bound
 /// hit records a [`InvariantId::BoundedStream`] finding; an `Err` item is
 /// surfaced via [`CollectedStream::stream_error`] for the terminal invariant.
-pub async fn collect(stream: HostEventStream, config: ConformanceConfig) -> CollectedStream {
+pub async fn collect(
+    stream: ProviderHostEventStream,
+    config: ConformanceConfig,
+) -> CollectedStream {
     let started_at = Instant::now();
-    let mut events: Vec<HostEvent> = Vec::new();
+    let mut events: Vec<ProviderHostEvent> = Vec::new();
     let mut findings: Vec<ConformanceFinding> = Vec::new();
     let mut truncated = false;
     let mut stream_error: Option<(usize, String)> = None;
@@ -71,7 +75,7 @@ pub async fn collect(stream: HostEventStream, config: ConformanceConfig) -> Coll
                 events.push(event);
             }
             Ok(Some(Err(error))) => {
-                stream_error = Some((events.len(), error.to_string()));
+                stream_error = Some((events.len(), error));
                 break;
             }
         }
@@ -89,10 +93,9 @@ pub async fn collect(stream: HostEventStream, config: ConformanceConfig) -> Coll
 mod tests {
     use super::*;
     use crate::test_support::op_started;
-    use nexus_agent_host::HostError;
     use std::time::Duration;
 
-    fn stream_of(events: Vec<HostEvent>) -> HostEventStream {
+    fn stream_of(events: Vec<ProviderHostEvent>) -> ProviderHostEventStream {
         futures_util::stream::iter(events.into_iter().map(Ok)).boxed()
     }
 
@@ -174,14 +177,9 @@ mod tests {
 
     #[tokio::test]
     async fn stream_error_is_recorded() {
-        let stream = futures_util::stream::iter(vec![
-            Ok(op_started()),
-            Err(HostError::ProviderUnavailable {
-                provider_id: "mock".to_string().into(),
-                message: "bad frame".to_string(),
-            }),
-        ])
-        .boxed();
+        let stream =
+            futures_util::stream::iter(vec![Ok(op_started()), Err("bad frame".to_string())])
+                .boxed();
         let collected = collect(stream, ConformanceConfig::default()).await;
         assert_eq!(collected.events.len(), 1);
         let (index, message) = collected.stream_error.expect("stream error recorded");

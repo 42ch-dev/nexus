@@ -3,17 +3,18 @@
 //! Every operation stream must emit exactly one terminal event
 //! (`OpFinished` | `OpFailed`) and then end. A stream that ends without a
 //! terminal, emits multiple terminals, or yields a stream-level `Err` item
-//! violates the contract (the `ProviderAdapter::execute` doc: "The stream MUST
-//! emit exactly one terminal event (`OpFinished` or `OpFailed`) before
-//! ending").
+//! violates the contract.
 
-use nexus_agent_host::capability::model::HostEvent;
+use nexus_contracts::generated::core::ProviderHostEvent;
 
 use crate::model::{ConformanceFinding, InvariantId};
 
 /// Whether the event is a terminal event.
-const fn is_terminal(event: &HostEvent) -> bool {
-    matches!(event, HostEvent::OpFinished(_) | HostEvent::OpFailed(_))
+const fn is_terminal(event: &ProviderHostEvent) -> bool {
+    matches!(
+        event,
+        ProviderHostEvent::OpFinished(_) | ProviderHostEvent::OpFailed(_)
+    )
 }
 
 /// Check the single-terminal contract over the collected events.
@@ -22,7 +23,7 @@ const fn is_terminal(event: &HostEvent) -> bool {
 /// `(event index, message)` observed by the bounded collector, if any.
 #[must_use]
 pub fn check(
-    events: &[HostEvent],
+    events: &[ProviderHostEvent],
     stream_error: Option<&(usize, String)>,
 ) -> Vec<ConformanceFinding> {
     let terminal_indices: Vec<usize> = events
@@ -74,14 +75,14 @@ pub fn check(
 mod tests {
     use super::*;
     use crate::test_support::{message_delta, op_failed, op_finished, op_started};
-    use nexus_agent_host::capability::model::FinishReason;
+    use nexus_contracts::generated::core::provider_host_event::ProviderHostEventFinishReason;
 
     #[test]
     fn single_terminal_last_passes() {
         let events = vec![
             op_started(),
             message_delta(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
         ];
         let findings = check(&events, None);
         assert!(findings.is_empty(), "expected no findings: {findings:?}");
@@ -100,7 +101,7 @@ mod tests {
     fn two_terminals_is_a_finding() {
         let events = vec![
             op_started(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
             op_failed("provider_error", "boom"),
         ];
         let findings = check(&events, None);
@@ -125,7 +126,10 @@ mod tests {
 
     #[test]
     fn stream_error_after_terminal_is_a_finding() {
-        let events = vec![op_started(), op_finished(FinishReason::EndTurn)];
+        let events = vec![
+            op_started(),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
+        ];
         let findings = check(&events, Some(&(2, "late error".to_string())));
         assert_eq!(findings.len(), 1, "expected one finding: {findings:?}");
         assert_eq!(findings[0].evidence, vec![1, 2]);

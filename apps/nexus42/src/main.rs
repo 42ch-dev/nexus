@@ -17,7 +17,7 @@ fn main() {
     let cli = Cli::parse();
     init_logging(cli.verbose(), cli.is_data_output());
 
-    nexus_agent_host::discovery::path_enrichment::apply_process_path_enrichment();
+    apply_process_path_enrichment();
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -50,6 +50,37 @@ fn main() {
         };
         let _ = std::io::Write::flush(&mut std::io::stdout());
         std::process::exit(code);
+    }
+}
+
+/// Enrich the process `PATH` with `agents-hub` login-equivalent directories.
+///
+/// Called from sync `main` before the Tokio runtime starts; mutating the
+/// process environment is not safe against concurrent reads.
+fn apply_process_path_enrichment() {
+    let Some(home) = dirs::home_dir() else {
+        return;
+    };
+    let env: std::collections::HashMap<String, String> = std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect();
+    let existing = std::env::var_os("PATH");
+    let enrichment = agents_hub::PathEnrichment::detect(&home, &env);
+    let caller = existing
+        .as_deref()
+        .unwrap_or_else(|| std::ffi::OsStr::new(""));
+    let enriched = match enrichment.merge_path(caller) {
+        Ok(path) => path,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "PATH enrichment: join_paths failed; leaving PATH unchanged"
+            );
+            return;
+        }
+    };
+    if existing.as_deref() != Some(enriched.as_os_str()) {
+        std::env::set_var("PATH", enriched);
     }
 }
 
