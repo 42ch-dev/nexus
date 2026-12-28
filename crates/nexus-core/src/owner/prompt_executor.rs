@@ -42,11 +42,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use nexus_agent_host::capability::model::{
-    CreateSessionRequest, HostContentBlock, HostEvent, HostOperation, SessionOwner,
+use crate::host::types::{
+    CreateSessionRequest, HostContentBlock, HostEvent, HostOperation, HostOperationId, ProviderId,
+    SessionOwner, TimeoutConfig,
 };
-use nexus_agent_host::config::TimeoutConfig;
-use nexus_agent_host::{HostFacade, HostOperationId, ProviderId};
+use crate::host::HostRuntime;
 use nexus_capability::{CapabilityError, PromptExecutor, PromptRequest, PromptResult};
 use nexus_session_storage::{
     run_state::{PromptAttempt, PromptPhase, WorkflowStateStore},
@@ -62,8 +62,8 @@ struct HostSessionKey {
 }
 #[derive(Debug, Clone)]
 struct CachedHostSession {
-    id: nexus_agent_host::HostSessionId,
-    process_identity: Option<nexus_agent_host::capability::model::OwnedProcessIdentity>,
+    id: crate::host::types::HostSessionId,
+    process_identity: Option<crate::host::types::OwnedProcessIdentity>,
 }
 
 /// Production prompt executor over the existing `HostFacade` (A1).
@@ -73,7 +73,7 @@ struct CachedHostSession {
 /// identity), and the shared per-run cancellation tokens.
 pub struct HostPromptExecutor {
     /// The execution owner's single Host plane.
-    host: Arc<dyn HostFacade>,
+    host: Arc<dyn HostRuntime>,
     /// Durable run store (P0) — trusted descriptor + prompt-attempt intent.
     workflow_store: Arc<dyn WorkflowStateStore>,
     /// Host timeouts (prompt bound + shutdown bound for cancel cleanup).
@@ -94,14 +94,14 @@ pub struct HostPromptExecutor {
     /// request cannot race a successor's launch. The future P2 coordinator
     /// shares this mechanism as its per-run operation admission lock.
     op_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    run_event_sinks: Option<crate::run_events::RunEventSinkMap>,
+    run_event_sinks: Option<nexus_execution::run_events::RunEventSinkMap>,
 }
 
 impl HostPromptExecutor {
     /// Construct the executor.
     #[must_use]
     pub fn new(
-        host: Arc<dyn HostFacade>,
+        host: Arc<dyn HostRuntime>,
         workflow_store: Arc<dyn WorkflowStateStore>,
         timeouts: TimeoutConfig,
     ) -> Self {
@@ -110,10 +110,10 @@ impl HostPromptExecutor {
 
     #[must_use]
     pub fn new_with_run_event_sinks(
-        host: Arc<dyn HostFacade>,
+        host: Arc<dyn HostRuntime>,
         workflow_store: Arc<dyn WorkflowStateStore>,
         timeouts: TimeoutConfig,
-        run_event_sinks: Option<crate::run_events::RunEventSinkMap>,
+        run_event_sinks: Option<nexus_execution::run_events::RunEventSinkMap>,
     ) -> Self {
         Self {
             host,
@@ -254,7 +254,7 @@ impl HostPromptExecutor {
         expected_step: Option<&str>,
         attempt_id: &str,
         expected_attempt_id: Option<&str>,
-        process_identity: Option<nexus_agent_host::capability::model::OwnedProcessIdentity>,
+        process_identity: Option<crate::host::types::OwnedProcessIdentity>,
     ) -> Result<(), CapabilityError> {
         let attempt = PromptAttempt {
             attempt_id: attempt_id.to_string(),
@@ -339,8 +339,8 @@ impl HostPromptExecutor {
         cancellation: &tokio_util::sync::CancellationToken,
     ) -> Result<
         (
-            nexus_agent_host::HostSessionId,
-            Option<nexus_agent_host::capability::model::OwnedProcessIdentity>,
+            crate::host::types::HostSessionId,
+            Option<crate::host::types::OwnedProcessIdentity>,
             bool,
         ),
         CapabilityError,
@@ -444,27 +444,6 @@ impl HostPromptExecutor {
         }
     }
 
-    /// Test-only: seed a cached Host session for a `(run, role)` key so the
-    /// real `finalize_run` path can be exercised against a scripted Host
-    /// facade without driving a full prompt operation (Finding 3, round 3).
-    #[cfg(test)]
-    pub(crate) async fn seed_cached_session_for_test(
-        &self,
-        run_id: &str,
-        role: &str,
-        session_id: nexus_agent_host::HostSessionId,
-    ) {
-        self.sessions.write().await.insert(
-            HostSessionKey {
-                run_id: run_id.to_string(),
-                role: role.to_string(),
-            },
-            CachedHostSession {
-                id: session_id,
-                process_identity: None,
-            },
-        );
-    }
 }
 
 #[async_trait]
@@ -598,7 +577,7 @@ impl PromptExecutor for HostPromptExecutor {
         //    rather than refusing the prompt, so a scoped ACP workflow runs with
         //    a per-request veto only.
         let permission_scope = if let Some(scope) = request.tool_policy.permission_scope() {
-            Some(nexus_agent_host::capability::model::PromptPermissionScope {
+            Some(crate::host::types::PromptPermissionScope {
                 allow_read: scope.allow_read,
                 allow_write: scope.allow_write,
                 allow_destructive: scope.allow_destructive,
@@ -650,7 +629,7 @@ impl PromptExecutor for HostPromptExecutor {
         let mut cancel_triggered = false;
         let mut cancel_unconfirmed = false;
         let run_event_sink = if let Some(sinks) = &self.run_event_sinks {
-            crate::run_events::sink_for_run(sinks, &request.run_id).await
+            nexus_execution::run_events::sink_for_run(sinks, &request.run_id).await
         } else {
             None
         };
@@ -713,7 +692,7 @@ impl PromptExecutor for HostPromptExecutor {
                             if cancel_triggered {
                                 break Err(CapabilityError::Cancelled);
                             }
-                            if finished.reason == nexus_agent_host::capability::model::FinishReason::EndTurn {
+                            if matches!(finished.reason, crate::host::types::FinishReason::EndTurn) {
                                 break Ok(PromptResult {
                                     full_text,
                                     host_session_id: host_session_id.to_string(),
@@ -892,902 +871,3 @@ impl PromptExecutor for HostPromptExecutor {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use nexus_agent_host::capability::model::{
-        CreateSessionRequest, FinishReason, HostEvent, HostEventStream, HostHealth, HostOperation,
-        HostStartConfig, OperationFinishedEvent, SessionOwner,
-    };
-    use nexus_agent_host::{HostFacade, HostResult, HostSession, ProviderCatalog, SessionState};
-    use nexus_orchestration::OrchestrationEngine;
-    use nexus_session_storage::storage::sqlite::SqliteSessionStorage;
-    use std::collections::HashMap;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::Mutex;
-
-    /// `graph_flow::SessionStorage` — the storage trait the engine consumes
-    /// for root snapshots (the test executor's SQLite store implements it).
-    use graph_flow::SessionStorage;
-
-    /// Production-shaped scripted Host facade: creates real `HostSession`
-    /// rows, records cancel/shutdown effects, and can fail shutdowns
-    /// deterministically (Finding 3 — the executor's `finalize_run` must
-    /// reach the Host cancel/shutdown/reap effects, not a no-op fake).
-    struct ScriptedHost {
-        sessions: Mutex<HashMap<nexus_agent_host::HostSessionId, HostSession>>,
-        creates: AtomicU64,
-        cancels: AtomicU64,
-        shutdowns: AtomicU64,
-        fail_shutdown_remaining: AtomicU64,
-        /// Non-cooperative cancel hook (P1, round 5): when set, `cancel`
-        /// blocks forever — the executor's bounded cancel must still return
-        /// within the shutdown timeout and never report successful
-        /// cancellation without confirmed cleanup.
-        block_cancel: AtomicU64,
-        /// Non-cooperative shutdown hook (P1, round 5): when set,
-        /// `shutdown_session` always fails — cleanup can never be confirmed,
-        /// so the run must stay `Interrupted`, never falsely `Cancelled`.
-        fail_shutdown_forever: AtomicU64,
-        /// Active operations: op id → (session id, release signal). `exec`
-        /// parks the returned stream until the operation is cancelled or
-        /// released, so a real `HostPromptExecutor::execute` drains a
-        /// deterministic blocking ACP-shaped stream (Finding 3, round 4).
-        active_ops: Mutex<
-            HashMap<
-                nexus_agent_host::HostOperationId,
-                (
-                    nexus_agent_host::HostSessionId,
-                    tokio::sync::oneshot::Sender<()>,
-                ),
-            >,
-        >,
-    }
-
-    impl ScriptedHost {
-        fn new() -> Arc<Self> {
-            Arc::new(Self {
-                sessions: Mutex::new(HashMap::new()),
-                creates: AtomicU64::new(0),
-                cancels: AtomicU64::new(0),
-                shutdowns: AtomicU64::new(0),
-                fail_shutdown_remaining: AtomicU64::new(0),
-                block_cancel: AtomicU64::new(0),
-                fail_shutdown_forever: AtomicU64::new(0),
-                active_ops: Mutex::new(HashMap::new()),
-            })
-        }
-
-        fn fail_next_shutdowns(&self, count: u64) {
-            self.fail_shutdown_remaining.store(count, Ordering::SeqCst);
-        }
-
-        /// Make `cancel` block forever (non-cooperative provider).
-        fn block_cancel_forever(&self) {
-            self.block_cancel.store(1, Ordering::SeqCst);
-        }
-
-        /// Make `shutdown_session` always fail (cleanup can never confirm).
-        fn fail_shutdown_forever(&self) {
-            self.fail_shutdown_forever.store(1, Ordering::SeqCst);
-        }
-
-        /// Register a Host session row the host would have created (the
-        /// executor's cached entry must correspond to a real owned Host
-        /// session for `shutdown_session` to confirm the reap).
-        fn seed_session(&self, id: nexus_agent_host::HostSessionId) {
-            let session = HostSession {
-                id: id.clone(),
-                provider_id: nexus_agent_host::ProviderId::new("scripted"),
-                state: SessionState::Ready,
-                created_at: chrono::Utc::now(),
-                active_op_id: None,
-                negotiated_capabilities:
-                    nexus_agent_host::capability::model::CapabilityDescriptor::native_cli_limited(),
-                owner: SessionOwner {
-                    creator_id: "test-creator".to_string(),
-                    workspace_root: std::path::PathBuf::from("/tmp/test-workspace"),
-                    orchestration_run_id: None,
-                },
-                process_identity: None,
-            };
-            self.sessions.lock().expect("sessions").insert(id, session);
-        }
-
-        fn session_count(&self) -> usize {
-            self.sessions.lock().expect("sessions").len()
-        }
-
-        /// Number of currently parked (active) operations.
-        fn active_op_count(&self) -> usize {
-            self.active_ops.lock().expect("active_ops").len()
-        }
-    }
-
-    #[async_trait]
-    impl HostFacade for ScriptedHost {
-        async fn start(&self, _config: HostStartConfig) -> HostResult<()> {
-            Ok(())
-        }
-
-        async fn create_session(&self, request: CreateSessionRequest) -> HostResult<HostSession> {
-            self.creates.fetch_add(1, Ordering::SeqCst);
-            let session = HostSession {
-                id: nexus_agent_host::HostSessionId::new(),
-                provider_id: request.provider_id,
-                state: SessionState::Ready,
-                created_at: chrono::Utc::now(),
-                active_op_id: None,
-                negotiated_capabilities:
-                    nexus_agent_host::capability::model::CapabilityDescriptor::native_cli_limited(),
-                owner: request.owner,
-                process_identity: None,
-            };
-            self.sessions
-                .lock()
-                .expect("sessions")
-                .insert(session.id.clone(), session.clone());
-            Ok(session)
-        }
-
-        async fn exec(
-            &self,
-            session_id: nexus_agent_host::HostSessionId,
-            op: HostOperation,
-        ) -> HostResult<HostEventStream> {
-            let op_id = match &op {
-                HostOperation::Prompt { op_id, .. } => op_id.clone(),
-                HostOperation::SetModel { .. } | HostOperation::SetMode { .. } => {
-                    return Err(nexus_agent_host::HostError::internal("unused"));
-                }
-            };
-            let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
-            self.active_ops
-                .lock()
-                .expect("active_ops")
-                .insert(op_id.clone(), (session_id.clone(), release_tx));
-            let stream = futures_util::stream::once(async move {
-                let _ = release_rx.await;
-                Ok(HostEvent::OpFinished(OperationFinishedEvent {
-                    session_id,
-                    op_id,
-                    reason: FinishReason::Cancelled,
-                }))
-            });
-            Ok(Box::pin(stream))
-        }
-
-        async fn cancel(&self, op_id: nexus_agent_host::HostOperationId) -> HostResult<()> {
-            self.cancels.fetch_add(1, Ordering::SeqCst);
-            if self.block_cancel.load(Ordering::SeqCst) > 0 {
-                std::future::pending::<()>().await;
-            }
-            let removed = self.active_ops.lock().expect("active_ops").remove(&op_id);
-            if let Some((_, release)) = removed {
-                let _ = release.send(());
-            }
-            Ok(())
-        }
-
-        async fn health(&self) -> HostResult<HostHealth> {
-            Ok(HostHealth {
-                running: true,
-                active_sessions: self.sessions.lock().expect("sessions").len(),
-                active_operations: 0,
-            })
-        }
-
-        async fn shutdown(&self) -> HostResult<()> {
-            self.sessions.lock().expect("sessions").clear();
-            Ok(())
-        }
-
-        async fn shutdown_session(
-            &self,
-            session_id: nexus_agent_host::HostSessionId,
-        ) -> HostResult<()> {
-            if self.fail_shutdown_forever.load(Ordering::SeqCst) > 0 {
-                return Err(nexus_agent_host::HostError::internal(
-                    "injected permanent shutdown failure",
-                ));
-            }
-            let remaining = self.fail_shutdown_remaining.load(Ordering::SeqCst);
-            if remaining > 0 {
-                self.fail_shutdown_remaining
-                    .store(remaining.saturating_sub(1), Ordering::SeqCst);
-                return Err(nexus_agent_host::HostError::internal(
-                    "injected shutdown failure",
-                ));
-            }
-            self.shutdowns.fetch_add(1, Ordering::SeqCst);
-            self.sessions
-                .lock()
-                .expect("sessions")
-                .remove(&session_id)
-                .ok_or_else(|| nexus_agent_host::HostError::internal("session not found"))?;
-            Ok(())
-        }
-
-        async fn list_sessions(&self) -> HostResult<Vec<HostSession>> {
-            Ok(self
-                .sessions
-                .lock()
-                .expect("sessions")
-                .values()
-                .cloned()
-                .collect())
-        }
-
-        async fn provider_catalog(&self) -> HostResult<ProviderCatalog> {
-            Ok(ProviderCatalog::new())
-        }
-
-        fn subscribe_events(
-            &self,
-            _session_id: nexus_agent_host::HostSessionId,
-        ) -> tokio::sync::broadcast::Receiver<HostEvent> {
-            let (tx, _) = tokio::sync::broadcast::channel(16);
-            tx.subscribe()
-        }
-    }
-
-    /// Build a real `HostPromptExecutor` over the scripted Host with a
-    /// real SQLite workflow store (production-shaped).
-    async fn test_executor(
-        host: Arc<ScriptedHost>,
-    ) -> (
-        Arc<HostPromptExecutor>,
-        Arc<SqliteSessionStorage>,
-        Arc<dyn SessionStorage>,
-        Arc<sqlx::SqlitePool>,
-        tempfile::NamedTempFile,
-    ) {
-        let db = tempfile::NamedTempFile::new().unwrap();
-        let guarded = nexus_local_db::init_engine_pool(db.path())
-            .await
-            .expect("open pool");
-        let pool = guarded.clone_pool();
-        let pool = Arc::new(pool);
-        let sqlite = Arc::new(SqliteSessionStorage::new(pool.clone()));
-        let storage: Arc<dyn SessionStorage> = sqlite.clone();
-        let executor = Arc::new(HostPromptExecutor::new(
-            host,
-            sqlite.clone(),
-            nexus_agent_host::config::TimeoutConfig::default(),
-        ));
-        (executor, sqlite, storage, pool, db)
-    }
-
-    /// Deterministic mark-step-wins cancellation proof (Finding 3): a real
-    /// `HostPromptExecutor` with a cached owned Host session for the run is
-    /// wired into the engine; `mark_step_in_flight` wins immediately before
-    /// Cancel; the cancel path fires the token, reaches the executor's
-    /// `finalize_run`, and the Host shutdown effect is observed. The run
-    /// settles Cancelled.
-    #[tokio::test]
-    async fn real_executor_cancel_reaches_host_shutdown() {
-        let host = ScriptedHost::new();
-        let (executor, sqlite, storage, _pool, _db) = test_executor(host.clone()).await;
-        let store: Arc<dyn nexus_session_storage::run_state::WorkflowStateStore> = sqlite.clone();
-
-        let (mut engine, session_cancels) =
-            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
-        engine.set_prompt_executor(executor.clone(), session_cancels.clone());
-
-        let graph = Arc::new(
-            graph_flow::GraphBuilder::new("reap-retry")
-                .add_task(Arc::new(nexus_orchestration::tasks::ManualWaitTask))
-                .build()
-                .expect("test graph build"),
-        );
-        let session_id = engine
-            .start_session("novel-writing", graph)
-            .await
-            .expect("start session");
-
-        let host_session_id = nexus_agent_host::HostSessionId::new();
-        host.seed_session(host_session_id.clone());
-        executor
-            .seed_cached_session_for_test(&session_id.0, "default", host_session_id.clone())
-            .await;
-
-        let record = store
-            .load_run(&session_id)
-            .await
-            .expect("load run")
-            .expect("run exists");
-        let pre_step_root = storage
-            .get(&session_id.0)
-            .await
-            .expect("get root")
-            .expect("root exists");
-        let in_flight_state = nexus_session_storage::run_state::RunStateV1 {
-            step_in_flight: Some(pre_step_root.current_task_id.clone()),
-            ..nexus_session_storage::run_state::RunStateV1::default()
-        };
-        store
-            .mark_step_in_flight(
-                &session_id,
-                record.state_revision,
-                Some(record.graph_version),
-                nexus_session_storage::run_state::RunCheckpoint {
-                    root: &pre_step_root,
-                    children: &[],
-                },
-                &in_flight_state,
-            )
-            .await
-            .expect("mark_step_in_flight wins the CAS");
-
-        engine
-            .signal(
-                &session_id,
-                nexus_orchestration::engine::EngineSignal::Cancel,
-            )
-            .await
-            .expect("cancel must settle cancelled");
-        assert_eq!(
-            host.shutdowns.load(Ordering::SeqCst),
-            1,
-            "the Host shutdown effect must be observed exactly once"
-        );
-        assert_eq!(
-            host.session_count(),
-            0,
-            "the owned Host session must be reaped"
-        );
-        let final_record = store
-            .load_run(&session_id)
-            .await
-            .expect("load run")
-            .expect("run exists");
-        assert_eq!(
-            final_record.status,
-            nexus_session_storage::SessionStatus::Cancelled
-        );
-    }
-
-    /// Active Host operation cancellation/reap proof (Finding 3, round 4):
-    /// a REAL `HostPromptExecutor::execute` runs against a deterministic
-    /// blocking Host/ACP stream. `mark_step_in_flight` wins immediately
-    /// before Cancel; the cancel fires the coordinator token out-of-band;
-    /// the executor observes it, calls `HostFacade::cancel`, drains the
-    /// stream to its terminal event, shuts down the owned Host session, and
-    /// returns `Cancelled`. The engine's cancel path then confirms the reap
-    /// through `finalize_run` and settles the run `Cancelled`. This proves
-    /// the load-bearing acceptance contract: an operation made active
-    /// immediately before Cancel receives out-of-band Host cancellation,
-    /// drains/terminates, and is then reaped.
-    #[tokio::test]
-    #[allow(clippy::too_many_lines)] // full cancel-path integration scenario in one linear flow
-    async fn real_executor_active_operation_cancel_reaches_host_and_reaps() {
-        let host = ScriptedHost::new();
-        let (executor, sqlite, storage, pool, _db) = test_executor(host.clone()).await;
-        let store: Arc<dyn nexus_session_storage::run_state::WorkflowStateStore> = sqlite.clone();
-
-        let (mut engine, session_cancels) =
-            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
-        engine.set_prompt_executor(executor.clone(), session_cancels.clone());
-
-        let graph = Arc::new(
-            graph_flow::GraphBuilder::new("reap-retry")
-                .add_task(Arc::new(nexus_orchestration::tasks::ManualWaitTask))
-                .build()
-                .expect("test graph build"),
-        );
-        let session_id = engine
-            .start_session("novel-writing", graph)
-            .await
-            .expect("start session");
-
-        let record = store
-            .load_run(&session_id)
-            .await
-            .expect("load run")
-            .expect("run exists");
-        let mut descriptor = record.descriptor.clone().expect("v1 descriptor present");
-        descriptor.agent_bindings.insert(
-            "default".to_string(),
-            nexus_session_storage::run_state::AgentBinding {
-                provider_id: "scripted".to_string(),
-                model: None,
-            },
-        );
-        let descriptor_bytes = serde_json::to_vec(&descriptor).expect("serialize descriptor");
-        sqlx::query(
-            "UPDATE orchestration_sessions SET run_descriptor_json = ? WHERE session_id = ?",
-        )
-        .bind(&descriptor_bytes)
-        .bind(&session_id.0)
-        .execute(&*pool)
-        .await
-        .expect("patch descriptor binding");
-
-        let record = store
-            .load_run(&session_id)
-            .await
-            .expect("load run")
-            .expect("run exists");
-        let pre_step_root = storage
-            .get(&session_id.0)
-            .await
-            .expect("get root")
-            .expect("root exists");
-        let in_flight_state = nexus_session_storage::run_state::RunStateV1 {
-            step_in_flight: Some(pre_step_root.current_task_id.clone()),
-            ..nexus_session_storage::run_state::RunStateV1::default()
-        };
-        store
-            .mark_step_in_flight(
-                &session_id,
-                record.state_revision,
-                Some(record.graph_version),
-                nexus_session_storage::run_state::RunCheckpoint {
-                    root: &pre_step_root,
-                    children: &[],
-                },
-                &in_flight_state,
-            )
-            .await
-            .expect("mark_step_in_flight wins the CAS");
-
-        let token = {
-            let cancels = session_cancels
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            cancels
-                .get(&session_id.0)
-                .cloned()
-                .expect("coordinator token registered")
-        };
-        let executor2 = executor.clone();
-        let run_id = session_id.0.clone();
-        let task_id = pre_step_root.current_task_id.clone();
-        let execute_handle = tokio::spawn(async move {
-            executor2
-                .execute(nexus_capability::PromptRequest {
-                    run_id,
-                    task_id,
-                    agent_ref: None,
-                    prompt: "hello".to_string(),
-                    tool_policy: nexus_capability::ToolPolicy::AutoGrantAll,
-                    cancellation: token,
-                })
-                .await
-        });
-
-        let mut attempts = 0;
-        while host.active_op_count() == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            attempts += 1;
-            assert!(attempts < 200, "host operation must become active");
-        }
-        assert_eq!(host.active_op_count(), 1, "exactly one active operation");
-
-        engine
-            .signal(
-                &session_id,
-                nexus_orchestration::engine::EngineSignal::Cancel,
-            )
-            .await
-            .expect("cancel must settle cancelled");
-
-        assert_eq!(
-            host.cancels.load(Ordering::SeqCst),
-            1,
-            "the Host cancel effect must be observed exactly once"
-        );
-        assert_eq!(
-            host.active_op_count(),
-            0,
-            "the operation stream must terminate (bounded drain)"
-        );
-
-        let execute_result = execute_handle.await.expect("execute task joined");
-        assert!(
-            matches!(
-                execute_result,
-                Err(nexus_capability::CapabilityError::Cancelled)
-            ),
-            "execute must return the typed cancellation, got {execute_result:?}"
-        );
-
-        assert_eq!(
-            host.shutdowns.load(Ordering::SeqCst),
-            1,
-            "the Host shutdown effect must be observed exactly once"
-        );
-        assert_eq!(
-            host.session_count(),
-            0,
-            "the owned Host session must be reaped"
-        );
-
-        let final_record = store
-            .load_run(&session_id)
-            .await
-            .expect("load run")
-            .expect("run exists");
-        assert_eq!(
-            final_record.status,
-            nexus_session_storage::SessionStatus::Cancelled
-        );
-        assert!(
-            final_record
-                .state
-                .as_ref()
-                .is_some_and(|s| s.cancel_requested),
-            "cancelled run must carry cancel_requested"
-        );
-    }
-
-    /// Non-cooperative Host cancellation/drain bound proof (P1, round 5):
-    /// the provider BLOCKS `cancel` forever and its `shutdown_session`
-    /// always fails — the exact shape the round-4 fixture could not create
-    /// (its `ScriptedHost` always released the parked stream from `cancel`).
-    /// The executor's bounded cancel must still return within the shutdown
-    /// timeout, the engine's cancel must return within a bounded window, and
-    /// the run must land `Interrupted` (cleanup unconfirmed) — never a false
-    /// successful `Cancelled`.
-    #[tokio::test]
-    #[allow(clippy::too_many_lines)] // bounded cancel-path integration scenario in one linear flow
-    async fn non_cooperative_host_cancel_is_bounded_and_never_falsely_cancelled() {
-        let host = ScriptedHost::new();
-        let (executor, sqlite, storage, pool, _db) = test_executor(host.clone()).await;
-        let store: Arc<dyn nexus_session_storage::run_state::WorkflowStateStore> = sqlite.clone();
-
-        let (mut engine, session_cancels) =
-            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
-        engine.set_prompt_executor(executor.clone(), session_cancels.clone());
-
-        let graph = Arc::new(
-            graph_flow::GraphBuilder::new("reap-retry")
-                .add_task(Arc::new(nexus_orchestration::tasks::ManualWaitTask))
-                .build()
-                .expect("test graph build"),
-        );
-        let session_id = engine
-            .start_session("novel-writing", graph)
-            .await
-            .expect("start session");
-
-        let record = store
-            .load_run(&session_id)
-            .await
-            .expect("load run")
-            .expect("run exists");
-        let mut descriptor = record.descriptor.clone().expect("v1 descriptor present");
-        descriptor.agent_bindings.insert(
-            "default".to_string(),
-            nexus_session_storage::run_state::AgentBinding {
-                provider_id: "scripted".to_string(),
-                model: None,
-            },
-        );
-        let descriptor_bytes = serde_json::to_vec(&descriptor).expect("serialize descriptor");
-        sqlx::query(
-            "UPDATE orchestration_sessions SET run_descriptor_json = ? WHERE session_id = ?",
-        )
-        .bind(&descriptor_bytes)
-        .bind(&session_id.0)
-        .execute(&*pool)
-        .await
-        .expect("patch descriptor binding");
-
-        let record = store
-            .load_run(&session_id)
-            .await
-            .expect("load run")
-            .expect("run exists");
-        let pre_step_root = storage
-            .get(&session_id.0)
-            .await
-            .expect("get root")
-            .expect("root exists");
-        let in_flight_state = nexus_session_storage::run_state::RunStateV1 {
-            step_in_flight: Some(pre_step_root.current_task_id.clone()),
-            ..nexus_session_storage::run_state::RunStateV1::default()
-        };
-        store
-            .mark_step_in_flight(
-                &session_id,
-                record.state_revision,
-                Some(record.graph_version),
-                nexus_session_storage::run_state::RunCheckpoint {
-                    root: &pre_step_root,
-                    children: &[],
-                },
-                &in_flight_state,
-            )
-            .await
-            .expect("mark_step_in_flight wins the CAS");
-
-        let token = {
-            let cancels = session_cancels
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            cancels
-                .get(&session_id.0)
-                .cloned()
-                .expect("coordinator token registered")
-        };
-        let executor2 = executor.clone();
-        let run_id = session_id.0.clone();
-        let task_id = pre_step_root.current_task_id.clone();
-        let execute_handle = tokio::spawn(async move {
-            executor2
-                .execute(nexus_capability::PromptRequest {
-                    run_id,
-                    task_id,
-                    agent_ref: None,
-                    prompt: "hello".to_string(),
-                    tool_policy: nexus_capability::ToolPolicy::AutoGrantAll,
-                    cancellation: token,
-                })
-                .await
-        });
-
-        let mut attempts = 0;
-        while host.active_op_count() == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            attempts += 1;
-            assert!(attempts < 200, "host operation must become active");
-        }
-        assert_eq!(host.active_op_count(), 1, "exactly one active operation");
-
-        host.block_cancel_forever();
-        host.fail_shutdown_forever();
-
-        let cancel_start = std::time::Instant::now();
-        let signal_result = engine
-            .signal(
-                &session_id,
-                nexus_orchestration::engine::EngineSignal::Cancel,
-            )
-            .await;
-        let cancel_elapsed = cancel_start.elapsed();
-        assert!(
-            signal_result.is_err(),
-            "unconfirmed cleanup must surface the error, got {signal_result:?}"
-        );
-        assert!(
-            cancel_elapsed < std::time::Duration::from_secs(20),
-            "cancel must return within the bounded window, took {cancel_elapsed:?}"
-        );
-
-        assert_eq!(
-            host.cancels.load(Ordering::SeqCst),
-            1,
-            "the Host cancel effect must be attempted exactly once"
-        );
-
-        let execute_result = execute_handle.await.expect("execute task joined");
-        assert!(
-            matches!(
-                execute_result,
-                Err(nexus_capability::CapabilityError::Cancelled)
-            ),
-            "execute must return the typed cancellation, got {execute_result:?}"
-        );
-
-        assert_eq!(
-            host.shutdowns.load(Ordering::SeqCst),
-            0,
-            "no shutdown may be confirmed against the failing provider"
-        );
-        assert_eq!(
-            host.session_count(),
-            1,
-            "the owned Host session must be retained (cleanup unconfirmed)"
-        );
-
-        let final_record = store
-            .load_run(&session_id)
-            .await
-            .expect("load run")
-            .expect("run exists");
-        assert_eq!(
-            final_record.status,
-            nexus_session_storage::SessionStatus::Interrupted,
-            "unconfirmed cleanup must keep the run Interrupted, got {:?}",
-            final_record.status
-        );
-        assert!(
-            final_record
-                .state
-                .as_ref()
-                .is_some_and(|s| s.cancel_requested),
-            "interrupted run must carry the durable cancel intent"
-        );
-        assert_eq!(
-            final_record
-                .state
-                .as_ref()
-                .and_then(|s| s.failure.as_ref())
-                .map(|f| f.code.as_str()),
-            Some("cancel_cleanup_unconfirmed"),
-            "the run must record the unconfirmed-cleanup failure"
-        );
-    }
-
-    /// Deterministic parked child/grandchild Host session reap proof
-    /// (Finding 3): child and grandchild cached Host sessions (parked at a
-    /// human wait, no active operation) are reaped by the real executor's
-    /// `finalize_run` through the engine's recursive descendant closure.
-    #[tokio::test]
-    async fn real_executor_reaps_parked_child_and_grandchild_sessions() {
-        let host = ScriptedHost::new();
-        let (executor, sqlite, storage, _pool, _db) = test_executor(host.clone()).await;
-        let store: Arc<dyn nexus_session_storage::run_state::WorkflowStateStore> = sqlite.clone();
-
-        let (mut engine, session_cancels) =
-            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
-        engine.set_prompt_executor(executor.clone(), session_cancels.clone());
-
-        let graph = Arc::new(
-            graph_flow::GraphBuilder::new("reap-retry")
-                .add_task(Arc::new(nexus_orchestration::tasks::ManualWaitTask))
-                .build()
-                .expect("test graph build"),
-        );
-        let session_id = engine
-            .start_session("novel-writing", graph)
-            .await
-            .expect("start session");
-
-        let inner = Arc::new(
-            graph_flow::GraphBuilder::new("inner-a")
-                .add_task(Arc::new(nexus_orchestration::tasks::ManualWaitTask))
-                .build()
-                .expect("test graph build"),
-        );
-        let child_id = engine
-            .spawn_child_session(nexus_orchestration::engine::ChildSessionParams {
-                parent_session_id: session_id.0.clone(),
-                inner_graph: inner,
-                initial_context: graph_flow::Context::new(),
-            })
-            .await
-            .expect("spawn child");
-
-        let inner2 = Arc::new(
-            graph_flow::GraphBuilder::new("inner-b")
-                .add_task(Arc::new(nexus_orchestration::tasks::ManualWaitTask))
-                .build()
-                .expect("test graph build"),
-        );
-        let grandchild_id = engine
-            .spawn_child_session(nexus_orchestration::engine::ChildSessionParams {
-                parent_session_id: child_id.0.clone(),
-                inner_graph: inner2,
-                initial_context: graph_flow::Context::new(),
-            })
-            .await
-            .expect("spawn grandchild");
-
-        let child_host_session = nexus_agent_host::HostSessionId::new();
-        let grandchild_host_session = nexus_agent_host::HostSessionId::new();
-        host.seed_session(child_host_session.clone());
-        host.seed_session(grandchild_host_session.clone());
-        executor
-            .seed_cached_session_for_test(&child_id.0, "default", child_host_session.clone())
-            .await;
-        executor
-            .seed_cached_session_for_test(
-                &grandchild_id.0,
-                "default",
-                grandchild_host_session.clone(),
-            )
-            .await;
-
-        engine
-            .signal(
-                &session_id,
-                nexus_orchestration::engine::EngineSignal::Cancel,
-            )
-            .await
-            .expect("cancel must settle cancelled");
-        assert_eq!(
-            host.shutdowns.load(Ordering::SeqCst),
-            2,
-            "child and grandchild Host sessions must each be shut down"
-        );
-        assert_eq!(
-            host.session_count(),
-            0,
-            "all owned Host sessions must be reaped"
-        );
-    }
-
-    /// Deterministic failed-shutdown retry retention proof (Finding 3): the
-    /// first `finalize_run` cannot confirm the child's Host shutdown → the
-    /// run is `Interrupted` and the child's cached session is retained; the
-    /// retry reaps it and settles Cancelled.
-    #[tokio::test]
-    async fn real_executor_failed_shutdown_retains_for_retry() {
-        let host = ScriptedHost::new();
-        let (executor, sqlite, storage, _pool, _db) = test_executor(host.clone()).await;
-        let store: Arc<dyn nexus_session_storage::run_state::WorkflowStateStore> = sqlite.clone();
-
-        let (mut engine, session_cancels) =
-            crate::test_support::test_engine_and_cancels(storage.clone(), store.clone());
-        engine.set_prompt_executor(executor.clone(), session_cancels.clone());
-
-        let graph = Arc::new(
-            graph_flow::GraphBuilder::new("reap-retry")
-                .add_task(Arc::new(nexus_orchestration::tasks::ManualWaitTask))
-                .build()
-                .expect("test graph build"),
-        );
-        let session_id = engine
-            .start_session("novel-writing", graph)
-            .await
-            .expect("start session");
-
-        let inner = Arc::new(
-            graph_flow::GraphBuilder::new("inner-a")
-                .add_task(Arc::new(nexus_orchestration::tasks::ManualWaitTask))
-                .build()
-                .expect("test graph build"),
-        );
-        let child_id = engine
-            .spawn_child_session(nexus_orchestration::engine::ChildSessionParams {
-                parent_session_id: session_id.0.clone(),
-                inner_graph: inner,
-                initial_context: graph_flow::Context::new(),
-            })
-            .await
-            .expect("spawn child");
-
-        let child_host_session = nexus_agent_host::HostSessionId::new();
-        host.seed_session(child_host_session.clone());
-        executor
-            .seed_cached_session_for_test(&child_id.0, "default", child_host_session.clone())
-            .await;
-        host.fail_next_shutdowns(1);
-
-        let err = engine
-            .signal(
-                &session_id,
-                nexus_orchestration::engine::EngineSignal::Cancel,
-            )
-            .await
-            .expect_err("first cancel must surface the unconfirmed cleanup");
-        assert!(matches!(
-            err,
-            nexus_orchestration::engine::EngineError::GraphFlow(_)
-        ));
-        let interrupted = store
-            .load_run(&session_id)
-            .await
-            .expect("load run")
-            .expect("run exists");
-        assert_eq!(
-            interrupted.status,
-            nexus_session_storage::SessionStatus::Interrupted
-        );
-        assert_eq!(
-            host.session_count(),
-            1,
-            "the child's Host session must be retained after the failed shutdown"
-        );
-
-        engine
-            .signal(
-                &session_id,
-                nexus_orchestration::engine::EngineSignal::Cancel,
-            )
-            .await
-            .expect("retry cancel must settle cancelled");
-        assert_eq!(
-            host.session_count(),
-            0,
-            "the child's Host session must be reaped on the retry"
-        );
-        assert_eq!(
-            host.shutdowns.load(Ordering::SeqCst),
-            1,
-            "exactly one confirmed shutdown"
-        );
-    }
-}

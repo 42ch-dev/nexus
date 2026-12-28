@@ -1040,6 +1040,174 @@ pub struct HostStartConfig {
     pub probe_owner: Option<SessionOwner>,
 }
 
+/// Retained wire host event re-exported for the host runtime boundary.
+pub use nexus_contracts::generated::core::provider_host_event::{
+    ProviderHostEventFinishReason as FinishReason, ProviderHostEventOpFailed as OperationFailedEvent,
+    ProviderHostEventOpFinished as OperationFinishedEvent,
+    ProviderHostEventOpStarted as OperationStartedEvent,
+    ProviderHostEventPlanUpdate as PlanUpdateEvent,
+    ProviderHostEventSessionCreated as SessionCreatedEvent,
+    ProviderHostEventSessionStopReason as SessionStopReason,
+    ProviderHostEventSessionStopped as SessionStoppedEvent,
+    ProviderHostEventStatus as StatusEvent, ProviderHostEventStatusLevel as StatusLevel,
+    ProviderHostEventTextDelta as TextDeltaEvent, ProviderHostEventToolCall as ToolCallEvent,
+    ProviderHostEventToolCallUpdate as ToolCallUpdateEvent,
+};
+/// Retained host event sum type (the wire `ProviderHostEvent` contract).
+pub use nexus_contracts::ProviderHostEvent as HostEvent;
+
+/// Stream of retained wire host events produced by a host operation.
+pub type HostEventStream =
+    std::pin::Pin<Box<dyn futures_util::Stream<Item = HostResult<HostEvent>> + Send + 'static>>;
+
+/// Narrowing permission scope for a Host prompt operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptPermissionScope {
+    /// Read-only tools allowed.
+    pub allow_read: bool,
+    /// Write tools allowed.
+    pub allow_write: bool,
+    /// Destructive tools allowed.
+    pub allow_destructive: bool,
+}
+
+/// Content block for host prompts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum HostContentBlock {
+    /// Plain text content.
+    Text {
+        /// The text content.
+        text: String,
+    },
+    /// Resource link content.
+    ResourceLink {
+        /// Resource name.
+        name: Option<String>,
+        /// Resource URI.
+        uri: String,
+    },
+}
+
+/// Host operation — execution-scoped variants.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum HostOperation {
+    /// Send a prompt with content blocks.
+    Prompt {
+        /// Unique operation ID for tracking.
+        op_id: HostOperationId,
+        /// Content blocks comprising the prompt.
+        content: Vec<HostContentBlock>,
+        /// Narrowing permission scope.
+        permission_scope: Option<PromptPermissionScope>,
+    },
+    /// Switch the model for the current session.
+    SetModel {
+        /// Model identifier.
+        model: String,
+    },
+    /// Switch the mode for the current session.
+    SetMode {
+        /// Mode identifier.
+        mode: String,
+    },
+}
+
+/// Opaque owned-process identity (PID plus process-birth and group).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnedProcessIdentity {
+    /// Process id.
+    pub pid: u32,
+    /// Platform process-birth identity for reuse detection.
+    pub process_birth: Option<String>,
+    /// Owned process-group identity for tree cleanup.
+    pub group_id: Option<String>,
+}
+
+/// Host-level health report.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostHealth {
+    /// Whether the host is running.
+    pub running: bool,
+    /// Number of active sessions.
+    pub active_sessions: usize,
+    /// Number of active operations.
+    pub active_operations: usize,
+}
+
+/// Host session state machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionState {
+    /// Session created, not yet started.
+    Created,
+    /// Session starting.
+    Starting,
+    /// Session ready for operations.
+    Ready,
+    /// Session busy with an operation.
+    Busy(HostOperationId),
+    /// Session cancelling an operation.
+    Cancelling(HostOperationId),
+    /// Session stopping.
+    Stopping,
+    /// Session stopped (terminal).
+    Stopped,
+    /// Recoverable error state.
+    ErrorRecoverable,
+    /// Terminal error state.
+    ErrorTerminal,
+}
+
+impl SessionState {
+    /// Whether the session is in a terminal state.
+    #[must_use]
+    pub const fn is_terminal(&self) -> bool {
+        matches!(self, Self::Stopped)
+    }
+
+    /// Whether the session can accept a new operation.
+    #[must_use]
+    pub const fn can_exec(&self) -> bool {
+        matches!(self, Self::Ready)
+    }
+
+    /// Whether the session has an active operation.
+    #[must_use]
+    pub const fn is_busy(&self) -> bool {
+        matches!(self, Self::Busy(_) | Self::Cancelling(_))
+    }
+
+    /// Get the active operation ID, if any.
+    #[must_use]
+    pub const fn active_op_id(&self) -> Option<&HostOperationId> {
+        match self {
+            Self::Busy(op_id) | Self::Cancelling(op_id) => Some(op_id),
+            _ => None,
+        }
+    }
+}
+
+/// A host-managed session row.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostSession {
+    /// Session ID.
+    pub id: HostSessionId,
+    /// Provider ID for this session.
+    pub provider_id: ProviderId,
+    /// Current session state.
+    pub state: SessionState,
+    /// When the session was created.
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Active operation ID (if in Busy/Cancelling state).
+    pub active_op_id: Option<HostOperationId>,
+    /// Negotiated capabilities for this session.
+    pub negotiated_capabilities: CapabilityDescriptor,
+    /// Verified owner metadata.
+    pub owner: SessionOwner,
+    /// Opaque owned-process identity captured at launch.
+    pub process_identity: Option<OwnedProcessIdentity>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

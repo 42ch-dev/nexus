@@ -45,8 +45,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use nexus_agent_host::config::TimeoutConfig;
-use nexus_agent_host::{HostFacade, ProviderId};
+use crate::host::types::{ProviderId, TimeoutConfig};
+use crate::host::HostRuntime;
 use nexus_capability::{PromptExecutor, WorkspaceExecutor, WorkspaceStateProvider};
 use nexus_provider_ports::ProviderPort;
 use nexus_session_storage::run_state::{RunRecord, WorkflowStateStore};
@@ -56,8 +56,8 @@ use crate::error::{CoreError, CoreResult};
 use crate::owner::executor::WorkspaceCommitExecutor;
 use crate::owner::lifecycle::{ExecutionHandle, ExecutionOpenError, RunnerDeps};
 use crate::owner::workspace::WorkspaceCommitAuthority;
+use crate::owner::prompt_executor::HostPromptExecutor;
 use crate::service::{CoreAccess, CoreService};
-use nexus_execution::prompt_executor::HostPromptExecutor;
 use nexus_execution::run_events::{
     LiveSubscription, PageError, RunEventRegistry, RunEventSinkMap, RunPage, SubscribeError,
 };
@@ -116,7 +116,7 @@ impl CoreService {
     ///   already owned, closing).
     pub async fn start_hosted_execution(
         &self,
-        host: Arc<dyn HostFacade>,
+        host: Arc<dyn HostRuntime>,
         providers: Arc<dyn ProviderPort>,
         timeouts: TimeoutConfig,
     ) -> Result<Arc<ExecutionHandle>, ExecutionOpenError> {
@@ -295,11 +295,11 @@ impl CoreService {
 /// from naming `HostFacade`/`ProviderId`. It answers WHETHER a provider is
 /// known — never whether it is ready, which stays the boot caller's probe.
 struct HostProviderCatalogPort {
-    host: Arc<dyn HostFacade>,
+    host: Arc<dyn HostRuntime>,
 }
 
 impl HostProviderCatalogPort {
-    fn new(host: Arc<dyn HostFacade>) -> Self {
+    fn new(host: Arc<dyn HostRuntime>) -> Self {
         Self { host }
     }
 }

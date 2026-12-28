@@ -17,9 +17,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nexus_agent_host::capability::model::{FinishReason, HostEvent};
-use nexus_agent_host::providers::port::ProviderEventReader;
-use nexus_agent_host::{HostFacade, HostOperationId, HostSession, HostSessionId, SessionState};
+use crate::host::types::{
+    FinishReason, HostError, HostEvent, HostOperationId, HostSession, HostSessionId, SessionState,
+};
+use crate::host::{HostRuntime, ProviderEventReader};
 use nexus_contracts::generated::core::core_host_query_response::{
     NexusActorRef as QueryActorRef, NexusSessionViewpoint as QueryViewpoint,
 };
@@ -273,7 +274,7 @@ pub(crate) fn cancelled_outcome(
 /// Authoritative terminal truth of one Character exec stream (technical
 /// contract §5): what the FIRST matching observation of the original
 /// `HostFacade::exec` stream says about the run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) enum CharacterTerminal {
     /// A matching `OpFinished`: the provider named the stop reason.
     Finished(FinishReason),
@@ -293,25 +294,22 @@ pub(crate) fn character_terminal_for(
     session_id: &HostSessionId,
     operation_id: &HostOperationId,
 ) -> Option<CharacterTerminal> {
+    let session_id = session_id.to_string();
+    let operation_id = operation_id.to_string();
     match event {
         HostEvent::OpFinished(finished)
-            if &finished.session_id == session_id && &finished.op_id == operation_id =>
+            if finished.session_id == session_id && finished.op_id == operation_id =>
         {
             Some(CharacterTerminal::Finished(finished.reason.clone()))
         }
         // Contract §5 has ONE row for `OpFailed` — failed with no finish
-        // reason — and no error-category exception. A named provider stop
-        // reason reaches the `incomplete` row only as an explicit
-        // `OpFinished(MaxTokens | MaxTurnRequests | Refusal)`. An adapter that
-        // reports such a reason as an `OpFailed` category (e.g.
-        // `providers/acp.rs`) is therefore read as the failure it is: the
-        // adapter's representation may not amend the terminal table.
+        // reason — and no error-category exception.
         HostEvent::OpFailed(failed)
-            if &failed.session_id == session_id && &failed.op_id == operation_id =>
+            if failed.session_id == session_id && failed.op_id == operation_id =>
         {
             Some(CharacterTerminal::Fault)
         }
-        HostEvent::SessionStopped(stopped) if &stopped.session_id == session_id => {
+        HostEvent::SessionStopped(stopped) if stopped.session_id == session_id => {
             Some(CharacterTerminal::Fault)
         }
         _ => None,
@@ -411,7 +409,7 @@ const fn shutting_down() -> CoreError {
     CoreError::Interrupted
 }
 
-fn host_err(err: &nexus_agent_host::HostError) -> CoreError {
+fn host_err(err: &HostError) -> CoreError {
     CoreError::Internal {
         category: format!("agent_host: {err}"),
     }
@@ -514,7 +512,7 @@ impl ActorSessionRegistry {
     /// Returns `invalid_input` when the path is relative, traverses, or
     /// cannot be resolved.
     fn canonicalize_cwd(cwd: &Path) -> CoreResult<PathBuf> {
-        nexus_agent_host::config::validate_workspace_path(cwd).map_err(|e| {
+        crate::host::discovery::validate_workspace_path(cwd).map_err(|e| {
             CoreError::InvalidInput {
                 field: "cwd".into(),
                 reason: e.to_string(),
@@ -1288,7 +1286,7 @@ impl ActorSessionRegistry {
     /// # Errors
     ///
     /// Returns the first host shutdown error after attempting remaining ids.
-    pub async fn drain_host_sessions(&self, host: &dyn HostFacade) -> CoreResult<()> {
+    pub async fn drain_host_sessions(&self, host: &dyn HostRuntime) -> CoreResult<()> {
         let ids = {
             let maps = self.maps();
             maps.retired.keys().cloned().collect::<Vec<_>>()
@@ -1403,7 +1401,7 @@ impl ActorSessionRegistry {
     pub async fn shutdown_session(
         &self,
         session_id: HostSessionId,
-        host: &dyn HostFacade,
+        host: &dyn HostRuntime,
     ) -> CoreResult<()> {
         let key = self
             .maps()
@@ -1455,7 +1453,7 @@ impl ActorSessionRegistry {
         &self,
         key: ActorSessionKey,
         ctx: AdmittedActorContext,
-        host: &dyn HostFacade,
+        host: &dyn HostRuntime,
         create: F,
     ) -> CoreResult<HostSession>
     where
@@ -1571,7 +1569,7 @@ impl ActorSessionRegistry {
     }
 
     async fn teardown_minted_host(
-        host: &dyn HostFacade,
+        host: &dyn HostRuntime,
         session_id: HostSessionId,
     ) -> CoreResult<()> {
         const ATTEMPTS: u32 = 3;

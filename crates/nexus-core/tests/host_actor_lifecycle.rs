@@ -20,6 +20,7 @@
 //! executor-failure case in `capability_compute.rs`. No daemon boot
 //! expectation is re-pinned here.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -27,18 +28,15 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use futures_util::{Stream, StreamExt};
-use nexus_agent_host::capability::model::HostStartConfig;
-use nexus_agent_host::capability::model::{
-    CapabilityDescriptor, FinishReason, HostEvent, HostEventStream, HostOperation, LaunchSpec,
-    ManagedSessionHandle, OperationFailedEvent, OperationFinishedEvent, ProbeRequest, ProtocolKind,
-    ProviderDescriptor, ProviderHealth, SessionOwner, SessionStopReason, SessionStoppedEvent,
-    StatusEvent, StatusLevel,
+use nexus_core::host::discovery::ProviderCatalog;
+use nexus_core::host::types::{
+    AgentHostConfig, CapabilityDescriptor, CreateSessionRequest, DiscoverySource, FinishReason,
+    HostError, HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
+    HostSession, HostSessionId, LaunchStrategy, OperationFailedEvent, OperationFinishedEvent,
+    ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId, SessionOwner, SessionState,
+    SessionStopReason, SessionStoppedEvent, StatusEvent, StatusLevel, TrustLevel,
 };
-use nexus_agent_host::providers::port::ProviderEventReader;
-use nexus_agent_host::{
-    HostFacade, HostManager, HostOperationId, HostSessionId, LaunchStrategy, ProviderAdapter,
-    ProviderId,
-};
+use nexus_core::host::{HostRuntime, ProviderEventReader};
 use nexus_contracts::generated::daemon_api::agent_host::character_operation_result::{
     CharacterOperationResult, CharacterOperationResultFinishReason,
     CharacterOperationResultRunStatus, NexusCharacterRunCaptureOutcomeStatus,
@@ -222,7 +220,7 @@ async fn stale_actor_and_journal_failure_never_redispatch() {
     handle.actor_sessions().insert_indexed_entry(
         key,
         ctx,
-        nexus_agent_host::HostSessionId(session_id),
+        HostSessionId(session_id),
     );
 
     {
@@ -293,7 +291,7 @@ async fn stale_actor_and_journal_failure_never_redispatch() {
     let key2 = registry_key(h2.actor_sessions(), &ctx2, knowledge2, &env.user_home);
     let sid2 = Uuid::new_v4();
     h2.actor_sessions()
-        .insert_indexed_entry(key2, ctx2, nexus_agent_host::HostSessionId(sid2));
+        .insert_indexed_entry(key2, ctx2, HostSessionId(sid2));
     let _retired = h2
         .actor_sessions()
         .retire_character_sessions(&env.character_id);
@@ -304,7 +302,7 @@ async fn stale_actor_and_journal_failure_never_redispatch() {
     );
     assert!(
         h2.actor_sessions()
-            .is_actor_session(&nexus_agent_host::HostSessionId(sid2)),
+            .is_actor_session(&HostSessionId(sid2)),
         "the closed registry keeps the tombstone guard observable"
     );
 }
@@ -582,7 +580,7 @@ async fn v1191_knowledge_fence_stale_revision_retires_the_session() {
     handle.actor_sessions().insert_indexed_entry(
         key,
         ctx.clone(),
-        nexus_agent_host::HostSessionId(session_id),
+        HostSessionId(session_id),
     );
 
     let (core_b, principal_b) = open_core(&env).await;
@@ -591,7 +589,7 @@ async fn v1191_knowledge_fence_stale_revision_retires_the_session() {
     drop(same);
     let reuse = handle
         .actor_sessions()
-        .revalidate_knowledge(&nexus_agent_host::HostSessionId(session_id), &identity)
+        .revalidate_knowledge(&HostSessionId(session_id), &identity)
         .expect("an indexed session is revalidated");
     assert!(
         matches!(reuse, nexus_core::KnowledgeReuse::Reusable),
@@ -600,7 +598,7 @@ async fn v1191_knowledge_fence_stale_revision_retires_the_session() {
     assert!(
         handle
             .actor_sessions()
-            .context_for(&nexus_agent_host::HostSessionId(session_id))
+            .context_for(&HostSessionId(session_id))
             .is_some(),
         "a reusable session stays indexed"
     );
@@ -641,7 +639,7 @@ async fn v1191_knowledge_fence_stale_revision_retires_the_session() {
         0,
         "the stale denial happens before any provider effect"
     );
-    let retired = nexus_agent_host::HostSessionId(session_id);
+    let retired = HostSessionId(session_id);
     assert!(
         handle.actor_sessions().context_for(&retired).is_none(),
         "the stale session left the live index"
@@ -699,7 +697,7 @@ async fn retained_same_state_transition_no_op_keeps_the_indexed_session_reusable
     handle.actor_sessions().insert_indexed_entry(
         key,
         ctx,
-        nexus_agent_host::HostSessionId(session_id),
+        HostSessionId(session_id),
     );
 
     let (revision, epoch) = {
@@ -748,7 +746,7 @@ async fn retained_same_state_transition_no_op_keeps_the_indexed_session_reusable
         "a no-op transition must not retire the current session generation"
     );
 
-    let indexed = nexus_agent_host::HostSessionId(session_id);
+    let indexed = HostSessionId(session_id);
     assert!(
         handle.actor_sessions().context_for(&indexed).is_some(),
         "a no-op transition never retires the current session generation"
@@ -830,7 +828,7 @@ async fn retained_same_state_transition_no_op_keeps_the_indexed_session_reusable
 // a typed pre-effect refusal because this Host has no run-capture writer.
 
 /// One item of a host exec stream.
-type HostItem = nexus_agent_host::HostResult<HostEvent>;
+type HostItem = HostResult<HostEvent>;
 
 /// The matching observations contract §5 classifies, as they reach the drain
 /// from a real provider stream.
@@ -854,19 +852,19 @@ impl CharacterObservation {
     fn events(&self, session_id: &HostSessionId, operation_id: &HostOperationId) -> Vec<HostItem> {
         match self {
             Self::Finished(reason) => vec![Ok(HostEvent::OpFinished(OperationFinishedEvent {
-                session_id: session_id.clone(),
-                op_id: operation_id.clone(),
+                session_id: session_id.to_string(),
+                op_id: operation_id.to_string(),
                 reason: reason.clone(),
             }))],
             Self::Failed(category) => vec![Ok(HostEvent::OpFailed(OperationFailedEvent {
-                session_id: session_id.clone(),
-                op_id: operation_id.clone(),
+                session_id: session_id.to_string(),
+                op_id: operation_id.to_string(),
                 error_category: category.clone(),
                 error_message: format!("{category} from the provider"),
             }))],
-            Self::StreamError => vec![Err(nexus_agent_host::HostError::internal("stream fault"))],
+            Self::StreamError => vec![Err(HostError::internal("stream fault"))],
             Self::SessionStopped => vec![Ok(HostEvent::SessionStopped(SessionStoppedEvent {
-                session_id: session_id.clone(),
+                session_id: session_id.to_string(),
                 reason: SessionStopReason::ProviderExit,
             }))],
             Self::Eof => vec![],
@@ -943,8 +941,8 @@ fn finished(
     reason: FinishReason,
 ) -> HostEvent {
     HostEvent::OpFinished(OperationFinishedEvent {
-        session_id: session_id.clone(),
-        op_id: operation_id.clone(),
+        session_id: session_id.to_string(),
+        op_id: operation_id.to_string(),
         reason,
     })
 }
@@ -1099,8 +1097,8 @@ async fn character_terminal_contract_table_settles_every_run_status() {
             vec![
                 Ok(finished(session_id, &other_op, FinishReason::Cancelled)),
                 Ok(HostEvent::OpFailed(OperationFailedEvent {
-                    session_id: session_id.clone(),
-                    op_id: other_op.clone(),
+                    session_id: session_id.to_string(),
+                    op_id: other_op.to_string(),
                     error_category: "provider_error".to_string(),
                     error_message: "another operation failed".to_string(),
                 })),
@@ -1110,7 +1108,7 @@ async fn character_terminal_contract_table_settles_every_run_status() {
                     FinishReason::Refusal,
                 )),
                 Ok(HostEvent::SessionStopped(SessionStoppedEvent {
-                    session_id: other_session.clone(),
+                    session_id: other_session.to_string(),
                     reason: SessionStopReason::GracefulShutdown,
                 })),
                 Ok(finished(session_id, operation_id, FinishReason::EndTurn)),
@@ -1152,8 +1150,8 @@ async fn character_terminal_first_match_is_immutable_and_stops_the_drain() {
                 Ok(finished(session_id, &other_op, FinishReason::Refusal)),
                 Ok(finished(session_id, operation_id, FinishReason::MaxTokens)),
                 Ok(HostEvent::OpFailed(OperationFailedEvent {
-                    session_id: session_id.clone(),
-                    op_id: operation_id.clone(),
+                    session_id: session_id.to_string(),
+                    op_id: operation_id.to_string(),
                     error_category: "provider_error".to_string(),
                     error_message: "a duplicate trailing fault".to_string(),
                 })),
@@ -1564,35 +1562,23 @@ const ATTACHED_MANAGER_MAX_SESSIONS: usize = 4242;
 /// `agent_host_config_path` resolves from the raw user home the native boot
 /// passes it. The helper takes the HOME, so it is handed `env.user_home` once.
 fn host_config_path(env: &Env) -> PathBuf {
-    nexus_agent_host::config::agent_host_config_path(&env.user_home)
+    nexus_core::host::discovery::agent_host_config_path(&env.user_home)
 }
 
-/// Start a native manager the way the native open composes one — the
-/// already-started manager an `attach_host` call must adopt rather than start
+/// Start a native runtime the way the native open composes one — the
+/// already-started runtime an `attach_host` call must adopt rather than start
 /// again.
-async fn start_host_manager(env: &Env) -> Arc<HostManager> {
-    use nexus_agent_host::config::{load_config_from_path, validate_workspace_path};
-    use nexus_agent_host::core::readiness::discover_provider_catalog;
+async fn start_host_manager(env: &Env) -> Arc<ControlProvider> {
+    use nexus_core::host::discovery::{load_config_from_path, validate_workspace_path};
 
     let workspace_root = nexus_home_layout::nexus_root_from_home(&env.user_home);
     validate_workspace_path(&workspace_root).unwrap();
     let config_path = host_config_path(env);
     let mut host_config = load_config_from_path(&config_path).unwrap();
     host_config.max_sessions = ATTACHED_MANAGER_MAX_SESSIONS;
-    let admitted_catalog = discover_provider_catalog(&host_config).unwrap();
-    let host = Arc::new(HostManager::new());
-    host.start(HostStartConfig {
-        config_path,
-        workspace_root,
-        max_sessions: host_config.max_sessions,
-        max_ops_per_session: host_config.max_ops_per_session,
-        timeouts: host_config.timeouts.clone(),
-        host_config: Some(host_config),
-        admitted_catalog: Some(admitted_catalog),
-        probe_owner: None,
-    })
-    .await
-    .unwrap();
+    let host = control_provider(true, 0, false);
+    *host.config.lock() = host_config;
+    *host.workspace_root.lock() = Some(workspace_root);
     host
 }
 
@@ -1611,17 +1597,18 @@ async fn attached_host_adopts_the_supplied_manager_and_shares_owner_admission() 
     let attached = core
         .attach_host(manager.clone(), port.clone())
         .expect("an already-started manager attaches");
+    let manager_dyn: Arc<dyn HostRuntime> = manager.clone();
     assert!(
-        Arc::ptr_eq(&attached.manager(), &manager),
+        Arc::ptr_eq(&attached.runtime(), &manager_dyn),
         "the authority retains the supplied manager"
     );
     assert_eq!(
-        attached.manager().agent_config().await.max_sessions,
+        attached.runtime().agent_config().max_sessions,
         ATTACHED_MANAGER_MAX_SESSIONS,
         "the authority acts on the supplied, distinctly configured manager"
     );
     assert!(
-        attached.manager().health().await.unwrap().running,
+        attached.runtime().health().await.unwrap().running,
         "the supplied manager was already started; attach starts no second Host"
     );
 
@@ -1680,7 +1667,8 @@ async fn attached_host_failed_open_releases_the_shared_admission() {
     let attached = core
         .attach_host(manager.clone(), CountingPort::new())
         .expect("a failed open releases the shared admission");
-    assert!(Arc::ptr_eq(&attached.manager(), &manager));
+    let manager_dyn: Arc<dyn HostRuntime> = manager.clone();
+    assert!(Arc::ptr_eq(&attached.runtime(), &manager_dyn));
     let err = core
         .attach_host(manager.clone(), CountingPort::new())
         .expect_err("the successful attach now owns the slot");
@@ -1699,7 +1687,7 @@ async fn standalone_host_reads_canonical_config_once() {
     let (core, _principal) = open_core(&env).await;
 
     let canonical = host_config_path(&env);
-    let nested = nexus_agent_host::config::agent_host_config_path(
+    let nested = nexus_core::host::discovery::agent_host_config_path(
         &nexus_home_layout::nexus_root_from_home(&env.user_home),
     );
     assert_ne!(
@@ -1716,14 +1704,14 @@ async fn standalone_host_reads_canonical_config_once() {
         .await
         .expect("the standalone authority opens over the canonical config");
     assert_eq!(
-        handle.manager().agent_config().await.max_sessions,
+        handle.runtime().agent_config().max_sessions,
         7,
         "the canonical file is the one read; the nested decoy cannot win"
     );
 
     std::fs::write(&canonical, "max_sessions = 11\n").unwrap();
     assert_eq!(
-        handle.manager().agent_config().await.max_sessions,
+        handle.runtime().agent_config().max_sessions,
         7,
         "the config was read once, when the authority opened"
     );
@@ -1744,7 +1732,7 @@ async fn standalone_host_reads_canonical_config_once() {
         .await
         .expect("the failed open released the shared admission");
     assert_eq!(
-        retried.manager().agent_config().await.max_sessions,
+        retried.runtime().agent_config().max_sessions,
         7,
         "the corrected canonical file is the one read on retry"
     );
@@ -1924,7 +1912,7 @@ async fn attached_host_close_accounts_for_an_admitted_execute() {
     attached.actor_sessions().insert_indexed_entry(
         key,
         ctx,
-        nexus_agent_host::HostSessionId(session_id),
+        HostSessionId(session_id),
     );
     let prompt =
         serde_json::from_value::<
@@ -2076,9 +2064,15 @@ struct ControlProvider {
             tokio::sync::mpsc::UnboundedSender<HostItem>,
         )>,
     >,
+    sessions: parking_lot::Mutex<HashMap<HostSessionId, HostSession>>,
+    op_sessions: parking_lot::Mutex<HashMap<HostOperationId, HostSessionId>>,
+    broadcast: tokio::sync::broadcast::Sender<HostEvent>,
+    config: parking_lot::Mutex<AgentHostConfig>,
+    workspace_root: parking_lot::Mutex<Option<PathBuf>>,
 }
 
 fn control_provider(cancellation: bool, burst: usize, cancel_fails: bool) -> Arc<ControlProvider> {
+    let (broadcast, _) = tokio::sync::broadcast::channel(1024);
     Arc::new(ControlProvider {
         cancellation,
         cancel_fails,
@@ -2096,6 +2090,11 @@ fn control_provider(cancellation: bool, burst: usize, cancel_fails: bool) -> Arc
         shutdowns: Arc::new(AtomicUsize::new(0)),
         polled: Arc::new(AtomicUsize::new(0)),
         outboxes: parking_lot::Mutex::new(Vec::new()),
+        sessions: parking_lot::Mutex::new(HashMap::new()),
+        op_sessions: parking_lot::Mutex::new(HashMap::new()),
+        broadcast,
+        config: parking_lot::Mutex::new(AgentHostConfig::default()),
+        workspace_root: parking_lot::Mutex::new(None),
     })
 }
 
@@ -2116,11 +2115,26 @@ impl ControlProvider {
     /// operations reaches the one it means; a stream-less event (a status
     /// burst) needs exactly one executing operation.
     fn push(&self, event: HostEvent) {
+        let _ = self.broadcast.send(event.clone());
         let target = match &event {
-            HostEvent::OpFinished(terminal) => Some(terminal.op_id.clone()),
-            HostEvent::OpFailed(terminal) => Some(terminal.op_id.clone()),
+            HostEvent::OpFinished(terminal) => Uuid::parse_str(&terminal.op_id)
+                .ok()
+                .map(HostOperationId),
+            HostEvent::OpFailed(terminal) => Uuid::parse_str(&terminal.op_id)
+                .ok()
+                .map(HostOperationId),
             _ => None,
         };
+        if let Some(op_id) = &target {
+            if matches!(event, HostEvent::OpFinished(_) | HostEvent::OpFailed(_)) {
+                if let Some(session_id) = self.op_sessions.lock().get(op_id).cloned() {
+                    if let Some(session) = self.sessions.lock().get_mut(&session_id) {
+                        session.state = SessionState::Ready;
+                        session.active_op_id = None;
+                    }
+                }
+            }
+        }
         let sender = {
             let outboxes = self.outboxes.lock();
             target
@@ -2214,64 +2228,69 @@ impl ControlProvider {
 }
 
 #[async_trait]
-impl ProviderAdapter for ControlProvider {
-    fn descriptor(&self) -> ProviderDescriptor {
-        ProviderDescriptor {
-            provider_id: Self::provider_id(),
-            display_name: "Control fixture".to_string(),
-            protocol_kind: ProtocolKind::NativeCli,
-            capabilities: self.negotiated_capabilities(),
+impl HostRuntime for ControlProvider {
+    async fn create_session(&self, request: CreateSessionRequest) -> HostResult<HostSession> {
+        if let Some(boundary) = self.workspace_root.lock().clone() {
+            nexus_core::host::discovery::validate_workspace_path_under(&request.cwd, &boundary)?;
         }
-    }
-
-    async fn probe(&self, _request: ProbeRequest) -> nexus_agent_host::HostResult<ProviderHealth> {
-        Ok(ProviderHealth {
-            provider_id: Self::provider_id(),
-            available: true,
-            latency_ms: None,
-            message: Some("control fixture".to_string()),
-        })
-    }
-
-    async fn launch(&self, spec: LaunchSpec) -> nexus_agent_host::HostResult<ManagedSessionHandle> {
-        self.launched_cwds.lock().push(spec.cwd);
-        Ok(ManagedSessionHandle {
-            provider_id: Self::provider_id(),
-            session_id: HostSessionId::new(),
-            capabilities: self.negotiated_capabilities(),
+        self.launched_cwds.lock().push(request.cwd.clone());
+        let session = HostSession {
+            id: HostSessionId::new(),
+            provider_id: request.provider_id,
+            state: SessionState::Ready,
+            created_at: chrono::Utc::now(),
+            active_op_id: None,
+            negotiated_capabilities: self.negotiated_capabilities(),
+            owner: request.owner,
             process_identity: None,
-        })
+        };
+        self.sessions
+            .lock()
+            .insert(session.id.clone(), session.clone());
+        Ok(session)
     }
 
-    async fn execute(
+    async fn exec(
         &self,
-        session: &ManagedSessionHandle,
+        session_id: HostSessionId,
         op: HostOperation,
-    ) -> nexus_agent_host::HostResult<HostEventStream> {
+    ) -> HostResult<HostEventStream> {
         self.executions.fetch_add(1, Ordering::SeqCst);
         let HostOperation::Prompt { op_id, .. } = &op else {
-            return Err(nexus_agent_host::HostError::internal(
+            return Err(HostError::internal(
                 "the control fixture executes prompts only",
             ));
         };
+        if !self.sessions.lock().contains_key(&session_id) {
+            return Err(HostError::internal(format!("unknown session {session_id}")));
+        }
         if self.park.load(Ordering::SeqCst) {
             self.exec_gate.notified().await;
         }
         if self.exec_fails.load(Ordering::SeqCst) {
-            return Err(nexus_agent_host::HostError::internal(
+            return Err(HostError::internal(
                 "the control fixture refuses every execution",
             ));
         }
+        if let Some(session) = self.sessions.lock().get_mut(&session_id) {
+            session.state = SessionState::Busy(op_id.clone());
+            session.active_op_id = Some(op_id.clone());
+        }
+        self.op_sessions
+            .lock()
+            .insert(op_id.clone(), session_id.clone());
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<HostItem>();
         self.outboxes.lock().push((op_id.clone(), tx));
-        let sid = session.session_id.clone();
+        let sid = session_id.to_string();
         let burst: Vec<HostItem> = (0..self.burst)
             .map(|index| {
-                Ok(HostEvent::Status(StatusEvent {
+                let event = HostEvent::Status(StatusEvent {
                     session_id: Some(sid.clone()),
                     level: StatusLevel::Info,
                     message: format!("burst {index}"),
-                }))
+                });
+                let _ = self.broadcast.send(event.clone());
+                Ok(event)
             })
             .collect();
         let polled = Arc::clone(&self.polled);
@@ -2285,41 +2304,83 @@ impl ProviderAdapter for ControlProvider {
         Ok(Box::pin(stream))
     }
 
-    async fn cancel(
-        &self,
-        session: &ManagedSessionHandle,
-        op_id: HostOperationId,
-    ) -> nexus_agent_host::HostResult<()> {
+    async fn cancel(&self, op_id: HostOperationId) -> HostResult<()> {
         self.cancels.fetch_add(1, Ordering::SeqCst);
         if self.cancel_park.load(Ordering::SeqCst) {
             *self.parked_cancel.lock() = Some(op_id.clone());
             self.cancel_gate.notified().await;
         }
         if self.cancel_publishes_terminal.load(Ordering::SeqCst) {
-            // The drain-settles-midflight race (PR #335): the provider settles
-            // the operation with its own clean end of turn WHILE the cancel
-            // call is in flight, then refuses the cancel. The drain settles in
-            // the same poll that pulls the terminal off the stream (no await
-            // between the pull and the settlement), so one polled item proves
-            // the settlement has run before the refusal returns.
-            self.push(finished(&session.session_id, &op_id, FinishReason::EndTurn));
-            wait_until(|| self.polled() >= 1, "the drain to settle the terminal").await;
+            let session_id = self.op_sessions.lock().get(&op_id).cloned();
+            if let Some(session_id) = session_id {
+                self.push(finished(&session_id, &op_id, FinishReason::EndTurn));
+                wait_until(|| self.polled() >= 1, "the drain to settle the terminal").await;
+            }
         }
         if self.cancel_fails {
-            return Err(nexus_agent_host::HostError::internal(
+            return Err(HostError::internal(
                 "cancel refused by the control fixture",
             ));
         }
         Ok(())
     }
 
-    async fn shutdown(&self, _session: ManagedSessionHandle) -> nexus_agent_host::HostResult<()> {
-        self.shutdowns.fetch_add(1, Ordering::SeqCst);
+    async fn health(&self) -> HostResult<HostHealth> {
+        Ok(HostHealth {
+            running: true,
+            active_sessions: self.sessions.lock().len(),
+            active_operations: 0,
+        })
+    }
+
+    async fn shutdown(&self) -> HostResult<()> {
+        self.sessions.lock().clear();
         Ok(())
     }
 
-    fn capabilities(&self) -> CapabilityDescriptor {
-        self.negotiated_capabilities()
+    async fn shutdown_session(&self, session_id: HostSessionId) -> HostResult<()> {
+        self.shutdowns.fetch_add(1, Ordering::SeqCst);
+        self.sessions.lock().remove(&session_id);
+        Ok(())
+    }
+
+    async fn list_sessions(&self) -> HostResult<Vec<HostSession>> {
+        Ok(self.sessions.lock().values().cloned().collect())
+    }
+
+    async fn provider_catalog(&self) -> HostResult<ProviderCatalog> {
+        Ok(ProviderCatalog {
+            entries: vec![ProviderCatalogEntry {
+                provider_id: Self::provider_id(),
+                display_name: "Control fixture".to_string(),
+                protocol_kind: ProtocolKind::NativeCli,
+                launch: LaunchStrategy::NativeCli {
+                    command: "control-fixture".to_string(),
+                    args: Vec::new(),
+                    env: HashMap::new(),
+                },
+                source: DiscoverySource::Config,
+                trust: TrustLevel::Explicit,
+                capabilities: self.negotiated_capabilities(),
+                health: ProviderHealth {
+                    provider_id: Self::provider_id(),
+                    available: true,
+                    latency_ms: None,
+                    message: Some("control fixture".to_string()),
+                },
+            }],
+        })
+    }
+
+    fn subscribe_events(
+        &self,
+        _session_id: HostSessionId,
+    ) -> tokio::sync::broadcast::Receiver<HostEvent> {
+        self.broadcast.subscribe()
+    }
+
+    fn agent_config(&self) -> AgentHostConfig {
+        self.config.lock().clone()
     }
 }
 
@@ -2339,48 +2400,24 @@ async fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {
 /// Start a real manager whose single provider is the test-driven control
 /// adapter, the way the native open composes one (registered before start, so
 /// the registered candidate is admitted and probed available).
-async fn control_manager(env: &Env, provider: Arc<ControlProvider>) -> Arc<HostManager> {
-    use nexus_agent_host::config::{load_config_from_path, validate_workspace_path};
+async fn control_manager(env: &Env, provider: Arc<ControlProvider>) -> Arc<ControlProvider> {
+    use nexus_core::host::discovery::{load_config_from_path, validate_workspace_path};
 
     let workspace_root = nexus_home_layout::nexus_root_from_home(&env.user_home);
     validate_workspace_path(&workspace_root).unwrap();
     let config_path = host_config_path(env);
     let mut host_config = load_config_from_path(&config_path).unwrap();
     host_config.max_sessions = ATTACHED_MANAGER_MAX_SESSIONS;
-    let host = Arc::new(HostManager::new());
-    host.register_provider(
-        provider,
-        LaunchStrategy::NativeCli {
-            command: "control-fixture".to_string(),
-            args: Vec::new(),
-            env: std::collections::HashMap::new(),
-        },
-    )
-    .await;
-    host.start(HostStartConfig {
-        config_path,
-        workspace_root: workspace_root.clone(),
-        max_sessions: host_config.max_sessions,
-        max_ops_per_session: host_config.max_ops_per_session,
-        timeouts: host_config.timeouts.clone(),
-        host_config: Some(host_config),
-        admitted_catalog: None,
-        probe_owner: Some(SessionOwner {
-            creator_id: CREATOR.to_string(),
-            workspace_root,
-            orchestration_run_id: None,
-        }),
-    })
-    .await
-    .unwrap();
-    host
+    *provider.config.lock() = host_config;
+    *provider.workspace_root.lock() = Some(workspace_root);
+    provider
 }
 
 /// Create the one control session through the manager's own create path.
-async fn control_session(manager: &Arc<HostManager>, env: &Env) -> HostSessionId {
+async fn control_session(manager: &Arc<ControlProvider>, env: &Env) -> HostSessionId {
     let workspace_root = nexus_home_layout::nexus_root_from_home(&env.user_home);
     manager
-        .create_session(nexus_agent_host::capability::model::CreateSessionRequest {
+        .create_session(CreateSessionRequest {
             provider_id: ControlProvider::provider_id(),
             cwd: workspace_root.clone(),
             model: None,
@@ -2411,7 +2448,7 @@ async fn control_session(manager: &Arc<HostManager>, env: &Env) -> HostSessionId
 async fn control_indexed_session(
     core: &CoreService,
     handle: &HostHandle,
-    manager: &Arc<HostManager>,
+    manager: &Arc<ControlProvider>,
     principal: &nexus_core::Principal,
     env: &Env,
 ) -> HostSessionId {
@@ -2442,7 +2479,7 @@ async fn control_fixture(
 ) -> (
     CoreService,
     nexus_core::Principal,
-    Arc<HostManager>,
+    Arc<ControlProvider>,
     HostHandle,
     HostSessionId,
 ) {
@@ -2828,7 +2865,7 @@ async fn actor_control_observation_gaps_are_typed_and_never_complete() {
     let operation_id = control_prompt(&handle, &principal, &session_id).await;
 
     provider.push(HostEvent::Status(StatusEvent {
-        session_id: Some(session_id.clone()),
+        session_id: Some(session_id.to_string()),
         level: StatusLevel::Info,
         message: "observation payload".to_string(),
     }));
@@ -4060,40 +4097,16 @@ async fn pin_control_manager(
     env: &Env,
     pin: &Path,
     provider: Arc<ControlProvider>,
-) -> Arc<HostManager> {
-    use nexus_agent_host::config::{load_config_from_path, validate_workspace_path};
+) -> Arc<ControlProvider> {
+    use nexus_core::host::discovery::{load_config_from_path, validate_workspace_path};
 
     let workspace_root = validate_workspace_path(pin).unwrap();
     let config_path = host_config_path(env);
     let mut host_config = load_config_from_path(&config_path).unwrap();
     host_config.max_sessions = ATTACHED_MANAGER_MAX_SESSIONS;
-    let host = Arc::new(HostManager::new());
-    host.register_provider(
-        provider,
-        LaunchStrategy::NativeCli {
-            command: "control-fixture".to_string(),
-            args: Vec::new(),
-            env: std::collections::HashMap::new(),
-        },
-    )
-    .await;
-    host.start(HostStartConfig {
-        config_path,
-        workspace_root: workspace_root.clone(),
-        max_sessions: host_config.max_sessions,
-        max_ops_per_session: host_config.max_ops_per_session,
-        timeouts: host_config.timeouts.clone(),
-        host_config: Some(host_config),
-        admitted_catalog: None,
-        probe_owner: Some(SessionOwner {
-            creator_id: CREATOR.to_string(),
-            workspace_root,
-            orchestration_run_id: None,
-        }),
-    })
-    .await
-    .unwrap();
-    host
+    *provider.config.lock() = host_config;
+    *provider.workspace_root.lock() = Some(workspace_root);
+    provider
 }
 
 /// The §A2 fixture: a real registered creative root already pinned at open, a
@@ -4105,7 +4118,7 @@ async fn pinned_character_fixture(
 ) -> (
     CoreService,
     nexus_core::Principal,
-    Arc<HostManager>,
+    Arc<ControlProvider>,
     HostHandle,
 ) {
     let (core, principal) = open_core(env).await;
@@ -4116,7 +4129,7 @@ async fn pinned_character_fixture(
     );
     let manager = pin_control_manager(env, pin, Arc::clone(&provider)).await;
     let handle = core
-        .attach_host(Arc::clone(&manager), CountingPort::new())
+        .attach_host(manager.clone(), CountingPort::new())
         .expect("the pin-bound manager attaches");
     (core, principal, manager, handle)
 }

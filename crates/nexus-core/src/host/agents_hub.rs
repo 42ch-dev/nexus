@@ -26,21 +26,24 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use agents_hub::{
-    AgentsHub, ApprovalDecision, ApprovalHandler, ApprovalRequest, Cleanup, FrameSink,
-    PermissionMode, ReclaimProof, Refusal, Refused, RuntimeHandle, Session, SessionOptions,
-    SessionProfile, TreeExit, TurnFrame, TurnRequest,
+use ::agents_hub::{
+    AcpAgentSpec, AgentsHub, ApprovalDecision, ApprovalHandler, ApprovalRequest, Cleanup, FrameSink,
+    ModelSelection, PermissionMode, ProbeEnv, ReclaimProof, Refusal, Refused, RuntimeHandle,
+    Session, SessionOptions, SessionProfile, TreeExit, TurnFrame, TurnRequest,
 };
 use async_trait::async_trait;
 use nexus_contracts::generated::core::ProviderHostEvent;
 use nexus_contracts::{CoreCloseReport, CoreCloseReportState};
+use tokio::sync::broadcast;
 
 use super::discovery;
 use super::types::{
-    AgentHostConfig, CapabilityDescriptor, HostError, HostOperationId, HostResult, HostSessionId,
-    SessionOwner,
+    AgentHostConfig, CapabilityDescriptor, CreateSessionRequest, HostContentBlock, HostError,
+    HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult, HostSession,
+    HostSessionId, ProviderCatalogEntry, ProviderId, SessionOwner, SessionState,
 };
 use super::wire::{WireMapError, WireTurn};
+use super::HostRuntime;
 
 /// The retained result of opening a session through the runtime.
 #[derive(Debug, Clone)]
@@ -137,37 +140,117 @@ pub(crate) fn fail_closed_decision(
 
 /// One live session entry in the runtime registry.
 struct SessionEntry {
+    provider_id: ProviderId,
     owner: SessionOwner,
     cwd: PathBuf,
     session: Arc<dyn Session>,
     capabilities: CapabilityDescriptor,
     active_ops: usize,
+    active_op: Option<HostOperationId>,
     closing: bool,
 }
 
 #[derive(Default)]
 struct RuntimeState {
     entries: HashMap<HostSessionId, SessionEntry>,
+    /// Active operation id -> owning session, for operation-keyed cancel.
+    operations: HashMap<HostOperationId, HostSessionId>,
     /// Opens admitted but not yet registered; counted against `max_sessions`.
     opening: usize,
 }
 
 /// Hub/runtime holder owning the `agents-hub` hub, retained product config and
 /// the in-memory session registry.
-pub(crate) struct HubRuntime {
+pub struct HubRuntime {
     hub: AgentsHub,
     config: AgentHostConfig,
     state: Arc<Mutex<RuntimeState>>,
+    runtimes: Mutex<HashMap<String, RuntimeHandle>>,
+    catalog: Mutex<discovery::ProviderCatalog>,
+    broadcast: broadcast::Sender<ProviderHostEvent>,
 }
 
 impl HubRuntime {
     /// Creates a runtime over an existing hub and retained product config.
-    pub(crate) fn new(hub: AgentsHub, config: AgentHostConfig) -> Self {
+    #[must_use]
+    pub fn new(hub: AgentsHub, config: AgentHostConfig) -> Self {
+        let (broadcast, _) = broadcast::channel(1024);
         Self {
             hub,
             config,
             state: Arc::new(Mutex::new(RuntimeState::default())),
+            runtimes: Mutex::new(HashMap::new()),
+            catalog: Mutex::new(discovery::ProviderCatalog::new()),
+            broadcast,
         }
+    }
+
+    /// Registers a verified runtime handle under a product provider id.
+    pub fn register_runtime(&self, provider_id: impl Into<String>, handle: RuntimeHandle) {
+        self.runtimes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(provider_id.into(), handle);
+    }
+
+    /// Replaces the retained provider catalog snapshot.
+    pub fn set_catalog(&self, entries: Vec<ProviderCatalogEntry>) {
+        *self
+            .catalog
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = discovery::ProviderCatalog { entries };
+    }
+
+    /// Runs agents-hub discovery and registers verified runtimes, plus enabled
+    /// configured ACP providers.
+    ///
+    /// # Errors
+    ///
+    /// Returns a mapped host error when the manifest or discovery refuses.
+    pub async fn start_discovery(&self) -> HostResult<()> {
+        let manifest = self
+            .hub
+            .manifest()
+            .map_err(|refused| refusal_to_host_error(&refused, "discovery"))?;
+        let report = self
+            .hub
+            .discover_default()
+            .await
+            .map_err(|refused| refusal_to_host_error(&refused, "discovery"))?;
+        let classification = report.classify(&manifest);
+        {
+            let mut runtimes = self.runtimes.lock().unwrap_or_else(PoisonError::into_inner);
+            for (entry_id, handle) in classification.verified {
+                runtimes.insert(
+                    discovery::product_provider_id(&entry_id).to_string(),
+                    handle,
+                );
+            }
+        }
+        let env = ProbeEnv::current();
+        for provider in &self.config.providers {
+            if !provider.enabled || provider.protocol != "acp" {
+                continue;
+            }
+            let Some(command) = provider
+                .command
+                .as_deref()
+                .filter(|command| !command.trim().is_empty())
+            else {
+                continue;
+            };
+            let spec = AcpAgentSpec::new(provider.id.clone(), command)
+                .with_argv(provider.args.clone());
+            match self.hub.register_acp_agent(spec, &env).await {
+                Ok(handle) => self.register_runtime(provider.id.clone(), handle),
+                Err(refused) => tracing::warn!(
+                    provider = %provider.id,
+                    error = %refused,
+                    "configured ACP provider could not be registered"
+                ),
+            }
+        }
+        Ok(())
     }
 
     /// The underlying `agents-hub` hub.
@@ -255,6 +338,20 @@ impl HubRuntime {
         })
     }
 
+    fn resolve_runtime(&self, provider_id: &ProviderId) -> HostResult<RuntimeHandle> {
+        self.runtimes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&provider_id.0)
+            .cloned()
+            .ok_or_else(|| {
+                HostError::provider_unavailable(
+                    provider_id.clone(),
+                    "provider runtime is not registered",
+                )
+            })
+    }
+
     /// Validate ownership/workspace bounds and open a session through
     /// `agents-hub` with agentic profile, deny-all permissions and a fail-closed
     /// approval handler.
@@ -272,9 +369,26 @@ impl HubRuntime {
         owner: &SessionOwner,
         cwd: &Path,
     ) -> HostResult<OpenedSession> {
+        let (opened, _) = self
+            .open_session_row(runtime, ProviderId::new("agents-hub"), owner, cwd, None)
+            .await?;
+        Ok(opened)
+    }
+
+    async fn open_session_row(
+        &self,
+        runtime: &RuntimeHandle,
+        provider_id: ProviderId,
+        owner: &SessionOwner,
+        cwd: &Path,
+        model: Option<&str>,
+    ) -> HostResult<(OpenedSession, HostSession)> {
         let canonical_cwd = validate_session_owner(owner, cwd, self.hub.cwd())?;
         let _opening = self.reserve_opening()?;
-        let options = session_options(&canonical_cwd, &self.config);
+        let mut options = session_options(&canonical_cwd, &self.config);
+        if let Some(model) = model {
+            options = options.with_model(Some(ModelSelection::new(model)));
+        }
         let open = self.hub.open_session(runtime, options);
         let session = match tokio::time::timeout(self.config.timeouts.session_duration(), open)
             .await
@@ -293,21 +407,34 @@ impl HubRuntime {
         let session: Arc<dyn Session> = Arc::from(session);
         let session_id = HostSessionId::new();
         let entry = SessionEntry {
+            provider_id: provider_id.clone(),
             owner: owner.clone(),
             cwd: canonical_cwd.clone(),
             session,
             capabilities: capabilities.clone(),
             active_ops: 0,
+            active_op: None,
             closing: false,
         };
         self.lock_state().entries.insert(session_id.clone(), entry);
-        Ok(OpenedSession {
-            session_id,
+        let opened = OpenedSession {
+            session_id: session_id.clone(),
             owner: owner.clone(),
             cwd: canonical_cwd,
-            capabilities,
+            capabilities: capabilities.clone(),
             resume_token,
-        })
+        };
+        let row = HostSession {
+            id: session_id,
+            provider_id,
+            state: SessionState::Ready,
+            created_at: chrono::Utc::now(),
+            active_op_id: None,
+            negotiated_capabilities: capabilities,
+            owner: owner.clone(),
+            process_identity: None,
+        };
+        Ok((opened, row))
     }
 
     /// Run one agentic turn and collect its retained wire events.
@@ -347,58 +474,58 @@ impl HubRuntime {
         session_id: &HostSessionId,
         op_id: &HostOperationId,
         prompt: String,
-        mut on_event: F,
+        on_event: F,
     ) -> HostResult<()>
     where
         F: FnMut(ProviderHostEvent) + Send,
     {
-        let (session, _guard) = self.begin_operation(session_id)?;
-        let mut turn = WireTurn::new(session_id.to_string(), op_id.to_string());
-        on_event(turn.op_started());
-        let result = {
-            let mut sink = WireSink {
-                turn: &mut turn,
-                emit: &mut on_event,
-            };
-            session
-                .turn(TurnRequest::Agentic { prompt }, &mut sink)
-                .await
-        };
-        let terminal = turn
-            .finish(result)
-            .map_err(|_| HostError::internal("agents-hub turn produced a duplicate terminal"))?;
-        on_event(terminal);
-        Ok(())
+        let (session, guard) = self.begin_operation(session_id, op_id)?;
+        run_turn_emitting_with(
+            self.broadcast.clone(),
+            session,
+            guard,
+            session_id,
+            op_id,
+            prompt,
+            on_event,
+        )
+        .await
     }
 
     fn begin_operation(
         &self,
         session_id: &HostSessionId,
+        op_id: &HostOperationId,
     ) -> HostResult<(Arc<dyn Session>, ActiveOpGuard)> {
         let mut state = self.lock_state();
         let max_ops = self.config.max_ops_per_session;
-        let entry = state
-            .entries
-            .get_mut(session_id)
-            .ok_or_else(|| HostError::internal(format!("unknown session {session_id}")))?;
-        if entry.closing {
-            return Err(HostError::policy_denied(format!(
-                "session {session_id} is closing"
-            )));
-        }
-        if entry.active_ops >= max_ops {
-            return Err(HostError::policy_denied(format!(
-                "session {session_id} op limit reached ({max_ops})"
-            )));
-        }
-        entry.active_ops += 1;
-        let session = Arc::clone(&entry.session);
+        let session = {
+            let entry = state
+                .entries
+                .get_mut(session_id)
+                .ok_or_else(|| HostError::internal(format!("unknown session {session_id}")))?;
+            if entry.closing {
+                return Err(HostError::policy_denied(format!(
+                    "session {session_id} is closing"
+                )));
+            }
+            if entry.active_ops >= max_ops {
+                return Err(HostError::policy_denied(format!(
+                    "session {session_id} op limit reached ({max_ops})"
+                )));
+            }
+            entry.active_ops += 1;
+            entry.active_op = Some(op_id.clone());
+            Arc::clone(&entry.session)
+        };
+        state.operations.insert(op_id.clone(), session_id.clone());
         drop(state);
         Ok((
             session,
             ActiveOpGuard {
                 state: Arc::clone(&self.state),
                 session_id: session_id.clone(),
+                op_id: op_id.clone(),
             },
         ))
     }
@@ -423,6 +550,24 @@ impl HubRuntime {
             .cancel()
             .await
             .map_err(|refused| refusal_to_host_error(&refused, "cancel"))
+    }
+
+    /// Request cancellation for one operation id recorded by [`Self::exec`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the mapped host refusal when the session is unknown or the
+    /// cancellation cannot be confirmed.
+    pub async fn cancel_operation(&self, op_id: &HostOperationId) -> HostResult<()> {
+        let session_id = self
+            .lock_state()
+            .operations
+            .get(op_id)
+            .cloned();
+        let Some(session_id) = session_id else {
+            return Ok(());
+        };
+        self.cancel_session(&session_id).await
     }
 
     /// Close a session and map the `agents-hub` reclaim proof to a retained
@@ -492,15 +637,179 @@ impl HubRuntime {
         self.lock_state().entries.insert(
             session_id.clone(),
             SessionEntry {
+                provider_id: ProviderId::new("test"),
                 owner,
                 cwd,
                 session,
                 capabilities,
                 active_ops: 0,
+                active_op: None,
                 closing: false,
             },
         );
         session_id
+    }
+}
+
+#[async_trait]
+impl HostRuntime for HubRuntime {
+    async fn create_session(&self, request: CreateSessionRequest) -> HostResult<HostSession> {
+        let runtime = self.resolve_runtime(&request.provider_id)?;
+        let (_, row) = self
+            .open_session_row(
+                &runtime,
+                request.provider_id,
+                &request.owner,
+                &request.cwd,
+                request.model.as_deref(),
+            )
+            .await?;
+        Ok(row)
+    }
+
+    async fn exec(
+        &self,
+        session_id: HostSessionId,
+        op: HostOperation,
+    ) -> HostResult<HostEventStream> {
+        match op {
+            HostOperation::Prompt { op_id, content, .. } => {
+                let prompt = content
+                    .into_iter()
+                    .filter_map(|block| match block {
+                        HostContentBlock::Text { text } => Some(text),
+                        HostContentBlock::ResourceLink { .. } => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let (session, guard) = self.begin_operation(&session_id, &op_id)?;
+                let broadcast = self.broadcast.clone();
+                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                tokio::spawn(async move {
+                    let _ = run_turn_emitting_with(
+                        broadcast,
+                        session,
+                        guard,
+                        &session_id,
+                        &op_id,
+                        prompt,
+                        |event| {
+                            let _ = tx.send(Ok(event));
+                        },
+                    )
+                    .await;
+                });
+                let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+                    rx.recv().await.map(|item| (item, rx))
+                });
+                Ok(Box::pin(stream))
+            }
+            HostOperation::SetModel { model } => {
+                let session = self.session_handle(&session_id)?;
+                session
+                    .set_model(ModelSelection::new(model))
+                    .await
+                    .map_err(|refused| refusal_to_host_error(&refused, "set_model"))?;
+                let op_id = HostOperationId::new();
+                let started = ProviderHostEvent::OpStarted(
+                    nexus_contracts::generated::core::provider_host_event::ProviderHostEventOpStarted {
+                        session_id: session_id.to_string(),
+                        op_id: op_id.to_string(),
+                    },
+                );
+                let finished = ProviderHostEvent::OpFinished(
+                    nexus_contracts::generated::core::provider_host_event::ProviderHostEventOpFinished {
+                        session_id: session_id.to_string(),
+                        op_id: op_id.to_string(),
+                        reason: nexus_contracts::generated::core::provider_host_event::ProviderHostEventFinishReason::EndTurn,
+                    },
+                );
+                Ok(Box::pin(futures_util::stream::iter(vec![
+                    Ok(started),
+                    Ok(finished),
+                ])))
+            }
+            HostOperation::SetMode { .. } => Err(HostError::capability_unsupported(
+                ProviderId::new("agents-hub"),
+                "set_mode",
+                "agents-hub does not expose session mode switching",
+            )),
+        }
+    }
+
+    async fn cancel(&self, op_id: HostOperationId) -> HostResult<()> {
+        self.cancel_operation(&op_id).await
+    }
+
+    async fn health(&self) -> HostResult<HostHealth> {
+        let state = self.lock_state();
+        Ok(HostHealth {
+            running: true,
+            active_sessions: state.entries.len(),
+            active_operations: state.entries.values().map(|entry| entry.active_ops).sum(),
+        })
+    }
+
+    async fn shutdown(&self) -> HostResult<()> {
+        let results = self.close_all_sessions().await;
+        if results.iter().all(CleanupResult::is_confirmed) {
+            Ok(())
+        } else {
+            Err(HostError::cleanup_unconfirmed(
+                "one or more sessions could not confirm cleanup",
+            ))
+        }
+    }
+
+    async fn shutdown_session(&self, session_id: HostSessionId) -> HostResult<()> {
+        let result = self.close_session(&session_id).await?;
+        if result.is_confirmed() {
+            Ok(())
+        } else {
+            Err(HostError::cleanup_unconfirmed(format!(
+                "session {session_id} cleanup unconfirmed"
+            )))
+        }
+    }
+
+    async fn list_sessions(&self) -> HostResult<Vec<HostSession>> {
+        let state = self.lock_state();
+        Ok(state
+            .entries
+            .iter()
+            .map(|(session_id, entry)| HostSession {
+                id: session_id.clone(),
+                provider_id: entry.provider_id.clone(),
+                state: if entry.closing {
+                    SessionState::Stopping
+                } else if let Some(op_id) = &entry.active_op {
+                    SessionState::Busy(op_id.clone())
+                } else {
+                    SessionState::Ready
+                },
+                created_at: chrono::Utc::now(),
+                active_op_id: entry.active_op.clone(),
+                negotiated_capabilities: entry.capabilities.clone(),
+                owner: entry.owner.clone(),
+                process_identity: None,
+            })
+            .collect())
+    }
+
+    async fn provider_catalog(&self) -> HostResult<discovery::ProviderCatalog> {
+        Ok(self
+            .catalog
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    fn subscribe_events(&self, _session_id: HostSessionId) -> broadcast::Receiver<ProviderHostEvent> {
+        self.broadcast.subscribe()
+    }
+
+    fn agent_config(&self) -> AgentHostConfig {
+        self.config.clone()
     }
 }
 
@@ -521,15 +830,54 @@ impl Drop for OpeningGuard {
 struct ActiveOpGuard {
     state: Arc<Mutex<RuntimeState>>,
     session_id: HostSessionId,
+    op_id: HostOperationId,
 }
 
 impl Drop for ActiveOpGuard {
     fn drop(&mut self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.operations.remove(&self.op_id);
         if let Some(entry) = state.entries.get_mut(&self.session_id) {
             entry.active_ops = entry.active_ops.saturating_sub(1);
+            if entry.active_op.as_ref() == Some(&self.op_id) {
+                entry.active_op = None;
+            }
         }
     }
+}
+
+async fn run_turn_emitting_with<F>(
+    broadcast: broadcast::Sender<ProviderHostEvent>,
+    session: Arc<dyn Session>,
+    _guard: ActiveOpGuard,
+    session_id: &HostSessionId,
+    op_id: &HostOperationId,
+    prompt: String,
+    mut on_event: F,
+) -> HostResult<()>
+where
+    F: FnMut(ProviderHostEvent) + Send,
+{
+    let mut turn = WireTurn::new(session_id.to_string(), op_id.to_string());
+    let mut send = |event: ProviderHostEvent| {
+        let _ = broadcast.send(event.clone());
+        on_event(event);
+    };
+    send(turn.op_started());
+    let result = {
+        let mut sink = WireSink {
+            turn: &mut turn,
+            emit: &mut send,
+        };
+        session
+            .turn(TurnRequest::Agentic { prompt }, &mut sink)
+            .await
+    };
+    let terminal = turn
+        .finish(result)
+        .map_err(|_| HostError::internal("agents-hub turn produced a duplicate terminal"))?;
+    send(terminal);
+    Ok(())
 }
 
 struct WireSink<'a, F: FnMut(ProviderHostEvent)> {
