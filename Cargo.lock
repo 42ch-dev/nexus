@@ -4637,7 +4637,6 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
- "nexus-agent-host",
  "nexus-capability",
  "nexus-contracts",
  "nexus-core",

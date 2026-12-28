@@ -894,16 +894,6 @@ impl EnvState {
                                         }
                                     }
                                 };
-                                if let Some(handle) = authority
-                                    .manager()
-                                    .localset_bridge()
-                                    .take_retained_runtime_thread()
-                                {
-                                    super::cleanup_registry::register_localset_thread(
-                                        handle,
-                                        work_state.clone(),
-                                    );
-                                }
                                 if released {
                                     true
                                 } else {

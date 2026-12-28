@@ -36,7 +36,6 @@ nexus-core = { path = "../nexus-core", features = [
 ] }
 nexus-contracts = { path = "../nexus-contracts" }
 nexus-capability = { path = "../nexus-capability" }
-nexus-agent-host = { path = "../nexus-agent-host" }
 nexus-provider-ports = { path = "../nexus-provider-ports" }
 tokio = { workspace = true }
 serde = { workspace = true }

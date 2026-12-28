@@ -1,10 +1,10 @@
 //! Map domain errors to generated wire [`CoreError`] JSON for N-API consumers.
 
 use napi::bindgen_prelude::Error;
-use nexus_agent_host::core::readiness::safe_provider_message;
-use nexus_agent_host::HostError;
 use nexus_contracts::{CoreError, CoreErrorCode};
-use nexus_core::CoreError as DomainError;
+use nexus_core::host::discovery::safe_provider_message;
+use nexus_core::host::types::HostError;
+use nexus_core::{CoreError as DomainError, MemoryProviderRefusal};
 use serde_json::Value;
 
 /// Serialize a wire [`CoreError`] as the N-API rejection reason.

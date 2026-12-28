@@ -40,9 +40,6 @@
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use nexus_agent_host::config::AgentHostConfig;
-use nexus_agent_host::discovery::ProviderCatalog;
-use nexus_agent_host::{HostFacade, HostManager};
 use nexus_contracts::generated::core::{
     CoreWorkflowEventBatch, CoreWorkflowSubscribeRequest, CoreWorkflowSubscription,
 };
@@ -83,6 +80,9 @@ use nexus_contracts::{
     StrategyPatchStateRequest, StrategyPatchTransitionRequest, StrategySimulationRequest,
     UpdatePresetRequest, UpdatePresetResponse, ValidatePresetRequest, ValidatePresetResponse,
 };
+use nexus_core::host::discovery::ProviderCatalog;
+use nexus_core::host::types::{AgentHostConfig, HostStartConfig, SessionOwner};
+use nexus_core::host::{host_error_to_core_error, HostRuntime};
 use nexus_core::ExecutionOpenError;
 use nexus_core::{ComposeDiagnostic, CoreError};
 
@@ -264,8 +264,8 @@ fn compose_diagnostic(diagnostic: &ComposeDiagnostic) -> StrategyComposeDiagnost
 /// open (`probe_all_providers`); a provider that was never probed — the
 /// owner-less start that marks every row `probe_context_unavailable` — reports
 /// unavailable and therefore not ready.
-async fn selected_providers_ready(host: &HostManager) -> std::result::Result<bool, String> {
-    let config = host.agent_config().await;
+async fn selected_providers_ready(host: &dyn HostRuntime) -> std::result::Result<bool, String> {
+    let config = host.agent_config();
     let catalog = host
         .provider_catalog()
         .await
@@ -291,14 +291,14 @@ fn selected_providers_available(config: &AgentHostConfig, catalog: &ProviderCata
 async fn publish_execution_owner(
     core: &std::sync::Arc<nexus_core::CoreService>,
     providers: std::sync::Arc<dyn nexus_provider_ports::ProviderPort>,
-    manager: std::sync::Arc<HostManager>,
+    runtime: std::sync::Arc<dyn HostRuntime>,
 ) -> Result<Buffer> {
-    let provider_ready = selected_providers_ready(&manager)
+    let provider_ready = selected_providers_ready(runtime.as_ref())
         .await
         .map_err(|error| Error::from_reason(format!("provider readiness: {error}")))?;
-    let timeouts = manager.agent_config().await.timeouts;
+    let timeouts = runtime.agent_config().timeouts;
     let engine_epoch = match core
-        .start_hosted_execution(manager, providers, timeouts)
+        .start_hosted_execution(runtime, providers, timeouts)
         .await
     {
         Ok(handle) => Some(handle.engine_epoch()),
@@ -365,7 +365,7 @@ impl NativeCore {
             .inner
             .host_authority()
             .ok_or_else(core_error::napi_error_host_not_started)?;
-        publish_execution_owner(&core, providers, host.manager()).await
+        publish_execution_owner(&core, providers, host.runtime()).await
     }
 
     /// Apply the saved provider config in-process: settle the current hosted
@@ -397,28 +397,26 @@ impl NativeCore {
             .inner
             .host_authority()
             .ok_or_else(core_error::napi_error_host_not_started)?;
-        let manager = host.manager();
         let home = self.agent_host_home()?;
 
         core.retire_execution().await;
 
         let admission = crate::lifecycle::validate_host_admission(&home)
+            .await
             .map_err(core_error::napi_error_from_wire)?;
         let principal = core
             .active_principal()
             .await
             .map_err(core_error::napi_error_from_domain)?;
-        let probe_owner = core.admission_creative_root().map(|root| {
-            nexus_agent_host::capability::model::SessionOwner {
-                creator_id: principal.creator_id().to_string(),
-                workspace_root: root.to_path_buf(),
-                orchestration_run_id: None,
-            }
+        let probe_owner = core.admission_creative_root().map(|root| SessionOwner {
+            creator_id: principal.creator_id().to_string(),
+            workspace_root: root.to_path_buf(),
+            orchestration_run_id: None,
         });
         let workspace_root = probe_owner
             .as_ref()
             .map_or_else(|| home.clone(), |owner| owner.workspace_root.clone());
-        let start_config = nexus_agent_host::capability::model::HostStartConfig {
+        let start_config = HostStartConfig {
             config_path: admission.config_path,
             workspace_root,
             max_sessions: admission.host_config.max_sessions,
@@ -428,13 +426,11 @@ impl NativeCore {
             admitted_catalog: Some(admission.admitted_catalog),
             probe_owner,
         };
-        manager.reload(start_config).await.map_err(|error| {
-            core_error::napi_error_from_wire(
-                nexus_agent_host::providers::port::host_error_to_core_error(&error),
-            )
+        host.reload_host(start_config).await.map_err(|error| {
+            core_error::napi_error_from_wire(host_error_to_core_error(&error))
         })?;
 
-        publish_execution_owner(&core, providers, manager).await
+        publish_execution_owner(&core, providers, host.runtime()).await
     }
 
     /// Rows use the hand-coded local wire shape (`camelCase` schemas,
@@ -1239,9 +1235,10 @@ impl NativeCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nexus_agent_host::capability::model::{ProtocolKind, ProviderHealth};
-    use nexus_agent_host::config::ProviderConfig;
-    use nexus_agent_host::{DiscoverySource, LaunchStrategy, ProviderId, TrustLevel};
+    use nexus_core::host::types::{
+        CapabilityDescriptor, DiscoverySource, LaunchStrategy, ProviderHealth, ProviderId,
+        ProtocolKind, ProviderConfig, ProviderCatalogEntry, TrustLevel,
+    };
 
     fn configured(id: &str, enabled: bool) -> ProviderConfig {
         ProviderConfig {
@@ -1255,9 +1252,9 @@ mod tests {
     }
 
     /// A catalog row whose bounded probe already published `available`.
-    fn entry(id: &str, available: bool) -> nexus_agent_host::ProviderCatalogEntry {
+    fn entry(id: &str, available: bool) -> ProviderCatalogEntry {
         let provider_id = ProviderId::new(id.to_string());
-        nexus_agent_host::ProviderCatalogEntry {
+        ProviderCatalogEntry {
             provider_id: provider_id.clone(),
             display_name: id.to_string(),
             protocol_kind: ProtocolKind::Acp,
@@ -1268,7 +1265,7 @@ mod tests {
             },
             source: DiscoverySource::Config,
             trust: TrustLevel::Explicit,
-            capabilities: nexus_agent_host::capability::model::CapabilityDescriptor::acp_full(),
+            capabilities: CapabilityDescriptor::acp_full(),
             health: ProviderHealth {
                 provider_id,
                 available,
@@ -1278,7 +1275,7 @@ mod tests {
         }
     }
 
-    fn catalog(entries: Vec<nexus_agent_host::ProviderCatalogEntry>) -> ProviderCatalog {
+    fn catalog(entries: Vec<ProviderCatalogEntry>) -> ProviderCatalog {
         ProviderCatalog { entries }
     }
 

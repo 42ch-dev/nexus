@@ -17,9 +17,9 @@ pub mod types;
 pub mod wire;
 
 use std::collections::{HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -34,13 +34,14 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::host::agents_hub::HubRuntime;
 use crate::host::discovery::{
-    discover_provider_catalog, load_config_from_path, validate_workspace_path, ProviderCatalog,
+    discover_provider_catalog, load_config_from_path, validate_agent_host_config_providers,
+    validate_workspace_path, ProviderCatalog,
 };
 use crate::host::types::{
     AgentHostConfig, CreateSessionRequest as HostCreateRequest,
     HostContentBlock, HostError, HostEvent, HostEventStream, HostHealth, HostOperation,
     HostOperationId, HostResult, HostSession as RegistryHostSession, HostSessionId,
-    LaunchStrategy, ProtocolKind, ProviderId, SessionOwner, SessionState,
+    HostStartConfig, LaunchStrategy, ProtocolKind, ProviderId, SessionOwner, SessionState,
 };
 use nexus_contracts::core_host_query::{CoreHostQuery, CoreHostQueryFormat, CoreHostQueryQuery};
 use nexus_contracts::core_host_query_response::{
@@ -58,7 +59,9 @@ use nexus_contracts::generated::daemon_api::agent_host::{
     CancelOperationResponse, CreateSessionRequest, ExecuteOperationRequest, OperationResponse,
     SessionResponse, ShutdownSessionResponse,
 };
-use nexus_contracts::{CoreCloseReport, CoreCloseReportState, ProviderEventBatch};
+use nexus_contracts::{
+    CoreCloseReport, CoreCloseReportState, ProviderEventBatch, ValidatedProviderRecipe,
+};
 use nexus_local_db::narrative_gateway::SqliteNarrativeGateway;
 use nexus_moment_context_assembly::{
     assemble_moment, CharacterViewInput, MomentActorContext, MomentRequest, Stage0Assembly,
@@ -457,7 +460,7 @@ const fn scan_protocol_key(kind: Option<&NexusAgentScanEntryProtocolKind>) -> &'
 #[derive(Clone)]
 pub struct HostHandle {
     core: CoreService,
-    host: Arc<dyn HostRuntime>,
+    host: Arc<RwLock<Arc<dyn HostRuntime>>>,
     port: Arc<dyn ProviderPort>,
     registry: ActorSessionRegistry,
     authority: Arc<AuthorityState>,
@@ -507,7 +510,7 @@ impl CoreService {
         self.claim_host_authority()?;
         Ok(HostHandle {
             core: self.clone(),
-            host,
+            host: Arc::new(RwLock::new(host)),
             port,
             registry: ActorSessionRegistry::new(),
             authority: Arc::new(AuthorityState::new()),
@@ -556,12 +559,216 @@ impl CoreService {
         runtime.set_catalog(admitted_catalog);
         Ok(HostHandle {
             core: self.clone(),
-            host: runtime,
+            host: Arc::new(RwLock::new(runtime)),
             port,
             registry: ActorSessionRegistry::new(),
             authority: Arc::new(AuthorityState::new()),
         })
     }
+}
+
+/// Build an agents-hub-backed Host runtime over a workspace boundary and
+/// retained config without running discovery (fixture composition).
+#[must_use]
+pub fn host_runtime(workspace_root: &Path, config: AgentHostConfig) -> Arc<dyn HostRuntime> {
+    Arc::new(HubRuntime::new(
+        ::agents_hub::AgentsHub::new().with_cwd(workspace_root),
+        config,
+    ))
+}
+
+/// Start an agents-hub-backed Host runtime from an admitted start config.
+///
+/// Validates the config path and workspace boundary, resolves the retained
+/// config and provider catalog, runs agents-hub discovery and returns the
+/// runtime ready to attach. A failed start never publishes a runtime.
+///
+/// # Errors
+///
+/// Returns [`HostError::PolicyDenied`] when the config path or workspace
+/// boundary is invalid, and any config load, discovery or runtime error as a
+/// mapped [`HostError`].
+pub async fn start_host_runtime(config: HostStartConfig) -> HostResult<Arc<dyn HostRuntime>> {
+    if !config.config_path.is_absolute() {
+        return Err(HostError::policy_denied(format!(
+            "config path must be an absolute, non-empty path: {}",
+            config.config_path.display()
+        )));
+    }
+    if config
+        .config_path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(HostError::policy_denied(format!(
+            "config path must not contain '..': {}",
+            config.config_path.display()
+        )));
+    }
+    let mut resolved_config_path = config.config_path.clone();
+    if let Some(expected_dir) = config.config_path.parent() {
+        match std::path::Path::canonicalize(&config.config_path) {
+            Ok(canonical_config) => {
+                let canonical_dir = std::path::Path::canonicalize(expected_dir).map_err(|e| {
+                    HostError::policy_denied(format!(
+                        "config directory cannot be resolved: {} ({e})",
+                        expected_dir.display()
+                    ))
+                })?;
+                if !canonical_config.starts_with(&canonical_dir) {
+                    return Err(HostError::policy_denied(format!(
+                        "config path '{}' escapes config directory '{}'",
+                        config.config_path.display(),
+                        expected_dir.display()
+                    )));
+                }
+                resolved_config_path = canonical_config;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(HostError::policy_denied(format!(
+                    "config path cannot be resolved: {} ({e})",
+                    config.config_path.display()
+                )));
+            }
+        }
+    }
+    let workspace_root = validate_workspace_path(&config.workspace_root)?;
+    let host_config = if let Some(host_config) = config.host_config {
+        validate_agent_host_config_providers(&host_config)?;
+        host_config
+    } else {
+        load_config_from_path(&resolved_config_path)?
+    };
+    let admitted_catalog = match config.admitted_catalog {
+        Some(catalog) => catalog,
+        None => discover_provider_catalog(&host_config).await?,
+    };
+    let hub = ::agents_hub::AgentsHub::new().with_cwd(&workspace_root);
+    let runtime = HubRuntime::new(hub, host_config);
+    runtime.start_discovery().await?;
+    runtime.set_catalog(admitted_catalog);
+    Ok(Arc::new(runtime))
+}
+
+/// Reject caller-supplied recipe keys before Rust admission injection.
+///
+/// # Errors
+///
+/// Returns a policy-denied [`HostError`] when `payload` carries a
+/// caller-supplied `recipe` key; Rust-side admission exclusively owns recipe
+/// injection.
+pub fn reject_caller_recipe_payload(
+    payload: &serde_json::Map<String, serde_json::Value>,
+) -> HostResult<()> {
+    if payload.contains_key("recipe") {
+        return Err(HostError::policy_denied(
+            "caller-supplied recipe rejected; Rust admission is required",
+        ));
+    }
+    Ok(())
+}
+
+fn launch_fingerprint(launch: &LaunchStrategy) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    match launch {
+        LaunchStrategy::Acp { command, args, env } => {
+            "acp".hash(&mut hasher);
+            command.hash(&mut hasher);
+            args.hash(&mut hasher);
+            for (k, v) in env {
+                k.hash(&mut hasher);
+                v.hash(&mut hasher);
+            }
+        }
+        LaunchStrategy::NativeCli { command, args, env } => {
+            "native".hash(&mut hasher);
+            command.hash(&mut hasher);
+            args.hash(&mut hasher);
+            for (k, v) in env {
+                k.hash(&mut hasher);
+                v.hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+fn canonicalize_executable(path: &Path) -> Option<PathBuf> {
+    let canonical = std::fs::canonicalize(path).ok()?;
+    if !canonical.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if canonical.metadata().ok()?.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+    }
+    Some(canonical)
+}
+
+fn resolve_recipe_executable(command: &str) -> HostResult<String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err(HostError::policy_denied("provider launch command is empty"));
+    }
+    let path = Path::new(trimmed);
+    let resolved = if path.is_absolute() {
+        canonicalize_executable(path)
+    } else if trimmed.contains('/') || trimmed.contains('\\') {
+        return Err(HostError::policy_denied(
+            "relative executable paths with separators are rejected",
+        ));
+    } else {
+        std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|dir| dir.join(trimmed))
+                .find_map(|candidate| canonicalize_executable(&candidate))
+        })
+    };
+    resolved
+        .map(|p| p.display().to_string())
+        .ok_or_else(|| HostError::policy_denied("executable is not an absolute canonical path"))
+}
+
+/// Admit the catalog-owned launch recipe for a JS provider callback.
+///
+/// # Errors
+///
+/// Returns [`HostError::ProviderUnavailable`] when the provider is not in the
+/// runtime catalog, and the policy-denied refusals of workspace-boundary or
+/// executable resolution.
+pub async fn admit_validated_provider_recipe(
+    runtime: &dyn HostRuntime,
+    provider_id: &ProviderId,
+    workspace_root: &Path,
+) -> HostResult<ValidatedProviderRecipe> {
+    let catalog = runtime.provider_catalog().await?;
+    let entry = catalog.find(provider_id).ok_or_else(|| {
+        HostError::provider_unavailable(provider_id.clone(), "provider not registered")
+    })?;
+    let (command, args, env) = match &entry.launch {
+        LaunchStrategy::Acp { command, args, env }
+        | LaunchStrategy::NativeCli { command, args, env } => {
+            (command.as_str(), args.as_slice(), env)
+        }
+    };
+    let canonical_cwd = validate_workspace_path(workspace_root)?;
+    let executable = resolve_recipe_executable(command)?;
+    Ok(ValidatedProviderRecipe {
+        provider_id: provider_id.0.clone(),
+        recipe_generation: launch_fingerprint(&entry.launch).to_string(),
+        executable,
+        args: args.to_vec(),
+        env: env.clone(),
+        cwd: canonical_cwd.display().to_string(),
+        permissions_ref: None,
+        config_ref: None,
+        process_identity: None,
+    })
 }
 
 fn invalid(field: &str, reason: impl Into<String>) -> CoreError {
@@ -585,7 +792,30 @@ impl HostHandle {
     /// a transport/napi handle, and never a second Host.
     #[must_use]
     pub fn runtime(&self) -> Arc<dyn HostRuntime> {
-        self.host.clone()
+        self.host
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Rebuild the Host runtime from a freshly admitted start config and swap
+    /// it in, settling the previous runtime's sessions first.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same rejections [`start_host_runtime`] produces; a failed
+    /// reload leaves the incumbent runtime in place.
+    pub async fn reload_host(&self, config: HostStartConfig) -> HostResult<()> {
+        let runtime = start_host_runtime(config).await?;
+        let previous = {
+            let mut slot = self
+                .host
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::replace(&mut *slot, runtime)
+        };
+        let _ = previous.shutdown().await;
+        Ok(())
     }
 
     /// The owner-scoped authoritative outcome of one Character operation.
@@ -814,8 +1044,9 @@ impl HostHandle {
         if let Some(err) = refusal {
             return Err(err);
         }
+        let host = self.runtime();
         self.registry
-            .shutdown_session(sid.clone(), self.host.as_ref())
+            .shutdown_session(sid.clone(), host.as_ref())
             .await?;
         Ok(ShutdownSessionResponse {
             session_id: sid.to_string(),
@@ -855,7 +1086,7 @@ impl HostHandle {
         }
         self.registry
             .latch_provisional_operation_cancel(&owner, operation_id)?;
-        if let Err(err) = self.host.cancel(operation_id.clone()).await {
+        if let Err(err) = self.runtime().cancel(operation_id.clone()).await {
             self.registry.rollback_operation_cancel(operation_id);
             return Err(host_err(err));
         }
@@ -872,7 +1103,7 @@ impl HostHandle {
         &self,
         session_id: &HostSessionId,
     ) -> CoreResult<Option<bool>> {
-        let sessions = self.host.list_sessions().await.map_err(host_err)?;
+        let sessions = self.runtime().list_sessions().await.map_err(host_err)?;
         Ok(sessions
             .iter()
             .find(|session| &session.id == session_id)
@@ -1033,10 +1264,11 @@ impl HostHandle {
             )?;
             let host_req =
                 Self::host_create_request(&request, &canonical_root, &ctx.owner_creator_id);
-            let host_for_create = self.host.clone();
+            let host = self.runtime();
+            let host_for_create = host.clone();
             let session = self
                 .registry
-                .resolve_or_create(key, ctx.clone(), self.host.as_ref(), move || {
+                .resolve_or_create(key, ctx.clone(), host.as_ref(), move || {
                     let host_for_create = host_for_create;
                     let host_req = host_req;
                     async move {
@@ -1062,7 +1294,7 @@ impl HostHandle {
         let canonical_root = session_cwd(&request, &self.core)?;
         let host_req = Self::host_create_request(&request, &canonical_root, &creator_id);
         let model = request.model.clone();
-        let session = self.host.create_session(host_req).await.map_err(host_err)?;
+        let session = self.runtime().create_session(host_req).await.map_err(host_err)?;
         Ok(session_wire(
             session.id.to_string(),
             session.provider_id.to_string(),
@@ -1178,7 +1410,7 @@ impl HostHandle {
                         {
                             KnowledgeReuse::Reusable => {}
                             KnowledgeReuse::Retired(retired) => {
-                                let _ = self.host.shutdown_session(retired).await;
+                                let _ = self.runtime().shutdown_session(retired).await;
                                 return Err(actor_session_stale(&sid.to_string()));
                             }
                         }
@@ -1213,7 +1445,7 @@ impl HostHandle {
                     // a consumer that never pulls the observation (or lags it)
                     // blocks nothing. One bounded reader per reserved operation,
                     // dropped with its record.
-                    let observation = self.host.subscribe_events(sid.clone());
+                    let observation = self.runtime().subscribe_events(sid.clone());
                     if let Err(err) = self.registry.retain_observation(
                         &op_id,
                         ProviderEventReader::observe(observation_stream(
@@ -1235,7 +1467,7 @@ impl HostHandle {
                     content: vec![HostContentBlock::Text { text: assembled }],
                     permission_scope: None,
                 };
-                let stream = match self.host.exec(sid.clone(), host_op).await {
+                let stream = match self.runtime().exec(sid.clone(), host_op).await {
                     Ok(stream) => stream,
                     Err(err) => {
                         if snapshot.is_some() {
@@ -1280,7 +1512,7 @@ impl HostHandle {
         op_id: HostOperationId,
     ) -> CoreResult<OperationResponse> {
         let stream = self
-            .host
+            .runtime()
             .exec(sid.clone(), host_op)
             .await
             .map_err(host_err)?;
@@ -1319,7 +1551,7 @@ impl HostHandle {
         self.core.verify_principal(principal)?;
         match request.query {
             CoreHostQueryQuery::Health => {
-                let health = self.host.health().await.map_err(host_err)?;
+                let health = self.runtime().health().await.map_err(host_err)?;
                 Ok(CoreHostQueryResponse {
                     health: Some(CoreHostQueryResponseHealth {
                         running: health.running,
@@ -1339,7 +1571,7 @@ impl HostHandle {
                 let format = request.format.unwrap_or(CoreHostQueryFormat::Catalog);
                 match format {
                     CoreHostQueryFormat::Catalog => {
-                        let mut catalog = self.host.provider_catalog().await.map_err(host_err)?;
+                        let mut catalog = self.runtime().provider_catalog().await.map_err(host_err)?;
                         catalog.entries.sort_by_key(|a| a.provider_id.to_string());
                         Ok(CoreHostQueryResponse {
                             catalog: Some(CoreHostQueryResponseCatalog {
@@ -1361,7 +1593,7 @@ impl HostHandle {
                         })
                     }
                     CoreHostQueryFormat::Scan => {
-                        let config = self.host.agent_config();
+                        let config = self.runtime().agent_config();
                         let probe_dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
                             .map_or_default(|path| std::env::split_paths(&path).collect());
                         let native = native_scan_entries(&config, &probe_dirs)
@@ -1583,7 +1815,8 @@ impl HostHandle {
             // re-attempts this report.
             pending.push(format!("actor-admissions: {in_flight} in flight"));
         }
-        if let Err(err) = self.registry.drain_host_sessions(self.host.as_ref()).await {
+        let host = self.runtime();
+        if let Err(err) = self.registry.drain_host_sessions(host.as_ref()).await {
             pending.push(format!("actor-session-drain: {err}"));
         }
         self.registry.close();
@@ -1719,15 +1952,16 @@ impl HostHandle {
     /// policies); `Some(deadline)` is the native close's outer deadline.
     async fn settle_shared_host(&self, deadline: Option<Instant>) -> Vec<String> {
         let mut pending: Vec<String> = Vec::new();
+        let host = self.runtime();
         let shutdown = match deadline {
             Some(deadline) if Instant::now() >= deadline => None,
             Some(deadline) => tokio::time::timeout_at(
                 tokio::time::Instant::from_std(deadline),
-                self.host.shutdown(),
+                host.shutdown(),
             )
             .await
             .ok(),
-            None => Some(self.host.shutdown().await),
+            None => Some(host.shutdown().await),
         };
         match shutdown {
             Some(Ok(())) => {}
@@ -1738,7 +1972,7 @@ impl HostHandle {
     }
 
     async fn sorted_sessions(&self) -> CoreResult<Vec<RegistryHostSession>> {
-        let mut sessions = self.host.list_sessions().await.map_err(host_err)?;
+        let mut sessions = self.runtime().list_sessions().await.map_err(host_err)?;
         sessions.sort_by_key(|a| a.id.to_string());
         Ok(sessions)
     }

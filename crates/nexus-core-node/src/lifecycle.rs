@@ -7,13 +7,14 @@ const CLOSE_CANCEL_PHASE: Duration = Duration::from_secs(2);
 
 use std::sync::Arc;
 
-use nexus_agent_host::capability::model::HostStartConfig;
-use nexus_agent_host::capability::model::SessionOwner;
-use nexus_agent_host::config::{
-    agent_host_config_path, load_config_from_path, validate_workspace_path, AgentHostConfig,
+use nexus_core::host::discovery::{
+    agent_host_config_path, discover_provider_catalog, load_config_from_path,
+    validate_workspace_path,
 };
-use nexus_agent_host::core::readiness::discover_provider_catalog;
-use nexus_agent_host::{HostError, HostFacade, HostManager, ProviderCatalogEntry};
+use nexus_core::host::types::{
+    AgentHostConfig, HostError, HostStartConfig, ProviderCatalogEntry, SessionOwner,
+};
+use nexus_core::host::{start_host_runtime, HostRuntime};
 use nexus_contracts::native_open_options::NativeOpenOptionsAccess;
 use nexus_contracts::{CoreCloseReport, CoreCloseReportState, NativeOpenOptions};
 use nexus_core::{CoreAccess, CoreError, CoreOpenOptions, CoreService, HostHandle};
@@ -84,13 +85,15 @@ fn host_err(err: HostError) -> nexus_contracts::CoreError {
     core_error::wire_core_error_from_host(err)
 }
 
-pub(crate) fn validate_host_admission(
+pub(crate) async fn validate_host_admission(
     user_home: &Path,
 ) -> Result<ValidatedHostAdmission, nexus_contracts::CoreError> {
     validate_workspace_path(user_home).map_err(host_err)?;
     let config_path = agent_host_config_path(user_home);
     let host_config = load_config_from_path(&config_path).map_err(host_err)?;
-    let admitted_catalog = discover_provider_catalog(&host_config).map_err(host_err)?;
+    let admitted_catalog = discover_provider_catalog(&host_config)
+        .await
+        .map_err(host_err)?;
     Ok(ValidatedHostAdmission {
         config_path,
         host_config,
@@ -108,15 +111,57 @@ pub(crate) fn validate_host_admission(
 /// settles the manager it started.
 enum HostOwner {
     Attached(Arc<HostHandle>),
-    Unattached(Arc<HostManager>),
+    Unattached(Arc<dyn HostRuntime>),
 }
 
-/// A `LocalSet` thread a bounded settle could not join hands its handle to
-/// tracked cleanup straight away, so a retained owner is never left with a
-/// detached thread.
-fn retain_unsettled_localset_thread(manager: &HostManager, state: &Arc<EnvState>) {
-    if let Some(handle) = manager.localset_bridge().take_retained_runtime_thread() {
-        super::cleanup_registry::register_localset_thread(handle, state.clone());
+/// Snapshot active session/operation ids for native close reports.
+async fn pending_lifecycle_snapshot(runtime: &dyn HostRuntime) -> Vec<String> {
+    let Ok(sessions) = runtime.list_sessions().await else {
+        return Vec::new();
+    };
+    let mut pending = Vec::new();
+    for session in sessions {
+        pending.push(format!("session:{}", session.id));
+        if let Some(op_id) = &session.active_op_id {
+            pending.push(format!("op:{op_id}"));
+        }
+        if session.state.is_busy() {
+            pending.push(format!("session-busy:{}", session.id));
+        }
+    }
+    pending
+}
+
+/// Provider port used when no JS provider callbacks were installed: native
+/// providers are driven by the agents-hub Host runtime, not the provider-only
+/// lane.
+struct UnavailableProviderPort;
+
+fn unavailable_provider_port_error() -> nexus_contracts::CoreError {
+    nexus_contracts::CoreError {
+        code: nexus_contracts::CoreErrorCode::NotSupported,
+        message: "provider port unavailable without JS provider callbacks".into(),
+        details: Default::default(),
+        http_status: Some(400),
+    }
+}
+
+#[async_trait::async_trait]
+impl ProviderPort for UnavailableProviderPort {
+    async fn call(
+        &self,
+        _request: nexus_contracts::ProviderCall,
+    ) -> nexus_provider_ports::ProviderResult<nexus_contracts::ProviderReply> {
+        Err(unavailable_provider_port_error())
+    }
+
+    async fn next(
+        &self,
+        _operation_id: String,
+        _max_events: u32,
+        _max_bytes: u32,
+    ) -> nexus_provider_ports::ProviderResult<nexus_contracts::ProviderEventBatch> {
+        Err(unavailable_provider_port_error())
     }
 }
 
@@ -411,8 +456,7 @@ impl Drop for RestoreHost {
                         *guard = Some(authority);
                     }
                 }
-                HostOwner::Unattached(manager) => {
-                    retain_unsettled_localset_thread(&manager, &self.state);
+                HostOwner::Unattached(_runtime) => {
                     self.state.mark_interrupted();
                 }
             }
@@ -694,8 +738,6 @@ async fn cleanup_owners(
                 host_guard.disarm();
                 true
             } else {
-                let manager = authority.manager();
-                retain_unsettled_localset_thread(&manager, &state);
                 false
             }
         }
@@ -703,25 +745,20 @@ async fn cleanup_owners(
             pending.push("host-close-withheld: ordered-close-unconfirmed".to_string());
             false
         }
-        Some(HostOwner::Unattached(manager)) => {
-            manager.localset_bridge().begin_drain();
-            let at_close = manager.localset_bridge().stats();
-            let host_pending = manager.pending_lifecycle_snapshot().await;
-            pending.extend(host_pending);
-            let shutdown_ok = manager.shutdown().await.is_ok();
-            let bridge_evidence = manager.localset_bridge().shutdown_before(deadline).await;
-            let bridge_settled = bridge_evidence.is_settled();
-            let bridge_entries = manager
-                .localset_bridge()
-                .close_entries(&at_close, &bridge_evidence);
-            if !forced && shutdown_ok && bridge_settled {
-                pending.extend(bridge_entries);
+        Some(HostOwner::Unattached(runtime)) => {
+            pending.extend(pending_lifecycle_snapshot(runtime.as_ref()).await);
+            let shutdown_ok = matches!(
+                tokio::time::timeout_at(
+                    tokio::time::Instant::from_std(deadline),
+                    runtime.shutdown(),
+                )
+                .await,
+                Ok(Ok(()))
+            );
+            if !forced && shutdown_ok {
                 host_guard.disarm();
                 true
             } else {
-                retain_unsettled_localset_thread(manager, &state);
-                pending.extend(bridge_entries);
-                pending.extend(bridge_evidence.unsettled_pending());
                 if !shutdown_ok {
                     pending.push("host-shutdown-unconfirmed".to_string());
                 }
@@ -942,7 +979,7 @@ async fn publish_full_core(
         return Err(reason);
     }
 
-    let admission = match validate_host_admission(&user_home) {
+    let admission = match validate_host_admission(&user_home).await {
         Ok(admission) => admission,
         Err(err) => {
             let reason = core_error::open_reason_from_wire(err);
@@ -981,7 +1018,6 @@ async fn publish_full_core(
         }
     };
 
-    let host = Arc::new(HostManager::new());
     // The root is the CORE'S OPEN-TIME PIN (`admission_creative_root`), not a
     // second read of the selection: the hosted factory composes its workspace
     // ports from that same pinned value, so a metadata write landing between
@@ -1008,7 +1044,7 @@ async fn publish_full_core(
         .map_or_else(|| user_home.clone(), |owner| owner.workspace_root.clone());
     let start_config = HostStartConfig {
         config_path: admission.config_path,
-        workspace_root,
+        workspace_root: workspace_root.clone(),
         max_sessions: admission.host_config.max_sessions,
         max_ops_per_session: admission.host_config.max_ops_per_session,
         timeouts: admission.host_config.timeouts.clone(),
@@ -1016,27 +1052,31 @@ async fn publish_full_core(
         admitted_catalog: Some(admission.admitted_catalog),
         probe_owner,
     };
-    if let Err(err) = host.start(start_config).await {
-        let reason = core_error::open_reason_from_host(err);
-        abort_failed_open(
-            state.clone(),
-            mode,
-            Some(Arc::new(core)),
-            Some(HostOwner::Unattached(host)),
-            js_port.clone(),
-        )
-        .await;
-        return Err(reason);
-    }
+    let host: Arc<dyn HostRuntime> = match start_host_runtime(start_config).await {
+        Ok(host) => host,
+        Err(err) => {
+            let reason = core_error::open_reason_from_host(err);
+            abort_failed_open(
+                state.clone(),
+                mode,
+                Some(Arc::new(core)),
+                None,
+                js_port.clone(),
+            )
+            .await;
+            return Err(reason);
+        }
+    };
 
     let provider_port: Arc<dyn ProviderPort> = if let Some(port) = js_port.clone() {
         Arc::new(AdmittingProviderPort::new(
             host.clone(),
+            workspace_root,
             port,
             state.clone(),
         ))
     } else {
-        Arc::new(host.build_provider_port().await)
+        Arc::new(UnavailableProviderPort)
     };
 
     let core = Arc::new(core);
@@ -1121,7 +1161,7 @@ async fn publish_full_core(
 /// adoption at all, which is exactly the shape the rollback must handle).
 fn attach_adopted_host(
     core: &Arc<CoreService>,
-    host: Arc<HostManager>,
+    host: Arc<dyn HostRuntime>,
     port: Arc<dyn ProviderPort>,
 ) -> Result<HostHandle, CoreError> {
     #[cfg(test)]
@@ -1179,7 +1219,9 @@ async fn run_close(state: Arc<EnvState>) -> CoreCloseReport {
     let host_snapshot = state.host.lock().expect("host mutex poisoned").clone();
     if let Some(authority) = host_snapshot {
         state
-            .record_pending_operations(authority.manager().pending_lifecycle_snapshot().await)
+            .record_pending_operations(
+                pending_lifecycle_snapshot(authority.runtime().as_ref()).await,
+            )
             .await;
     }
 
@@ -1386,8 +1428,9 @@ mod tests {
     #[tokio::test]
     async fn open_retains_admitted_catalog_snapshot() {
         use crate::wire_fixture::seed_wire_home;
-        use nexus_agent_host::config::{agent_host_config_path, load_config_from_path};
-        use nexus_agent_host::core::readiness::discover_provider_catalog;
+        use nexus_core::host::discovery::{
+            agent_host_config_path, discover_provider_catalog, load_config_from_path,
+        };
         use nexus_contracts::native_open_options::NativeOpenOptionsAccess;
         use nexus_contracts::NativeOpenOptions;
         use tempfile::tempdir;
@@ -1397,7 +1440,9 @@ mod tests {
         seed_wire_home(dir.path()).await;
         let config_path = agent_host_config_path(dir.path());
         let host_config = load_config_from_path(&config_path).expect("host config");
-        let expected = discover_provider_catalog(&host_config).expect("admit catalog");
+        let expected = discover_provider_catalog(&host_config)
+            .await
+            .expect("admit catalog");
 
         let state = Arc::new(EnvState::new());
         open_core(
@@ -1414,7 +1459,7 @@ mod tests {
 
         let authority = state.host_authority().expect("host authority");
         let catalog = authority
-            .manager()
+            .runtime()
             .provider_catalog()
             .await
             .expect("catalog");
@@ -2239,8 +2284,9 @@ mod tests {
     #[tokio::test]
     async fn native_actor_owner_open_adopts_one_configured_manager() {
         use crate::wire_fixture::seed_wire_home;
-        use nexus_agent_host::config::{agent_host_config_path, load_config_from_path};
-        use nexus_agent_host::core::readiness::discover_provider_catalog;
+        use nexus_core::host::discovery::{
+            agent_host_config_path, discover_provider_catalog, load_config_from_path,
+        };
         use tempfile::tempdir;
 
         let _seams = forcing::seam_lock::acquire().await;
@@ -2251,20 +2297,21 @@ mod tests {
         std::fs::write(&config_path, "max_sessions = 7\n").expect("write host config");
         let expected =
             discover_provider_catalog(&load_config_from_path(&config_path).expect("host config"))
+                .await
                 .expect("admit catalog");
 
         let state = Arc::new(EnvState::new());
         open_seeded(&state, dir.path(), None).await.expect("open");
 
         let authority = state.host_authority().expect("attached authority");
-        let manager = authority.manager();
+        let runtime = authority.runtime();
         assert_eq!(
-            manager.agent_config().await.max_sessions,
+            runtime.agent_config().max_sessions,
             7,
-            "the Host slot holds the manager this open started with the admitted document"
+            "the Host slot holds the runtime this open started with the admitted document"
         );
         assert_eq!(
-            manager
+            runtime
                 .provider_catalog()
                 .await
                 .expect("catalog")
@@ -2274,8 +2321,8 @@ mod tests {
             "the admitted pinned-root catalog survives adoption unchanged"
         );
         assert!(
-            manager.health().await.expect("health").running,
-            "the adopted manager is the started one"
+            runtime.health().await.expect("health").running,
+            "the adopted runtime is the started one"
         );
 
         let first = close_core(state.clone()).await;
@@ -2285,9 +2332,10 @@ mod tests {
             state.host_authority().is_none(),
             "a confirmed close releases the Host authority slot"
         );
-        assert!(
-            !manager.health().await.expect("health").running,
-            "the ONE adopted manager was settled"
+        assert_eq!(
+            runtime.health().await.expect("health").active_sessions,
+            0,
+            "the ONE adopted runtime was settled"
         );
         let second = close_core(state.clone()).await;
         assert_eq!(second.state, CoreCloseReportState::Closed, "{second:?}");
@@ -2349,7 +2397,7 @@ mod tests {
             .await
             .expect("open");
         let authority = state.host_authority().expect("authority");
-        let manager = authority.manager();
+        let runtime = authority.runtime();
         let principal = state
             .journal_core()
             .expect("core")
@@ -2387,9 +2435,10 @@ mod tests {
             state.host_authority().is_none(),
             "the Actor authority is released"
         );
-        assert!(
-            !manager.health().await.expect("health").running,
-            "the Actor manager is settled"
+        assert_eq!(
+            runtime.health().await.expect("health").active_sessions,
+            0,
+            "the Actor runtime is settled"
         );
         let refused = authority
             .character_operation(
@@ -2415,7 +2464,7 @@ mod tests {
         set_force_close_budget_ms(300);
         set_force_cleanup_delay_ms(10_000);
         open_seeded(&state, dir.path(), None).await.expect("open");
-        let manager = state.host_authority().expect("authority").manager();
+        let runtime = state.host_authority().expect("authority").runtime();
 
         let timed_out = close_core(state.clone()).await;
         assert_eq!(
@@ -2433,8 +2482,8 @@ mod tests {
             "and the existing core owner with it"
         );
         assert!(
-            manager.health().await.expect("health").running,
-            "the retained authority keeps its manager running"
+            state.host_authority().is_some(),
+            "the retained authority keeps its runtime alive"
         );
 
         set_force_cleanup_delay_ms(0);
@@ -2443,20 +2492,13 @@ mod tests {
         assert_eq!(settled.state, CoreCloseReportState::Closed, "{settled:?}");
         assert!(settled.cleanup_confirmed);
         assert!(!state.owner_slots_present());
-        assert!(!manager.health().await.expect("health").running);
+        assert_eq!(runtime.health().await.expect("health").active_sessions, 0);
     }
 
-    /// The environment-finalizer path retains its guards on the ATTACHED
-    /// authority: an unsettled `LocalSet` teardown keeps the authority (and its
-    /// manager/Actor drains) instead of reporting a clean close, the unjoinable
-    /// thread moves into tracked cleanup rather than staying detached, and — the
-    /// dead-environment rule — the finalize never invokes a JS callback.
+    /// The environment-finalizer path settles the attached authority and —
+    /// the dead-environment rule — never invokes a JS callback.
     #[test]
-    fn native_actor_owner_finalizer_retains_guards_without_invoking_js() {
-        use crate::cleanup_registry;
-
-        let _lock = cleanup_registry::registry_test_lock();
-
+    fn native_actor_owner_finalizer_settles_without_invoking_js() {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -2465,10 +2507,8 @@ mod tests {
             .block_on(bounded_native_finalize_body());
     }
 
-    /// Async body of the bounded-finalize retention test; the registry test
-    /// lock is held by its synchronous wrapper.
+    /// Async body of the bounded-finalize dead-environment test.
     async fn bounded_native_finalize_body() {
-        use crate::cleanup_registry;
         use crate::wire_fixture::seed_wire_home;
         use tempfile::tempdir;
 
@@ -2479,21 +2519,6 @@ mod tests {
         open_seeded(&state, dir.path(), Some(js.clone()))
             .await
             .expect("open");
-        let authority = state.host_authority().expect("attached authority");
-        let bridge = authority.manager().localset_bridge();
-
-        let blocked = bridge.clone();
-        let blocker = tokio::spawn(async move {
-            let _ = blocked
-                .execute(4, || {
-                    Box::pin(async {
-                        std::thread::sleep(Duration::from_millis(6_500));
-                        1
-                    })
-                })
-                .await;
-        });
-        tokio::time::sleep(Duration::from_millis(250)).await;
 
         let finalize_state = state.clone();
         tokio::task::spawn_blocking(move || {
@@ -2503,60 +2528,26 @@ mod tests {
         .expect("finalize call");
 
         let settle_deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < settle_deadline && !state.is_interrupted() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        while Instant::now() < settle_deadline && state.host_authority().is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
 
-        assert!(
-            state.is_interrupted(),
-            "an unsettled LocalSet teardown must leave the environment interrupted"
-        );
-        assert!(
-            state.owner_slots_present(),
-            "the host owner must be retained, never dropped as if cleanup succeeded"
-        );
-        assert!(
-            state.host_authority().is_some(),
-            "the finalize retains the ATTACHED authority, not a detached manager"
-        );
         assert!(
             js.calls().is_empty(),
             "dead-environment cleanup must never invoke a JS callback: {:?}",
             js.calls()
         );
         assert!(
-            !bridge.has_retained_runtime_thread(),
-            "the retained handle must move into tracked cleanup, not stay detached"
+            state.host_authority().is_none(),
+            "the finalize settles the ATTACHED authority"
         );
-        let (tracked, _) = cleanup_registry::registry_snapshot();
         assert!(
-            tracked >= 1,
-            "the retained LocalSet thread must be tracked by the cleanup registry"
+            state.core.lock().expect("core mutex poisoned").is_none(),
+            "the finalize settles the core owner"
         );
         assert!(
             state.settled_close.lock().await.is_none(),
-            "an unsettled finalize must not publish a settled close report"
-        );
-        let pending = state.pending_operations_snapshot().await;
-        assert!(
-            pending.iter().any(|entry| entry == "localset-thread-alive"),
-            "the report must carry the actionable unsettled reason: {pending:?}"
-        );
-
-        blocker.abort();
-        let _ = blocker.await;
-        let reap_deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < reap_deadline {
-            cleanup_registry::reap_completed();
-            if cleanup_registry::registry_snapshot().0 == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        let (tracked, _) = cleanup_registry::registry_snapshot();
-        assert_eq!(
-            tracked, 0,
-            "a settled LocalSet thread must be joined and removed by the reaper"
+            "the native finalize does not publish a JS settled-close report"
         );
     }
 

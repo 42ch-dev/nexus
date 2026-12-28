@@ -8,15 +8,14 @@
 //! holds the provider-only JS view, which is merged after the native rows and
 //! paged after the merge.
 
-use nexus_agent_host::ids::{HostOperationId, HostSessionId};
-use nexus_agent_host::providers::port::operation_status_wire;
-use nexus_agent_host::HostFacade;
 use nexus_contracts::core_host_query::{CoreHostQueryFormat, CoreHostQueryQuery};
 use nexus_contracts::core_host_query_response::{
     CoreHostQueryResponse, CoreHostQueryResponseHealth, NexusAgentHostOperationResponse,
     NexusAgentHostSessionListResponse, NexusAgentHostSessionResponse, NexusPaginationInfo,
 };
 use nexus_contracts::CoreHostQuery;
+use nexus_core::host::operation_status_wire;
+use nexus_core::host::types::{HostOperationId, HostSessionId};
 use nexus_core::{CoreError, HostHandle, Principal};
 use uuid::Uuid;
 
@@ -404,7 +403,7 @@ pub async fn dispatch_host_query(
                     .any(|row| row.active_op_id.as_deref() == Some(raw))
                 {
                     let sessions = authority
-                        .manager()
+                        .runtime()
                         .list_sessions()
                         .await
                         .map_err(core_error::open_reason_from_host)?;
@@ -588,7 +587,10 @@ mod tests {
         let port: std::sync::Arc<dyn ProviderPort> = std::sync::Arc::new(IdlePort);
         let authority = core
             .attach_host(
-                std::sync::Arc::new(nexus_agent_host::HostManager::new()),
+                nexus_core::host::host_runtime(
+                    tmp.path(),
+                    nexus_core::host::types::AgentHostConfig::default(),
+                ),
                 port,
             )
             .expect("attach host authority");
