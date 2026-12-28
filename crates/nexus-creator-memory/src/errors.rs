@@ -91,4 +91,12 @@ pub enum MemoryError {
         /// Human-readable reason the draft was rejected.
         reason: String,
     },
+
+    /// Memory port error (a mapped `SpokeReject`).
+    #[error("memory port error: {0}")]
+    Port(String),
+
+    /// Memory journal error.
+    #[error("memory journal error: {0}")]
+    Journal(String),
 }
