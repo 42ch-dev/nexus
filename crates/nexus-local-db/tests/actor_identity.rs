@@ -1870,23 +1870,6 @@ async fn v1191_holder_lifecycle_referenced_character_delete_refuses_without_muta
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO character_soul_meta \
-         (character_id, file_path, schema_version, created_at, updated_at) \
-         VALUES (?, 'SOUL.md', 1, datetime('now'), datetime('now'))",
-    )
-    .bind(&character_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert!(matches!(
-        delete_character(&pool, OWNER, &character_id)
-            .await
-            .unwrap_err(),
-        LocalDbError::ActorContractConflict {
-            code: ActorContractConflict::ActorInUse
-        }
-    ));
 
     assert!(matches!(
         delete_character(&pool, OTHER, &character_id)
@@ -2033,10 +2016,18 @@ async fn v1191_holder_lifecycle_creator_guard_covers_every_creator_scoped_table(
                 .map(|(table, _reason)| *table),
         )
         .collect();
+    // Retired memory tables stay in the schema until the S5b drop migration.
+    const RETIRED_TABLES: &[&str] = &[
+        "memory_fragments",
+        "memory_pending_review",
+        "memory_soul_narratives",
+        "remote_binding_memory_admissions",
+        "soul_meta",
+    ];
     let unclassified: Vec<&str> = tables
         .iter()
         .map(String::as_str)
-        .filter(|table| !classified.contains(table))
+        .filter(|table| !classified.contains(table) && !RETIRED_TABLES.contains(table))
         .collect();
 
     assert!(

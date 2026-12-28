@@ -274,24 +274,33 @@ async fn promotion_is_revision_checked_atomic_and_cache_scoped() {
     );
 
     let pool = plain_pool(&env).await;
-    let cache_seed = |binding: Option<&str>| nexus_local_db::CharacterSoulNarrativeRecord {
-        character_id: chr.clone(),
-        actor_world_binding_id: binding.map(str::to_string),
-        narrative: Some("cached".to_string()),
-        generated_at: Some("2026-01-01T00:00:00Z".to_string()),
-        fragment_count_at_generation: 0,
-        max_fragment_created_at_at_generation: None,
-        distinct_keyword_count_cache: 0,
-        stats_fingerprint: None,
-        created_at: "2026-01-01T00:00:00Z".to_string(),
-        updated_at: "2026-01-01T00:00:00Z".to_string(),
-    };
-    nexus_local_db::upsert_character_soul_narrative(&pool, CREATOR, &cache_seed(Some(&bind1)))
-        .await
-        .unwrap();
-    nexus_local_db::upsert_character_soul_narrative(&pool, CREATOR, &cache_seed(Some(&bind2)))
-        .await
-        .unwrap();
+    let cache_entry = serde_json::json!({
+        "narrative": "cached",
+        "generated_at": "2026-01-01T00:00:00Z",
+        "fragment_count_at_generation": 0,
+        "max_fragment_created_at_at_generation": null,
+    });
+    let document = serde_json::json!({
+        "format": "json",
+        "body": serde_json::json!({
+            format!("scoped:{bind1}"): cache_entry.clone(),
+            format!("scoped:{bind2}"): cache_entry,
+        })
+        .to_string(),
+    })
+    .to_string();
+    sqlx::query(
+        "INSERT INTO memory_profiles \
+         (space_id, subject_id, profile_kind, document_json, updated_by, revision, created_at, updated_at) \
+         VALUES ('spc_local_default', ?, 'soul_narrative', ?, ?, 1, \
+                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(legacy::character_subject_id(&chr))
+    .bind(document)
+    .bind(CREATOR)
+    .execute(&pool)
+    .await
+    .unwrap();
     pool.close().await;
 
     let err = core
@@ -330,18 +339,9 @@ async fn promotion_is_revision_checked_atomic_and_cache_scoped() {
     assert_eq!(scoped.fragments.len(), 0);
 
     let pool = plain_pool(&env).await;
-    let caches: Vec<Option<String>> = sqlx::query_as(
-        "SELECT actor_world_binding_id FROM character_soul_narratives WHERE character_id = ?",
-    )
-    .bind(&chr)
-    .fetch_all(&pool)
-    .await
-    .unwrap()
-    .into_iter()
-    .map(|row: (std::option::Option<String>,)| row.0)
-    .collect();
+    let caches = narrative_cache_scopes(&pool, &legacy::character_subject_id(&chr)).await;
     pool.close().await;
-    assert_eq!(caches, vec![Some(bind2)]);
+    assert_eq!(caches, vec![format!("scoped:{bind2}")]);
 
     let err = core
         .promote_character_fragment(&principal, chr.clone(), fragment_id, 1)
@@ -555,11 +555,11 @@ async fn reflect_states_follow_the_gate_cache_and_provider_presence() {
 
     let pool = plain_pool(&env).await;
     assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM character_soul_narratives").await,
+        narrative_cache_rows(&pool, &legacy::character_subject_id(&chr)).await,
         0
     );
     assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_soul_narratives").await,
+        narrative_cache_rows(&pool, &legacy::creator_subject_id(CREATOR)).await,
         0
     );
     pool.close().await;
@@ -579,11 +579,11 @@ async fn reflect_states_follow_the_gate_cache_and_provider_presence() {
 
     let pool = plain_pool(&env).await;
     assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM character_soul_narratives").await,
+        narrative_cache_rows(&pool, &legacy::character_subject_id(&chr)).await,
         0
     );
     assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_soul_narratives").await,
+        narrative_cache_rows(&pool, &legacy::creator_subject_id(CREATOR)).await,
         0
     );
     pool.close().await;
@@ -647,11 +647,11 @@ async fn reflect_states_follow_the_gate_cache_and_provider_presence() {
 
     let pool = plain_pool(&env).await;
     assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM character_soul_narratives").await,
+        narrative_cache_rows(&pool, &legacy::character_subject_id(&chr)).await,
         1
     );
     assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_soul_narratives").await,
+        narrative_cache_rows(&pool, &legacy::creator_subject_id(CREATOR)).await,
         1,
         "the Creator cache stays separate from the Character cache"
     );
@@ -679,11 +679,44 @@ async fn reflect_states_follow_the_gate_cache_and_provider_presence() {
     );
     let pool = plain_pool(&env).await;
     assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM character_soul_narratives").await,
+        narrative_cache_rows(&pool, &legacy::character_subject_id(&chr)).await,
         1,
         "a stale read is zero-write"
     );
     pool.close().await;
+}
+
+/// The cached SOUL-narrative scopes stored in one subject's narrative profile.
+async fn narrative_cache_scopes(pool: &SqlitePool, subject_id: &str) -> Vec<String> {
+    let body: Option<String> = sqlx::query_scalar(
+        "SELECT json_extract(document_json, '$.body') FROM memory_profiles \
+         WHERE subject_id = ? AND profile_kind = 'soul_narrative'",
+    )
+    .bind(subject_id)
+    .fetch_optional(pool)
+    .await
+    .unwrap();
+    let Some(body) = body else {
+        return Vec::new();
+    };
+    let document: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    let mut scopes: Vec<String> = document
+        .as_object()
+        .map_or_else(Vec::new, |map| map.keys().cloned().collect());
+    scopes.sort();
+    scopes
+}
+
+/// How many narrative profile rows one subject holds.
+async fn narrative_cache_rows(pool: &SqlitePool, subject_id: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM memory_profiles \
+         WHERE subject_id = ? AND profile_kind = 'soul_narrative'",
+    )
+    .bind(subject_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 /// Seed one provider `fact` record as the retained fragment DTO projects it.
@@ -939,31 +972,6 @@ async fn seed_creator_pending_provider_row(
     core.create_pending_review(principal, dto(body))
         .await
         .expect("seed pending review");
-}
-
-/// Seed one Creator pending row with an explicit world provenance.
-async fn seed_creator_pending_row(
-    env: &Env,
-    pending_id: &str,
-    world_id: Option<&str>,
-    created_at: &str,
-) {
-    let pool = plain_pool(env).await;
-    nexus_local_db::create_pending_review(
-        &pool,
-        &nexus_local_db::PendingReviewRecord {
-            pending_id: pending_id.to_string(),
-            session_id: format!("sess_{pending_id}"),
-            creator_id: CREATOR.to_string(),
-            world_id: world_id.map(str::to_string),
-            task_kind: "research".to_string(),
-            raw_digest: FRAGMENT_DIGEST.to_string(),
-            created_at: created_at.to_string(),
-        },
-    )
-    .await
-    .unwrap();
-    pool.close().await;
 }
 
 /// Seed `count` Creator fragments with distinct `created_at` (row `i` older
@@ -2083,25 +2091,6 @@ async fn candidate_status_by_id(env: &Env, candidate_id: &str) -> Option<String>
     status
 }
 
-async fn seed_foreign_creator_pending_row(env: &Env, pending_id: &str) {
-    let pool = plain_pool(env).await;
-    nexus_local_db::create_pending_review(
-        &pool,
-        &nexus_local_db::PendingReviewRecord {
-            pending_id: pending_id.to_string(),
-            session_id: format!("sess_{pending_id}"),
-            creator_id: OTHER.to_string(),
-            world_id: None,
-            task_kind: "research".to_string(),
-            raw_digest: FRAGMENT_DIGEST.to_string(),
-            created_at: "2026-01-01T00:00:01Z".to_string(),
-        },
-    )
-    .await
-    .unwrap();
-    pool.close().await;
-}
-
 /// Seed `count` Creator pending rows whose `created_at` sorts by row index, in
 /// one statement (a fixture past the former 10_000-row scan cap).
 async fn seed_creator_pending_past_former_cap(env: &Env, count: i64) {
@@ -2310,68 +2299,6 @@ async fn dismissed_character_digest_is_never_classified_by_the_review_drain() {
         "the captures wrote no legacy row at all; both rows are provider candidates"
     );
     pool.close().await;
-}
-
-#[tokio::test]
-async fn cross_creator_dismissal_keeps_the_pending_review_forbidden_reason() {
-    let env = seed_env().await;
-    seed_foreign_creator_pending_row(&env, "pending_foreign").await;
-    let (core, principal) = open_core(&env).await;
-
-    match core
-        .delete_pending_review(&principal, "pending_foreign".to_string())
-        .await
-        .expect_err("another Creator's row must be refused")
-    {
-        CoreError::ForbiddenReason { resource, reason } => {
-            assert_eq!(resource, "pending_review");
-            assert!(
-                reason.contains("does not belong to creator"),
-                "retained reason text, got {reason}"
-            );
-        }
-        other => panic!("expected ForbiddenReason, got {other:?}"),
-    }
-
-    let err = core
-        .delete_pending_review(&principal, "pending_absent".to_string())
-        .await
-        .expect_err("an absent row is not found");
-    assert!(matches!(err, CoreError::NotFound { .. }), "got {err:?}");
-
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM memory_pending_review WHERE pending_id = 'pending_foreign'"
-        )
-        .await,
-        1,
-        "the refused dismissal mutates nothing"
-    );
-    pool.close().await;
-}
-
-/// QC1-F3: a failed ownership re-read is the retained `database_error`
-/// internal, never the 404 an absence answers.
-#[tokio::test]
-async fn dismissal_ownership_lookup_failure_is_a_database_error() {
-    let env = seed_env().await;
-    seed_foreign_creator_pending_row(&env, "pending_foreign").await;
-    let (core, principal) = open_core(&env).await;
-    core.pool().close().await;
-
-    let err = core
-        .delete_pending_review(&principal, "pending_foreign".to_string())
-        .await
-        .expect_err("a failed ownership lookup is not an absence");
-    match err {
-        CoreError::Internal { category } => assert!(
-            category.contains("database"),
-            "the failed lookup maps to an internal database error, got {category}"
-        ),
-        other => panic!("expected the database_error internal, got {other:?}"),
-    }
 }
 
 /// QC1-F1: two rows inside one second whose ids order opposite to their
@@ -3293,12 +3220,10 @@ async fn character_mind_projection_fails_closed_when_the_provider_refuses() {
     );
 }
 
-/// Greptile `memory.rs:1923`: a dismissed binding-local pending review must stop
-/// holding its binding. The dismissal consumes the provider candidate and leaves
-/// the retained legacy row (D6), so the removal gate reads the provider's
-/// disposition instead of the historical row.
+/// The binding-removal gate no longer consults memory: a queued binding-local
+/// pending review does not block removing the binding.
 #[tokio::test]
-async fn a_dismissed_binding_pending_review_no_longer_holds_its_binding() {
+async fn a_queued_binding_pending_review_no_longer_holds_its_binding() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
     let chr = env.character_id.clone();
@@ -3323,22 +3248,9 @@ async fn a_dismissed_binding_pending_review_no_longer_holds_its_binding() {
     .await
     .expect("binding-local capture");
 
-    let blocked = core
-        .remove_binding(&principal, chr.clone(), second.clone())
-        .await
-        .expect_err("a queued review holds the binding");
-    assert!(
-        matches!(&blocked, CoreError::ActorConflict { code, .. } if code == "binding_has_local_memory"),
-        "got {blocked:?}"
-    );
-
-    core.delete_character_pending_review(&principal, chr.clone(), "pend_remove".to_string())
-        .await
-        .expect("dismiss the binding-local review");
-
     core.remove_binding(&principal, chr.clone(), second)
         .await
-        .expect("the dismissed review no longer holds the binding");
+        .expect("memory no longer holds the binding");
 }
 
 /// Greptile `memory_pipeline.rs:382`: a fragment a review saved on the provider

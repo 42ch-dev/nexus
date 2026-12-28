@@ -54,7 +54,7 @@ pub struct Stage0Assembly {
     /// provider's `nexus.<MemoryKind>` recall rows, never the legacy
     /// `LongTermMemory` file type (NXM-7 / compass D5).
     pub long_term_memories: Vec<RetainedRecord>,
-    /// Fragment keywords (deduped union from `memory_fragments`).
+    /// Fragment keywords (deduped union from the fragment records).
     pub fragment_keywords: Vec<String>,
     /// System/policy prefix (runtime injection).
     pub system_prefix: String,

@@ -6,8 +6,8 @@
 //!
 //! 1. **Intent first.** Every mutating content operation that produces a file
 //!    effect commits a [`FileEffect`] list — target, exact bytes, content
-//!    digest and the digest of the projection it replaces — into
-//!    `memory_journal` in the SAME guarded transaction as its rows and
+//!    digest and the digest of the projection it replaces — into the durable
+//!    memory journal in the SAME guarded transaction as its rows and
 //!    receipt. That commit is the point of no return.
 //! 2. **Staged publish.** The bytes land in a hidden staged file
 //!    (`.<name>.<receipt_id>.staged`, dot-prefixed so no reader lists it),

@@ -143,7 +143,6 @@ pub enum ActorContractConflict {
     InvalidWorldSheet,
     WorldHasActorBindings,
     BindingHasOwnedKnowledge,
-    BindingHasLocalMemory,
     CharacterFragmentAlreadyShared,
     /// v1.185 P0: mutation targets an owned but archived Character.
     CharacterInactive,
@@ -171,9 +170,6 @@ pub enum ActorContractConflict {
     /// subject still has governance references, bindings, or retained owned
     /// rows (durable §2.2).
     ActorInUse,
-    /// v1.229 N3 D18: the binding still owns an unknown remote capture
-    /// admission or a known live remote provider object.
-    BindingHasRemoteMemory,
 }
 
 impl ActorContractConflict {
@@ -186,7 +182,6 @@ impl ActorContractConflict {
             Self::InvalidWorldSheet => "invalid_world_sheet",
             Self::WorldHasActorBindings => "world_has_actor_bindings",
             Self::BindingHasOwnedKnowledge => "binding_has_owned_knowledge",
-            Self::BindingHasLocalMemory => "binding_has_local_memory",
             Self::CharacterFragmentAlreadyShared => "character_fragment_already_shared",
             Self::CharacterInactive => "character_inactive",
             Self::CharacterRevisionConflict => "character_revision_conflict",
@@ -202,7 +197,6 @@ impl ActorContractConflict {
             Self::RunCaptureProvenanceConflict => "run_capture_provenance_conflict",
             Self::RunCaptureScopeChanged => "run_capture_scope_changed",
             Self::ActorInUse => "actor_in_use",
-            Self::BindingHasRemoteMemory => "binding_has_remote_memory",
         }
     }
 
@@ -225,9 +219,6 @@ impl ActorContractConflict {
             Self::WorldHasActorBindings => "World has Character bindings that prevent deletion",
             Self::BindingHasOwnedKnowledge => {
                 "Cannot remove a binding that still owns KnowledgeEntry rows"
-            }
-            Self::BindingHasLocalMemory => {
-                "Cannot remove a binding that still has binding-local Character memory"
             }
             Self::CharacterFragmentAlreadyShared => {
                 "Character memory fragment is already shared (no binding provenance to clear)"
@@ -267,9 +258,6 @@ impl ActorContractConflict {
             }
             Self::ActorInUse => {
                 "Actor still has references (governance, bindings or retained owned rows) that prevent deletion"
-            }
-            Self::BindingHasRemoteMemory => {
-                "Cannot remove a binding that still owns remote binding-local memory dependencies"
             }
         }
     }

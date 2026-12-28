@@ -181,32 +181,30 @@ The three columns mean: `names` is every line mentioning the name outside the mi
 
 | Table | Cohort | Local references | All consumers (n/r/w) | Runtime only (n/r/w) | Drops in |
 |---|---|---|---|---|---|
-| `memory_fragments` | Creator | read+write DAOs, plus provider legacy reads | 70/29/7 | 41/22/4 | S5b |
-| `memory_pending_review` | Creator | read+write DAOs, plus the core dismissal lookup and provider legacy reads | 52/20/5 | 13/5/3 | S5b |
-| `memory_soul_narratives` | Creator | read+write DAO, plus provider legacy reads | 29/6/4 | 10/2/1 | S5b |
-| `soul_meta` | Creator | **dynamic read** — the retained-table loop builds its statement at run time | 11/0/0 | 2/0/0 | S5b |
-| `character_memory_fragments` | Character | read+write DAOs, plus provider legacy reads | 63/23/12 | 27/12/5 | S5b |
-| `character_memory_pending_review` | Character | read+write DAOs, plus provider legacy reads | 66/19/11 | 16/6/4 | S5b |
-| `character_soul_narratives` | Character | read+write DAO | 33/11/6 | 12/4/3 | S5b |
-| `character_soul_meta` | Character | read+write DAO | 10/2/3 | 7/2/2 | S5b |
-| `memory_candidates` | provider, shared | **read-only** — `actor_world_binding.rs` selects them in the removal gate and never writes them | 50/31/8 | 16/9/5 | S5b |
-| `memory_records` | provider, shared | **read-only** — same, selects only | 55/35/10 | 19/8/6 | S5b |
-| `memory_spaces` | provider, external writer | none | 13/6/4 | 6/3/1 | S5b |
-| `memory_subjects` | provider, external writer | none | 15/4/3 | 7/3/3 | S5b |
-| `memory_grants` | provider, external writer | none | 14/5/4 | 10/5/2 | S5b |
-| `memory_receipts` | provider, external writer | none | 50/27/10 | 20/7/10 | S5b |
-| `memory_profiles` | provider, external writer | none | 13/7/3 | 8/3/3 | S5b |
-| `memory_provider_meta` | provider, external writer | none | 31/8/7 | 21/4/5 | S5b |
-| `memory_journal` | provider, external writer | none | 46/27/7 | 19/10/5 | S5b |
-| `memory_reflections` | provider, external writer | none | 4/3/1 | 4/3/1 | S5b |
-| `remote_binding_memory_admissions` | binding metadata | read+write in `actor_world_binding.rs` | 11/4/5 | 5/2/2 | S5b |
-| `remote_binding_memory_objects` | binding metadata | read+write in `actor_world_binding.rs` | 14/8/5 | 5/2/2 | S5b |
+| `memory_fragments` | Creator | none | 11/6/2 | 0/0/0 | S5b |
+| `memory_pending_review` | Creator | none | 8/5/1 | 0/0/0 | S5b |
+| `memory_soul_narratives` | Creator | none | 1/0/0 | 0/0/0 | S5b |
+| `soul_meta` | Creator | none | 3/0/0 | 0/0/0 | S5b |
+| `character_memory_fragments` | Character | none | 5/4/0 | 0/0/0 | S5b |
+| `character_memory_pending_review` | Character | none | 12/7/4 | 0/0/0 | S5b |
+| `character_soul_narratives` | Character | none | 0/0/0 | 0/0/0 | S5b |
+| `character_soul_meta` | Character | none | 0/0/0 | 0/0/0 | S5b |
+| `memory_candidates` | provider, shared | none | 22/16/0 | 0/0/0 | S5b |
+| `memory_records` | provider, shared | none | 15/8/6 | 0/0/0 | S5b |
+| `memory_spaces` | provider, external writer | none | 2/1/0 | 0/0/0 | S5b |
+| `memory_subjects` | provider, external writer | none | 1/0/0 | 0/0/0 | S5b |
+| `memory_grants` | provider, external writer | none | 1/0/0 | 0/0/0 | S5b |
+| `memory_receipts` | provider, external writer | none | 1/0/0 | 0/0/0 | S5b |
+| `memory_profiles` | provider, external writer | none | 7/3/3 | 0/0/0 | S5b |
+| `memory_provider_meta` | provider, external writer | none | 1/0/0 | 0/0/0 | S5b |
+| `memory_journal` | provider, external writer | none | 3/2/0 | 0/0/0 | S5b |
+| `memory_reflections` | provider, external writer | none | 1/0/0 | 0/0/0 | S5b |
+| `remote_binding_memory_admissions` | binding metadata | none | 4/0/3 | 0/0/0 | S5b |
+| `remote_binding_memory_objects` | binding metadata | none | 3/0/3 | 0/0/0 | S5b |
 
-The command prints 22 distinct `CREATE` names and 20 live ones: the two excluded names are rebuild artifacts, not tables — `memory_soul_narratives_new` is the temp table two column-list-copy migrations create and drop, and `memory_receipts_tombstone` is the source table of the receipt rebuild. Its second block prints the reference split as numbers, not labels: 12 tables have a reference inside `crates/nexus-local-db/src` and 8 have none.
+The command prints 22 distinct `CREATE` names and 20 live ones: the two excluded names are rebuild artifacts, not tables — `memory_soul_narratives_new` is the temp table two column-list-copy migrations create and drop, and `memory_receipts_tombstone` is the source table of the receipt rebuild. Its second block prints the reference split as numbers, not labels: 0 tables have a reference inside `crates/nexus-local-db/src` and 20 have none.
 
-The "Local references" column is deliberately not "writer". Two of the twelve local references are **read dependencies only**: `actor_world_binding.rs` selects `memory_candidates` and `memory_records` when it decides whether a binding may be removed, and no `nexus-local-db` statement inserts, updates or deletes either row kind. The binding-metadata tables are the reverse case — they are written locally, which is why their rows outlive the provider until S5b.
-
-`soul_meta` is the case that proves the `names` column is load-bearing. No literal statement reads or writes it — its own DAO is retired — but `crates/nexus-local-db/src/creators.rs` iterates `CREATOR_RETAINED_TABLES` and builds `SELECT COUNT(*) FROM {table} r JOIN subject s …` for each name, `soul_meta` included. That is a real runtime read that no `FROM` line can reveal, so the row is `11/0/0` over all consumers and `2/0/0` in runtime code, and the gate fails on `names` rather than on `reads`.
+S5a removed every runtime consumer: the retired local-db DAOs, the `creators.rs` retained-list entries, the binding-removal memory probes and the remote binding-metadata SQL. The remaining `All consumers` counts are schema assertions and test fixtures, which gate B keeps until S5b rewrites the two assertion fixtures in the same change as the drops.
 
 Gate A is the runtime gate. It excludes the migrations, the schema-version log and every test tree, because a test that asserts a table exists is schema evidence, not a consumer: the two assertion fixtures (`crates/nexus-local-db/tests/migrations_apply.rs`, `crates/nexus-local-db/tests/versions_roundtrip.rs`) and the behaviour tests that drive the retired DAOs must survive S5a. It exits non-zero while any name still has a runtime consumer.
 
@@ -250,9 +248,9 @@ printf 'full gate: %s\n' "$([ "$fail" -eq 0 ] && echo pass || echo FAIL)"
 exit "$fail"
 ```
 
-Both gates exit 1 on this tree today, by design: the rows are the retirement's debt, and the exit that matters is the one after the stage that clears it. Gate A is S5a's exit, and S5a clears it only by deleting the runtime code named in the `names` column — including the `creators.rs` retained-list entry that reads `soul_meta` dynamically. Gate B is S5b's, and only after the two assertion fixtures are rewritten in that same change: the pre-drop check is the post-rewrite run, never the pre-rewrite one.
+Gate A exits 0 on this tree: S5a removed the runtime code named in the `names` column, including the `creators.rs` retained-list entry that read `soul_meta` dynamically. Gate B still exits 1 until S5b rewrites the two assertion fixtures in that same change: the pre-drop check is the post-rewrite run, never the pre-rewrite one.
 
-No table is dropped before S5b. The eight Creator and Character tables lose their writers in S4 (the port) and their last runtime references in S5a. Six of them are read by the provider's legacy bridge — `memory_fragments`, `character_memory_fragments`, `memory_soul_narratives`, `character_soul_narratives`, `memory_pending_review`, `character_memory_pending_review`. The core adapter touches two of those six with exactly one statement each, and they are not both reads: `pending_review_refusal` runs `SELECT creator_id FROM memory_pending_review WHERE pending_id = ?` only to choose between `Forbidden` and `NotFound`, and `invalidate_character_soul_narratives` runs `DELETE FROM character_soul_narratives WHERE character_id = ? AND (actor_world_binding_id IS NULL OR actor_world_binding_id = ?)` to drop the retained narrative cache after a Character fragment promotion — its own doc comment marks it as the one legacy-table write the reroute keeps. `character_soul_meta` keeps its DAO until S5a, and `soul_meta` is read only by the retained-table loop, so S4 does not claim a literal read for it. The ten provider tables and the two binding tables follow the same gate in S5a.
+No table is dropped before S5b. The eight Creator and Character tables lose their writers in S4 (the port) and their last runtime references in S5a. Six of them were read by the provider's legacy bridge — `memory_fragments`, `character_memory_fragments`, `memory_soul_narratives`, `character_soul_narratives`, `memory_pending_review`, `character_memory_pending_review`. S5a removed those last references: `pending_review_refusal` now answers `NotFound` only, and the Character narrative cache lives in the bearer's `soul_narrative` profile document through the port, so promotion updates that profile instead of deleting legacy rows. The ten provider tables and the two binding tables follow the same gate in S5a.
 
 ### 5. UI routes
 

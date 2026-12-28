@@ -46,7 +46,6 @@ use nexus_knowledge::world_kb::knowledge_entry::{
 };
 use nexus_knowledge::world_kb::store::{KbStore, KbStoreError};
 use nexus_local_db::kb_store::SqliteKbStore;
-use nexus_local_db::RUN_PENDING_ID_PREFIX;
 use nexus_local_db::LocalDbError;
 use nexus_spoke_adapter::adapter::mind_state::atomic_cas_carrier_modules_and_insert_mind_state_in_tx;
 use serde_json::{json, Value};
@@ -71,10 +70,9 @@ use spoke_operations::{spoke_schemas, MemoryPort, SpokeReject, SpokeRejectCode, 
 pub(crate) const CREATOR_KIND_NS: &str = "nexus_creator";
 /// Subject namespace of a Character bearer (its `kind_id` is the character id).
 pub(crate) const CHARACTER_KIND_NS: &str = "nexus_character";
-/// Legacy source family of a Character pending-review row.
-const FAMILY_CHARACTER_PENDING_REVIEW: &str = "character_memory_pending_review";
-const FAMILY_MEMORY_PENDING_REVIEW: &str = "memory_pending_review";
-const FAMILY_CHARACTER_FRAGMENTS: &str = "character_memory_fragments";
+/// Reserved prefix for Character run-capture pending ids.
+const RUN_PENDING_ID_PREFIX: &str = "run_";
+/// Legacy source family of a Creator long-term memory record.
 const FAMILY_MEMORY_LONG_TERM: &str = "memory_long_term";
 const LEGACY_ID_PREFIX: &str = "lgc";
 const LEGACY_HEX_DIGITS: [u8; 16] = *b"0123456789ABCDEF";
@@ -136,18 +134,6 @@ fn external_id(family: &str, components: &[&str]) -> String {
         id.push_str(&encode_component(component));
     }
     id
-}
-
-fn pending_review_candidate_id(pending_id: &str) -> String {
-    external_id(FAMILY_MEMORY_PENDING_REVIEW, &[pending_id])
-}
-
-fn character_pending_review_candidate_id(pending_id: &str) -> String {
-    external_id(FAMILY_CHARACTER_PENDING_REVIEW, &[pending_id])
-}
-
-fn character_fragment_record_id(fragment_id: &str) -> String {
-    external_id(FAMILY_CHARACTER_FRAGMENTS, &[fragment_id])
 }
 
 fn memory_long_term_record_id(creator_id: &str, slug: &str) -> String {
@@ -939,7 +925,7 @@ impl MemoryAdapter {
 
     /// Every Creator long-term memory record (the nine authored kinds only), in
     /// the provider's `created_at DESC` order.
-    async fn memory_records(&self) -> CoreResult<Vec<Value>> {
+    async fn creator_memory_records(&self) -> CoreResult<Vec<Value>> {
         let kinds = creator_record_kinds();
         let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
         self.records(json!({ "mode": "shared_only" }), &kinds, None, None)
@@ -1111,6 +1097,128 @@ impl MemoryAdapter {
             .map(|_| ())
     }
 
+    /// The profile kind under which the bearer's SOUL-narrative cache lives.
+    pub(crate) const SOUL_NARRATIVE_PROFILE_KIND: &'static str = "soul_narrative";
+
+    /// The scope key one cached narrative uses inside that profile document.
+    pub(crate) fn soul_narrative_scope_key(scope: Option<&str>) -> String {
+        scope.map_or_else(|| "shared".to_string(), |scope| format!("scoped:{scope}"))
+    }
+
+    /// Read the bearer's SOUL-narrative cache document and its revision.
+    pub(crate) async fn soul_narrative_document(
+        &self,
+    ) -> CoreResult<Option<(Value, Option<u64>)>> {
+        let request: spoke_schemas::MemoryProfileGetRequest = map_wire(json!({
+            "space_id": self.port.space_id(),
+            "subject_id": self.subject_id,
+            "profile_kinds": [Self::SOUL_NARRATIVE_PROFILE_KIND],
+        }))?;
+        let body = self.ok(self.port.get_profile(&self.principal, request).await)?;
+        let Some(profile) = body["profiles"]
+            .as_array()
+            .and_then(|profiles| profiles.first())
+        else {
+            return Ok(None);
+        };
+        let document = profile["document"]["body"]
+            .as_str()
+            .and_then(|body| serde_json::from_str(body).ok())
+            .unwrap_or_else(|| json!({}));
+        Ok(Some((document, profile["revision"].as_u64())))
+    }
+
+    /// Persist the bearer's SOUL-narrative cache document at the observed
+    /// revision; a stale revision surfaces as `version_mismatch`.
+    pub(crate) async fn write_soul_narrative_document(
+        &self,
+        document: &Value,
+        expected_revision: Option<u64>,
+    ) -> CoreResult<()> {
+        let body = serde_json::to_string(document).map_err(wire_err)?;
+        let key = idempotency_key("soulnarrative", &format!("{expected_revision:?}:{body}"))?;
+        let request: spoke_schemas::MemoryProfileUpdateRequest = map_wire(json!({
+            "space_id": self.port.space_id(),
+            "subject_id": self.subject_id,
+            "profile_kind": Self::SOUL_NARRATIVE_PROFILE_KIND,
+            "expected_revision": expected_revision,
+            "document": { "format": "json", "body": body },
+            "idempotency_key": key,
+        }))?;
+        self.ok(self
+            .port
+            .update_profile(&self.principal, request)
+            .await)
+            .map(|_| ())
+    }
+
+    /// Update the bearer's SOUL-narrative cache document, retrying once from a
+    /// fresh read when a concurrent write moved its revision.
+    pub(crate) async fn update_soul_narrative_document<F>(&self, update: F) -> CoreResult<()>
+    where
+        F: Fn(&mut serde_json::Map<String, Value>),
+    {
+        for attempt in 0..2 {
+            let (mut document, revision) = match self.soul_narrative_document().await? {
+                Some((document, revision)) => (document, revision),
+                None => (json!({}), None),
+            };
+            if !document.is_object() {
+                document = json!({});
+            }
+            if let Some(map) = document.as_object_mut() {
+                update(map);
+            }
+            match self.write_soul_narrative_document(&document, revision).await {
+                Ok(()) => return Ok(()),
+                Err(error) if attempt == 0 && memory_conflict(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    /// Drop the cached narratives of `scopes` from the bearer's document.
+    pub(crate) async fn invalidate_soul_narratives(
+        &self,
+        scopes: &[Option<&str>],
+    ) -> CoreResult<()> {
+        let Some((mut document, revision)) = self.soul_narrative_document().await? else {
+            return Ok(());
+        };
+        let mut changed = false;
+        if let Some(map) = document.as_object_mut() {
+            for scope in scopes {
+                changed |= map
+                    .remove(&Self::soul_narrative_scope_key(*scope))
+                    .is_some();
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        match self.write_soul_narrative_document(&document, revision).await {
+            Err(error) if memory_conflict(&error) => {
+                let Some((mut document, revision)) = self.soul_narrative_document().await? else {
+                    return Ok(());
+                };
+                let mut changed = false;
+                if let Some(map) = document.as_object_mut() {
+                    for scope in scopes {
+                        changed |= map
+                            .remove(&Self::soul_narrative_scope_key(*scope))
+                            .is_some();
+                    }
+                }
+                if changed {
+                    self.write_soul_narrative_document(&document, revision).await?;
+                }
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
     /// One provider record (a projected legacy row included) by id.
     async fn record(&self, record_id: &str) -> CoreResult<Option<Value>> {
         let request: spoke_schemas::MemoryRecordsGetRequest = map_wire(json!({
@@ -1146,11 +1254,7 @@ impl MemoryAdapter {
     /// it uses or mutates it, so a record without proven origin is never served
     /// as a fragment and known damage is never hidden.
     async fn character_fragment(&self, fragment_id: &str) -> CoreResult<Option<Value>> {
-        if let Some(record) = self.record(fragment_id).await? {
-            return Ok(Some(record));
-        }
-        self.record(&character_fragment_record_id(fragment_id))
-            .await
+        self.record(fragment_id).await
     }
 
     /// §7.21 explicit placement change to shared, revision-checked, adopting a
@@ -1343,14 +1447,6 @@ impl CoreService {
         )
         .await
     }
-}
-
-/// Whether the provider currently reports this candidate as pending.
-async fn pending_now(memory: &MemoryAdapter, candidate_id: &str) -> CoreResult<bool> {
-    Ok(memory
-        .candidate(candidate_id)
-        .await?
-        .is_some_and(|candidate| candidate["status"].as_str() == Some("pending")))
 }
 
 /// The subset of `candidate_ids` the provider has already consumed.
@@ -1778,7 +1874,7 @@ impl CoreService {
         self.verify_principal(principal)?;
         let memory = self.creator_memory(principal).await?;
         memory
-            .memory_records()
+            .creator_memory_records()
             .await?
             .iter()
             .map(map_wire)
@@ -1989,7 +2085,7 @@ impl CoreService {
         let body = profile.pointer("/document/body").and_then(Value::as_str);
         let mut soul = SoulDocument::parse(body.unwrap_or_default())
             .map_err(|error| internal_err("soul_parse", error))?;
-        let (markdown, processed) = experience_markdown(&memory.memory_records().await?);
+        let (markdown, processed) = experience_markdown(&memory.creator_memory_records().await?);
         soul.set_experience(markdown.clone());
         let revision = profile["revision"].as_u64();
         let identity = format!(
@@ -2133,7 +2229,7 @@ impl CoreService {
             .character_memory_writer(principal, &character_id)
             .await?;
         let mut origin = json!({
-            "family": FAMILY_CHARACTER_PENDING_REVIEW,
+            "family": "character_pending_review",
             "pending_id": pending_id.as_str(),
             "session_id": session_id.as_str(),
             "actor_world_binding_id": binding_id,
@@ -2288,14 +2384,10 @@ impl CoreService {
     /// per-Character activity lease; a missing row is `404` and mutates
     /// nothing.
     ///
-    /// Served through the pinned `MemoryPort`: a local binding adopts the row
-    /// under the bridge's deterministic id and consumes it in the same guarded
-    /// transaction, so a dismissal can never leave an adopted pending row
-    /// behind (NXM-5 Task 2 fix round 1, finding F4). A nonlocal binding serves
-    /// no projection: a candidate the provider really holds under that shaped
-    /// id is an ordinary provider candidate, dismissed through the standard
-    /// revision check only after its subject and retained pending identity
-    /// match this bearer (I-000197).
+    /// Served through the pinned `MemoryPort`: the row is looked up among the
+    /// Character's pending candidates and dismissed through the standard
+    /// revision-checked op only after its subject and retained pending
+    /// identity match this bearer (I-000197).
     ///
     /// # Errors
     /// As [`Self::acquire_actor_activity`], plus [`CoreError::NotFound`] when
@@ -2318,19 +2410,7 @@ impl CoreService {
         let memory = self
             .character_memory_writer(principal, &character_id)
             .await?;
-        let candidate_id = character_pending_review_candidate_id(&pending_id);
         let missing = || not_found("pending review", &format!("'{pending_id}'"));
-        let pending = pending_now(&memory, &candidate_id).await?;
-        if pending
-            && memory
-                .dismiss_provider_candidate(&candidate_id, &pending_id)
-                .await?
-        {
-            return map_wire(json!({
-                "success": true,
-                "pending_id": pending_id,
-            }));
-        }
         if let Some(row) = memory
             .pending_rows()
             .await?
@@ -2338,8 +2418,11 @@ impl CoreService {
             .find(|row| row.pending_id == pending_id)
         {
             if memory
-                .dismiss_native(&row.candidate_id, row.revision)
+                .dismiss_provider_candidate(&row.candidate_id, &pending_id)
                 .await?
+                || memory
+                    .dismiss_native(&row.candidate_id, row.revision)
+                    .await?
             {
                 return map_wire(json!({
                     "success": true,
@@ -2516,7 +2599,7 @@ impl CoreService {
         };
         let Some(source_binding) = current_binding else {
             let binding = memory.soul_invalidation_binding(&record_id).await?;
-            self.invalidate_character_soul_narratives(&character_id, binding.as_deref())
+            self.invalidate_character_soul_narratives(&memory, binding.as_deref())
                 .await?;
             memory.finish_soul_invalidation(&record_id).await?;
             return Err(CoreError::ActorConflict {
@@ -2551,7 +2634,7 @@ impl CoreService {
         memory
             .promote_fragment(&record_id, stored_revision)
             .await?;
-        self.invalidate_character_soul_narratives(&character_id, Some(source_binding.as_str()))
+        self.invalidate_character_soul_narratives(&memory, Some(source_binding.as_str()))
             .await?;
         memory.finish_soul_invalidation(&record_id).await?;
         map_wire(json!({ "fragment": fragment }))
@@ -2559,22 +2642,15 @@ impl CoreService {
 
     /// Retained cache semantics on fragment promotion: exactly the affected
     /// SOUL-narrative scopes (the shared scope and the old binding) are
-    /// invalidated.
+    /// invalidated from the bearer's narrative profile document.
     ///
     /// The promotion this follows is already committed, so the retry path
     /// ([`Self::promote_character_fragment`] on an already-shared fragment) runs
     /// the same invalidation: the delete is a function of the record's state,
-    /// not of the call that promoted it (R4-F3). The old binding comes from the
-    /// promote transaction's recovery row for a retry — the record no longer
-    /// names it and its provenance never had to (R4-F3 round 2).
-    ///
-    /// shortcut: this is the one legacy-table write the rerouted promotion
-    /// keeps; it disappears with the projection reroute that serves the
-    /// narrative from records.
-    /// upgrade: when the projection reroute lands.
+    /// not of the call that promoted it (R4-F3).
     async fn invalidate_character_soul_narratives(
         &self,
-        character_id: &str,
+        memory: &MemoryAdapter,
         binding_id: Option<&str>,
     ) -> CoreResult<()> {
         #[cfg(feature = "test-hooks")]
@@ -2588,16 +2664,7 @@ impl CoreService {
                 "injected SOUL narrative invalidation failure",
             ));
         }
-        sqlx::query(
-            "DELETE FROM character_soul_narratives \
-             WHERE character_id = ? AND (actor_world_binding_id IS NULL OR actor_world_binding_id = ?)",
-        )
-        .bind(character_id)
-        .bind(binding_id)
-        .execute(&self.inner.pool)
-        .await
-        .map_err(sqlx_internal)?;
-        Ok(())
+        memory.invalidate_soul_narratives(&[None, binding_id]).await
     }
 
     /// Drain a bounded slice of an owned Character's pending-review queue
@@ -2779,18 +2846,12 @@ enum CharacterFragmentFamily<'a> {
     Unproven,
 }
 
-/// The one `nexus_legacy.family` value that names the Character fragment family
-/// (`memory_provider/legacy.rs`, `FAMILY_CHARACTER_FRAGMENTS`). Any other family
-/// names another Nexus family, so it is not Character-fragment origin.
-const CHARACTER_FRAGMENT_FAMILY: &str = "character_memory_fragments";
-
 /// Classify one provider record from its own retained metadata.
 ///
 /// Only an actual Character-fragment producer marker counts as the record's own
-/// origin claim: the legacy bridge's exact `family` identity, or the review
-/// pipeline's `pending_id`. A bare `fragment_id`, an arbitrary `family` (e.g. the
-/// unrelated `memory_long_term` family) or any `kind`/provenance claim is not
-/// Character-fragment origin.
+/// origin claim: the review pipeline's `pending_id`. A bare `fragment_id`, an
+/// arbitrary `family` (e.g. the unrelated `memory_long_term` family) or any
+/// `kind`/provenance claim is not Character-fragment origin.
 fn character_fragment_family(record: &Value) -> CharacterFragmentFamily<'_> {
     if record["kind"].as_str() != Some("fact") {
         return CharacterFragmentFamily::Unproven;
@@ -2802,10 +2863,9 @@ fn character_fragment_family(record: &Value) -> CharacterFragmentFamily<'_> {
     {
         return CharacterFragmentFamily::Fragment(session_id);
     }
-    let names_origin = origin["family"].as_str() == Some(CHARACTER_FRAGMENT_FAMILY)
-        || origin["pending_id"]
-            .as_str()
-            .is_some_and(|pending_id| !pending_id.is_empty());
+    let names_origin = origin["pending_id"]
+        .as_str()
+        .is_some_and(|pending_id| !pending_id.is_empty());
     if names_origin {
         CharacterFragmentFamily::Damaged
     } else {
@@ -2970,30 +3030,14 @@ impl CoreService {
     /// Delete one of the principal's pending reviews; a missing row is `404`
     /// and mutates nothing.
     ///
-    /// Served through the pinned `MemoryPort`. A local binding adopts the row
-    /// under the bridge's deterministic id and consumes it in the same guarded
-    /// transaction, so the legacy table stays write-idle, the id can never
-    /// resurface through the bridge, and a dismissal can never leave an adopted
-    /// pending row behind (NXM-5 Task 2 fix round 1, finding F4). A nonlocal
-    /// binding serves no projection: a candidate it really holds under that
-    /// shaped id is an ordinary provider candidate, dismissed through the
-    /// standard revision check only after its subject and retained pending
+    /// Served through the pinned `MemoryPort`: the row is looked up among the
+    /// principal's pending candidates and dismissed through the standard
+    /// revision-checked op only after its subject and retained pending
     /// identity match this bearer (I-000197).
     ///
-    /// A row that belongs to another Creator keeps the retained
-    /// `pending_review` `ForbiddenReason` on a local binding: the provider
-    /// cannot see it, so the ownership re-read that distinguishes `403` from
-    /// `404` is the legacy table's — read-only, exactly as before the reroute
-    /// (fix round 1, finding F2). A nonlocal miss is the selected provider's
-    /// own not-found answer; the legacy table is never read for it (Task 4
-    /// fix 2, finding F3).
-    ///
     /// # Errors
-    /// [`CoreError::NotFound`] when the row is absent,
-    /// [`CoreError::ForbiddenReason`] when it belongs to another Creator,
-    /// [`CoreError::Forbidden`] under read-only core access, and the retained
-    /// `database_error` internal when the ownership re-read fails
-    /// (NXM-5 QC1-F3).
+    /// [`CoreError::NotFound`] when the row is absent and
+    /// [`CoreError::Forbidden`] under read-only core access.
     pub async fn delete_pending_review(
         &self,
         principal: &Principal,
@@ -3001,18 +3045,6 @@ impl CoreService {
     ) -> CoreResult<DeletePendingReviewResponse> {
         self.verify_principal(principal)?;
         let memory = self.creator_memory_writer(principal).await?;
-        let candidate_id = pending_review_candidate_id(&pending_id);
-        let pending = pending_now(&memory, &candidate_id).await?;
-        let dismissed = pending
-            && memory
-                .dismiss_provider_candidate(&candidate_id, &pending_id)
-                .await?;
-        if dismissed {
-            return Ok(DeletePendingReviewResponse {
-                success: true,
-                pending_id,
-            });
-        }
         if let Some(row) = memory
             .pending_rows()
             .await?
@@ -3020,8 +3052,11 @@ impl CoreService {
             .find(|row| row.pending_id == pending_id)
         {
             if memory
-                .dismiss_native(&row.candidate_id, row.revision)
+                .dismiss_provider_candidate(&row.candidate_id, &pending_id)
                 .await?
+                || memory
+                    .dismiss_native(&row.candidate_id, row.revision)
+                    .await?
             {
                 return Ok(DeletePendingReviewResponse {
                     success: true,
@@ -3029,47 +3064,15 @@ impl CoreService {
                 });
             }
         }
-        Err(self.pending_review_refusal(principal, &pending_id).await?)
+        Err(self.pending_review_refusal(&pending_id))
     }
 
-    /// The retained refusal for a dismissal that found nothing to consume: a
-    /// row another Creator owns is the `pending_review` `ForbiddenReason`, an
-    /// absent or already-consumed row the `NotFound` it always was. The
-    /// ownership re-read is the same read-only legacy lookup the pre-reroute
-    /// handler performed, so its failure keeps the pre-reroute
-    /// `database_error` mapping instead of masquerading as an absence
-    /// (NXM-5 QC1-F3).
-    ///
-    /// Called for a **local** binding only: a nonlocal dismissal derives its
-    /// miss from the selected provider and never reads the legacy table (§5).
-    async fn pending_review_refusal(
-        &self,
-        principal: &Principal,
-        pending_id: &str,
-    ) -> CoreResult<CoreError> {
-        let owner: Option<String> =
-            sqlx::query_scalar("SELECT creator_id FROM memory_pending_review WHERE pending_id = ?")
-                .bind(pending_id)
-                .fetch_optional(&self.inner.pool)
-                .await
-                .map_err(|e| {
-                    internal_err(
-                        "database_error",
-                        format!("failed to lookup pending review: {e}"),
-                    )
-                })?;
-        Ok(match owner {
-            Some(owner) if owner != principal.creator_id() => CoreError::ForbiddenReason {
-                resource: "pending_review".to_string(),
-                reason: format!(
-                    "pending review '{pending_id}' does not belong to creator '{}'",
-                    principal.creator_id()
-                ),
-            },
-            _ => CoreError::NotFound {
-                resource: format!("pending review '{pending_id}' not found"),
-            },
-        })
+    /// The retained refusal for a dismissal that found nothing to consume: an
+    /// absent or already-consumed row is the `NotFound` it always was.
+    fn pending_review_refusal(&self, pending_id: &str) -> CoreError {
+        CoreError::NotFound {
+            resource: format!("pending review '{pending_id}' not found"),
+        }
     }
 
     /// List the principal's memory fragments with optional keyword/world

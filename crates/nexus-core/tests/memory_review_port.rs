@@ -504,39 +504,63 @@ async fn creator_promote_writes_a_provider_record_and_leaves_the_legacy_queue_al
 // Character's own `fact` fragment (R4-F2); and its retained cache invalidation
 // survives a retry after a failed attempt (R4-F3).
 
-fn soul_narrative_cache_record(
-    character_id: &str,
-    binding_id: Option<&str>,
-) -> nexus_local_db::CharacterSoulNarrativeRecord {
-    nexus_local_db::CharacterSoulNarrativeRecord {
-        character_id: character_id.to_string(),
-        actor_world_binding_id: binding_id.map(str::to_string),
-        narrative: Some("cached".to_string()),
-        generated_at: Some("2026-01-01T00:00:00Z".to_string()),
-        fragment_count_at_generation: 0,
-        max_fragment_created_at_at_generation: None,
-        distinct_keyword_count_cache: 0,
-        stats_fingerprint: None,
-        created_at: "2026-01-01T00:00:00Z".to_string(),
-        updated_at: "2026-01-01T00:00:00Z".to_string(),
+/// Seed the Character's narrative cache document with one entry per scope.
+async fn seed_soul_narrative_cache(env: &Env, character_id: &str, scopes: &[Option<&str>]) {
+    let pool = db_pool(env).await;
+    let entry = serde_json::json!({
+        "narrative": "cached",
+        "generated_at": "2026-01-01T00:00:00Z",
+        "fragment_count_at_generation": 0,
+        "max_fragment_created_at_at_generation": null,
+    });
+    let mut entries = serde_json::Map::new();
+    for scope in scopes {
+        let key = scope.map_or_else(|| "shared".to_string(), |scope| format!("scoped:{scope}"));
+        entries.insert(key, entry.clone());
     }
+    let document = serde_json::json!({
+        "format": "json",
+        "body": serde_json::Value::Object(entries).to_string(),
+    })
+    .to_string();
+    sqlx::query(
+        "INSERT INTO memory_profiles \
+         (space_id, subject_id, profile_kind, document_json, updated_by, revision, created_at, updated_at) \
+         VALUES ('spc_local_default', ?, 'soul_narrative', ?, ?, 1, \
+                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(legacy_character_subject_id(character_id))
+    .bind(document)
+    .bind(CREATOR)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
 }
 
 /// The Character's cached SOUL narrative scopes, ordered so one assertion can
 /// name the whole set.
 async fn soul_narrative_scopes(env: &Env, character_id: &str) -> Vec<Option<String>> {
     let pool = db_pool(env).await;
-    let mut scopes: Vec<Option<String>> = sqlx::query_as(
-        "SELECT actor_world_binding_id FROM character_soul_narratives WHERE character_id = ?",
+    let body: Option<String> = sqlx::query_scalar(
+        "SELECT json_extract(document_json, '$.body') FROM memory_profiles \
+         WHERE subject_id = ? AND profile_kind = 'soul_narrative'",
     )
-    .bind(character_id)
-    .fetch_all(&pool)
+    .bind(legacy_character_subject_id(character_id))
+    .fetch_optional(&pool)
     .await
-    .unwrap()
-    .into_iter()
-    .map(|row: (Option<String>,)| row.0)
-    .collect();
+    .unwrap();
     pool.close().await;
+    let Some(body) = body else {
+        return Vec::new();
+    };
+    let document: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    let mut scopes: Vec<Option<String>> = document
+        .as_object()
+        .into_iter()
+        .flat_map(|map| map.keys())
+        .map(|key| key.strip_prefix("scoped:").map(str::to_string))
+        .collect();
     scopes.sort();
     scopes
 }
@@ -812,21 +836,12 @@ async fn promotion_retry_finishes_an_interrupted_cache_invalidation() {
         .as_str()
         .to_string();
 
-    let pool = db_pool(&env).await;
-    for binding in [
-        None,
-        Some(binding_id.as_str()),
-        Some(unrelated_binding.as_str()),
-    ] {
-        nexus_local_db::upsert_character_soul_narrative(
-            &pool,
-            CREATOR,
-            &soul_narrative_cache_record(&character_id, binding),
-        )
-        .await
-        .unwrap();
-    }
-    pool.close().await;
+    seed_soul_narrative_cache(
+        &env,
+        &character_id,
+        &[None, Some(binding_id.as_str()), Some(unrelated_binding.as_str())],
+    )
+    .await;
     let mut stale = vec![
         None,
         Some(binding_id.clone()),

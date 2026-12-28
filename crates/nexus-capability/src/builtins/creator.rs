@@ -13,8 +13,15 @@ use nexus_contracts::local::orchestration::{
     CreatorReadMemoryOutput, CreatorWriteBriefInput, CreatorWriteBriefOutput,
     CreatorWriteMemoryInput, CreatorWriteMemoryOutput,
 };
+use nexus_creator_memory::mindcore::MindcoreMemoryPort;
 use serde_json::Value;
+use spoke_operations::{MemoryPort, SpokeResult};
 use std::sync::Arc;
+
+/// The provider subject id the Creator bearer uses.
+fn creator_memory_subject_id(creator_id: &str) -> String {
+    format!("sbj_legacy_creator_{creator_id}")
+}
 
 /// Backed by `Arc<SqlitePool>` and injected into all three creator capabilities.
 /// Follows the `KbExtractWork::with_pool` injection pattern.
@@ -107,6 +114,44 @@ impl CreatorCapabilityStore {
         "default".to_string()
     }
 
+    /// Open the MindCore memory port for one Creator workspace and ensure its
+    /// subject.
+    async fn memory_port(
+        &self,
+        creator_id: &str,
+    ) -> Result<(MindcoreMemoryPort, spoke_schemas::Principal), CapabilityError> {
+        let root = self
+            .pool
+            .connect_options()
+            .get_filename()
+            .parent()
+            .map_or_else(|| std::path::PathBuf::from("."), std::path::Path::to_path_buf)
+            .join(nexus_creator_memory::journal::FILES_DIR);
+        let port = MindcoreMemoryPort::open(self.pool.as_ref().clone(), creator_id, root, true)
+            .await
+            .map_err(|e| CapabilityError::Internal(format!("memory port open: {e}")))?;
+        let principal: spoke_schemas::Principal = serde_json::from_value(serde_json::json!({
+            "principal_id": creator_id,
+            "extensions": {},
+        }))
+        .map_err(|e| CapabilityError::Internal(format!("memory principal: {e}")))?;
+        let subject_id = creator_memory_subject_id(creator_id);
+        let ensure: spoke_schemas::MemorySubjectsEnsureRequest =
+            serde_json::from_value(serde_json::json!({
+                "space_id": port.space_id(),
+                "subject_id": subject_id,
+                "kind": { "ns": "nexus_creator", "id": creator_id },
+            }))
+            .map_err(|e| CapabilityError::Internal(format!("memory ensure subject: {e}")))?;
+        match port.ensure_subject(&principal, ensure).await {
+            SpokeResult::Ok(_) => Ok((port, principal)),
+            SpokeResult::Reject(reject) => Err(CapabilityError::Internal(format!(
+                "memory ensure subject: {}",
+                reject.message
+            ))),
+        }
+    }
+
     /// Read memory fragments for a creator with optional keyword filter.
     ///
     /// Returns the count of matching fragments.
@@ -120,11 +165,50 @@ impl CreatorCapabilityStore {
         keyword: Option<&str>,
         limit: u32,
     ) -> Result<u32, CapabilityError> {
-        let count = nexus_local_db::count_fragments(self.pool.as_ref(), creator_id, keyword)
-            .await
-            .map_err(|e| CapabilityError::Internal(format!("read_memory: {e}")))?;
-
         let _ = limit;
+        let (port, principal) = self.memory_port(creator_id).await?;
+        let subject_id = creator_memory_subject_id(creator_id);
+        let mut cursor: Option<String> = None;
+        let mut count: u32 = 0;
+        loop {
+            let request: spoke_schemas::MemoryRecordsListRequest =
+                serde_json::from_value(serde_json::json!({
+                    "space_id": port.space_id(),
+                    "subject_id": subject_id,
+                    "selection": { "mode": "shared_only" },
+                    "kinds": ["fact"],
+                    "limit": port.page_size().get(),
+                    "cursor": cursor,
+                }))
+                .map_err(|e| CapabilityError::Internal(format!("read_memory: {e}")))?;
+            let body = match port.list_records(&principal, request).await {
+                SpokeResult::Ok(response) => serde_json::to_value(response)
+                    .map_err(|e| CapabilityError::Internal(format!("read_memory: {e}")))?,
+                SpokeResult::Reject(reject) => {
+                    return Err(CapabilityError::Internal(format!(
+                        "read_memory: {}",
+                        reject.message
+                    )));
+                }
+            };
+            for record in body["records"].as_array().into_iter().flatten() {
+                let matches = keyword.is_none_or(|keyword| {
+                    record["content"]["structured"]["nexus_legacy"]["keywords"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .any(|value| value.eq_ignore_ascii_case(keyword))
+                });
+                if matches {
+                    count = count.saturating_add(1);
+                }
+            }
+            match body["next_cursor"].as_str() {
+                Some(next) => cursor = Some(next.to_string()),
+                None => break,
+            }
+        }
         Ok(count)
     }
 
@@ -142,29 +226,44 @@ impl CreatorCapabilityStore {
         keywords: &[String],
         source_session_id: Option<&str>,
     ) -> Result<String, CapabilityError> {
-        let fragment_id = format!("frag_{}", generate_ulid());
-
-        let keywords_json = serde_json::to_string(keywords)
-            .map_err(|e| CapabilityError::Internal(format!("serialize keywords: {e}")))?;
-
+        let (port, principal) = self.memory_port(creator_id).await?;
+        let subject_id = creator_memory_subject_id(creator_id);
         let now = chrono::Utc::now().to_rfc3339();
-
-        let fragment = nexus_local_db::MemoryFragmentRecord {
-            fragment_id: fragment_id.clone(),
-            session_id: source_session_id.unwrap_or("standalone").to_string(),
-            creator_id: creator_id.to_string(),
-            keywords: keywords_json,
-            summary: content.to_string(),
-            created_at: now,
-            ttl: None,
-            world_id: None, // V1.81: standalone writes have no world context
-        };
-
-        nexus_local_db::create_fragment(self.pool.as_ref(), &fragment)
-            .await
+        let fragment_id = format!("frag_{}", generate_ulid());
+        let request: spoke_schemas::MemoryRecordsCreateRequest =
+            serde_json::from_value(serde_json::json!({
+                "space_id": port.space_id(),
+                "subject_id": subject_id,
+                "kind": "fact",
+                "content": {
+                    "text": content,
+                    "structured": { "nexus_legacy": {
+                        "session_id": source_session_id.unwrap_or("standalone"),
+                        "keywords": keywords,
+                        "created_at": now,
+                    }},
+                },
+                "scope": { "visibility": "shared" },
+                "source_context_ids": [],
+                "idempotency_key": format!("capwrite:{fragment_id}"),
+            }))
             .map_err(|e| CapabilityError::Internal(format!("write_memory: {e}")))?;
-
-        Ok(fragment_id)
+        let body = match port.create_record(&principal, request).await {
+            SpokeResult::Ok(response) => serde_json::to_value(response)
+                .map_err(|e| CapabilityError::Internal(format!("write_memory: {e}")))?,
+            SpokeResult::Reject(reject) => {
+                return Err(CapabilityError::Internal(format!(
+                    "write_memory: {}",
+                    reject.message
+                )));
+            }
+        };
+        body.pointer("/result/record_id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                CapabilityError::Internal("write_memory: response carries no record_id".to_string())
+            })
     }
 
     /// Enqueue a prompt for later consumption.
@@ -683,10 +782,11 @@ mod tests {
     #[tokio::test]
     async fn write_memory_with_store_uses_world_id_none() {
         let (_dir, pool) = fresh_pool().await;
-        let store = Arc::new(CreatorCapabilityStore::new(pool.clone()));
-        let cap = CreatorWriteMemory::with_store(store);
+        let store = Arc::new(CreatorCapabilityStore::new(pool));
+        let write_cap = CreatorWriteMemory::with_store(store.clone());
+        let read_cap = CreatorReadMemory::with_store(store);
 
-        let out = cap
+        let out = write_cap
             .run(serde_json::json!({
                 "content": "standalone memory with no world context",
                 "keywords": ["standalone"],
@@ -701,13 +801,13 @@ mod tests {
             "expected real fragment ID, got: {fragment_id}"
         );
 
-        let list = nexus_local_db::list_fragments(&pool, "ctr_noworld")
+        let read_out = read_cap
+            .run(serde_json::json!({"_creator_id": "ctr_noworld"}))
             .await
             .unwrap();
-        assert_eq!(list.len(), 1);
         assert_eq!(
-            list[0].world_id, None,
-            "standalone write_memory must use world_id: None"
+            read_out["count"], 1,
+            "standalone write_memory stores one shared fragment"
         );
     }
 
@@ -751,23 +851,17 @@ mod tests {
     async fn read_memory_with_store_returns_count() {
         let (_dir, pool) = fresh_pool().await;
         let store = Arc::new(CreatorCapabilityStore::new(pool));
+        let write_cap = CreatorWriteMemory::with_store(store.clone());
         let cap = CreatorReadMemory::with_store(store);
 
-        nexus_local_db::create_fragment(
-            cap.store.as_ref().unwrap().pool.as_ref(),
-            &nexus_local_db::MemoryFragmentRecord {
-                fragment_id: "frag_test_1".to_string(),
-                session_id: "sess_test".to_string(),
-                creator_id: "ctr_test".to_string(),
-                keywords: "[\"alpha\"]".to_string(),
-                summary: "Test fragment".to_string(),
-                created_at: "2026-05-30T00:00:00Z".to_string(),
-                ttl: None,
-                world_id: None,
-            },
-        )
-        .await
-        .unwrap();
+        write_cap
+            .run(serde_json::json!({
+                "content": "Test fragment",
+                "keywords": ["alpha"],
+                "_creator_id": "ctr_test"
+            }))
+            .await
+            .unwrap();
 
         let out = cap
             .run(serde_json::json!({"_creator_id": "ctr_test"}))
@@ -780,40 +874,26 @@ mod tests {
     async fn read_memory_with_keyword_filter() {
         let (_dir, pool) = fresh_pool().await;
         let store = Arc::new(CreatorCapabilityStore::new(pool));
+        let write_cap = CreatorWriteMemory::with_store(store.clone());
         let cap = CreatorReadMemory::with_store(store);
 
-        let p = cap.store.as_ref().unwrap().pool.as_ref();
-        nexus_local_db::create_fragment(
-            p,
-            &nexus_local_db::MemoryFragmentRecord {
-                fragment_id: "frag_1".to_string(),
-                session_id: "sess_test".to_string(),
-                creator_id: "ctr_test".to_string(),
-                keywords: "[\"alpha\"]".to_string(),
-                summary: "Alpha fragment".to_string(),
-                created_at: "2026-05-30T00:00:00Z".to_string(),
-                ttl: None,
-                world_id: None,
-            },
-        )
-        .await
-        .unwrap();
+        write_cap
+            .run(serde_json::json!({
+                "content": "Alpha fragment",
+                "keywords": ["alpha"],
+                "_creator_id": "ctr_test"
+            }))
+            .await
+            .unwrap();
 
-        nexus_local_db::create_fragment(
-            p,
-            &nexus_local_db::MemoryFragmentRecord {
-                fragment_id: "frag_2".to_string(),
-                session_id: "sess_test".to_string(),
-                creator_id: "ctr_test".to_string(),
-                keywords: "[\"beta\"]".to_string(),
-                summary: "Beta fragment".to_string(),
-                created_at: "2026-05-30T00:00:00Z".to_string(),
-                ttl: None,
-                world_id: None,
-            },
-        )
-        .await
-        .unwrap();
+        write_cap
+            .run(serde_json::json!({
+                "content": "Beta fragment",
+                "keywords": ["beta"],
+                "_creator_id": "ctr_test"
+            }))
+            .await
+            .unwrap();
 
         let out = cap
             .run(serde_json::json!({"_creator_id": "ctr_test", "keyword": "alpha"}))

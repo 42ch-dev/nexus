@@ -12,12 +12,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
+use mindcore_base::boundary::CallerId;
 use mindcore_base::ids::SpaceId;
-use mindcore_base::ir::{MemoryProfileRow, MemoryRepository};
+use mindcore_base::ir::{
+    MemoryGrantRow, MemoryProfileRow, MemoryRepository, MemorySpaceRow,
+};
 use mindcore_runtime::spoke::{content_digest, MemoryAdapter, MemoryStage, Tx};
 use mindcore_sqlite::SqliteMemoryRepository;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Map, Number, Value};
 use spoke_operations::{MemoryPort, SpokeReject, SpokeRejectCode, SpokeResult};
 use spoke_schemas::*;
 use sqlx::SqlitePool;
@@ -193,42 +196,65 @@ impl MindcoreMemoryPort {
         MAX_PAGE_SIZE_BOUND
     }
 
-    /// §7.0.6 provisioning: `INSERT OR IGNORE` the local space row and the
-    /// creator's `admin` grant, keyed on their deterministic ids.
+    /// §7.0.6 provisioning: ensure the local space row and the creator's
+    /// `admin` grant exist, keyed on their deterministic ids.
     async fn provision(&self, creator_id: &str) -> Result<(), MemoryError> {
         let at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
         let grant_id = format!("grt_bootstrap_{creator_id}");
-        let provision_error = |error: sqlx::Error| {
+        let provision_error = |error: &dyn std::fmt::Display| {
             MemoryError::Journal(format!("memory provision: {error}"))
         };
         let mut tx = nexus_local_db::begin_immediate(&self.pool)
             .await
-            .map_err(|error| MemoryError::Journal(format!("memory provision: {error}")))?;
-        sqlx::query(
-            "INSERT OR IGNORE INTO memory_spaces \
-             (space_id, display_name, authority_host_id, authority_generation, status, revision, created_at) \
-             VALUES (?, ?, ?, 1, 'active', 1, ?)",
-        )
-        .bind(LOCAL_SPACE_ID)
-        .bind(DEFAULT_SPACE_DISPLAY_NAME)
-        .bind(LOCAL_AUTHORITY_HOST_ID)
-        .bind(&at)
-        .execute(&mut *tx)
-        .await
-        .map_err(provision_error)?;
-        sqlx::query(
-            "INSERT OR IGNORE INTO memory_grants \
-             (grant_id, space_id, subject_id, principal_id, capabilities_json, context_ids_json, \
-              shared_access, expires_at, revoked_at, revision, created_at) \
-             VALUES (?, ?, NULL, ?, '[\"admin\"]', '[]', 0, NULL, NULL, 1, ?)",
-        )
-        .bind(&grant_id)
-        .bind(LOCAL_SPACE_ID)
-        .bind(creator_id)
-        .bind(&at)
-        .execute(&mut *tx)
-        .await
-        .map_err(provision_error)?;
+            .map_err(|error| provision_error(&error))?;
+        let space = SpaceId::new(LOCAL_SPACE_ID);
+        let repository = SqliteMemoryRepository;
+        if repository
+            .space(&mut tx, &space)
+            .await
+            .map_err(|error| provision_error(&error))?
+            .is_none()
+        {
+            let row = MemorySpaceRow {
+                space_id: space.clone(),
+                display_name: Some(DEFAULT_SPACE_DISPLAY_NAME.to_string()),
+                authority_host_id: LOCAL_AUTHORITY_HOST_ID.to_string(),
+                authority_generation: 1,
+                status: "active".to_string(),
+                revision: Number::from(1),
+                created_at: at.clone(),
+                pending_receipts: 0,
+            };
+            repository
+                .insert_space(&mut tx, &row)
+                .await
+                .map_err(|error| provision_error(&error))?;
+        }
+        if repository
+            .grant(&mut tx, &space, &grant_id)
+            .await
+            .map_err(|error| provision_error(&error))?
+            .is_none()
+        {
+            let row = MemoryGrantRow {
+                grant_id: grant_id.clone(),
+                space_id: space,
+                subject_id: None,
+                principal_id: CallerId::new(creator_id),
+                capabilities: vec!["admin".to_string()],
+                context_ids: Vec::new(),
+                shared_access: false,
+                expires_at: None,
+                revoked_at: None,
+                revision: Number::from(1),
+                created_at: at,
+                extensions: Map::new(),
+            };
+            repository
+                .insert_grant(&mut tx, &row)
+                .await
+                .map_err(|error| provision_error(&error))?;
+        }
         tx.commit()
             .await
             .map_err(|error| MemoryError::Journal(format!("memory provision commit: {error}")))
@@ -238,47 +264,79 @@ impl MindcoreMemoryPort {
     /// file publication from the crash-consistent disk state, then settle the
     /// intent and its pending receipt.
     async fn recover_journal(&self) {
-        let rows: Result<Vec<(String, String)>, sqlx::Error> = sqlx::query_as(
-            "SELECT receipt_id, targets_json FROM memory_journal \
-             WHERE space_id = ? AND state <> 'applied' \
-             ORDER BY CASE state WHEN 'quarantined' THEN 1 ELSE 0 END, seq LIMIT ?",
-        )
-        .bind(LOCAL_SPACE_ID)
-        .bind(RECOVERY_BOUND)
-        .fetch_all(&self.pool)
-        .await;
-        let rows = match rows {
-            Ok(rows) => rows,
+        let space = SpaceId::new(LOCAL_SPACE_ID.to_string());
+        let repository = SqliteMemoryRepository;
+        let mut tx = match nexus_local_db::begin_immediate(&self.pool).await {
+            Ok(tx) => tx,
             Err(error) => {
                 tracing::warn!(?error, "memory journal recovery scan skipped");
                 return;
             }
         };
-        let space = SpaceId::new(LOCAL_SPACE_ID.to_string());
-        for (receipt_id, targets_json) in rows {
-            let targets: Vec<Value> = match serde_json::from_str(&targets_json) {
-                Ok(targets) => targets,
+        let unsettled = match repository
+            .has_unsettled_intent_in_space(&mut tx, &space)
+            .await
+        {
+            Ok(unsettled) => unsettled,
+            Err(error) => {
+                tracing::warn!(?error, "memory journal recovery scan skipped");
+                return;
+            }
+        };
+        if !unsettled {
+            return;
+        }
+        let receipts = match repository.receipt_summaries(&mut tx, &space).await {
+            Ok(receipts) => receipts,
+            Err(error) => {
+                tracing::warn!(?error, "memory journal recovery scan skipped");
+                return;
+            }
+        };
+        let mut intents = Vec::new();
+        for receipt in receipts
+            .into_iter()
+            .filter(|receipt| receipt.status == "pending")
+        {
+            match repository
+                .journal_by_receipt(&mut tx, &receipt.receipt_id)
+                .await
+            {
+                Ok(Some(intent)) if intent.state != "applied" => intents.push(intent),
+                Ok(_) => {}
                 Err(error) => {
-                    tracing::warn!(%receipt_id, ?error, "memory journal targets unreadable");
-                    continue;
+                    tracing::warn!(%receipt.receipt_id, ?error, "memory journal intent unreadable");
                 }
-            };
-            if let Err(error) = self.publisher.recover(&receipt_id, &targets).await {
-                tracing::warn!(%receipt_id, %error, "memory journal recovery skipped");
+            }
+        }
+        drop(tx);
+        intents.sort_by_key(|intent| (intent.state == "quarantined", intent.seq));
+        intents.truncate(usize::try_from(RECOVERY_BOUND).unwrap_or(usize::MAX));
+        for intent in intents {
+            if let Err(error) = self
+                .publisher
+                .recover(&intent.receipt_id, &intent.targets)
+                .await
+            {
+                tracing::warn!(%intent.receipt_id, %error, "memory journal recovery skipped");
                 continue;
             }
             let settled = async {
                 let mut tx = nexus_local_db::begin_immediate(&self.pool)
                     .await
                     .map_err(|error| error.to_string())?;
-                match self.adapter.settle_journal(&mut tx, &space, &receipt_id).await {
+                match self
+                    .adapter
+                    .settle_journal(&mut tx, &space, &intent.receipt_id)
+                    .await
+                {
                     SpokeResult::Ok(_) => tx.commit().await.map_err(|error| error.to_string()),
                     SpokeResult::Reject(reject) => Err(reject.message),
                 }
             }
             .await;
             if let Err(error) = settled {
-                tracing::warn!(%receipt_id, %error, "memory journal settle skipped");
+                tracing::warn!(%intent.receipt_id, %error, "memory journal settle skipped");
             }
         }
     }
