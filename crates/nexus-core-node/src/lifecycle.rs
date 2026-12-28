@@ -2582,7 +2582,6 @@ mod tests {
         assert_eq!(err.http_status, Some(404));
         assert_eq!(err.message, "provider missing-provider not registered");
 
-        let session_id = uuid::Uuid::new_v4();
         let err = port
             .call(ProviderCall {
                 deadline_ms: 1_000,
@@ -2590,16 +2589,12 @@ mod tests {
                 operation_id: None,
                 payload: serde_json::Map::new(),
                 request_id: "r-execute".to_string(),
-                session_id: Some(session_id.to_string()),
+                session_id: None,
             })
             .await
-            .expect_err("execute reports the Base internal error");
-        assert_eq!(err.code, CoreErrorCode::Internal);
-        assert_eq!(err.http_status, Some(500));
-        assert_eq!(
-            err.message,
-            format!("internal host error: no provider mapped for session {session_id}")
-        );
+            .expect_err("execute without a session id is invalid input");
+        assert_eq!(err.code, CoreErrorCode::InvalidInput);
+        assert_eq!(err.http_status, Some(400));
 
         let err = port
             .next("op-missing".to_string(), 16, 4096)
@@ -2616,23 +2611,62 @@ mod tests {
     struct FixedHostRuntime {
         config: AgentHostConfig,
         catalog: nexus_core::host::discovery::ProviderCatalog,
+        sessions: std::sync::Mutex<Vec<nexus_core::host::types::HostSession>>,
     }
 
     #[async_trait::async_trait]
     impl HostRuntime for FixedHostRuntime {
         async fn create_session(
             &self,
-            _request: nexus_core::host::types::CreateSessionRequest,
+            request: nexus_core::host::types::CreateSessionRequest,
         ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostSession> {
-            Err(HostError::internal("unused"))
+            let session = nexus_core::host::types::HostSession {
+                id: nexus_core::host::types::HostSessionId::new(),
+                provider_id: request.provider_id,
+                state: nexus_core::host::types::SessionState::Ready,
+                created_at: Default::default(),
+                active_op_id: None,
+                active_op_ids: Vec::new(),
+                negotiated_capabilities: nexus_core::host::types::CapabilityDescriptor::acp_full(),
+                owner: request.owner,
+                process_identity: None,
+            };
+            self.sessions
+                .lock()
+                .expect("sessions")
+                .push(session.clone());
+            Ok(session)
         }
 
         async fn exec(
             &self,
-            _session_id: nexus_core::host::types::HostSessionId,
-            _op: nexus_core::host::types::HostOperation,
+            session_id: nexus_core::host::types::HostSessionId,
+            op: nexus_core::host::types::HostOperation,
         ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostEventStream> {
-            Err(HostError::internal("unused"))
+            let op_id = match &op {
+                nexus_core::host::types::HostOperation::Prompt { op_id, .. }
+                | nexus_core::host::types::HostOperation::SetModel { op_id, .. } => op_id.clone(),
+                nexus_core::host::types::HostOperation::SetMode { .. } => {
+                    nexus_core::host::types::HostOperationId::new()
+                }
+            };
+            let events = vec![
+                Ok(nexus_core::host::types::HostEvent::MessageDelta(
+                    nexus_core::host::types::TextDeltaEvent {
+                        session_id: session_id.to_string(),
+                        op_id: op_id.to_string(),
+                        text: "transformed:probe".to_string(),
+                    },
+                )),
+                Ok(nexus_core::host::types::HostEvent::OpFinished(
+                    nexus_core::host::types::OperationFinishedEvent {
+                        session_id: session_id.to_string(),
+                        op_id: op_id.to_string(),
+                        reason: nexus_core::host::types::FinishReason::EndTurn,
+                    },
+                )),
+            ];
+            Ok(Box::pin(futures_util::stream::iter(events)))
         }
 
         async fn cancel(
@@ -2667,7 +2701,7 @@ mod tests {
             &self,
         ) -> nexus_core::host::types::HostResult<Vec<nexus_core::host::types::HostSession>>
         {
-            Ok(Vec::new())
+            Ok(self.sessions.lock().expect("sessions").clone())
         }
 
         async fn provider_catalog(
@@ -2756,7 +2790,11 @@ mod tests {
                 },
             }],
         };
-        let runtime = Arc::new(FixedHostRuntime { config, catalog });
+        let runtime = Arc::new(FixedHostRuntime {
+            config,
+            catalog,
+            sessions: std::sync::Mutex::new(Vec::new()),
+        });
         let slot = HostRuntimeSlot::new(runtime);
         let port: Arc<dyn ProviderPort> = Arc::new(HostProviderPort::new(slot.clone()));
         let handle = Arc::new(core.attach_host_slot(slot, port.clone()).expect("attach"));
@@ -2792,5 +2830,174 @@ mod tests {
             !provider_ready_for_catalog(false).await,
             "a selected provider whose catalog health is unavailable is not ready"
         );
+    }
+
+    #[tokio::test]
+    async fn no_js_provider_port_launch_execute_next_streams_text_and_terminal() {
+        use crate::wire_fixture::seed_wire_home;
+        use nexus_contracts::generated::core::provider_event_batch::{
+            NexusProviderHostEvent, ProviderEventBatchEventsItemOpFinishedReason,
+        };
+        use nexus_contracts::provider_call::ProviderCallMethod;
+        use nexus_contracts::ProviderCall;
+        use nexus_core::host::discovery::ProviderCatalog;
+        use nexus_core::host::types::{
+            CapabilityDescriptor, DiscoverySource, HostContentBlock, HostOperation,
+            HostOperationId, LaunchStrategy, ProtocolKind, ProviderConfig, ProviderHealth,
+            ProviderId, TrustLevel,
+        };
+        use tempfile::tempdir;
+
+        let _seams = forcing::seam_lock::acquire().await;
+        let dir = tempdir().expect("tempdir");
+        seed_wire_home(dir.path()).await;
+        let core = Arc::new(
+            CoreService::open(CoreOpenOptions {
+                user_home: dir.path().to_path_buf(),
+                access: CoreAccess::EngineOwner,
+                memory: None,
+            })
+            .await
+            .expect("open core"),
+        );
+        let provider_id = ProviderId::new("mock-acp");
+        let config = AgentHostConfig {
+            providers: vec![ProviderConfig {
+                id: "mock-acp".to_string(),
+                protocol: "acp".to_string(),
+                command: Some("/bin/true".to_string()),
+                args: Vec::new(),
+                env: std::collections::HashMap::new(),
+                enabled: true,
+            }],
+            ..AgentHostConfig::default()
+        };
+        let catalog = ProviderCatalog {
+            entries: vec![ProviderCatalogEntry {
+                provider_id: provider_id.clone(),
+                display_name: "mock-acp".to_string(),
+                protocol_kind: ProtocolKind::Acp,
+                launch: LaunchStrategy::Acp {
+                    command: "/bin/true".to_string(),
+                    args: Vec::new(),
+                    env: std::collections::HashMap::new(),
+                },
+                source: DiscoverySource::Config,
+                trust: TrustLevel::Explicit,
+                capabilities: CapabilityDescriptor::acp_full(),
+                health: ProviderHealth {
+                    provider_id,
+                    available: true,
+                    latency_ms: None,
+                    message: None,
+                },
+            }],
+        };
+        let runtime = Arc::new(FixedHostRuntime {
+            config,
+            catalog,
+            sessions: std::sync::Mutex::new(Vec::new()),
+        });
+        let slot = HostRuntimeSlot::new(runtime);
+        let port: Arc<dyn ProviderPort> = Arc::new(HostProviderPort::new(slot.clone()));
+        let handle = Arc::new(core.attach_host_slot(slot, port.clone()).expect("attach"));
+        let state = Arc::new(EnvState::new());
+        *state.core.lock().expect("core") = Some(core.clone());
+        *state.host.lock().expect("host") = Some(handle);
+        *state.provider_port.lock().expect("port") = Some(port.clone());
+
+        let mut launch_payload = serde_json::Map::new();
+        launch_payload.insert(
+            "provider_id".into(),
+            serde_json::Value::String("mock-acp".into()),
+        );
+        launch_payload.insert(
+            "cwd".into(),
+            serde_json::Value::String(dir.path().to_string_lossy().into_owned()),
+        );
+        launch_payload.insert("mcp_servers".into(), serde_json::Value::Array(Vec::new()));
+        launch_payload.insert(
+            "owner".into(),
+            serde_json::to_value(SessionOwner {
+                creator_id: "ctr_test".into(),
+                workspace_root: dir.path().to_path_buf(),
+                orchestration_run_id: None,
+            })
+            .expect("owner"),
+        );
+        let launch = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Launch,
+                operation_id: None,
+                payload: launch_payload,
+                request_id: "r-launch".to_string(),
+                session_id: None,
+            })
+            .await
+            .expect("launch succeeds");
+        assert!(launch.ok);
+        let session_id = launch.session_id.expect("launch returns session id");
+
+        let op_id = HostOperationId::new();
+        let op_str = op_id.to_string();
+        let payload = serde_json::to_value(HostOperation::Prompt {
+            op_id: op_id.clone(),
+            content: vec![HostContentBlock::Text {
+                text: "probe".to_string(),
+            }],
+            permission_scope: None,
+        })
+        .expect("prompt payload")
+        .as_object()
+        .expect("payload object")
+        .clone();
+        let execute = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Execute,
+                operation_id: None,
+                payload,
+                request_id: "r-execute".to_string(),
+                session_id: Some(session_id.clone()),
+            })
+            .await
+            .expect("execute succeeds");
+        assert!(execute.ok);
+        assert_eq!(execute.session_id.as_deref(), Some(session_id.as_str()));
+        assert_eq!(execute.operation_id.as_deref(), Some(op_str.as_str()));
+
+        let batch = port
+            .next(op_str.clone(), 16, 4096)
+            .await
+            .expect("next streams the operation events");
+        assert!(!batch.has_more);
+        assert_eq!(batch.events.len(), 2);
+        assert!(matches!(
+            &batch.events[0],
+            NexusProviderHostEvent::MessageDelta { text, op_id, .. }
+                if text == "transformed:probe" && op_id == &op_str
+        ));
+        assert!(matches!(
+            &batch.events[1],
+            NexusProviderHostEvent::OpFinished { reason, op_id, .. }
+                if *reason == ProviderEventBatchEventsItemOpFinishedReason::EndTurn
+                    && op_id == &op_str
+        ));
+        assert_eq!(
+            batch
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    NexusProviderHostEvent::OpFinished { .. }
+                        | NexusProviderHostEvent::OpFailed { .. }
+                ))
+                .count(),
+            1,
+            "exactly one terminal event"
+        );
+
+        let _ = close_core(state.clone()).await;
     }
 }

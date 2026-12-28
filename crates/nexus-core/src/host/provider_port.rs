@@ -2,15 +2,17 @@
 //! used when no JS provider callbacks were installed.
 //!
 //! Matches the pre-replacement `ProviderPortAdapter` wire behavior: probe,
-//! launch, cancel and shutdown delegate to the current runtime in the shared
-//! [`HostRuntimeSlot`] (so a reload is followed), while execute reports the
-//! retained `internal` `no provider mapped for session <uuid>` error because
-//! the raw lane maps no provider for a session.
+//! launch, execute, cancel and shutdown delegate to the current runtime in the
+//! shared [`HostRuntimeSlot`] (so a reload is followed). Execute parses the
+//! operation from the payload, runs it through [`HostRuntime::exec`], and
+//! registers the returned stream in a [`ProviderEventReader`] keyed by the
+//! operation id so `next` streams the wire events through exactly one terminal.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use futures_util::StreamExt;
 use nexus_contracts::provider_call::ProviderCallMethod;
 use nexus_contracts::{
     CoreError, CoreErrorCode, ProviderCall, ProviderEventBatch, ProviderReply, ProviderReplyHealth,
@@ -19,8 +21,8 @@ use nexus_provider_ports::{ProviderPort, ProviderResult};
 use uuid::Uuid;
 
 use super::types::{
-    CreateSessionRequest, HostError, HostOperationId, HostSessionId, LaunchSpec, ProbeRequest,
-    ProviderHealth, ProviderId,
+    CreateSessionRequest, HostEvent, HostEventStream, HostOperation, HostOperationId,
+    HostSessionId, LaunchSpec, ProbeRequest, ProviderHealth, ProviderId,
 };
 use super::{host_error_to_core_error, HostRuntimeSlot, ProviderEventReader};
 
@@ -122,15 +124,68 @@ impl HostProviderPort {
         })
     }
 
-    fn call_execute(request: &ProviderCall) -> ProviderResult<ProviderReply> {
+    async fn call_execute(&self, request: ProviderCall) -> ProviderResult<ProviderReply> {
         let session_raw = request
             .session_id
             .as_deref()
             .ok_or_else(|| invalid_input("execute requires session_id"))?;
         let session_id = parse_session_id(session_raw)?;
-        Err(host_error_to_core_error(&HostError::internal(format!(
-            "no provider mapped for session {session_id}"
-        ))))
+        let op: HostOperation = serde_json::from_value(serde_json::Value::Object(request.payload))
+            .map_err(|e| invalid_input(format!("execute payload: {e}")))?;
+        let control = !matches!(&op, HostOperation::Prompt { .. });
+        let op_id = match &op {
+            HostOperation::Prompt { op_id, .. } | HostOperation::SetModel { op_id, .. } => {
+                Some(op_id.clone())
+            }
+            HostOperation::SetMode { .. } => None,
+        };
+        let runtime = self.runtime.current();
+        let stream = runtime
+            .exec(session_id.clone(), op)
+            .await
+            .map_err(|err| host_error_to_core_error(&err))?;
+        let op_id = match op_id {
+            Some(op_id) => op_id,
+            None => runtime
+                .list_sessions()
+                .await
+                .map_err(|err| host_error_to_core_error(&err))?
+                .into_iter()
+                .find(|session| session.id == session_id)
+                .and_then(|session| session.active_op_id)
+                .ok_or_else(|| internal_error("control operation has no active host identity"))?,
+        };
+        let stream = if control {
+            let wire_id = op_id.to_string();
+            Box::pin(stream.map(move |event| {
+                event.map(|mut event| {
+                    match &mut event {
+                        HostEvent::OpStarted(event) => event.op_id.clone_from(&wire_id),
+                        HostEvent::OpFinished(event) => event.op_id.clone_from(&wire_id),
+                        HostEvent::OpFailed(event) => event.op_id.clone_from(&wire_id),
+                        _ => {}
+                    }
+                    event
+                })
+            })) as HostEventStream
+        } else {
+            stream
+        };
+        self.operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                op_id.to_string(),
+                Arc::new(ProviderEventReader::new(stream)),
+            );
+        Ok(ProviderReply {
+            request_id: request.request_id,
+            ok: true,
+            operation_id: Some(op_id.to_string()),
+            session_id: Some(session_id.to_string()),
+            health: None,
+            error: None,
+        })
     }
 
     async fn call_cancel(&self, request: ProviderCall) -> ProviderResult<ProviderReply> {
@@ -224,13 +279,22 @@ fn invalid_input(message: impl Into<String>) -> CoreError {
     }
 }
 
+fn internal_error(message: impl Into<String>) -> CoreError {
+    CoreError {
+        code: CoreErrorCode::Internal,
+        message: message.into(),
+        details: serde_json::Map::default(),
+        http_status: Some(500),
+    }
+}
+
 #[async_trait]
 impl ProviderPort for HostProviderPort {
     async fn call(&self, request: ProviderCall) -> ProviderResult<ProviderReply> {
         match request.method {
             ProviderCallMethod::Probe => self.call_probe(request).await,
             ProviderCallMethod::Launch => self.call_launch(request).await,
-            ProviderCallMethod::Execute => Self::call_execute(&request),
+            ProviderCallMethod::Execute => self.call_execute(request).await,
             ProviderCallMethod::Cancel => self.call_cancel(request).await,
             ProviderCallMethod::Shutdown => self.call_shutdown(request).await,
         }
@@ -270,11 +334,14 @@ mod tests {
     use super::*;
     use crate::host::discovery::ProviderCatalog;
     use crate::host::types::{
-        AgentHostConfig, CapabilityDescriptor, DiscoverySource, HostEventStream, HostHealth,
-        HostOperation, HostResult, HostSession, LaunchStrategy, ProtocolKind, ProviderCatalogEntry,
-        SessionOwner, SessionState, TrustLevel,
+        AgentHostConfig, CapabilityDescriptor, DiscoverySource, FinishReason, HostContentBlock,
+        HostHealth, HostResult, HostSession, LaunchStrategy, OperationFinishedEvent, ProtocolKind,
+        ProviderCatalogEntry, SessionOwner, SessionState, TextDeltaEvent, TrustLevel,
     };
     use crate::host::HostRuntime;
+    use nexus_contracts::generated::core::provider_event_batch::{
+        NexusProviderHostEvent, ProviderEventBatchEventsItemOpFinishedReason,
+    };
 
     const PROVIDER: &str = "mock-acp";
 
@@ -342,10 +409,35 @@ mod tests {
 
         async fn exec(
             &self,
-            _session_id: HostSessionId,
-            _op: HostOperation,
+            session_id: HostSessionId,
+            op: HostOperation,
         ) -> HostResult<HostEventStream> {
-            Err(HostError::internal("not used"))
+            let op_id = match &op {
+                HostOperation::Prompt { op_id, .. } | HostOperation::SetModel { op_id, .. } => {
+                    op_id.clone()
+                }
+                HostOperation::SetMode { .. } => self
+                    .sessions
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .iter()
+                    .find(|session| session.id == session_id)
+                    .and_then(|session| session.active_op_id.clone())
+                    .unwrap_or_default(),
+            };
+            let events = vec![
+                Ok(HostEvent::MessageDelta(TextDeltaEvent {
+                    session_id: session_id.to_string(),
+                    op_id: op_id.to_string(),
+                    text: "transformed:probe".to_string(),
+                })),
+                Ok(HostEvent::OpFinished(OperationFinishedEvent {
+                    session_id: session_id.to_string(),
+                    op_id: op_id.to_string(),
+                    reason: FinishReason::EndTurn,
+                })),
+            ];
+            Ok(Box::pin(futures_util::stream::iter(events)))
         }
 
         async fn cancel(&self, _op_id: HostOperationId) -> HostResult<()> {
@@ -477,28 +569,88 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_reports_internal_no_provider_mapped() {
+    async fn raw_lane_launch_execute_next_streams_text_and_one_end_turn_terminal() {
         let runtime = Arc::new(FakeRuntime::new());
         let port = port(runtime);
-        let session_id = Uuid::new_v4();
-        let err = port
+        let launch = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Launch,
+                operation_id: None,
+                payload: launch_payload(PROVIDER),
+                request_id: "r-launch".to_string(),
+                session_id: None,
+            })
+            .await
+            .expect("launch succeeds");
+        assert!(launch.ok);
+        let session_id = launch.session_id.expect("launch returns session id");
+
+        let op_id = HostOperationId::new();
+        let payload = serde_json::to_value(HostOperation::Prompt {
+            op_id: op_id.clone(),
+            content: vec![HostContentBlock::Text {
+                text: "probe".to_string(),
+            }],
+            permission_scope: None,
+        })
+        .expect("prompt payload")
+        .as_object()
+        .expect("payload object")
+        .clone();
+        let execute = port
             .call(ProviderCall {
                 deadline_ms: 1_000,
                 method: ProviderCallMethod::Execute,
                 operation_id: None,
-                payload: serde_json::Map::new(),
+                payload,
                 request_id: "r-exec".to_string(),
-                session_id: Some(session_id.to_string()),
+                session_id: Some(session_id.clone()),
             })
             .await
-            .expect_err("execute must fail");
-        assert_eq!(err.code, CoreErrorCode::Internal);
-        assert_eq!(err.http_status, Some(500));
-        assert_eq!(
-            err.message,
-            format!("internal host error: no provider mapped for session {session_id}")
-        );
+            .expect("execute succeeds");
+        assert!(execute.ok);
+        assert_eq!(execute.session_id.as_deref(), Some(session_id.as_str()));
+        let op_str = op_id.to_string();
+        assert_eq!(execute.operation_id.as_deref(), Some(op_str.as_str()));
 
+        let batch = port
+            .next(op_str.clone(), 16, 4096)
+            .await
+            .expect("next streams the operation events");
+        assert!(!batch.has_more, "terminal batch reports no more events");
+        assert_eq!(batch.events.len(), 2);
+        assert!(matches!(
+            &batch.events[0],
+            NexusProviderHostEvent::MessageDelta { text, op_id, .. }
+                if text == "transformed:probe" && op_id == &op_str
+        ));
+        assert!(matches!(
+            &batch.events[1],
+            NexusProviderHostEvent::OpFinished { reason, op_id, .. }
+                if *reason == ProviderEventBatchEventsItemOpFinishedReason::EndTurn
+                    && op_id == &op_str
+        ));
+        assert_eq!(
+            batch
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    NexusProviderHostEvent::OpFinished { .. }
+                        | NexusProviderHostEvent::OpFailed { .. }
+                ))
+                .count(),
+            1,
+            "exactly one terminal event: {:?}",
+            batch.events
+        );
+    }
+
+    #[tokio::test]
+    async fn execute_rejects_missing_session_and_invalid_payload() {
+        let runtime = Arc::new(FakeRuntime::new());
+        let port = port(runtime);
         let missing = port
             .call(ProviderCall {
                 deadline_ms: 1_000,
@@ -512,6 +664,34 @@ mod tests {
             .expect_err("missing session id is invalid input");
         assert_eq!(missing.code, CoreErrorCode::InvalidInput);
         assert_eq!(missing.http_status, Some(400));
+
+        let malformed = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Execute,
+                operation_id: None,
+                payload: serde_json::Map::new(),
+                request_id: "r-exec-malformed".to_string(),
+                session_id: Some(Uuid::new_v4().to_string()),
+            })
+            .await
+            .expect_err("invalid operation payload is invalid input");
+        assert_eq!(malformed.code, CoreErrorCode::InvalidInput);
+        assert_eq!(malformed.http_status, Some(400));
+
+        let bad_session = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Execute,
+                operation_id: None,
+                payload: serde_json::Map::new(),
+                request_id: "r-exec-bad-session".to_string(),
+                session_id: Some("not-a-uuid".to_string()),
+            })
+            .await
+            .expect_err("malformed session id is invalid input");
+        assert_eq!(bad_session.code, CoreErrorCode::InvalidInput);
+        assert_eq!(bad_session.http_status, Some(400));
     }
 
     #[tokio::test]
