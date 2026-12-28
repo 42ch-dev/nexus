@@ -114,14 +114,6 @@ async fn db_pool(env: &Env) -> SqlitePool {
     common::plain_pool(&db_path).await
 }
 
-async fn count_rows(pool: &SqlitePool, sql: &str) -> i64 {
-    let (count,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    count
-}
-
 /// One provider candidate row as the store holds it: `(status, capture
 /// context)`.
 async fn provider_candidate(
@@ -215,20 +207,6 @@ async fn binding_local_promote_is_coerced_to_a_fact_fragment() {
         candidate,
         Some(("consumed".to_string(), Some(binding_id.clone()))),
         "the capture lands on the provider and the drain consumes it"
-    );
-    assert_eq!(
-        count_rows(
-            &pool,
-            "SELECT COUNT(*) FROM character_memory_pending_review"
-        )
-        .await,
-        0,
-        "the legacy pending table stays write-idle (D6)"
-    );
-    assert_eq!(
-        count_rows(&pool, "SELECT COUNT(*) FROM character_memory_fragments").await,
-        0,
-        "the review writes provider records, not legacy fragments"
     );
     pool.close().await;
 
@@ -441,16 +419,6 @@ async fn creator_promote_writes_a_provider_record_and_leaves_the_legacy_queue_al
         status,
         Some("consumed".to_string()),
         "the Creator candidate is consumed in shared placement"
-    );
-    assert_eq!(
-        count_rows(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        0,
-        "the legacy pending table stays write-idle (D6)"
-    );
-    assert_eq!(
-        count_rows(&pool, "SELECT COUNT(*) FROM memory_fragments").await,
-        0,
-        "a promotion is not a fragment"
     );
     let (kind, content): (String, String) = sqlx::query_as(
         "SELECT kind, content_json FROM memory_records WHERE kind = 'nexus.story_summary'",

@@ -11,9 +11,6 @@ async fn all_migrations_apply_to_fresh_db() {
         "acp_tool_audit_log",
         "acp_sessions",
         "local_identities",
-        "soul_meta",
-        "memory_pending_review",
-        "memory_fragments",
         "peer_hosts",
     ] {
         // SAFETY: test-only — queries sqlite_master to verify migration table existence.
@@ -83,6 +80,145 @@ async fn migrations_are_idempotent() {
         version_before, version_after,
         "db_schema_version changed on a no-op re-run"
     );
+}
+
+use std::collections::BTreeSet;
+
+fn migration_sql() -> Vec<String> {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "sql"))
+        .collect();
+    paths.sort();
+    paths
+        .iter()
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect()
+}
+
+fn is_memory_table(name: &str) -> bool {
+    ["memory", "soul", "review"]
+        .iter()
+        .any(|stem| name.contains(stem))
+        && !name.ends_with("_new")
+        && !name.ends_with("_tombstone")
+}
+
+enum SchemaOp {
+    Create(String),
+    Drop(String),
+    Rename(String, String),
+}
+
+fn schema_ops(file: &str) -> Vec<SchemaOp> {
+    let mut ops = Vec::new();
+    for line in file.lines() {
+        let code = line.split("--").next().unwrap_or("");
+        let tokens: Vec<String> = code
+            .split_whitespace()
+            .map(|token| {
+                token
+                    .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .to_ascii_lowercase()
+            })
+            .filter(|token| !token.is_empty())
+            .collect();
+        let mut i = 0;
+        while i + 1 < tokens.len() {
+            if (tokens[i] == "create" || tokens[i] == "drop") && tokens[i + 1] == "table" {
+                let mut j = i + 2;
+                while j < tokens.len()
+                    && matches!(tokens[j].as_str(), "if" | "not" | "exists")
+                {
+                    j += 1;
+                }
+                if let Some(name) = tokens.get(j) {
+                    if tokens[i] == "create" {
+                        ops.push(SchemaOp::Create(name.clone()));
+                    } else {
+                        ops.push(SchemaOp::Drop(name.clone()));
+                    }
+                    i = j + 1;
+                    continue;
+                }
+            } else if tokens[i] == "alter"
+                && tokens[i + 1] == "table"
+                && i + 4 < tokens.len()
+                && tokens[i + 3] == "rename"
+                && tokens[i + 4] == "to"
+            {
+                if let Some(new_name) = tokens.get(i + 5) {
+                    ops.push(SchemaOp::Rename(tokens[i + 2].clone(), new_name.clone()));
+                    i += 6;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+    ops
+}
+
+/// Replays the migrations' schema statements and returns the memory tables ever
+/// created alongside the ones still live after the last migration.
+fn memory_table_cohorts(sql: &[String]) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut created = BTreeSet::new();
+    let mut live = BTreeSet::new();
+    for file in sql {
+        for op in schema_ops(file) {
+            match op {
+                SchemaOp::Create(name) => {
+                    if is_memory_table(&name) {
+                        created.insert(name.clone());
+                    }
+                    live.insert(name);
+                }
+                SchemaOp::Drop(name) => {
+                    live.remove(&name);
+                }
+                SchemaOp::Rename(old, new) => {
+                    live.remove(&old);
+                    live.insert(new);
+                }
+            }
+        }
+    }
+    let surviving = live.into_iter().filter(|name| is_memory_table(name)).collect();
+    (created, surviving)
+}
+
+#[tokio::test]
+async fn memory_table_cohorts_match_migrations() {
+    let sql = migration_sql();
+    let (created, shared) = memory_table_cohorts(&sql);
+    let dropped: BTreeSet<String> = created.difference(&shared).cloned().collect();
+    assert_eq!(
+        dropped.len(),
+        10,
+        "expected ten retired memory tables in the drop migration"
+    );
+    assert_eq!(shared.len(), 10, "expected ten surviving shared memory tables");
+
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    let pool = nexus_local_db::init_pool(tmp.path()).await.unwrap();
+    // SAFETY: test-only — schema snapshot of live table names.
+    let rows: Vec<(String,)> =
+        sqlx::query_as("SELECT name FROM sqlite_master WHERE type='table'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let tables: BTreeSet<String> = rows.into_iter().map(|(name,)| name).collect();
+    for table in &dropped {
+        assert!(
+            !tables.contains(table),
+            "retired memory table still exists: {table}"
+        );
+    }
+    for table in &shared {
+        assert!(tables.contains(table), "shared memory table missing: {table}");
+    }
 }
 
 /// ADR K1 §3.1–§3.2: the User `KnowledgeStore` and reference registry are

@@ -349,12 +349,6 @@ async fn promotion_is_revision_checked_atomic_and_cache_scoped() {
         .expect_err("re-promotion must conflict");
     assert_conflict(err, "character_fragment_already_shared");
 
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_fragments").await,
-        0
-    );
-    pool.close().await;
     let nexus_root = nexus_home_layout::nexus_root_from_home(&env.user_home);
     let creator_dir = MemoryBearerRef::Creator(CREATOR).long_term_memory_dir(&nexus_root);
     assert!(
@@ -423,29 +417,6 @@ async fn review_both_arms_share_classification_and_isolate_storage() {
     assert_eq!(char_out.dropped, 1);
 
     let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        0,
-        "the Creator legacy queue is write-idle"
-    );
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM character_memory_pending_review"
-        )
-        .await,
-        0,
-        "the Character legacy queue is write-idle"
-    );
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_fragments").await,
-        0,
-        "a review writes provider records, not legacy fragments"
-    );
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM character_memory_fragments").await,
-        0
-    );
     let creator_subject = legacy::creator_subject_id(CREATOR);
     let character_subject = legacy::character_subject_id(&chr);
     for subject in [creator_subject.as_str(), character_subject.as_str()] {
@@ -1168,11 +1139,6 @@ async fn retained_creator_review_drain_is_bounded_and_keeps_remaining_rows() {
         i64::try_from(DRAIN_TOTAL).unwrap(),
         "a refused review must not advance the queue"
     );
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_fragments").await,
-        0,
-        "a refused review must not fragment"
-    );
     pool.close().await;
 
     let first = core
@@ -1229,11 +1195,6 @@ async fn retained_creator_review_drain_is_bounded_and_keeps_remaining_rows() {
     assert_eq!(third.promoted + third.fragmented + third.dropped, 0);
 
     let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        0,
-        "the legacy queue stays write-idle"
-    );
     assert_eq!(
         count_where(
             &pool,
@@ -1666,20 +1627,6 @@ async fn retained_character_review_batch_is_bounded_and_reports_remaining() {
     assert_eq!(
         count_where(
             &pool,
-            "SELECT COUNT(*) FROM character_memory_pending_review"
-        )
-        .await,
-        0,
-        "the legacy queue stays write-idle"
-    );
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM character_memory_fragments").await,
-        0,
-        "dropped digests create no fragments"
-    );
-    assert_eq!(
-        count_where(
-            &pool,
             "SELECT COUNT(*) FROM memory_candidates WHERE status = 'pending'"
         )
         .await,
@@ -2091,103 +2038,6 @@ async fn candidate_status_by_id(env: &Env, candidate_id: &str) -> Option<String>
     status
 }
 
-/// Seed `count` Creator pending rows whose `created_at` sorts by row index, in
-/// one statement (a fixture past the former 10_000-row scan cap).
-async fn seed_creator_pending_past_former_cap(env: &Env, count: i64) {
-    let pool = plain_pool(env).await;
-    sqlx::query(
-        "WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM seq WHERE i + 1 < ?)
-         INSERT INTO memory_pending_review
-             (pending_id, session_id, creator_id, world_id, task_kind, raw_digest, created_at)
-         SELECT printf('pending_cap_%06d', i), printf('sess_cap_%06d', i), ?, NULL, 'research', ?,
-                printf('2026-01-01T00:00:00.%06dZ', i)
-         FROM seq",
-    )
-    .bind(count)
-    .bind(CREATOR)
-    .bind(FRAGMENT_DIGEST)
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
-}
-
-/// Seed `count` Character-shared pending rows in one statement.
-async fn seed_character_pending_past_former_cap(env: &Env, count: i64) {
-    let pool = plain_pool(env).await;
-    sqlx::query(
-        "WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM seq WHERE i + 1 < ?)
-         INSERT INTO character_memory_pending_review
-             (pending_id, session_id, character_id, actor_world_binding_id, task_kind, raw_digest,
-              created_at)
-         SELECT printf('pending_chr_%06d', i), printf('sess_chr_%06d', i), ?, NULL, 'research', ?,
-                printf('2026-01-01T00:00:00.%06dZ', i)
-         FROM seq",
-    )
-    .bind(count)
-    .bind(&env.character_id)
-    .bind(FRAGMENT_DIGEST)
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
-}
-
-/// Seed `count` Character-shared pending rows at one whole-second `created_at`
-/// plus one row a fractional second later — the value SQLite's TEXT order ranks
-/// *below* every `Z` row while the parsed instant ranks it first.
-async fn seed_character_pending_mixed_formats(env: &Env, count: i64) {
-    let pool = plain_pool(env).await;
-    sqlx::query(
-        "WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM seq WHERE i + 1 < ?)
-         INSERT INTO character_memory_pending_review
-             (pending_id, session_id, character_id, actor_world_binding_id, task_kind, raw_digest,
-              created_at)
-         SELECT printf('cpending_z_%02d', i), printf('csess_z_%02d', i), ?, NULL, 'research',
-                'tiny', '2026-02-01T00:00:00Z'
-         FROM seq",
-    )
-    .bind(count)
-    .bind(&env.character_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO character_memory_pending_review
-             (pending_id, session_id, character_id, actor_world_binding_id, task_kind, raw_digest,
-              created_at)
-         VALUES ('cpending_frac', 'csess_frac', ?, NULL, 'research', 'tiny',
-                 '2026-02-01T00:00:00.900Z')",
-    )
-    .bind(&env.character_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
-}
-
-/// Seed `count` Creator fragments; only the last one carries `kw_past_cap`.
-async fn seed_creator_fragments_past_former_cap(env: &Env, count: i64) {
-    let pool = plain_pool(env).await;
-    sqlx::query(
-        "WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM seq WHERE i + 1 < ?)
-         INSERT INTO memory_fragments
-             (fragment_id, session_id, creator_id, keywords, summary, created_at, ttl, world_id)
-         SELECT printf('frag_cap_%06d', i), printf('sess_fcap_%06d', i), ?,
-                CASE WHEN i + 1 = ? THEN '[\"kw_past_cap\"]' ELSE '[\"kw_other\"]' END,
-                printf('Seeded fragment %06d.', i),
-                printf('2026-01-01T00:00:00.%06dZ', i), NULL, NULL
-         FROM seq",
-    )
-    .bind(count)
-    .bind(CREATOR)
-    .bind(count)
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
-}
-
 #[tokio::test]
 async fn dismissed_creator_digest_is_never_classified_by_the_review_drain() {
     let env = seed_env().await;
@@ -2234,11 +2084,6 @@ async fn dismissed_creator_digest_is_never_classified_by_the_review_drain() {
         provider_fact_bodies(&pool, &legacy::creator_subject_id(CREATOR)).await,
         vec![FRAGMENT_DIGEST.to_string()],
         "only the kept digest is classified"
-    );
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        0,
-        "the drain writes no legacy row"
     );
     pool.close().await;
 }
@@ -2288,15 +2133,6 @@ async fn dismissed_character_digest_is_never_classified_by_the_review_drain() {
         provider_fact_bodies(&pool, &legacy::character_subject_id(&chr)).await,
         vec![FRAGMENT_DIGEST.to_string()],
         "only the kept digest is classified"
-    );
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM character_memory_pending_review"
-        )
-        .await,
-        0,
-        "the captures wrote no legacy row at all; both rows are provider candidates"
     );
     pool.close().await;
 }
@@ -2507,26 +2343,6 @@ async fn read_only_core_serves_memory_reads_and_refuses_the_write() {
 // R2-F2: a read-only open projects the legacy rows of a bearer no writer ever
 // ensured, and answers the space's absence when nothing was ever provisioned.
 
-/// Seed one Character pending row bound to `binding_id`.
-async fn seed_character_pending_binding(env: &Env, pending_id: &str, binding_id: &str) {
-    let pool = plain_pool(env).await;
-    sqlx::query(
-        "INSERT INTO character_memory_pending_review
-             (pending_id, session_id, character_id, actor_world_binding_id, task_kind, raw_digest,
-              created_at)
-         VALUES (?, ?, ?, ?, 'research', ?, '2026-01-01T00:00:01Z')",
-    )
-    .bind(pending_id)
-    .bind(format!("sess_{pending_id}"))
-    .bind(&env.character_id)
-    .bind(binding_id)
-    .bind(FRAGMENT_DIGEST)
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
-}
-
 /// Arm one of the drain's step-points.
 fn arm_review_pause(
     core: &CoreService,
@@ -2596,19 +2412,6 @@ async fn creator_dismissal_between_check_and_classification_is_reverified() {
         "a dismissed digest is never classified"
     );
     assert_eq!(reviewed.has_more, Some(false));
-
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_fragments").await,
-        0,
-        "no fragment is created from a dismissed digest"
-    );
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_pending_review").await,
-        0,
-        "the dismissal wrote no legacy row and the drain never classified it"
-    );
-    pool.close().await;
 }
 
 /// The Character arm of
@@ -2669,22 +2472,6 @@ async fn character_dismissal_between_check_and_classification_is_reverified() {
     assert_eq!(reviewed.processed, Some(0));
     assert_eq!(reviewed.fragmented, 0);
     assert_eq!(reviewed.has_more, Some(false));
-
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM character_memory_fragments").await,
-        0
-    );
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM character_memory_pending_review"
-        )
-        .await,
-        0,
-        "the capture wrote no legacy row and the dismissal consumed the provider candidate"
-    );
-    pool.close().await;
 }
 
 // tests assert the final mind-slot content against provider-seeded fixtures —
@@ -3274,14 +3061,6 @@ async fn reflection_counts_reviewed_provider_fragments() {
         .expect("creator review batch");
     assert_eq!(reviewed.fragmented, 1, "one provider `fact` fragment");
 
-    let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(&pool, "SELECT COUNT(*) FROM memory_fragments").await,
-        0,
-        "the legacy fragment table stays write-idle (D6)"
-    );
-    pool.close().await;
-
     let read = core
         .reflect_creator_soul::<MockSynth>(
             &principal,
@@ -3442,15 +3221,6 @@ async fn character_capture_is_one_provider_write_served_by_every_reader() {
     }
 
     let pool = plain_pool(&env).await;
-    assert_eq!(
-        count_where(
-            &pool,
-            "SELECT COUNT(*) FROM character_memory_pending_review"
-        )
-        .await,
-        0,
-        "the Character capture writes no legacy queue row"
-    );
     let candidates: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT status, capture_context_id FROM memory_candidates \
          WHERE subject_id = ? ORDER BY capture_context_id IS NOT NULL, capture_context_id",
