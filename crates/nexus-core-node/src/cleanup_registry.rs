@@ -130,6 +130,7 @@ fn entry_count() -> usize {
 }
 
 /// Register a timed-out LocalSet runtime thread. The handle is retained until reaped.
+#[cfg(test)]
 pub fn register_localset_thread(handle: JoinHandle<()>, state: Arc<EnvState>) {
     register_pending(handle, state, Arc::new(AtomicBool::new(false)));
 }

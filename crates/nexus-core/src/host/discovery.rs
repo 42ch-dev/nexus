@@ -11,8 +11,6 @@
 //! matching auto-discovered entry. Ordering is deterministic: config order,
 //! then PATH entries sorted by id, then registry entries sorted by id.
 
-#![allow(dead_code)] // Wired into HostHandle by the host runtime migration.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -46,13 +44,6 @@ pub fn candidate_unavailable_health(provider_id: &ProviderId, message: &str) -> 
         latency_ms: None,
         message: Some(message.to_string()),
     }
-}
-
-/// Health for a candidate that cannot be probed because no verified owner was
-/// supplied.
-#[must_use]
-pub fn unverified_owner_health(provider_id: &ProviderId) -> ProviderHealth {
-    candidate_unavailable_health(provider_id, "probe_context_unavailable")
 }
 
 // ---------------------------------------------------------------------------
@@ -93,40 +84,6 @@ pub fn validate_workspace_path(workspace_root: &Path) -> HostResult<PathBuf> {
     })?;
 
     Ok(canonical)
-}
-
-/// Validate that a config path is under the expected config directory.
-///
-/// # Errors
-///
-/// Returns `HostError::PolicyDenied` when the path escapes the config
-/// directory or cannot be resolved.
-pub fn validate_config_path(config_path: &Path, expected_config_dir: &Path) -> HostResult<PathBuf> {
-    let canonical_config = std::path::Path::canonicalize(config_path).map_err(|e| {
-        HostError::policy_denied(format!(
-            "config path cannot be resolved: {} ({})",
-            config_path.display(),
-            e
-        ))
-    })?;
-
-    let canonical_dir = std::path::Path::canonicalize(expected_config_dir).map_err(|e| {
-        HostError::policy_denied(format!(
-            "config directory cannot be resolved: {} ({})",
-            expected_config_dir.display(),
-            e
-        ))
-    })?;
-
-    if !canonical_config.starts_with(&canonical_dir) {
-        return Err(HostError::policy_denied(format!(
-            "config path '{}' escapes config directory '{}'",
-            config_path.display(),
-            expected_config_dir.display()
-        )));
-    }
-
-    Ok(canonical_config)
 }
 
 /// Validate that a candidate workspace path (e.g. a session cwd) is under a
@@ -668,9 +625,11 @@ const REGISTRY_CACHE_META_FILE: &str = "cache_meta.json";
 /// disk cache (and trigger a refresh when it is stale).
 const REGISTRY_ENTRIES_CACHE_TTL: Duration = Duration::from_secs(300);
 
-static REGISTRY_ENTRIES_CACHE: LazyLock<
-    tokio::sync::Mutex<Option<(PathBuf, Vec<ProviderCatalogEntry>, Instant)>>,
-> = LazyLock::new(|| tokio::sync::Mutex::new(None));
+type RegistryEntriesCache =
+    tokio::sync::Mutex<Option<(PathBuf, Vec<ProviderCatalogEntry>, Instant)>>;
+
+static REGISTRY_ENTRIES_CACHE: LazyLock<RegistryEntriesCache> =
+    LazyLock::new(|| tokio::sync::Mutex::new(None));
 
 fn registry_cache_dir(home: &Path) -> PathBuf {
     home.join(".nexus42").join("registry")
@@ -694,8 +653,7 @@ fn load_registry_cache(dir: &Path) -> Option<(RegistryManifest, bool)> {
     let data = std::fs::read_to_string(dir.join(REGISTRY_CACHE_FILE)).ok()?;
     let manifest: RegistryManifest = serde_json::from_str(&data).ok()?;
     let fresh = std::fs::read_to_string(dir.join(REGISTRY_CACHE_META_FILE))
-        .ok()
-        .is_some_and(|meta| registry_cache_is_fresh(&meta));
+        .is_ok_and(|meta| registry_cache_is_fresh(&meta));
     Some((manifest, fresh))
 }
 
@@ -747,8 +705,10 @@ async fn publish_refreshed_registry(home: &Path, manifest: &RegistryManifest) {
 }
 
 /// Retrieve ACP Registry candidates through the local cache and a bounded,
-/// non-fatal fetch. A missing or unreachable registry yields no registry rows
-/// rather than fabricated candidates, and failures are never cached.
+/// non-fatal fetch.
+///
+/// A missing or unreachable registry yields no registry rows rather than
+/// fabricated candidates, and failures are never cached.
 pub async fn discover_registry_entries(env: &ProbeEnv) -> Vec<ProviderCatalogEntry> {
     let now = Instant::now();
     {
@@ -771,13 +731,13 @@ pub async fn discover_registry_entries(env: &ProbeEnv) -> Vec<ProviderCatalogEnt
         }
         (registry_entries_from_manifest(&manifest), true)
     } else {
-        match fetch_registry().await {
-            Some(manifest) => {
+        fetch_registry().await.map_or_else(
+            || (Vec::new(), false),
+            |manifest| {
                 save_registry_cache(&cache_dir, &manifest);
                 (registry_entries_from_manifest(&manifest), true)
-            }
-            None => (Vec::new(), false),
-        }
+            },
+        )
     };
     if publish {
         *REGISTRY_ENTRIES_CACHE.lock().await =
@@ -798,21 +758,27 @@ pub fn registry_entries_from_manifest(manifest: &RegistryManifest) -> Vec<Provid
 
 fn registry_entry_from_agent(agent: &RegistryAgentEntry) -> ProviderCatalogEntry {
     let pid = ProviderId::new(&agent.id);
-    let (command, args, env) = if let Some(npx) = &agent.distribution.npx {
-        let mut argv = vec![npx.package.clone()];
-        if let Some(extra) = &npx.args {
-            argv.extend(extra.iter().cloned());
-        }
-        ("npx".to_string(), argv, npx.env.clone().unwrap_or_default())
-    } else if let Some(binary) = &agent.distribution.binary {
-        (
-            pick_platform_binary(binary).to_string(),
-            Vec::new(),
-            HashMap::new(),
-        )
-    } else {
-        (agent.id.clone(), Vec::new(), HashMap::new())
-    };
+    let (command, args, env) = agent.distribution.npx.as_ref().map_or_else(
+        || {
+            agent.distribution.binary.as_ref().map_or_else(
+                || (agent.id.clone(), Vec::new(), HashMap::new()),
+                |binary| {
+                    (
+                        pick_platform_binary(binary).to_string(),
+                        Vec::new(),
+                        HashMap::new(),
+                    )
+                },
+            )
+        },
+        |npx| {
+            let mut argv = vec![npx.package.clone()];
+            if let Some(extra) = &npx.args {
+                argv.extend(extra.iter().cloned());
+            }
+            ("npx".to_string(), argv, npx.env.clone().unwrap_or_default())
+        },
+    );
     ProviderCatalogEntry {
         provider_id: pid.clone(),
         display_name: agent.name.clone(),
@@ -1000,11 +966,11 @@ pub async fn discover_path_entries(
                 )
             }
             Some(Discovered::ProbeFailed(_)) => (
-                command.clone(),
+                command,
                 unavailable_health(&pid, "PATH discovery probe failed"),
             ),
             Some(Discovered::UntrustedFile(_)) => (
-                command.clone(),
+                command,
                 unavailable_health(&pid, "PATH file failed trust checks"),
             ),
             Some(Discovered::NotInstalled) | None => (
@@ -1012,7 +978,7 @@ pub async fn discover_path_entries(
                 unavailable_health(&pid, format!("{command} not found on PATH")),
             ),
             _ => (
-                command.clone(),
+                command,
                 unavailable_health(&pid, "path candidate unavailable"),
             ),
         };
@@ -1095,7 +1061,9 @@ pub fn capability_descriptor_from_probe(report: &ProbeReport) -> CapabilityDescr
 
 /// Translate honest `agents-hub` support levels into the retained descriptor.
 #[must_use]
-pub fn capability_descriptor_from_support(support: &CapabilitySupportSet) -> CapabilityDescriptor {
+pub const fn capability_descriptor_from_support(
+    support: &CapabilitySupportSet,
+) -> CapabilityDescriptor {
     CapabilityDescriptor::from_support_set(support)
 }
 
@@ -1112,7 +1080,6 @@ pub fn safe_refusal_message(refused: &Refused) -> String {
         Refusal::DescendantsAlive | Refusal::ReclaimUnverified => "cleanup unconfirmed",
         Refusal::ProbeFailed => "probe failed",
         Refusal::Unsupported | Refusal::CapabilityUnproven => "capability unsupported",
-        Refusal::UnknownRuntime | Refusal::HandleClosed => "provider unavailable",
         _ => "provider unavailable",
     }
     .to_string()
@@ -1184,18 +1151,18 @@ pub async fn probe_runtime(
             None => hub.probe_for(runtime, profile).await,
         }
     };
-    let result: Result<ProbeReport, Refused> = match tokio::time::timeout(budget, probe).await {
-        Ok(result) => result,
-        Err(_) => Err(Refused::new(Refusal::Timeout, "probe deadline elapsed")),
-    };
+    let result: Result<ProbeReport, Refused> = tokio::time::timeout(budget, probe)
+        .await
+        .unwrap_or_else(|_| Err(Refused::new(Refusal::Timeout, "probe deadline elapsed")));
     let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
-    let recorded = match binding_id {
-        Some(binding) => hub
-            .host_auth_status_for_binding(runtime, binding, profile)
-            .ok(),
-        None => hub.host_auth_status_for(runtime, profile).ok(),
-    };
+    let recorded = binding_id.map_or_else(
+        || hub.host_auth_status_for(runtime, profile).ok(),
+        |binding| {
+            hub.host_auth_status_for_binding(runtime, binding, profile)
+                .ok()
+        },
+    );
     let host_auth = recorded.unwrap_or_else(|| {
         result
             .as_ref()
@@ -1265,7 +1232,7 @@ pub fn mark_probe_context_unavailable(health: &mut ProviderHealth) {
 /// Re-export of [`TimeoutConfig`] default lookup helper for callers building
 /// probe budgets from retained config.
 #[must_use]
-pub fn probe_timeout_ms(timeouts: &TimeoutConfig) -> u64 {
+pub const fn probe_timeout_ms(timeouts: &TimeoutConfig) -> u64 {
     timeouts.initialize_ms
 }
 
@@ -1505,29 +1472,6 @@ enabled = true
     fn validate_workspace_path_rejects_nonexistent() {
         let result = validate_workspace_path(Path::new("/nonexistent/path/that/does/not/exist"));
         assert_eq!(result.unwrap_err().category(), "policy_denied");
-    }
-
-    #[test]
-    fn validate_config_path_accepts_valid() {
-        let temp_dir = tempfile::tempdir().expect("temp dir");
-        let config_dir = temp_dir.path().join("config");
-        std::fs::create_dir_all(&config_dir).expect("dir");
-        let config_file = config_dir.join("config.toml");
-        std::fs::write(&config_file, "# config").expect("write");
-        assert!(validate_config_path(&config_file, &config_dir).is_ok());
-    }
-
-    #[test]
-    fn validate_config_path_rejects_escape() {
-        let temp_dir = tempfile::tempdir().expect("temp dir");
-        let config_dir = temp_dir.path().join("config");
-        std::fs::create_dir_all(&config_dir).expect("dir");
-        let outside_file = temp_dir.path().join("secret.txt");
-        std::fs::write(&outside_file, "secret").expect("write");
-
-        let err = validate_config_path(&outside_file, &config_dir).unwrap_err();
-        assert_eq!(err.category(), "policy_denied");
-        assert!(err.to_string().contains("escapes config directory"));
     }
 
     #[test]
@@ -1930,7 +1874,7 @@ enabled = true
         match &entries[1].launch {
             LaunchStrategy::Acp { command, args, .. } => {
                 assert_eq!(command, "bin-agent");
-                assert!(args.is_empty());
+                assert_eq!(args.as_slice(), &[] as &[String]);
             }
             LaunchStrategy::NativeCli { .. } => panic!("registry entries use ACP"),
         }
@@ -1971,7 +1915,7 @@ enabled = true
         let muse_file = bin.join("muse");
         std::fs::write(&muse_file, "not executable\n").expect("write non-exec");
 
-        let env = isolated_probe_env(tmp.path(), &[bin.clone()]);
+        let env = isolated_probe_env(tmp.path(), std::slice::from_ref(&bin));
         let entries = discover_provider_catalog_with(
             &AgentHostConfig::default(),
             &env,
@@ -2002,7 +1946,7 @@ enabled = true
         match &codex.launch {
             LaunchStrategy::NativeCli { command, args, .. } => {
                 assert_eq!(command, &canonical_codex.to_string_lossy());
-                assert!(args.is_empty());
+                assert_eq!(args.as_slice(), &[] as &[String]);
             }
             LaunchStrategy::Acp { .. } => panic!("codex-native must launch natively"),
         }
@@ -2092,7 +2036,7 @@ enabled = true
                 enabled: true,
             },
         ]);
-        let env = isolated_probe_env(tmp.path(), &[bin.clone()]);
+        let env = isolated_probe_env(tmp.path(), std::slice::from_ref(&bin));
         let registry = vec![
             registry_entry("claude-native"),
             registry_entry("codex-native"),
@@ -2343,7 +2287,7 @@ enabled = true
     }
 
     #[test]
-    fn probe_owner_validation_and_unverified_owner_health() {
+    fn probe_owner_validation_and_probe_context_unavailable() {
         let tmp = tempfile::tempdir().expect("temp dir");
         let workspace = tmp.path().join("workspace");
         let creator = workspace.join("creator-a");
@@ -2351,7 +2295,7 @@ enabled = true
 
         let owner = SessionOwner {
             creator_id: "creator-a".to_string(),
-            workspace_root: creator.clone(),
+            workspace_root: creator,
             orchestration_run_id: None,
         };
         assert!(validate_probe_owner(&owner, &workspace).is_ok());
@@ -2369,13 +2313,8 @@ enabled = true
             "policy_denied"
         );
 
-        let pid = ProviderId::new("mock");
-        let health = unverified_owner_health(&pid);
-        assert!(!health.available);
-        assert_eq!(health.message.as_deref(), Some("probe_context_unavailable"));
-
         let mut existing = ProviderHealth {
-            provider_id: pid,
+            provider_id: ProviderId::new("mock"),
             available: true,
             latency_ms: Some(1),
             message: None,
@@ -2605,7 +2544,9 @@ enabled = true
         let start = Instant::now();
         assert!(registry_entries_cache_is_fresh(
             start,
-            start + REGISTRY_ENTRIES_CACHE_TTL - Duration::from_secs(1)
+            (start + REGISTRY_ENTRIES_CACHE_TTL)
+                .checked_sub(Duration::from_secs(1))
+                .expect("ttl minus one second")
         ));
         assert!(!registry_entries_cache_is_fresh(
             start,
@@ -2634,7 +2575,9 @@ enabled = true
         {
             let mut guard = REGISTRY_ENTRIES_CACHE.lock().await;
             if let Some((_, _, cached_at)) = guard.as_mut() {
-                *cached_at = Instant::now() - REGISTRY_ENTRIES_CACHE_TTL - Duration::from_secs(1);
+                *cached_at = Instant::now()
+                    .checked_sub(REGISTRY_ENTRIES_CACHE_TTL + Duration::from_secs(1))
+                    .expect("instant before ttl");
             }
         }
         let refreshed = discover_registry_entries(&env).await;

@@ -19,8 +19,6 @@
 //!   result; unconfirmed cleanup keeps the session entry retained and retryable
 //!   and never reports success.
 
-#![allow(dead_code)] // Wired into HostHandle by the host runtime migration.
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -34,6 +32,7 @@ use ::agents_hub::{
 };
 use async_trait::async_trait;
 use nexus_contracts::generated::core::ProviderHostEvent;
+#[cfg(test)]
 use nexus_contracts::{CoreCloseReport, CoreCloseReportState};
 use tokio::sync::broadcast;
 
@@ -45,21 +44,6 @@ use super::types::{
 };
 use super::wire::{WireMapError, WireTurn};
 use super::{HostRuntime, MAX_PENDING_MESSAGES_PER_OP};
-
-/// The retained result of opening a session through the runtime.
-#[derive(Debug, Clone)]
-pub(crate) struct OpenedSession {
-    /// Nexus-owned session identity bound to the agents-hub session.
-    pub(crate) session_id: HostSessionId,
-    /// Verified owner bound to this session.
-    pub(crate) owner: SessionOwner,
-    /// Canonical working directory inside the owner workspace.
-    pub(crate) cwd: PathBuf,
-    /// Retained capability descriptor translated from the open session.
-    pub(crate) capabilities: CapabilityDescriptor,
-    /// Native resume token when the driver exposes one.
-    pub(crate) resume_token: Option<String>,
-}
 
 /// Confirmed vs unconfirmed cleanup state of one session close.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +78,7 @@ impl CleanupResult {
     /// Map this result onto the retained close report shape: only a confirmed
     /// cleanup reports `closed`; an unconfirmed one reports `interrupted` with
     /// the retained session pending.
+    #[cfg(test)]
     pub(crate) fn close_report(&self) -> CoreCloseReport {
         match &self.state {
             ReclaimState::Confirmed => CoreCloseReport {
@@ -119,7 +104,7 @@ pub(crate) struct FailClosedApprovalHandler;
 #[async_trait]
 impl ApprovalHandler for FailClosedApprovalHandler {
     async fn approve(&self, _request: ApprovalRequest) -> Result<ApprovalDecision, Refused> {
-        Ok(fail_closed_decision(Ok(ApprovalDecision::DenyOnce)))
+        Ok(fail_closed_decision(&Ok(ApprovalDecision::DenyOnce)))
     }
 }
 
@@ -128,9 +113,10 @@ impl ApprovalHandler for FailClosedApprovalHandler {
 /// Only explicit deny/cancel decisions survive; a handler error, a timeout
 /// refusal, a cancel request or any allow result becomes `DenyOnce`. A missing
 /// handler is enforced by `agents-hub` itself and stays closed there.
-pub(crate) fn fail_closed_decision(result: Result<ApprovalDecision, Refused>) -> ApprovalDecision {
+pub(crate) const fn fail_closed_decision(
+    result: &Result<ApprovalDecision, Refused>,
+) -> ApprovalDecision {
     match result {
-        Ok(ApprovalDecision::DenyOnce) => ApprovalDecision::DenyOnce,
         Ok(ApprovalDecision::DenyAlways) => ApprovalDecision::DenyAlways,
         Ok(ApprovalDecision::Cancel) => ApprovalDecision::Cancel,
         _ => ApprovalDecision::DenyOnce,
@@ -141,7 +127,6 @@ pub(crate) fn fail_closed_decision(result: Result<ApprovalDecision, Refused>) ->
 struct SessionEntry {
     provider_id: ProviderId,
     owner: SessionOwner,
-    cwd: PathBuf,
     session: Arc<dyn Session>,
     capabilities: CapabilityDescriptor,
     active_ops: usize,
@@ -252,6 +237,8 @@ impl HubRuntime {
                         {
                             entry.health.message = Some("bounded probe required".to_string());
                         }
+                if let Some((_, health)) = probed.iter().find(|(id, _)| id == &entry.provider_id) {
+                        || entry.health.message.as_deref() == Some("initialize handshake succeeded")
                     }
                 }
             }
@@ -326,7 +313,7 @@ impl HubRuntime {
                     }
                 }
                 "native_cli" => {
-                    self.register_configured_native(provider.id.as_str(), command, &manifest, &env)
+                    self.register_configured_native(provider.id.as_str(), command, &manifest, &env);
                 }
                 _ => {}
             }
@@ -385,47 +372,24 @@ impl HubRuntime {
         }
     }
 
-    /// The underlying `agents-hub` hub.
-    pub(crate) fn hub(&self) -> &AgentsHub {
-        &self.hub
-    }
-
-    /// The retained product config (caps, timeouts, policy).
-    pub(crate) fn config(&self) -> &AgentHostConfig {
-        &self.config
-    }
-
     fn lock_state(&self) -> std::sync::MutexGuard<'_, RuntimeState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Number of live sessions retained by this runtime.
+    #[cfg(test)]
     pub(crate) fn session_count(&self) -> usize {
         self.lock_state().entries.len()
     }
 
     /// Whether a session is currently retained (including unconfirmed close).
+    #[cfg(test)]
     pub(crate) fn contains_session(&self, session_id: &HostSessionId) -> bool {
         self.lock_state().entries.contains_key(session_id)
     }
 
-    /// The verified owner bound to a retained session.
-    pub(crate) fn session_owner(&self, session_id: &HostSessionId) -> Option<SessionOwner> {
-        self.lock_state()
-            .entries
-            .get(session_id)
-            .map(|entry| entry.owner.clone())
-    }
-
-    /// The canonical cwd bound to a retained session.
-    pub(crate) fn session_cwd(&self, session_id: &HostSessionId) -> Option<PathBuf> {
-        self.lock_state()
-            .entries
-            .get(session_id)
-            .map(|entry| entry.cwd.clone())
-    }
-
     /// The negotiated capability descriptor of a retained session.
+    #[cfg(test)]
     pub(crate) fn session_capabilities(
         &self,
         session_id: &HostSessionId,
@@ -445,6 +409,7 @@ impl HubRuntime {
     ///
     /// Returns the mapped host refusal when the runtime handle or agentic
     /// profile binding cannot be resolved.
+    #[cfg(test)]
     pub(crate) fn negotiate_capabilities(
         &self,
         runtime: &RuntimeHandle,
@@ -465,6 +430,7 @@ impl HubRuntime {
             )));
         }
         state.opening += 1;
+        drop(state);
         Ok(OpeningGuard {
             state: Arc::clone(&self.state),
         })
@@ -510,23 +476,22 @@ impl HubRuntime {
     /// boundary, or the cwd is outside the owner workspace. Session caps,
     /// `agents-hub` open refusals and the retained session timeout are also
     /// returned as mapped [`HostError`] values.
+    #[cfg(test)]
     pub(crate) async fn open_session(
         &self,
         runtime: &RuntimeHandle,
         owner: &SessionOwner,
         cwd: &Path,
-    ) -> HostResult<OpenedSession> {
-        let (opened, _) = self
-            .open_session_row(
-                runtime,
-                ProviderId::new("agents-hub"),
-                owner,
-                cwd,
-                None,
-                &[],
-            )
-            .await?;
-        Ok(opened)
+    ) -> HostResult<HostSession> {
+        self.open_session_row(
+            runtime,
+            ProviderId::new("agents-hub"),
+            owner,
+            cwd,
+            None,
+            &[],
+        )
+        .await
     }
 
     async fn open_session_row(
@@ -537,7 +502,7 @@ impl HubRuntime {
         cwd: &Path,
         model: Option<&str>,
         mcp_servers: &[McpServerConfig],
-    ) -> HostResult<(OpenedSession, HostSession)> {
+    ) -> HostResult<HostSession> {
         let canonical_cwd = validate_session_owner(owner, cwd, self.hub.cwd())?;
         let _opening = self.reserve_opening()?;
         let mut overlay = provider_env(&self.config, &provider_id);
@@ -565,13 +530,11 @@ impl HubRuntime {
                 }
             };
         let capabilities = CapabilityDescriptor::from_capabilities(&session.capabilities());
-        let resume_token = session.resume_token();
         let session: Arc<dyn Session> = Arc::from(session);
         let session_id = HostSessionId::new();
         let entry = SessionEntry {
             provider_id: provider_id.clone(),
             owner: owner.clone(),
-            cwd: canonical_cwd.clone(),
             session,
             capabilities: capabilities.clone(),
             active_ops: 0,
@@ -579,14 +542,7 @@ impl HubRuntime {
             closing: false,
         };
         self.lock_state().entries.insert(session_id.clone(), entry);
-        let opened = OpenedSession {
-            session_id: session_id.clone(),
-            owner: owner.clone(),
-            cwd: canonical_cwd,
-            capabilities: capabilities.clone(),
-            resume_token,
-        };
-        let row = HostSession {
+        Ok(HostSession {
             id: session_id,
             provider_id,
             state: SessionState::Ready,
@@ -595,8 +551,7 @@ impl HubRuntime {
             negotiated_capabilities: capabilities,
             owner: owner.clone(),
             process_identity: None,
-        };
-        Ok((opened, row))
+        })
     }
 
     /// Run one agentic turn and collect its retained wire events.
@@ -610,6 +565,7 @@ impl HubRuntime {
     ///
     /// Returns a policy/state error when the session is unknown, closing or at
     /// its op cap.
+    #[cfg(test)]
     pub(crate) async fn run_turn(
         &self,
         session_id: &HostSessionId,
@@ -631,6 +587,7 @@ impl HubRuntime {
     ///
     /// Returns a policy/state error when the session is unknown, closing or at
     /// its op cap, or an internal error if a duplicate terminal is observed.
+    #[cfg(test)]
     pub(crate) async fn run_turn_emitting<F>(
         &self,
         session_id: &HostSessionId,
@@ -643,13 +600,15 @@ impl HubRuntime {
     {
         let (session, guard, provider_id) = self.begin_operation(session_id, op_id)?;
         run_turn_emitting_with(
-            self.broadcast.clone(),
+            TurnTarget {
+                broadcast: self.broadcast.clone(),
+                provider_id,
+                catalog: self.catalog.clone(),
+                session_id,
+                op_id,
+            },
             session,
             guard,
-            provider_id,
-            self.catalog.clone(),
-            session_id,
-            op_id,
             prompt,
             move |event| {
                 on_event(event);
@@ -792,12 +751,7 @@ impl HubRuntime {
     }
 
     #[cfg(test)]
-    fn insert_test_session(
-        &self,
-        owner: SessionOwner,
-        cwd: PathBuf,
-        session: Arc<dyn Session>,
-    ) -> HostSessionId {
+    fn insert_test_session(&self, owner: SessionOwner, session: Arc<dyn Session>) -> HostSessionId {
         let session_id = HostSessionId::new();
         let capabilities = CapabilityDescriptor::from_capabilities(&session.capabilities());
         self.lock_state().entries.insert(
@@ -805,7 +759,6 @@ impl HubRuntime {
             SessionEntry {
                 provider_id: ProviderId::new("test"),
                 owner,
-                cwd,
                 session,
                 capabilities,
                 active_ops: 0,
@@ -822,7 +775,7 @@ impl HostRuntime for HubRuntime {
     async fn create_session(&self, request: CreateSessionRequest) -> HostResult<HostSession> {
         self.ensure_provider_enabled(&request.provider_id)?;
         let runtime = self.resolve_runtime(&request.provider_id)?;
-        let (_, row) = self
+        let row = self
             .open_session_row(
                 &runtime,
                 request.provider_id,
@@ -860,13 +813,15 @@ impl HostRuntime for HubRuntime {
                 let (receiver_closed_tx, receiver_closed_rx) = tokio::sync::oneshot::channel();
                 tokio::spawn(async move {
                     let _ = run_turn_emitting_with(
-                        broadcast,
+                        TurnTarget {
+                            broadcast,
+                            provider_id,
+                            catalog,
+                            session_id: &session_id,
+                            op_id: &op_id,
+                        },
                         session,
                         guard,
-                        provider_id,
-                        catalog,
-                        &session_id,
-                        &op_id,
                         prompt,
                         move |event| match tx.try_send(Ok(event)) {
                             Ok(()) => Ok(()),
@@ -1041,14 +996,18 @@ impl Drop for ActiveOpGuard {
     }
 }
 
-async fn run_turn_emitting_with<F>(
+struct TurnTarget<'a> {
     broadcast: broadcast::Sender<ProviderHostEvent>,
-    session: Arc<dyn Session>,
-    _guard: ActiveOpGuard,
     provider_id: ProviderId,
     catalog: Arc<Mutex<discovery::ProviderCatalog>>,
-    session_id: &HostSessionId,
-    op_id: &HostOperationId,
+    session_id: &'a HostSessionId,
+    op_id: &'a HostOperationId,
+}
+
+async fn run_turn_emitting_with<F>(
+    target: TurnTarget<'_>,
+    session: Arc<dyn Session>,
+    _guard: ActiveOpGuard,
     prompt: String,
     mut on_event: F,
     mut receiver_closed: Option<tokio::sync::oneshot::Receiver<()>>,
@@ -1056,6 +1015,13 @@ async fn run_turn_emitting_with<F>(
 where
     F: FnMut(ProviderHostEvent) -> Result<(), Refused> + Send,
 {
+    let TurnTarget {
+        broadcast,
+        provider_id,
+        catalog,
+        session_id,
+        op_id,
+    } = target;
     let mut turn = WireTurn::new(session_id.to_string(), op_id.to_string());
     let mut send = |event: ProviderHostEvent| -> Result<(), Refused> {
         let _ = broadcast.send(event.clone());
@@ -1073,7 +1039,7 @@ where
         tokio::pin!(turn_future);
         tokio::select! {
             result = &mut turn_future => result,
-            _ = wait_for_receiver_closed(&mut receiver_closed) => {
+            () = wait_for_receiver_closed(&mut receiver_closed) => {
                 if session.cancel().await.is_err() {
                     let _ = session.close().await;
                 }
@@ -1161,14 +1127,13 @@ fn provider_env(config: &AgentHostConfig, provider_id: &ProviderId) -> Vec<(Stri
         .providers
         .iter()
         .find(|provider| provider.enabled && provider.provider_id() == *provider_id)
-        .map(|provider| {
+        .map_or_default(|provider| {
             provider
                 .env
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     env.sort();
     env
 }
@@ -1232,12 +1197,11 @@ pub(crate) fn session_options(cwd: &Path, config: &AgentHostConfig) -> SessionOp
 
 /// Whether a reclaim proof confirms the owned tree is gone and cleanup
 /// finished (or was never needed for a never-spawned tree).
-pub(crate) fn reclaim_confirmed(proof: &ReclaimProof) -> bool {
+pub(crate) const fn reclaim_confirmed(proof: &ReclaimProof) -> bool {
     let tree_gone = matches!(&proof.tree_exit, TreeExit::Gone | TreeExit::ZombiesOnly);
     match &proof.cleanup {
         Cleanup::Done { .. } => tree_gone,
         Cleanup::NotNeeded => proof.pgid.is_none() && matches!(&proof.tree_exit, TreeExit::Gone),
-        Cleanup::Failed { .. } => false,
         _ => false,
     }
 }
@@ -1489,28 +1453,20 @@ mod tests {
 
         async fn cancel(&self) -> Result<(), Refused> {
             self.cancelled.store(true, Ordering::SeqCst);
-            match self
-                .cancel_results
+            self.cancel_results
                 .lock()
                 .expect("cancel results")
                 .pop_front()
-            {
-                Some(result) => result,
-                None => Ok(()),
-            }
+                .unwrap_or(Ok(()))
         }
 
         async fn close(&self) -> Result<ReclaimProof, Refused> {
             self.closed.store(true, Ordering::SeqCst);
-            match self
-                .close_results
+            self.close_results
                 .lock()
                 .expect("close results")
                 .pop_front()
-            {
-                Some(result) => result,
-                None => Ok(confirmed_proof()),
-            }
+                .unwrap_or(Ok(confirmed_proof()))
         }
     }
 
@@ -1579,23 +1535,23 @@ mod tests {
         }
 
         assert!(matches!(
-            fail_closed_decision(Err(Refused::new(Refusal::Timeout, "timeout"))),
+            fail_closed_decision(&Err(Refused::new(Refusal::Timeout, "timeout"))),
             ApprovalDecision::DenyOnce
         ));
         assert!(matches!(
-            fail_closed_decision(Ok(ApprovalDecision::AllowOnce)),
+            fail_closed_decision(&Ok(ApprovalDecision::AllowOnce)),
             ApprovalDecision::DenyOnce
         ));
         assert!(matches!(
-            fail_closed_decision(Ok(ApprovalDecision::AllowAlways)),
+            fail_closed_decision(&Ok(ApprovalDecision::AllowAlways)),
             ApprovalDecision::DenyOnce
         ));
         assert!(matches!(
-            fail_closed_decision(Ok(ApprovalDecision::Cancel)),
+            fail_closed_decision(&Ok(ApprovalDecision::Cancel)),
             ApprovalDecision::Cancel
         ));
         assert!(matches!(
-            fail_closed_decision(Ok(ApprovalDecision::DenyAlways)),
+            fail_closed_decision(&Ok(ApprovalDecision::DenyAlways)),
             ApprovalDecision::DenyAlways
         ));
     }
@@ -1648,11 +1604,8 @@ mod tests {
             ],
             StopReason::EndTurn,
         );
-        let session_id = runtime.insert_test_session(
-            owner("creator-a", tmp.path()),
-            tmp.path().to_path_buf(),
-            Arc::new(session),
-        );
+        let session_id =
+            runtime.insert_test_session(owner("creator-a", tmp.path()), Arc::new(session));
         let op_id = HostOperationId::new();
 
         let events = runtime
@@ -1715,11 +1668,8 @@ mod tests {
             StopReason::EndTurn,
         )
         .with_turn_refusal(Refusal::Timeout, "deadline elapsed");
-        let session_id = runtime.insert_test_session(
-            owner("creator-a", tmp.path()),
-            tmp.path().to_path_buf(),
-            Arc::new(session),
-        );
+        let session_id =
+            runtime.insert_test_session(owner("creator-a", tmp.path()), Arc::new(session));
         let op_id = HostOperationId::new();
 
         let events = runtime
@@ -1763,11 +1713,7 @@ mod tests {
                     Ok(confirmed_proof()),
                 ]),
         );
-        let session_id = runtime.insert_test_session(
-            owner("creator-a", tmp.path()),
-            tmp.path().to_path_buf(),
-            mock.clone(),
-        );
+        let session_id = runtime.insert_test_session(owner("creator-a", tmp.path()), mock.clone());
 
         let err = runtime
             .cancel_session(&session_id)
@@ -1828,7 +1774,6 @@ mod tests {
         let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
         let supported = runtime.insert_test_session(
             owner("creator-a", tmp.path()),
-            tmp.path().to_path_buf(),
             Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn).with_set_model_supported()),
         );
         let op_id = HostOperationId::new();
@@ -1858,7 +1803,6 @@ mod tests {
 
         let unsupported = runtime.insert_test_session(
             owner("creator-a", tmp.path()),
-            tmp.path().to_path_buf(),
             Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn)),
         );
         let err = runtime
@@ -1902,8 +1846,10 @@ mod tests {
     #[tokio::test]
     async fn session_and_op_caps_are_enforced_before_provider_work() {
         let tmp = tempfile::tempdir().expect("temp dir");
-        let mut config = AgentHostConfig::default();
-        config.max_sessions = 0;
+        let config = AgentHostConfig {
+            max_sessions: 0,
+            ..AgentHostConfig::default()
+        };
         let runtime = temp_runtime(tmp.path(), config);
         let err = runtime
             .open_session(
@@ -1915,12 +1861,13 @@ mod tests {
             .expect_err("session cap must reject before open");
         assert_eq!(err.category(), "policy_denied");
 
-        let mut config = AgentHostConfig::default();
-        config.max_ops_per_session = 0;
+        let config = AgentHostConfig {
+            max_ops_per_session: 0,
+            ..AgentHostConfig::default()
+        };
         let runtime = temp_runtime(tmp.path(), config);
         let session_id = runtime.insert_test_session(
             owner("creator-a", tmp.path()),
-            tmp.path().to_path_buf(),
             Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn)),
         );
         let capabilities = runtime
@@ -2445,11 +2392,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("temp dir");
         let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
         let mock = Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn).with_hanging_turn());
-        let session_id = runtime.insert_test_session(
-            owner("creator-a", tmp.path()),
-            tmp.path().to_path_buf(),
-            mock.clone(),
-        );
+        let session_id = runtime.insert_test_session(owner("creator-a", tmp.path()), mock.clone());
         let op_id = HostOperationId::new();
         let stream = runtime
             .exec(

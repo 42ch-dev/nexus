@@ -41,11 +41,12 @@ use nexus_core::host::discovery::ProviderCatalog;
 use nexus_core::host::types::{
     AgentHostConfig, CapabilityDescriptor, CreateSessionRequest, DiscoverySource, FinishReason,
     HostError, HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
-    HostSession, HostSessionId, LaunchStrategy, OperationFailedEvent, OperationFinishedEvent,
-    ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId, SessionOwner, SessionState,
-    SessionStopReason, SessionStoppedEvent, StatusEvent, StatusLevel, TrustLevel,
+    HostSession, HostSessionId, HostStartConfig, LaunchStrategy, OperationFailedEvent,
+    OperationFinishedEvent, ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId,
+    SessionOwner, SessionState, SessionStopReason, SessionStoppedEvent, StatusEvent, StatusLevel,
+    TimeoutConfig, TrustLevel,
 };
-use nexus_core::host::{HostRuntime, ProviderEventReader};
+use nexus_core::host::{HostRuntime, HostRuntimeSlot, ProviderEventReader};
 use nexus_core::{
     ActorSessionKey, ActorSessionRegistry, ActorViewpoint, AdmittedActor, AdmittedKnowledgeContext,
     CharacterOperationSnapshot, CoreActorAdmission, CoreError, CoreService, HostHandle,
@@ -1561,7 +1562,7 @@ fn host_config_path(env: &Env) -> PathBuf {
 /// Start a native runtime the way the native open composes one — the
 /// already-started runtime an `attach_host` call must adopt rather than start
 /// again.
-async fn start_host_manager(env: &Env) -> Arc<ControlProvider> {
+fn start_host_manager(env: &Env) -> Arc<ControlProvider> {
     use nexus_core::host::discovery::{load_config_from_path, validate_workspace_path};
 
     let workspace_root = nexus_home_layout::nexus_root_from_home(&env.user_home);
@@ -1584,7 +1585,7 @@ async fn start_host_manager(env: &Env) -> Arc<ControlProvider> {
 async fn attached_host_adopts_the_supplied_manager_and_shares_owner_admission() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
-    let manager = start_host_manager(&env).await;
+    let manager = start_host_manager(&env);
     let port = CountingPort::new();
 
     let attached = core
@@ -1643,7 +1644,7 @@ async fn attached_host_adopts_the_supplied_manager_and_shares_owner_admission() 
 async fn attached_host_failed_open_releases_the_shared_admission() {
     let env = seed_env().await;
     let (core, _principal) = open_core(&env).await;
-    let manager = start_host_manager(&env).await;
+    let manager = start_host_manager(&env);
 
     let config_path = host_config_path(&env);
     std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
@@ -1666,6 +1667,75 @@ async fn attached_host_failed_open_releases_the_shared_admission() {
         .attach_host(manager.clone(), CountingPort::new())
         .expect_err("the successful attach now owns the slot");
     assert!(matches!(err, CoreError::OwnerBusy), "single owner: {err:?}");
+}
+
+/// `reload_host` never publishes the replacement runtime before the incumbent's
+/// shutdown is confirmed: concurrent readers keep observing the incumbent while
+/// reclaim is pending and after reclaim fails, and only a confirmed shutdown
+/// swaps the slot.
+#[tokio::test]
+async fn reload_host_publishes_only_after_confirmed_incumbent_shutdown() {
+    let env = seed_env().await;
+    let (core, _principal) = open_core(&env).await;
+    let incumbent = control_provider(true, 0, false);
+    let slot = HostRuntimeSlot::new(incumbent.clone());
+    let handle = core
+        .attach_host_slot(slot.clone(), CountingPort::new())
+        .expect("an attached slot is admitted");
+    let incumbent_dyn: Arc<dyn HostRuntime> = incumbent.clone();
+
+    let tmp = TempDir::new().expect("temp dir");
+    let workspace = tmp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let config_path = tmp.path().join("config.toml");
+    let start_config = |workspace_root: PathBuf, config_path: PathBuf| HostStartConfig {
+        config_path,
+        workspace_root,
+        max_sessions: 1,
+        max_ops_per_session: 1,
+        timeouts: TimeoutConfig::default(),
+        host_config: Some(AgentHostConfig::default()),
+        admitted_catalog: Some(Vec::new()),
+        probe_owner: None,
+    };
+    let first_config = start_config(workspace.clone(), config_path.clone());
+
+    incumbent.shutdown_park.store(true, Ordering::SeqCst);
+    incumbent.shutdown_fails.store(true, Ordering::SeqCst);
+    let mut reload = tokio::spawn({
+        let handle = handle.clone();
+        async move { handle.reload_host(first_config).await }
+    });
+    wait_until(
+        || incumbent.shutdown_started.load(Ordering::SeqCst),
+        "incumbent shutdown to start",
+    )
+    .await;
+    assert!(
+        Arc::ptr_eq(&slot.current(), &incumbent_dyn),
+        "the incumbent stays published while its shutdown is pending"
+    );
+    incumbent.shutdown_gate.notify_one();
+    let err = (&mut reload)
+        .await
+        .expect("reload task joins")
+        .expect_err("failed reclaim refuses the reload");
+    assert_eq!(err.category(), "cleanup_unconfirmed");
+    assert!(
+        Arc::ptr_eq(&slot.current(), &incumbent_dyn),
+        "the incumbent stays published when reclaim fails"
+    );
+
+    incumbent.shutdown_park.store(false, Ordering::SeqCst);
+    incumbent.shutdown_fails.store(false, Ordering::SeqCst);
+    handle
+        .reload_host(start_config(workspace.clone(), config_path))
+        .await
+        .expect("a confirmed shutdown publishes the replacement");
+    assert!(
+        !Arc::ptr_eq(&slot.current(), &incumbent_dyn),
+        "the replacement runtime is published only after confirmed shutdown"
+    );
 }
 
 /// The standalone `open_host` reads the ONE canonical agent-host config
@@ -1737,7 +1807,7 @@ async fn standalone_host_reads_canonical_config_once() {
 #[tokio::test]
 async fn attached_host_closing_service_refuses_before_claiming_the_slot() {
     let env = seed_env().await;
-    let manager = start_host_manager(&env).await;
+    let manager = start_host_manager(&env);
     let (core, _principal) = open_core(&env).await;
     core.close().await.expect("the service closes");
 
@@ -1757,7 +1827,7 @@ async fn attached_host_closing_service_refuses_before_claiming_the_slot() {
 async fn attached_host_confirmed_close_releases_slot_and_refuses_the_old_handle() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
-    let manager = start_host_manager(&env).await;
+    let manager = start_host_manager(&env);
     let port = CountingPort::new();
     let attached = core
         .attach_host(manager.clone(), port.clone())
@@ -1831,7 +1901,7 @@ async fn attached_host_confirmed_close_releases_slot_and_refuses_the_old_handle(
 async fn attached_host_unconfirmed_close_retains_slot_and_owned_drains() {
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
-    let manager = start_host_manager(&env).await;
+    let manager = start_host_manager(&env);
     let attached = core
         .attach_host(manager.clone(), CountingPort::new())
         .expect("an already-started manager attaches");
@@ -1892,7 +1962,7 @@ async fn attached_host_close_accounts_for_an_admitted_execute() {
 
     let env = seed_env().await;
     let (core, principal) = open_core(&env).await;
-    let manager = start_host_manager(&env).await;
+    let manager = start_host_manager(&env);
     let port = CountingPort::new();
     let attached = core
         .attach_host(manager.clone(), port.clone())
@@ -2039,6 +2109,14 @@ struct ControlProvider {
     parked_cancel: Arc<parking_lot::Mutex<Option<HostOperationId>>>,
     /// The release signal for a parked cancel.
     cancel_gate: Arc<tokio::sync::Notify>,
+    /// Park host `shutdown` calls until [`Self::shutdown_gate`] is released.
+    shutdown_park: Arc<AtomicBool>,
+    /// Whether the host `shutdown` call fails (unconfirmed reclaim).
+    shutdown_fails: Arc<AtomicBool>,
+    /// Set once a host `shutdown` call enters the fixture.
+    shutdown_started: Arc<AtomicBool>,
+    /// The release signal for a parked host shutdown.
+    shutdown_gate: Arc<tokio::sync::Notify>,
     /// Every `LaunchSpec.cwd` a launch actually received, in call order: the
     /// observable proof of WHICH root a session was launched at (P0-T2).
     launched_cwds: parking_lot::Mutex<Vec<PathBuf>>,
@@ -2076,6 +2154,10 @@ fn control_provider(cancellation: bool, burst: usize, cancel_fails: bool) -> Arc
         cancel_park: Arc::new(AtomicBool::new(false)),
         parked_cancel: Arc::new(parking_lot::Mutex::new(None)),
         cancel_gate: Arc::new(tokio::sync::Notify::new()),
+        shutdown_park: Arc::new(AtomicBool::new(false)),
+        shutdown_fails: Arc::new(AtomicBool::new(false)),
+        shutdown_started: Arc::new(AtomicBool::new(false)),
+        shutdown_gate: Arc::new(tokio::sync::Notify::new()),
         launched_cwds: parking_lot::Mutex::new(Vec::new()),
         cancels: Arc::new(AtomicUsize::new(0)),
         shutdowns: Arc::new(AtomicUsize::new(0)),
@@ -2118,7 +2200,8 @@ impl ControlProvider {
         };
         if let Some(op_id) = &target {
             if matches!(event, HostEvent::OpFinished(_) | HostEvent::OpFailed(_)) {
-                if let Some(session_id) = self.op_sessions.lock().get(op_id).cloned() {
+                let session_id = self.op_sessions.lock().get(op_id).cloned();
+                if let Some(session_id) = session_id {
                     if let Some(session) = self.sessions.lock().get_mut(&session_id) {
                         session.state = SessionState::Ready;
                         session.active_op_id = None;
@@ -2221,7 +2304,8 @@ impl ControlProvider {
 #[async_trait]
 impl HostRuntime for ControlProvider {
     async fn create_session(&self, request: CreateSessionRequest) -> HostResult<HostSession> {
-        if let Some(boundary) = self.workspace_root.lock().clone() {
+        let boundary = self.workspace_root.lock().clone();
+        if let Some(boundary) = boundary {
             nexus_core::host::discovery::validate_workspace_path_under(&request.cwd, &boundary)?;
         }
         self.launched_cwds.lock().push(request.cwd.clone());
@@ -2323,6 +2407,15 @@ impl HostRuntime for ControlProvider {
     }
 
     async fn shutdown(&self) -> HostResult<()> {
+        self.shutdown_started.store(true, Ordering::SeqCst);
+        if self.shutdown_park.load(Ordering::SeqCst) {
+            self.shutdown_gate.notified().await;
+        }
+        if self.shutdown_fails.load(Ordering::SeqCst) {
+            return Err(HostError::cleanup_unconfirmed(
+                "incumbent reclaim unconfirmed",
+            ));
+        }
         self.sessions.lock().clear();
         Ok(())
     }
@@ -2389,7 +2482,7 @@ async fn wait_until(mut condition: impl FnMut() -> bool, what: &str) {
 /// Start a real manager whose single provider is the test-driven control
 /// adapter, the way the native open composes one (registered before start, so
 /// the registered candidate is admitted and probed available).
-async fn control_manager(env: &Env, provider: Arc<ControlProvider>) -> Arc<ControlProvider> {
+fn control_manager(env: &Env, provider: Arc<ControlProvider>) -> Arc<ControlProvider> {
     use nexus_core::host::discovery::{load_config_from_path, validate_workspace_path};
 
     let workspace_root = nexus_home_layout::nexus_root_from_home(&env.user_home);
@@ -2473,7 +2566,7 @@ async fn control_fixture(
     HostSessionId,
 ) {
     let (core, principal) = open_core(env).await;
-    let manager = control_manager(env, Arc::clone(&provider)).await;
+    let manager = control_manager(env, Arc::clone(&provider));
     let handle = core
         .attach_host(manager.clone(), CountingPort::new())
         .expect("the supplied manager attaches");
@@ -4084,7 +4177,7 @@ fn register_creative_root(env: &Env, local_root: &Path) -> PathBuf {
 /// A real manager whose workspace boundary IS the pin, with the test-driven
 /// control provider registered before start (the native composition order), so
 /// a Character create at the pin is a launch the provider actually receives.
-async fn pin_control_manager(
+fn pin_control_manager(
     env: &Env,
     pin: &Path,
     provider: Arc<ControlProvider>,
@@ -4118,7 +4211,7 @@ async fn pinned_character_fixture(
         Some(pin),
         "the engine-owner admission pins the registered creative root"
     );
-    let manager = pin_control_manager(env, pin, Arc::clone(&provider)).await;
+    let manager = pin_control_manager(env, pin, Arc::clone(&provider));
     let handle = core
         .attach_host(manager.clone(), CountingPort::new())
         .expect("the pin-bound manager attaches");
@@ -4391,7 +4484,7 @@ async fn unregistered_workspace_pins_no_cwd() {
     );
     let provider = control_provider(true, 0, false);
     let nexus_root = nexus_home_layout::nexus_root_from_home(&env.user_home);
-    let manager = pin_control_manager(&env, &nexus_root, Arc::clone(&provider)).await;
+    let manager = pin_control_manager(&env, &nexus_root, Arc::clone(&provider));
     let handle = core
         .attach_host(manager.clone(), CountingPort::new())
         .expect("the unpinned manager attaches");

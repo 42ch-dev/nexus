@@ -55,6 +55,7 @@ use nexus_contracts::generated::daemon_api::agent_host::character_operation_resu
 use nexus_contracts::generated::daemon_api::agent_host::character_operation_result::{
     CharacterOperationResultFinishReason, CharacterOperationResultRunStatus,
 };
+use nexus_contracts::generated::daemon_api::agent_host::create_session_request::NexusActorRef;
 use nexus_contracts::generated::daemon_api::agent_host::{
     CancelOperationResponse, CreateSessionRequest, ExecuteOperationRequest, OperationResponse,
     SessionResponse, ShutdownSessionResponse,
@@ -90,10 +91,10 @@ impl std::fmt::Debug for HostHandle {
     }
 }
 
-/// Retained host runtime boundary consumed by [`HostHandle`] and the moved
-/// `HostPromptExecutor`. Production is [`HubRuntime`] over `agents-hub`;
-/// tests supply deterministic doubles over the same retained DTOs and wire
-/// `ProviderHostEvent` stream.
+/// Retained host runtime boundary consumed by [`HostHandle`].
+///
+/// Production is [`HubRuntime`] over `agents-hub`; tests supply deterministic
+/// doubles over the same retained DTOs and wire `ProviderHostEvent` stream.
 #[async_trait]
 pub trait HostRuntime: Send + Sync {
     /// Create a managed session for the requested provider/owner.
@@ -451,20 +452,19 @@ fn command_on_path(probe_dirs: &[PathBuf], command: &str) -> bool {
     })
 }
 
+#[cfg(not(windows))]
+pub(crate) const fn path_extensions() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(windows)]
 pub(crate) fn path_extensions() -> Vec<String> {
-    #[cfg(windows)]
-    {
-        std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
-            .split(';')
-            .filter(|ext| !ext.is_empty())
-            .map(str::to_string)
-            .collect()
-    }
-    #[cfg(not(windows))]
-    {
-        Vec::new()
-    }
+    std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+        .split(';')
+        .filter(|ext| !ext.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Resolve a bare or absolute command to a canonical executable.
@@ -973,13 +973,14 @@ impl HostHandle {
     /// reload leaves the incumbent runtime in place.
     pub async fn reload_host(&self, config: HostStartConfig) -> HostResult<()> {
         let runtime = start_host_runtime(config).await?;
-        let previous = self.host.replace(runtime);
+        let previous = self.host.current();
         if let Err(err) = previous.shutdown().await {
-            // Keep the previous runtime in place for a later retry; only a
-            // confirmed reclaim publishes the new runtime.
-            self.host.replace(previous);
+            // The incumbent stays published until its reclaim is confirmed;
+            // the fresh, never-published runtime is reclaimed and dropped.
+            let _ = runtime.shutdown().await;
             return Err(err);
         }
+        self.host.replace(runtime);
         Ok(())
     }
 
@@ -1391,18 +1392,7 @@ impl HostHandle {
                     "actor_ref and viewpoint must both be present or both absent",
                 ));
             };
-            let actor = match actor_ref {
-                nexus_contracts::generated::daemon_api::agent_host::create_session_request::NexusActorRef::CreatorActorRef { creator_id, .. } => {
-                    AdmittedActor::Creator {
-                        creator_id: creator_id.to_string(),
-                    }
-                }
-                nexus_contracts::generated::daemon_api::agent_host::create_session_request::NexusActorRef::CharacterActorRef { character_id, .. } => {
-                    AdmittedActor::Character {
-                        character_id: character_id.to_string(),
-                    }
-                }
-            };
+            let actor = Self::admitted_actor(actor_ref);
             let (canonical_root, owner_workspace_root) = match &actor {
                 AdmittedActor::Character { .. } => {
                     let pin = character_session_cwd(&request, &self.core)?;
@@ -2190,6 +2180,17 @@ impl HostHandle {
             actor_ref,
             viewpoint,
         })
+    }
+
+    fn admitted_actor(actor_ref: &NexusActorRef) -> AdmittedActor {
+        match actor_ref {
+            NexusActorRef::CreatorActorRef { creator_id, .. } => AdmittedActor::Creator {
+                creator_id: creator_id.to_string(),
+            },
+            NexusActorRef::CharacterActorRef { character_id, .. } => AdmittedActor::Character {
+                character_id: character_id.to_string(),
+            },
+        }
     }
 
     fn host_create_request(
@@ -3016,17 +3017,13 @@ impl ProviderEventReader {
                 }
                 Some(Err(err)) => {
                     if self.observation {
-                        return Ok(PullStage::Batch(
-                            self.lost_source(operation_id, events).await,
-                        ));
+                        return Ok(PullStage::Batch(Self::lost_source(operation_id, events)));
                     }
                     return Err(host_error_to_core_error(&err));
                 }
                 None => {
                     if self.observation {
-                        return Ok(PullStage::Batch(
-                            self.lost_source(operation_id, events).await,
-                        ));
+                        return Ok(PullStage::Batch(Self::lost_source(operation_id, events)));
                     }
                     let mut state = self.pull_state.lock().await;
                     if !state.pending.is_empty() {
@@ -3052,8 +3049,7 @@ impl ProviderEventReader {
         Ok(PullStage::Continue)
     }
 
-    async fn lost_source(
-        &self,
+    fn lost_source(
         operation_id: &str,
         events: &mut Vec<NexusProviderHostEvent>,
     ) -> nexus_contracts::ProviderEventBatch {
@@ -3390,6 +3386,8 @@ mod scan_tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn repair_scan_ignores_non_executable_cwd_file_and_finds_probe_dir_executable() {
+        use std::os::unix::fs::PermissionsExt;
+
         struct CwdRestore {
             previous: std::path::PathBuf,
         }
@@ -3410,7 +3408,6 @@ mod scan_tests {
         std::fs::create_dir(&exec_dir).expect("exec dir");
         let executable = exec_dir.join("dsh");
         std::fs::copy("/bin/sh", &executable).expect("executable file");
-        use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755))
             .expect("chmod");
         std::env::set_var("PATH", &empty_path);

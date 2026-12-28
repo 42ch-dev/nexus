@@ -6,7 +6,7 @@
 
 - **Protocol:** ACP-first, skills-second. Talks to ACP servers as a client.
 - **Contract types:** shares generated types from `crates/nexus-contracts`. Do NOT hand-write duplicate DTOs.
-- **ACP SDK:** use `agents-hub` through the `nexus-core` host APIs. Do not implement custom protocol plumbing.
+- **ACP SDK:** the CLI uses `agents-hub` directly for PATH enrichment and keeps its raw-spawn ACP runner/registry cache (using `nexus-contracts` registry types) as the recorded residual. Do not implement custom protocol plumbing in new code.
 
 ## ACP Registry
 

@@ -6,8 +6,6 @@
 //! tests are preserved. See `docs/specs/agents/agent-host.md` and the
 //! replacement ADR.
 
-#![allow(dead_code)] // Wired into HostHandle by the host runtime migration.
-
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -941,7 +939,7 @@ impl CapabilityDescriptor {
     /// with no agents-hub equivalent stay `false` so the descriptor never
     /// claims an unproven feature.
     #[must_use]
-    pub fn from_capabilities(capabilities: &agents_hub::Capabilities) -> Self {
+    pub const fn from_capabilities(capabilities: &agents_hub::Capabilities) -> Self {
         Self {
             text_prompt: capabilities.streaming,
             streaming: capabilities.streaming,
@@ -963,7 +961,7 @@ impl CapabilityDescriptor {
     /// Projects honest `agents-hub` support levels onto the retained
     /// descriptor. Only `CapabilitySupport::Supported` becomes `true`.
     #[must_use]
-    pub fn from_support_set(support: &agents_hub::CapabilitySupportSet) -> Self {
+    pub const fn from_support_set(support: &agents_hub::CapabilitySupportSet) -> Self {
         Self::from_capabilities(&support.to_capabilities())
     }
 }

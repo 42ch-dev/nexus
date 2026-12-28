@@ -200,7 +200,7 @@ impl WireTurn {
 
     /// Map one frame, rejecting any frame after the terminal was emitted.
     pub(crate) fn frame(
-        &mut self,
+        &self,
         frame: &TurnFrame,
     ) -> Result<Option<ProviderHostEvent>, WireMapError> {
         if self.terminal {
