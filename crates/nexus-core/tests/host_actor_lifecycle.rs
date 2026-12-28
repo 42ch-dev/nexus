@@ -28,15 +28,6 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use futures_util::{Stream, StreamExt};
-use nexus_core::host::discovery::ProviderCatalog;
-use nexus_core::host::types::{
-    AgentHostConfig, CapabilityDescriptor, CreateSessionRequest, DiscoverySource, FinishReason,
-    HostError, HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
-    HostSession, HostSessionId, LaunchStrategy, OperationFailedEvent, OperationFinishedEvent,
-    ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId, SessionOwner, SessionState,
-    SessionStopReason, SessionStoppedEvent, StatusEvent, StatusLevel, TrustLevel,
-};
-use nexus_core::host::{HostRuntime, ProviderEventReader};
 use nexus_contracts::generated::daemon_api::agent_host::character_operation_result::{
     CharacterOperationResult, CharacterOperationResultFinishReason,
     CharacterOperationResultRunStatus, NexusCharacterRunCaptureOutcomeStatus,
@@ -46,6 +37,15 @@ use nexus_contracts::{
     CoreCloseReportState, ProviderCall, ProviderEventBatch, ProviderEventBatchGapReason,
     ProviderReply,
 };
+use nexus_core::host::discovery::ProviderCatalog;
+use nexus_core::host::types::{
+    AgentHostConfig, CapabilityDescriptor, CreateSessionRequest, DiscoverySource, FinishReason,
+    HostError, HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
+    HostSession, HostSessionId, LaunchStrategy, OperationFailedEvent, OperationFinishedEvent,
+    ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId, SessionOwner, SessionState,
+    SessionStopReason, SessionStoppedEvent, StatusEvent, StatusLevel, TrustLevel,
+};
+use nexus_core::host::{HostRuntime, ProviderEventReader};
 use nexus_core::{
     ActorSessionKey, ActorSessionRegistry, ActorViewpoint, AdmittedActor, AdmittedKnowledgeContext,
     CharacterOperationSnapshot, CoreActorAdmission, CoreError, CoreService, HostHandle,
@@ -217,11 +217,9 @@ async fn stale_actor_and_journal_failure_never_redispatch() {
     let knowledge = admitted_knowledge(&core, &principal, &env).await.identity();
     let key = registry_key(handle.actor_sessions(), &ctx, knowledge, &env.user_home);
     let session_id = Uuid::new_v4();
-    handle.actor_sessions().insert_indexed_entry(
-        key,
-        ctx,
-        HostSessionId(session_id),
-    );
+    handle
+        .actor_sessions()
+        .insert_indexed_entry(key, ctx, HostSessionId(session_id));
 
     {
         let pool = plain_pool(&env).await;
@@ -301,8 +299,7 @@ async fn stale_actor_and_journal_failure_never_redispatch() {
         "an unconfirmed authority close never reports confirmed cleanup"
     );
     assert!(
-        h2.actor_sessions()
-            .is_actor_session(&HostSessionId(sid2)),
+        h2.actor_sessions().is_actor_session(&HostSessionId(sid2)),
         "the closed registry keeps the tombstone guard observable"
     );
 }
@@ -577,11 +574,9 @@ async fn v1191_knowledge_fence_stale_revision_retires_the_session() {
     let key = registry_key(handle.actor_sessions(), &ctx, identity, &env.user_home);
     assert_eq!(key.knowledge, identity, "the key carries the fingerprint");
     let session_id = Uuid::new_v4();
-    handle.actor_sessions().insert_indexed_entry(
-        key,
-        ctx.clone(),
-        HostSessionId(session_id),
-    );
+    handle
+        .actor_sessions()
+        .insert_indexed_entry(key, ctx.clone(), HostSessionId(session_id));
 
     let (core_b, principal_b) = open_core(&env).await;
     let same = admitted_knowledge(&core_b, &principal_b, &env).await;
@@ -694,11 +689,9 @@ async fn retained_same_state_transition_no_op_keeps_the_indexed_session_reusable
     let knowledge = admitted_knowledge(&core, &principal, &env).await.identity();
     let key = registry_key(handle.actor_sessions(), &ctx, knowledge, &env.user_home);
     let session_id = Uuid::new_v4();
-    handle.actor_sessions().insert_indexed_entry(
-        key,
-        ctx,
-        HostSessionId(session_id),
-    );
+    handle
+        .actor_sessions()
+        .insert_indexed_entry(key, ctx, HostSessionId(session_id));
 
     let (revision, epoch) = {
         let pool = plain_pool(&env).await;
@@ -1909,11 +1902,9 @@ async fn attached_host_close_accounts_for_an_admitted_execute() {
     let knowledge = admitted_knowledge(&core, &principal, &env).await.identity();
     let key = registry_key(attached.actor_sessions(), &ctx, knowledge, &env.user_home);
     let session_id = Uuid::new_v4();
-    attached.actor_sessions().insert_indexed_entry(
-        key,
-        ctx,
-        HostSessionId(session_id),
-    );
+    attached
+        .actor_sessions()
+        .insert_indexed_entry(key, ctx, HostSessionId(session_id));
     let prompt =
         serde_json::from_value::<
             nexus_contracts::generated::daemon_api::agent_host::ExecuteOperationRequest,
@@ -2117,12 +2108,12 @@ impl ControlProvider {
     fn push(&self, event: HostEvent) {
         let _ = self.broadcast.send(event.clone());
         let target = match &event {
-            HostEvent::OpFinished(terminal) => Uuid::parse_str(&terminal.op_id)
-                .ok()
-                .map(HostOperationId),
-            HostEvent::OpFailed(terminal) => Uuid::parse_str(&terminal.op_id)
-                .ok()
-                .map(HostOperationId),
+            HostEvent::OpFinished(terminal) => {
+                Uuid::parse_str(&terminal.op_id).ok().map(HostOperationId)
+            }
+            HostEvent::OpFailed(terminal) => {
+                Uuid::parse_str(&terminal.op_id).ok().map(HostOperationId)
+            }
             _ => None,
         };
         if let Some(op_id) = &target {
@@ -2318,9 +2309,7 @@ impl HostRuntime for ControlProvider {
             }
         }
         if self.cancel_fails {
-            return Err(HostError::internal(
-                "cancel refused by the control fixture",
-            ));
+            return Err(HostError::internal("cancel refused by the control fixture"));
         }
         Ok(())
     }
@@ -2854,10 +2843,10 @@ async fn actor_control_observation_settles_without_a_subscriber() {
     );
 }
 
-/// A cap overflow and a lost broadcast source are TYPED resync gaps: a consumer
-/// re-reads authoritative status instead of reading either as completion.
+/// An admissible event larger than the caller's page budget is delivered alone
+/// (never dropped as a resync gap); the operation still reaches settlement.
 #[tokio::test]
-async fn actor_control_observation_gaps_are_typed_and_never_complete() {
+async fn actor_control_observation_over_budget_event_is_delivered_alone() {
     let env = seed_env().await;
     let provider = control_provider(true, 0, false);
     let (_core, principal, _manager, handle, session_id) =
@@ -2884,15 +2873,17 @@ async fn actor_control_observation_gaps_are_typed_and_never_complete() {
             64,
         )
         .await
-        .expect("an over-budget observation returns a gap batch");
-    assert!(
-        overflow.events.is_empty(),
-        "nothing over budget is delivered"
-    );
+        .expect("an over-budget observation returns the event alone");
     assert_eq!(
-        overflow.gap.map(|gap| (gap.reason, gap.resync_required)),
-        Some((ProviderEventBatchGapReason::Oversized, true))
+        overflow.events.len(),
+        1,
+        "the single admissible event is delivered even above the page budget"
     );
+    assert!(
+        overflow.gap.is_none(),
+        "an event within MAX_EVENT_BYTES is not a gap"
+    );
+    assert!(overflow.has_more, "the operation stream is still open");
 
     provider.close_stream();
     wait_until(

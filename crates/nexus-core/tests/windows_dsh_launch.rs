@@ -159,9 +159,12 @@ fn probe_env(home: &Path, fixture_dir: &Path) -> ProbeEnv {
 }
 
 fn batch_hazard(argument: &str) -> bool {
-    argument
-        .chars()
-        .any(|ch| matches!(ch, '&' | '|' | '<' | '>' | '^' | '%' | '!' | '"' | '\r' | '\n'))
+    argument.chars().any(|ch| {
+        matches!(
+            ch,
+            '&' | '|' | '<' | '>' | '^' | '%' | '!' | '"' | '\r' | '\n'
+        )
+    })
 }
 
 #[tokio::test]
@@ -193,7 +196,12 @@ async fn dsh_launch_discovery_and_probe_use_agents_hub_supervisor_and_sealed_arg
             ("dsh", Discovered::Verified(handle)) => Some(handle.clone()),
             _ => None,
         })
-        .unwrap_or_else(|| panic!("dsh fixture must resolve as verified: {:?}", classification.entries));
+        .unwrap_or_else(|| {
+            panic!(
+                "dsh fixture must resolve as verified: {:?}",
+                classification.entries
+            )
+        });
 
     // On Windows this proves the `.cmd` shim passed agents-hub's own trust
     // verification (DACL/owner, no PE requirement) rather than the SDK 0.2.6
@@ -203,7 +211,10 @@ async fn dsh_launch_discovery_and_probe_use_agents_hub_supervisor_and_sealed_arg
         .resolve(&handle)
         .expect("resolved verified runtime");
     assert_eq!(
-        resolved.canonical.file_name().and_then(|name| name.to_str()),
+        resolved
+            .canonical
+            .file_name()
+            .and_then(|name| name.to_str()),
         Some(expected_name),
         "canonical launch target: {}",
         resolved.canonical.display()
@@ -239,7 +250,10 @@ async fn dsh_launch_discovery_and_probe_use_agents_hub_supervisor_and_sealed_arg
         .iter()
         .filter(|argv| argv.iter().any(|arg| arg == "--dump-config"))
         .count();
-    assert_eq!(dump_config, 1, "one model-discovery invocation: {invocations:?}");
+    assert_eq!(
+        dump_config, 1,
+        "one model-discovery invocation: {invocations:?}"
+    );
     let handshake = invocations
         .iter()
         .find(|argv| !argv.iter().any(|arg| arg == "--dump-config"))

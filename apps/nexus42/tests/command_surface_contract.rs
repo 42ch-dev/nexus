@@ -914,7 +914,7 @@ fn platform_retains_cloud_groups_without_local_launcher() {
 /// never a local service launcher, a deprecated forwarding alias, or a raw
 /// daemon-tool HTTP client. The hidden `ops inspect` operator entry stays
 /// callable, and the generic ACP `mcp_servers` descriptor path is covered by
-/// `tests/mcp_acp_probe.rs`.
+/// the nexus-core host wiring tests (`crates/nexus-core/src/host/agents_hub.rs`).
 #[test]
 fn retired_operator_entrances_are_unknown() {
     let home = tempfile::tempdir().expect("temp home");

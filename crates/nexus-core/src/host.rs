@@ -38,10 +38,10 @@ use crate::host::discovery::{
     validate_workspace_path, ProviderCatalog,
 };
 use crate::host::types::{
-    AgentHostConfig, CreateSessionRequest as HostCreateRequest,
-    HostContentBlock, HostError, HostEvent, HostEventStream, HostHealth, HostOperation,
-    HostOperationId, HostResult, HostSession as RegistryHostSession, HostSessionId,
-    HostStartConfig, LaunchStrategy, ProtocolKind, ProviderId, SessionOwner, SessionState,
+    AgentHostConfig, CreateSessionRequest as HostCreateRequest, HostContentBlock, HostError,
+    HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
+    HostSession as RegistryHostSession, HostSessionId, HostStartConfig, LaunchStrategy,
+    ProtocolKind, ProviderId, SessionOwner, SessionState,
 };
 use nexus_contracts::core_host_query::{CoreHostQuery, CoreHostQueryFormat, CoreHostQueryQuery};
 use nexus_contracts::core_host_query_response::{
@@ -125,7 +125,10 @@ pub trait HostRuntime: Send + Sync {
     async fn provider_catalog(&self) -> HostResult<ProviderCatalog>;
 
     /// Subscribe to retained wire host events.
-    fn subscribe_events(&self, session_id: HostSessionId) -> tokio::sync::broadcast::Receiver<ProviderHostEvent>;
+    fn subscribe_events(
+        &self,
+        session_id: HostSessionId,
+    ) -> tokio::sync::broadcast::Receiver<ProviderHostEvent>;
 
     /// Retained product config snapshot.
     fn agent_config(&self) -> AgentHostConfig;
@@ -379,7 +382,7 @@ async fn native_scan_entries(
                     (command.clone(), args.clone())
                 }
             };
-            let installed = std::path::Path::new(&launch_command).is_file();
+            let installed = command_on_path(probe_dirs, &launch_command);
             NexusAgentScanEntry {
                 name: entry.display_name,
                 installed,
@@ -439,22 +442,60 @@ fn command_on_path(probe_dirs: &[PathBuf], command: &str) -> bool {
     if path.is_absolute() || path.components().count() > 1 {
         return is_executable_file(path);
     }
+    let extensions = path_extensions();
     probe_dirs.iter().any(|dir| {
-        if is_executable_file(&dir.join(command)) {
-            return true;
-        }
-        #[cfg(windows)]
-        {
-            let exts = std::env::var("PATHEXT")
-                .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
-            return exts
-                .split(';')
-                .filter(|ext| !ext.is_empty())
-                .any(|ext| is_executable_file(&dir.join(format!("{command}{ext}"))));
-        }
-        #[cfg(not(windows))]
-        false
+        is_executable_file(&dir.join(command))
+            || extensions
+                .iter()
+                .any(|ext| is_executable_file(&dir.join(format!("{command}{ext}"))))
     })
+}
+
+pub(crate) fn path_extensions() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+            .split(';')
+            .filter(|ext| !ext.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Resolve a bare or absolute command to a canonical executable.
+///
+/// Bare commands search `dirs` and then the platform `PATHEXT` suffixes
+/// (Windows); relative paths with separators are not resolved here.
+pub(crate) fn resolve_executable_in_dirs(
+    command: &str,
+    dirs: &[PathBuf],
+    extensions: &[String],
+) -> Option<PathBuf> {
+    let path = Path::new(command);
+    if path.is_absolute() {
+        return canonicalize_executable(path);
+    }
+    if command.contains('/') || command.contains('\\') {
+        return None;
+    }
+    for dir in dirs {
+        if let Some(resolved) = canonicalize_executable(&dir.join(command)) {
+            return Some(resolved);
+        }
+        for extension in extensions {
+            if let Some(resolved) =
+                canonicalize_executable(&dir.join(format!("{command}{extension}")))
+            {
+                return Some(resolved);
+            }
+        }
+    }
+    None
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -524,13 +565,46 @@ const fn scan_protocol_key(kind: Option<&NexusAgentScanEntryProtocolKind>) -> &'
     }
 }
 
+/// Shared current-runtime slot: a reload replaces the runtime in place so
+/// holders (the Host authority and its provider port) observe the swap.
+#[derive(Clone)]
+pub struct HostRuntimeSlot(Arc<RwLock<Arc<dyn HostRuntime>>>);
+
+impl HostRuntimeSlot {
+    /// Creates a slot holding `runtime`.
+    #[must_use]
+    pub fn new(runtime: Arc<dyn HostRuntime>) -> Self {
+        Self(Arc::new(RwLock::new(runtime)))
+    }
+
+    /// Returns the runtime currently published in this slot.
+    #[must_use]
+    pub fn current(&self) -> Arc<dyn HostRuntime> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the slot's runtime and returns the previous one.
+    pub fn replace(&self, runtime: Arc<dyn HostRuntime>) -> Arc<dyn HostRuntime> {
+        std::mem::replace(
+            &mut *self
+                .0
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            runtime,
+        )
+    }
+}
+
 /// One open Host authority: the started [`HubRuntime`], its composed
 /// provider port, and the process-lifetime Actor session registry. Cloning
 /// shares the same authority.
 #[derive(Clone)]
 pub struct HostHandle {
     core: CoreService,
-    host: Arc<RwLock<Arc<dyn HostRuntime>>>,
+    host: HostRuntimeSlot,
     port: Arc<dyn ProviderPort>,
     registry: ActorSessionRegistry,
     authority: Arc<AuthorityState>,
@@ -576,11 +650,24 @@ impl CoreService {
         host: Arc<dyn HostRuntime>,
         port: Arc<dyn ProviderPort>,
     ) -> CoreResult<HostHandle> {
+        self.attach_host_slot(HostRuntimeSlot::new(host), port)
+    }
+
+    /// Adopt an already-started runtime through a shared [`HostRuntimeSlot`],
+    /// so holders of the slot (the composed provider port) follow reloads.
+    ///
+    /// # Errors
+    /// Returns the same rejections as [`Self::attach_host`].
+    pub fn attach_host_slot(
+        &self,
+        host: HostRuntimeSlot,
+        port: Arc<dyn ProviderPort>,
+    ) -> CoreResult<HostHandle> {
         self.ensure_open()?;
         self.claim_host_authority()?;
         Ok(HostHandle {
             core: self.clone(),
-            host: Arc::new(RwLock::new(host)),
+            host,
             port,
             registry: ActorSessionRegistry::new(),
             authority: Arc::new(AuthorityState::new()),
@@ -639,7 +726,7 @@ impl CoreService {
             .map_err(host_err)?;
         Ok(HostHandle {
             core: self.clone(),
-            host: Arc::new(RwLock::new(runtime)),
+            host: HostRuntimeSlot::new(runtime),
             port,
             registry: ActorSessionRegistry::new(),
             authority: Arc::new(AuthorityState::new()),
@@ -807,9 +894,8 @@ fn resolve_recipe_executable(command: &str) -> HostResult<String> {
         ));
     } else {
         std::env::var_os("PATH").and_then(|paths| {
-            std::env::split_paths(&paths)
-                .map(|dir| dir.join(trimmed))
-                .find_map(|candidate| canonicalize_executable(&candidate))
+            let dirs: Vec<PathBuf> = std::env::split_paths(&paths).collect();
+            resolve_executable_in_dirs(trimmed, &dirs, &path_extensions())
         })
     };
     resolved
@@ -875,10 +961,7 @@ impl HostHandle {
     /// a transport/napi handle, and never a second Host.
     #[must_use]
     pub fn runtime(&self) -> Arc<dyn HostRuntime> {
-        self.host
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.host.current()
     }
 
     /// Rebuild the Host runtime from a freshly admitted start config and swap
@@ -890,21 +973,11 @@ impl HostHandle {
     /// reload leaves the incumbent runtime in place.
     pub async fn reload_host(&self, config: HostStartConfig) -> HostResult<()> {
         let runtime = start_host_runtime(config).await?;
-        let previous = {
-            let mut slot = self
-                .host
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            std::mem::replace(&mut *slot, runtime)
-        };
+        let previous = self.host.replace(runtime);
         if let Err(err) = previous.shutdown().await {
             // Keep the previous runtime in place for a later retry; only a
             // confirmed reclaim publishes the new runtime.
-            let mut slot = self
-                .host
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *slot = previous;
+            self.host.replace(previous);
             return Err(err);
         }
         Ok(())
@@ -1398,7 +1471,11 @@ impl HostHandle {
             &creator_id,
         );
         let model = request.model.clone();
-        let session = self.runtime().create_session(host_req).await.map_err(host_err)?;
+        let session = self
+            .runtime()
+            .create_session(host_req)
+            .await
+            .map_err(host_err)?;
         Ok(session_wire(
             session.id.to_string(),
             session.provider_id.to_string(),
@@ -1682,7 +1759,8 @@ impl HostHandle {
                 let format = request.format.unwrap_or(CoreHostQueryFormat::Catalog);
                 match format {
                     CoreHostQueryFormat::Catalog => {
-                        let mut catalog = self.runtime().provider_catalog().await.map_err(host_err)?;
+                        let mut catalog =
+                            self.runtime().provider_catalog().await.map_err(host_err)?;
                         catalog.entries.sort_by_key(|a| a.provider_id.to_string());
                         Ok(CoreHostQueryResponse {
                             catalog: Some(CoreHostQueryResponseCatalog {
@@ -2067,12 +2145,11 @@ impl HostHandle {
         let host = self.runtime();
         let shutdown = match deadline {
             Some(deadline) if Instant::now() >= deadline => None,
-            Some(deadline) => tokio::time::timeout_at(
-                tokio::time::Instant::from_std(deadline),
-                host.shutdown(),
-            )
-            .await
-            .ok(),
+            Some(deadline) => {
+                tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), host.shutdown())
+                    .await
+                    .ok()
+            }
             None => Some(host.shutdown().await),
         };
         match shutdown {
@@ -2645,7 +2722,6 @@ struct PullState {
     emitted_bytes: usize,
     terminal_pending: bool,
     terminal_delivered: bool,
-    gap: Option<ProviderEventBatchGapReason>,
 }
 
 impl PullState {
@@ -2806,7 +2882,13 @@ impl ProviderEventReader {
         let mut events: Vec<NexusProviderHostEvent> = Vec::new();
         let mut used_bytes = 0usize;
         if let PullStage::Batch(batch) = self
-            .drain_pending(operation_id, &mut events, &mut used_bytes, cap_events, cap_bytes)
+            .drain_pending(
+                operation_id,
+                &mut events,
+                &mut used_bytes,
+                cap_events,
+                cap_bytes,
+            )
             .await
         {
             return Ok(batch);
@@ -2842,21 +2924,11 @@ impl ProviderEventReader {
         cap_bytes: u32,
     ) -> PullStage {
         let mut state = self.pull_state.lock().await;
-        if let Some(reason) = state.gap {
-            let has_more =
-                reason == ProviderEventBatchGapReason::Oversized && !state.terminal_delivered;
-            return PullStage::Batch(nexus_contracts::ProviderEventBatch {
-                operation_id: operation_id.to_string(),
-                events: std::mem::take(events),
-                has_more,
-                gap: Some(gap(operation_id, reason)),
-            });
-        }
         while events.len() < cap_events as usize {
             let Some(front) = state.pending.front() else {
                 break;
             };
-            if *used_bytes + front.bytes > cap_bytes as usize {
+            if !events.is_empty() && *used_bytes + front.bytes > cap_bytes as usize {
                 break;
             }
             let item = state.pending.pop_front().expect("pending front");
@@ -2907,9 +2979,7 @@ impl ProviderEventReader {
                     let wire = wire_to_batch_event(&event)?;
                     let size = serde_json::to_vec(&wire).map_or(0, |bytes| bytes.len());
                     let terminal = is_terminal(&event);
-                    if size > MAX_EVENT_BYTES || size > cap_bytes as usize {
-                        self.pull_state.lock().await.gap =
-                            Some(ProviderEventBatchGapReason::Oversized);
+                    if size > MAX_EVENT_BYTES {
                         return Ok(PullStage::Batch(nexus_contracts::ProviderEventBatch {
                             operation_id: operation_id.to_string(),
                             events: std::mem::take(events),
@@ -2917,7 +2987,7 @@ impl ProviderEventReader {
                             gap: Some(oversized_gap(operation_id)),
                         }));
                     }
-                    if *used_bytes + size <= cap_bytes as usize {
+                    if *used_bytes + size <= cap_bytes as usize || events.is_empty() {
                         {
                             let mut state = self.pull_state.lock().await;
                             state.emitted_bytes += size;
@@ -2935,8 +3005,6 @@ impl ProviderEventReader {
                     }
                     let deferred = self.pull_state.lock().await.defer(wire, size, terminal);
                     if !deferred {
-                        self.pull_state.lock().await.gap =
-                            Some(ProviderEventBatchGapReason::Oversized);
                         return Ok(PullStage::Batch(nexus_contracts::ProviderEventBatch {
                             operation_id: operation_id.to_string(),
                             events: std::mem::take(events),
@@ -2989,7 +3057,6 @@ impl ProviderEventReader {
         operation_id: &str,
         events: &mut Vec<NexusProviderHostEvent>,
     ) -> nexus_contracts::ProviderEventBatch {
-        self.pull_state.lock().await.gap = Some(ProviderEventBatchGapReason::Lagging);
         nexus_contracts::ProviderEventBatch {
             operation_id: operation_id.to_string(),
             events: std::mem::take(events),
@@ -3150,16 +3217,14 @@ mod scan_tests {
         let binary = std::fs::canonicalize(&binary).expect("canonical binary");
 
         let mut config = AgentHostConfig::default();
-        config
-            .providers
-            .push(crate::host::types::ProviderConfig {
-                id: "claude-native".to_string(),
-                protocol: "native_cli".to_string(),
-                command: Some("/definitely/removed/claude".to_string()),
-                args: Vec::new(),
-                env: std::collections::HashMap::new(),
-                enabled: true,
-            });
+        config.providers.push(crate::host::types::ProviderConfig {
+            id: "claude-native".to_string(),
+            protocol: "native_cli".to_string(),
+            command: Some("/definitely/removed/claude".to_string()),
+            args: Vec::new(),
+            env: std::collections::HashMap::new(),
+            enabled: true,
+        });
 
         let entries = native_scan_entries(&config, &[dir.path().to_path_buf()])
             .await
@@ -3317,5 +3382,224 @@ mod scan_tests {
             .find(|entry| entry.registry_agent_id.as_deref() == Some("dsh-native"))
             .expect("dsh row");
         assert!(executable.installed, "executable candidate");
+    }
+
+    /// A non-executable file named like a manifest command in the process cwd
+    /// must never mark the row installed; an executable under `probe_dirs` does.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn repair_scan_ignores_non_executable_cwd_file_and_finds_probe_dir_executable() {
+        struct CwdRestore {
+            previous: std::path::PathBuf,
+        }
+        impl Drop for CwdRestore {
+            fn drop(&mut self) {
+                let _ = std::env::set_current_dir(&self.previous);
+            }
+        }
+
+        let _env = EnvRestore::capture();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let empty_path = dir.path().join("empty-path");
+        std::fs::create_dir(&empty_path).expect("empty path dir");
+        let cwd = dir.path().join("cwd");
+        std::fs::create_dir(&cwd).expect("cwd dir");
+        std::fs::write(cwd.join("dsh"), "not executable").expect("plain file in cwd");
+        let exec_dir = dir.path().join("exec");
+        std::fs::create_dir(&exec_dir).expect("exec dir");
+        let executable = exec_dir.join("dsh");
+        std::fs::copy("/bin/sh", &executable).expect("executable file");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        std::env::set_var("PATH", &empty_path);
+
+        let _cwd = CwdRestore {
+            previous: std::env::current_dir().expect("cwd"),
+        };
+        std::env::set_current_dir(&cwd).expect("chdir to fixture cwd");
+        let cwd_only = native_scan_entries(&AgentHostConfig::default(), &[])
+            .await
+            .expect("scan entries")
+            .into_iter()
+            .find(|entry| entry.registry_agent_id.as_deref() == Some("dsh-native"))
+            .expect("dsh row");
+        assert!(
+            !cwd_only.installed,
+            "a non-executable cwd file must not mark the provider installed"
+        );
+
+        let probe_dir = native_scan_entries(&AgentHostConfig::default(), &[exec_dir])
+            .await
+            .expect("scan entries")
+            .into_iter()
+            .find(|entry| entry.registry_agent_id.as_deref() == Some("dsh-native"))
+            .expect("dsh row");
+        assert!(
+            probe_dir.installed,
+            "an executable under probe_dirs must mark the provider installed"
+        );
+    }
+
+    #[test]
+    fn executable_resolution_applies_pathext_suffixes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let candidate = dir.path().join("tool.cmd");
+        std::fs::write(&candidate, "stub executable").expect("write fixture");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+        }
+        let dirs = vec![dir.path().to_path_buf()];
+        assert_eq!(
+            resolve_executable_in_dirs("tool", &dirs, &[".CMD".to_string()]),
+            Some(std::fs::canonicalize(&candidate).expect("canonical fixture"))
+        );
+        assert_eq!(resolve_executable_in_dirs("tool", &dirs, &[]), None);
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+    use crate::host::types::{
+        FinishReason, OperationFinishedEvent, StatusEvent, StatusLevel, TextDeltaEvent,
+    };
+
+    fn stream_of(events: Vec<HostEvent>) -> HostEventStream {
+        Box::pin(futures_util::stream::iter(events.into_iter().map(Ok)))
+    }
+
+    fn terminal() -> HostEvent {
+        HostEvent::OpFinished(OperationFinishedEvent {
+            session_id: "sess".to_string(),
+            op_id: "op".to_string(),
+            reason: FinishReason::EndTurn,
+        })
+    }
+
+    fn message(text: &str) -> HostEvent {
+        HostEvent::MessageDelta(TextDeltaEvent {
+            session_id: "sess".to_string(),
+            op_id: "op".to_string(),
+            text: text.to_string(),
+        })
+    }
+
+    #[tokio::test]
+    async fn oversized_gap_is_one_shot_and_reaches_the_terminal() {
+        let huge = message(&"x".repeat(MAX_EVENT_BYTES + 1024));
+        let reader = ProviderEventReader::new(stream_of(vec![huge, terminal()]));
+
+        let first = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("oversized pull");
+        assert_eq!(
+            first.gap.as_ref().map(|gap| gap.reason),
+            Some(ProviderEventBatchGapReason::Oversized)
+        );
+        assert!(first.has_more);
+
+        let second = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("pull after gap");
+        assert!(second.gap.is_none(), "the gap must not repeat forever");
+        assert_eq!(second.events.len(), 1);
+        assert!(matches!(
+            second.events[0],
+            NexusProviderHostEvent::OpFinished { .. }
+        ));
+        assert!(!second.has_more);
+    }
+
+    #[tokio::test]
+    async fn event_larger_than_caller_budget_is_emitted_alone_not_a_gap() {
+        let big = message(&"y".repeat(8 * 1024));
+        let reader = ProviderEventReader::new(stream_of(vec![big, terminal()]));
+
+        let first = reader
+            .next("op".to_string(), 16, 1024)
+            .await
+            .expect("bounded pull");
+        assert!(first.gap.is_none(), "an admissible event is not a gap");
+        assert_eq!(first.events.len(), 1);
+        match &first.events[0] {
+            NexusProviderHostEvent::MessageDelta { text, .. } => {
+                assert_eq!(text.len(), 8 * 1024);
+            }
+            other => panic!("expected MessageDelta, got {other:?}"),
+        }
+        assert!(first.has_more);
+
+        let second = reader
+            .next("op".to_string(), 16, 1024)
+            .await
+            .expect("terminal pull");
+        assert!(second.gap.is_none());
+        assert_eq!(second.events.len(), 1);
+        assert!(matches!(
+            second.events[0],
+            NexusProviderHostEvent::OpFinished { .. }
+        ));
+        assert!(!second.has_more);
+    }
+
+    #[tokio::test]
+    async fn deferred_event_is_delivered_on_the_next_pull_with_the_terminal() {
+        let first = message(&"a".repeat(400));
+        let second = message(&"b".repeat(400));
+        let reader = ProviderEventReader::new(stream_of(vec![first, second, terminal()]));
+
+        let batch = reader
+            .next("op".to_string(), 16, 600)
+            .await
+            .expect("first pull");
+        assert!(batch.gap.is_none());
+        assert_eq!(batch.events.len(), 1);
+        assert!(batch.has_more);
+
+        let next = reader
+            .next("op".to_string(), 16, 600)
+            .await
+            .expect("second pull");
+        assert!(next.gap.is_none());
+        assert!(next
+            .events
+            .iter()
+            .any(|event| matches!(event, NexusProviderHostEvent::OpFinished { .. })));
+        assert!(next.events.iter().any(
+            |event| matches!(event, NexusProviderHostEvent::MessageDelta { text, .. } if text.len() == 400)
+        ));
+        assert!(!next.has_more);
+    }
+
+    #[tokio::test]
+    async fn status_events_are_delivered_before_terminal() {
+        let status = HostEvent::Status(StatusEvent {
+            session_id: Some("sess".to_string()),
+            level: StatusLevel::Info,
+            message: "ok".to_string(),
+        });
+        let reader = ProviderEventReader::new(stream_of(vec![status, terminal()]));
+        let batch = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("pull");
+        assert!(batch.gap.is_none());
+        assert_eq!(batch.events.len(), 2);
+        assert!(matches!(
+            batch.events[0],
+            NexusProviderHostEvent::Status { .. }
+        ));
+        assert!(matches!(
+            batch.events[1],
+            NexusProviderHostEvent::OpFinished { .. }
+        ));
+        assert!(!batch.has_more);
     }
 }

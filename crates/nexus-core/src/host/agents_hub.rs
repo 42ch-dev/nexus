@@ -21,15 +21,16 @@
 
 #![allow(dead_code)] // Wired into HostHandle by the host runtime migration.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ::agents_hub::{
-    AcpAgentSpec, AgentsHub, ApprovalDecision, ApprovalHandler, ApprovalRequest, Cleanup, FrameSink,
-    ModelSelection, PermissionMode, ProbeEnv, ReclaimProof, Refusal, Refused, RuntimeHandle,
-    Session, SessionOptions, SessionProfile, TreeExit, TurnFrame, TurnRequest,
+    AcpAgentSpec, AgentsHub, ApprovalDecision, ApprovalHandler, ApprovalRequest, Cleanup,
+    FrameSink, McpServer, McpTransport, ModelSelection, PermissionMode, ProbeEnv, ReclaimProof,
+    Refusal, Refused, RuntimeHandle, Session, SessionOptions, SessionProfile, TreeExit, TurnFrame,
+    TurnRequest, VerifiedRuntime,
 };
 use async_trait::async_trait;
 use nexus_contracts::generated::core::ProviderHostEvent;
@@ -40,7 +41,7 @@ use super::discovery;
 use super::types::{
     AgentHostConfig, CapabilityDescriptor, CreateSessionRequest, HostContentBlock, HostError,
     HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult, HostSession,
-    HostSessionId, ProviderCatalogEntry, ProviderId, SessionOwner, SessionState,
+    HostSessionId, McpServerConfig, ProviderCatalogEntry, ProviderId, SessionOwner, SessionState,
 };
 use super::wire::{WireMapError, WireTurn};
 use super::{HostRuntime, MAX_PENDING_MESSAGES_PER_OP};
@@ -127,9 +128,7 @@ impl ApprovalHandler for FailClosedApprovalHandler {
 /// Only explicit deny/cancel decisions survive; a handler error, a timeout
 /// refusal, a cancel request or any allow result becomes `DenyOnce`. A missing
 /// handler is enforced by `agents-hub` itself and stays closed there.
-pub(crate) fn fail_closed_decision(
-    result: Result<ApprovalDecision, Refused>,
-) -> ApprovalDecision {
+pub(crate) fn fail_closed_decision(result: Result<ApprovalDecision, Refused>) -> ApprovalDecision {
     match result {
         Ok(ApprovalDecision::DenyOnce) => ApprovalDecision::DenyOnce,
         Ok(ApprovalDecision::DenyAlways) => ApprovalDecision::DenyAlways,
@@ -195,10 +194,8 @@ impl HubRuntime {
 
     /// Replaces the retained provider catalog snapshot.
     pub fn set_catalog(&self, entries: Vec<ProviderCatalogEntry>) {
-        *self
-            .catalog
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = discovery::ProviderCatalog { entries };
+        *self.catalog.lock().unwrap_or_else(PoisonError::into_inner) =
+            discovery::ProviderCatalog { entries };
     }
 
     /// Apply the bounded readiness-probe policy to the retained catalog.
@@ -228,7 +225,7 @@ impl HubRuntime {
                 .iter()
                 .map(|(id, handle)| (ProviderId::new(id.clone()), handle.clone()))
                 .collect();
-            runtimes.sort_by(|a, b| a.0.0.cmp(&b.0.0));
+            runtimes.sort_by(|a, b| a.0 .0.cmp(&b.0 .0));
             let mut probed = Vec::with_capacity(runtimes.len());
             for (provider_id, runtime) in runtimes {
                 let outcome = discovery::probe_runtime(
@@ -268,7 +265,8 @@ impl HubRuntime {
     }
 
     /// Runs agents-hub discovery and registers verified runtimes, plus enabled
-    /// configured ACP providers.
+    /// configured ACP and `native_cli` providers. Disabled configured ids are
+    /// never registered.
     ///
     /// # Errors
     ///
@@ -284,39 +282,107 @@ impl HubRuntime {
             .await
             .map_err(|refused| refusal_to_host_error(&refused, "discovery"))?;
         let classification = report.classify(&manifest);
+        let suppressed: HashSet<String> = self
+            .config
+            .providers
+            .iter()
+            .filter(|provider| !provider.enabled)
+            .map(|provider| provider.provider_id().0)
+            .collect();
         {
             let mut runtimes = self.runtimes.lock().unwrap_or_else(PoisonError::into_inner);
             for (entry_id, handle) in classification.verified {
-                runtimes.insert(
-                    discovery::product_provider_id(&entry_id).to_string(),
-                    handle,
-                );
+                let product_id = discovery::product_provider_id(&entry_id);
+                if suppressed.contains(product_id) {
+                    continue;
+                }
+                runtimes.insert(product_id.to_string(), handle);
             }
         }
         let env = ProbeEnv::current();
         for provider in &self.config.providers {
-            if !provider.enabled || provider.protocol != "acp" {
+            if !provider.enabled {
                 continue;
             }
             let Some(command) = provider
                 .command
                 .as_deref()
-                .filter(|command| !command.trim().is_empty())
+                .map(str::trim)
+                .filter(|command| !command.is_empty())
             else {
                 continue;
             };
-            let spec = AcpAgentSpec::new(provider.id.clone(), command)
-                .with_argv(provider.args.clone());
-            match self.hub.register_acp_agent(spec, &env).await {
-                Ok(handle) => self.register_runtime(provider.id.clone(), handle),
-                Err(refused) => tracing::warn!(
-                    provider = %provider.id,
-                    error = %refused,
-                    "configured ACP provider could not be registered"
-                ),
+            match provider.protocol.as_str() {
+                "acp" => {
+                    let spec = AcpAgentSpec::new(provider.id.clone(), command)
+                        .with_argv(provider.args.clone());
+                    match self.hub.register_acp_agent(spec, &env).await {
+                        Ok(handle) => self.register_runtime(provider.id.clone(), handle),
+                        Err(refused) => tracing::warn!(
+                            provider = %provider.id,
+                            error = %refused,
+                            "configured ACP provider could not be registered"
+                        ),
+                    }
+                }
+                "native_cli" => {
+                    self.register_configured_native(provider.id.as_str(), command, &manifest, &env)
+                }
+                _ => {}
             }
         }
         Ok(())
+    }
+
+    fn register_configured_native(
+        &self,
+        provider_id: &str,
+        command: &str,
+        manifest: &::agents_hub::manifest::Manifest,
+        env: &ProbeEnv,
+    ) {
+        let Some(entry) = manifest
+            .entries
+            .iter()
+            .find(|entry| discovery::product_provider_id(&entry.id) == provider_id)
+        else {
+            tracing::warn!(
+                provider = %provider_id,
+                "configured native provider has no manifest binding"
+            );
+            return;
+        };
+        let dirs: Vec<PathBuf> = env
+            .env
+            .get("PATH")
+            .map(|path| std::env::split_paths(std::ffi::OsStr::new(path)).collect())
+            .or_else(|| std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()))
+            .unwrap_or_default();
+        let Some(resolved) =
+            super::resolve_executable_in_dirs(command, &dirs, &super::path_extensions())
+        else {
+            tracing::warn!(
+                provider = %provider_id,
+                "configured native provider command could not be resolved"
+            );
+            return;
+        };
+        match VerifiedRuntime::verify(
+            provider_id.to_string(),
+            entry.bindings.clone(),
+            None,
+            &resolved,
+        ) {
+            Ok(verified) => {
+                let handle = self.hub.registry().issue(verified);
+                self.register_runtime(provider_id.to_string(), handle);
+            }
+            Err(refused) => tracing::warn!(
+                provider = %provider_id,
+                error = %refused,
+                "configured native provider could not be registered"
+            ),
+        }
     }
 
     /// The underlying `agents-hub` hub.
@@ -404,6 +470,21 @@ impl HubRuntime {
         })
     }
 
+    fn ensure_provider_enabled(&self, provider_id: &ProviderId) -> HostResult<()> {
+        if self
+            .config
+            .providers
+            .iter()
+            .any(|provider| provider.provider_id() == *provider_id && !provider.enabled)
+        {
+            return Err(HostError::policy_denied(format!(
+                "provider '{}' is disabled",
+                provider_id.0
+            )));
+        }
+        Ok(())
+    }
+
     fn resolve_runtime(&self, provider_id: &ProviderId) -> HostResult<RuntimeHandle> {
         self.runtimes
             .lock()
@@ -436,7 +517,14 @@ impl HubRuntime {
         cwd: &Path,
     ) -> HostResult<OpenedSession> {
         let (opened, _) = self
-            .open_session_row(runtime, ProviderId::new("agents-hub"), owner, cwd, None)
+            .open_session_row(
+                runtime,
+                ProviderId::new("agents-hub"),
+                owner,
+                cwd,
+                None,
+                &[],
+            )
             .await?;
         Ok(opened)
     }
@@ -448,29 +536,34 @@ impl HubRuntime {
         owner: &SessionOwner,
         cwd: &Path,
         model: Option<&str>,
+        mcp_servers: &[McpServerConfig],
     ) -> HostResult<(OpenedSession, HostSession)> {
         let canonical_cwd = validate_session_owner(owner, cwd, self.hub.cwd())?;
         let _opening = self.reserve_opening()?;
-        let mut options = session_options(&canonical_cwd, &self.config);
+        let mut overlay = provider_env(&self.config, &provider_id);
+        let (servers, mcp_env) = session_mcp_servers(mcp_servers);
+        overlay.extend(mcp_env);
+        let mut options = session_options(&canonical_cwd, &self.config)
+            .with_env(overlay)
+            .with_mcp_servers(servers);
         if let Some(model) = model {
             options = options.with_model(Some(ModelSelection::new(model)));
         }
         let open = self.hub.open_session(runtime, options);
-        let session = match tokio::time::timeout(self.config.timeouts.session_duration(), open)
-            .await
-        {
-            Ok(Ok(session)) => session,
-            Ok(Err(refused)) => {
-                let error = refusal_to_host_error(&refused, "session");
-                invalidate_catalog_health(self.catalog.as_ref(), &provider_id, &error);
-                return Err(error);
-            }
-            Err(_) => {
-                let error = HostError::timeout("session", "session creation timed out");
-                invalidate_catalog_health(self.catalog.as_ref(), &provider_id, &error);
-                return Err(error);
-            }
-        };
+        let session =
+            match tokio::time::timeout(self.config.timeouts.session_duration(), open).await {
+                Ok(Ok(session)) => session,
+                Ok(Err(refused)) => {
+                    let error = refusal_to_host_error(&refused, "session");
+                    invalidate_catalog_health(self.catalog.as_ref(), &provider_id, &error);
+                    return Err(error);
+                }
+                Err(_) => {
+                    let error = HostError::timeout("session", "session creation timed out");
+                    invalidate_catalog_health(self.catalog.as_ref(), &provider_id, &error);
+                    return Err(error);
+                }
+            };
         let capabilities = CapabilityDescriptor::from_capabilities(&session.capabilities());
         let resume_token = session.resume_token();
         let session: Arc<dyn Session> = Arc::from(session);
@@ -562,6 +655,7 @@ impl HubRuntime {
                 on_event(event);
                 Ok(())
             },
+            None,
         )
         .await
     }
@@ -635,11 +729,7 @@ impl HubRuntime {
     /// Returns the mapped host refusal when the session is unknown or the
     /// cancellation cannot be confirmed.
     pub async fn cancel_operation(&self, op_id: &HostOperationId) -> HostResult<()> {
-        let session_id = self
-            .lock_state()
-            .operations
-            .get(op_id)
-            .cloned();
+        let session_id = self.lock_state().operations.get(op_id).cloned();
         let Some(session_id) = session_id else {
             return Ok(());
         };
@@ -730,6 +820,7 @@ impl HubRuntime {
 #[async_trait]
 impl HostRuntime for HubRuntime {
     async fn create_session(&self, request: CreateSessionRequest) -> HostResult<HostSession> {
+        self.ensure_provider_enabled(&request.provider_id)?;
         let runtime = self.resolve_runtime(&request.provider_id)?;
         let (_, row) = self
             .open_session_row(
@@ -738,6 +829,7 @@ impl HostRuntime for HubRuntime {
                 &request.owner,
                 &request.cwd,
                 request.model.as_deref(),
+                &request.mcp_servers,
             )
             .await?;
         Ok(row)
@@ -762,6 +854,10 @@ impl HostRuntime for HubRuntime {
                 let broadcast = self.broadcast.clone();
                 let catalog = Arc::clone(&self.catalog);
                 let (tx, rx) = tokio::sync::mpsc::channel(MAX_PENDING_MESSAGES_PER_OP);
+                // Dropping the stream drops this sender, so the spawned turn
+                // observes receiver closure and cancels the abandoned provider
+                // work instead of running it to completion silently.
+                let (receiver_closed_tx, receiver_closed_rx) = tokio::sync::oneshot::channel();
                 tokio::spawn(async move {
                     let _ = run_turn_emitting_with(
                         broadcast,
@@ -774,19 +870,21 @@ impl HostRuntime for HubRuntime {
                         prompt,
                         move |event| match tx.try_send(Ok(event)) {
                             Ok(()) => Ok(()),
-                            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => Err(
-                                Refused::new(Refusal::Internal, "event delivery queue full"),
-                            ),
-                            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => Err(
-                                Refused::new(Refusal::Cancelled, "event stream dropped"),
-                            ),
+                            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                                Err(Refused::new(Refusal::Internal, "event delivery queue full"))
+                            }
+                            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                                Err(Refused::new(Refusal::Cancelled, "event stream dropped"))
+                            }
                         },
+                        Some(receiver_closed_rx),
                     )
                     .await;
                 });
-                let stream = futures_util::stream::unfold(rx, |mut rx| async move {
-                    rx.recv().await.map(|item| (item, rx))
-                });
+                let stream = futures_util::stream::unfold(
+                    (rx, Some(receiver_closed_tx)),
+                    |(mut rx, guard)| async move { rx.recv().await.map(|item| (item, (rx, guard))) },
+                );
                 Ok(Box::pin(stream))
             }
             HostOperation::SetModel { op_id, model } => {
@@ -898,7 +996,10 @@ impl HostRuntime for HubRuntime {
             .clone())
     }
 
-    fn subscribe_events(&self, _session_id: HostSessionId) -> broadcast::Receiver<ProviderHostEvent> {
+    fn subscribe_events(
+        &self,
+        _session_id: HostSessionId,
+    ) -> broadcast::Receiver<ProviderHostEvent> {
         self.broadcast.subscribe()
     }
 
@@ -950,6 +1051,7 @@ async fn run_turn_emitting_with<F>(
     op_id: &HostOperationId,
     prompt: String,
     mut on_event: F,
+    mut receiver_closed: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> HostResult<()>
 where
     F: FnMut(ProviderHostEvent) -> Result<(), Refused> + Send,
@@ -967,9 +1069,17 @@ where
             turn: &mut turn,
             emit: &mut send,
         };
-        session
-            .turn(TurnRequest::Agentic { prompt }, &mut sink)
-            .await
+        let turn_future = session.turn(TurnRequest::Agentic { prompt }, &mut sink);
+        tokio::pin!(turn_future);
+        tokio::select! {
+            result = &mut turn_future => result,
+            _ = wait_for_receiver_closed(&mut receiver_closed) => {
+                if session.cancel().await.is_err() {
+                    let _ = session.close().await;
+                }
+                Err(Refused::new(Refusal::Cancelled, "event stream dropped"))
+            }
+        }
     };
     if let Err(refused) = &result {
         let error = refusal_to_host_error(refused, "prompt");
@@ -980,6 +1090,15 @@ where
         .map_err(|_| HostError::internal("agents-hub turn produced a duplicate terminal"))?;
     let _ = send(terminal);
     Ok(())
+}
+
+async fn wait_for_receiver_closed(receiver: &mut Option<tokio::sync::oneshot::Receiver<()>>) {
+    match receiver {
+        Some(receiver) => {
+            let _ = receiver.await;
+        }
+        None => std::future::pending::<()>().await,
+    }
 }
 
 struct WireSink<'a, F: FnMut(ProviderHostEvent) -> Result<(), Refused>> {
@@ -995,10 +1114,9 @@ where
         match self.turn.frame(&frame) {
             Ok(Some(event)) => (self.emit)(event),
             Ok(None) => Ok(()),
-            Err(WireMapError::AfterTerminal | WireMapError::DuplicateTerminal) => Err(Refused::new(
-                Refusal::ProtocolError,
-                "frame emitted after turn terminal",
-            )),
+            Err(WireMapError::AfterTerminal | WireMapError::DuplicateTerminal) => Err(
+                Refused::new(Refusal::ProtocolError, "frame emitted after turn terminal"),
+            ),
         }
     }
 }
@@ -1037,6 +1155,70 @@ pub(crate) fn validate_session_owner(
     Ok(canonical_cwd)
 }
 
+/// Configured environment overlay for one provider id (empty when unconfigured).
+fn provider_env(config: &AgentHostConfig, provider_id: &ProviderId) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = config
+        .providers
+        .iter()
+        .find(|provider| provider.enabled && provider.provider_id() == *provider_id)
+        .map(|provider| {
+            provider
+                .env
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    env.sort();
+    env
+}
+
+/// Convert retained MCP server descriptors into `agents-hub` session options,
+/// returning the env overlay needed by stdio servers.
+fn session_mcp_servers(configs: &[McpServerConfig]) -> (Vec<McpServer>, Vec<(String, String)>) {
+    let mut servers = Vec::with_capacity(configs.len());
+    let mut env = Vec::new();
+    for config in configs {
+        match config {
+            McpServerConfig::Http { name, url } => servers.push(McpServer::new(
+                name.clone(),
+                McpTransport::Http {
+                    url: url.clone(),
+                    header_env_keys: Vec::new(),
+                },
+            )),
+            McpServerConfig::Sse { name, url } => servers.push(McpServer::new(
+                name.clone(),
+                McpTransport::Sse {
+                    url: url.clone(),
+                    header_env_keys: Vec::new(),
+                },
+            )),
+            McpServerConfig::Stdio {
+                name,
+                command,
+                args,
+                env: server_env,
+            } => {
+                let mut env_keys: Vec<String> = server_env.keys().cloned().collect();
+                env_keys.sort();
+                for key in &env_keys {
+                    env.push((key.clone(), server_env[key].clone()));
+                }
+                servers.push(McpServer::new(
+                    name.clone(),
+                    McpTransport::Stdio {
+                        command: command.to_string_lossy().into_owned(),
+                        args: args.clone(),
+                        env_keys,
+                    },
+                ));
+            }
+        }
+    }
+    (servers, env)
+}
+
 /// Build the retained agentic session options with deny-all permissions and a
 /// fail-closed approval handler.
 pub(crate) fn session_options(cwd: &Path, config: &AgentHostConfig) -> SessionOptions {
@@ -1054,9 +1236,7 @@ pub(crate) fn reclaim_confirmed(proof: &ReclaimProof) -> bool {
     let tree_gone = matches!(&proof.tree_exit, TreeExit::Gone | TreeExit::ZombiesOnly);
     match &proof.cleanup {
         Cleanup::Done { .. } => tree_gone,
-        Cleanup::NotNeeded => {
-            proof.pgid.is_none() && matches!(&proof.tree_exit, TreeExit::Gone)
-        }
+        Cleanup::NotNeeded => proof.pgid.is_none() && matches!(&proof.tree_exit, TreeExit::Gone),
         Cleanup::Failed { .. } => false,
         _ => false,
     }
@@ -1114,15 +1294,15 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use crate::host::types::{
+        DiscoverySource, LaunchStrategy, ProtocolKind, ProviderHealth, TrustLevel,
+    };
     use agents_hub::{
         AbortObservation, ApprovalKind, Attestation, Capabilities, CapabilitySupport,
         CapabilitySupportSet, Driver, DriverId, HostAuthStatus, LeaderExit, ProbeReport,
-        ProfileBinding, PureReasoningSupport, ReclaimReason, RuntimeRegistry, SessionHandle,
+        ProfileBinding, PureReasoningSupport, ReclaimReason, RuntimeRegistry, Sdk, SessionHandle,
         SessionOptions, StopReason, StructuredShotSupport, Survivor, ToolCallStatus, Transport,
         TurnOutcome, VerifiedRuntime,
-    };
-    use crate::host::types::{
-        DiscoverySource, LaunchStrategy, ProtocolKind, ProviderHealth, TrustLevel,
     };
     use nexus_contracts::generated::core::provider_host_event::ProviderHostEventFinishReason;
 
@@ -1206,6 +1386,8 @@ mod tests {
         stop: StopReason,
         turn_refusal: Option<(Refusal, String)>,
         set_model_supported: bool,
+        hang_turn: bool,
+        turn_started: Arc<tokio::sync::Notify>,
         cancel_results: Mutex<VecDeque<Result<(), Refused>>>,
         close_results: Mutex<VecDeque<Result<ReclaimProof, Refused>>>,
         cancelled: AtomicBool,
@@ -1227,6 +1409,8 @@ mod tests {
                 stop,
                 turn_refusal: None,
                 set_model_supported: false,
+                hang_turn: false,
+                turn_started: Arc::new(tokio::sync::Notify::new()),
                 cancel_results: Mutex::new(VecDeque::new()),
                 close_results: Mutex::new(VecDeque::new()),
                 cancelled: AtomicBool::new(false),
@@ -1236,6 +1420,11 @@ mod tests {
 
         fn with_turn_refusal(mut self, code: Refusal, message: &str) -> Self {
             self.turn_refusal = Some((code, message.to_owned()));
+            self
+        }
+
+        const fn with_hanging_turn(mut self) -> Self {
+            self.hang_turn = true;
             self
         }
 
@@ -1274,6 +1463,10 @@ mod tests {
             _request: TurnRequest,
             sink: &mut dyn FrameSink,
         ) -> Result<TurnOutcome, Refused> {
+            if self.hang_turn {
+                self.turn_started.notify_one();
+                return std::future::pending::<Result<TurnOutcome, Refused>>().await;
+            }
             for frame in &self.frames {
                 sink.push(frame.clone())?;
             }
@@ -1296,7 +1489,12 @@ mod tests {
 
         async fn cancel(&self) -> Result<(), Refused> {
             self.cancelled.store(true, Ordering::SeqCst);
-            match self.cancel_results.lock().expect("cancel results").pop_front() {
+            match self
+                .cancel_results
+                .lock()
+                .expect("cancel results")
+                .pop_front()
+            {
                 Some(result) => result,
                 None => Ok(()),
             }
@@ -1304,7 +1502,12 @@ mod tests {
 
         async fn close(&self) -> Result<ReclaimProof, Refused> {
             self.closed.store(true, Ordering::SeqCst);
-            match self.close_results.lock().expect("close results").pop_front() {
+            match self
+                .close_results
+                .lock()
+                .expect("close results")
+                .pop_front()
+            {
                 Some(result) => result,
                 None => Ok(confirmed_proof()),
             }
@@ -1457,7 +1660,10 @@ mod tests {
             .await
             .expect("turn succeeds");
 
-        assert!(matches!(events.first(), Some(ProviderHostEvent::OpStarted(_))));
+        assert!(matches!(
+            events.first(),
+            Some(ProviderHostEvent::OpStarted(_))
+        ));
         assert_eq!(events.iter().filter(|event| is_terminal(event)).count(), 1);
         assert!(events.last().is_some_and(is_terminal));
         assert!(matches!(
@@ -1521,7 +1727,10 @@ mod tests {
             .await
             .expect("refused turn is still a terminal event stream");
 
-        assert!(matches!(events.first(), Some(ProviderHostEvent::OpStarted(_))));
+        assert!(matches!(
+            events.first(),
+            Some(ProviderHostEvent::OpStarted(_))
+        ));
         assert!(matches!(
             &events[1],
             ProviderHostEvent::MessageDelta(event) if event.text == "partial"
@@ -1756,11 +1965,20 @@ mod tests {
         std::fs::write(path, contents).expect("write fixture");
     }
 
+    #[derive(Default)]
+    struct CapturedOpen {
+        canonical: Option<PathBuf>,
+        env: Vec<(String, String)>,
+        mcp_servers: Vec<(String, String)>,
+    }
+
     struct ProbeDriver {
         host_auth: HostAuthStatus,
         probe_error: Option<Refusal>,
         open_refusal: Option<Refusal>,
         turn_refusal: Option<Refusal>,
+        transport: Transport,
+        captured: Arc<Mutex<CapturedOpen>>,
     }
 
     impl ProbeDriver {
@@ -1770,7 +1988,18 @@ mod tests {
                 probe_error: None,
                 open_refusal: None,
                 turn_refusal: None,
+                transport: Transport::Acp { args: Vec::new() },
+                captured: Arc::new(Mutex::new(CapturedOpen::default())),
             }
+        }
+
+        fn with_transport(mut self, transport: Transport) -> Self {
+            self.transport = transport;
+            self
+        }
+
+        fn captured(&self) -> Arc<Mutex<CapturedOpen>> {
+            Arc::clone(&self.captured)
         }
 
         fn with_probe_error(mut self, code: Refusal) -> Self {
@@ -1796,7 +2025,7 @@ mod tests {
         }
 
         fn transport(&self) -> Transport {
-            Transport::Acp { args: Vec::new() }
+            self.transport.clone()
         }
 
         fn declared(&self) -> Capabilities {
@@ -1807,6 +2036,16 @@ mod tests {
                 mcp_injection: false,
                 resume: true,
             }
+        }
+
+        fn supports_session_env(&self) -> bool {
+            true
+        }
+
+        fn support(&self) -> CapabilitySupportSet {
+            let mut declared = self.declared();
+            declared.mcp_injection = true;
+            CapabilitySupportSet::from_capabilities(declared)
         }
 
         async fn probe(
@@ -1835,12 +2074,39 @@ mod tests {
 
         async fn open(
             &self,
-            _runtime: &RuntimeHandle,
-            _registry: &RuntimeRegistry,
-            _options: SessionOptions,
+            runtime: &RuntimeHandle,
+            registry: &RuntimeRegistry,
+            options: SessionOptions,
         ) -> Result<Box<dyn Session>, Refused> {
             if let Some(code) = self.open_refusal {
                 return Err(Refused::new(code, "mock open refusal"));
+            }
+            if let Ok(verified) = registry.resolve(runtime) {
+                if let Ok(mut captured) = self.captured.lock() {
+                    captured.canonical = Some(verified.canonical.clone());
+                    captured.env = options.env.clone();
+                    captured.mcp_servers = options
+                        .mcp_servers
+                        .iter()
+                        .map(|server| {
+                            let transport = match &server.transport {
+                                McpTransport::Stdio {
+                                    command,
+                                    args,
+                                    env_keys,
+                                } => format!(
+                                    "stdio:{command}:{}:{}",
+                                    args.join(","),
+                                    env_keys.join(",")
+                                ),
+                                McpTransport::Http { url, .. } => format!("http:{url}"),
+                                McpTransport::Sse { url, .. } => format!("sse:{url}"),
+                                _ => "unknown".to_string(),
+                            };
+                            (server.name.clone(), transport)
+                        })
+                        .collect();
+                }
             }
             let mut session = MockSession::new(Vec::new(), StopReason::EndTurn);
             if let Some(code) = self.turn_refusal {
@@ -1870,9 +2136,14 @@ mod tests {
         }
     }
 
-    fn probed_runtime(
+    fn probed_runtime(root: &Path, driver: ProbeDriver) -> (HubRuntime, ProviderId) {
+        probed_runtime_with_config(root, driver, AgentHostConfig::default())
+    }
+
+    fn probed_runtime_with_config(
         root: &Path,
         driver: ProbeDriver,
+        config: AgentHostConfig,
     ) -> (HubRuntime, ProviderId) {
         let path = root.join("mock-agent");
         write_executable(&path, "stub executable\n");
@@ -1882,12 +2153,11 @@ mod tests {
             vec![SessionProfile::Agentic],
             driver.transport(),
         );
-        let verified =
-            VerifiedRuntime::verify("mock-acp".to_string(), vec![binding], None, &path)
-                .expect("verify fixture runtime");
+        let verified = VerifiedRuntime::verify("mock-acp".to_string(), vec![binding], None, &path)
+            .expect("verify fixture runtime");
         let hub = AgentsHub::with_drivers(vec![driver], root.to_path_buf());
         let handle = hub.registry().issue(verified);
-        let runtime = HubRuntime::new(hub, AgentHostConfig::default());
+        let runtime = HubRuntime::new(hub, config);
         let provider_id = ProviderId::new("mock-acp");
         runtime.register_runtime(provider_id.0.clone(), handle);
         runtime.set_catalog(vec![catalog_entry(&provider_id)]);
@@ -1948,10 +2218,7 @@ mod tests {
         let health = catalog_health(&runtime, &provider_id).await;
         assert!(!health.available);
         assert!(health.latency_ms.is_none());
-        assert_eq!(
-            health.message.as_deref(),
-            Some("probe_context_unavailable")
-        );
+        assert_eq!(health.message.as_deref(), Some("probe_context_unavailable"));
     }
 
     #[tokio::test]
@@ -2065,5 +2332,164 @@ mod tests {
         let health = catalog_health(&runtime, &provider_id).await;
         assert!(!health.available);
         assert_eq!(health.message.as_deref(), Some("cleanup unconfirmed"));
+    }
+
+    #[tokio::test]
+    async fn configured_native_provider_command_env_and_mcp_reach_opened_session() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace");
+        let fixture = root.join("custom-claude");
+        write_executable(&fixture, "#!/bin/sh\nexit 0\n");
+        let canonical = std::fs::canonicalize(&fixture).expect("canonical");
+        let config = AgentHostConfig {
+            providers: vec![crate::host::types::ProviderConfig {
+                id: "claude-native".to_string(),
+                protocol: "native_cli".to_string(),
+                command: Some(fixture.to_string_lossy().into_owned()),
+                args: Vec::new(),
+                env: HashMap::from([("CLAUDE_FIXTURE".to_string(), "enabled".to_string())]),
+                enabled: true,
+            }],
+            ..AgentHostConfig::default()
+        };
+        let driver = ProbeDriver::ready().with_transport(Transport::NativeSdk {
+            sdk: Sdk::Claude,
+            args: Vec::new(),
+        });
+        let captured = driver.captured();
+        let mut manifest = ::agents_hub::Discovery::builtin_manifest().expect("builtin manifest");
+        for entry in &mut manifest.entries {
+            if entry.id == "claude" {
+                entry.command = Some("nexus-nonexistent-claude-fixture".to_string());
+            }
+        }
+        let driver: Arc<dyn Driver> = Arc::new(driver);
+        let hub = AgentsHub::with_drivers(vec![driver], root.clone()).with_manifest(manifest);
+        let runtime = HubRuntime::new(hub, config);
+        runtime.start_discovery().await.expect("discovery");
+
+        let owner = owner("creator-a", &root);
+        let mut request = create_request(&ProviderId::new("claude-native"), &owner, &root);
+        request.mcp_servers = vec![
+            McpServerConfig::Http {
+                name: "probe-http".to_string(),
+                url: "https://mcp.example/mcp".to_string(),
+            },
+            McpServerConfig::Stdio {
+                name: "probe-stdio".to_string(),
+                command: PathBuf::from("mcp-child"),
+                args: vec!["--stdio".to_string()],
+                env: HashMap::from([("PROBE_MARKER".to_string(), "1".to_string())]),
+            },
+        ];
+        let session = runtime
+            .create_session(request)
+            .await
+            .expect("configured native provider opens a session");
+        assert_eq!(session.provider_id.0, "claude-native");
+
+        let captured = captured.lock().expect("capture");
+        assert_eq!(captured.canonical.as_deref(), Some(canonical.as_path()));
+        assert_eq!(
+            captured.env,
+            vec![
+                ("CLAUDE_FIXTURE".to_string(), "enabled".to_string()),
+                ("PROBE_MARKER".to_string(), "1".to_string()),
+            ]
+        );
+        assert_eq!(
+            captured.mcp_servers,
+            vec![
+                (
+                    "probe-http".to_string(),
+                    "http:https://mcp.example/mcp".to_string()
+                ),
+                (
+                    "probe-stdio".to_string(),
+                    "stdio:mcp-child:--stdio:PROBE_MARKER".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn disabled_provider_cannot_start_by_known_id() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path().join("workspace");
+        std::fs::create_dir_all(&root).expect("workspace");
+        let config = AgentHostConfig {
+            providers: vec![crate::host::types::ProviderConfig {
+                id: "mock-acp".to_string(),
+                protocol: "acp".to_string(),
+                command: Some("/bin/true".to_string()),
+                args: Vec::new(),
+                env: HashMap::new(),
+                enabled: false,
+            }],
+            ..AgentHostConfig::default()
+        };
+        let (runtime, provider_id) =
+            probed_runtime_with_config(&root, ProbeDriver::ready(), config);
+        let owner = owner("creator-a", &root);
+        let err = runtime
+            .create_session(create_request(&provider_id, &owner, &root))
+            .await
+            .expect_err("a disabled provider must not start");
+        assert_eq!(err.category(), "policy_denied");
+        assert_eq!(runtime.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn dropping_prompt_stream_cancels_abandoned_turn() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
+        let mock = Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn).with_hanging_turn());
+        let session_id = runtime.insert_test_session(
+            owner("creator-a", tmp.path()),
+            tmp.path().to_path_buf(),
+            mock.clone(),
+        );
+        let op_id = HostOperationId::new();
+        let stream = runtime
+            .exec(
+                session_id,
+                HostOperation::Prompt {
+                    op_id,
+                    content: vec![HostContentBlock::Text {
+                        text: "prompt".to_string(),
+                    }],
+                    permission_scope: None,
+                },
+            )
+            .await
+            .expect("prompt stream starts");
+        tokio::time::timeout(Duration::from_secs(2), mock.turn_started.notified())
+            .await
+            .expect("turn must start");
+        drop(stream);
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !mock.cancelled.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("dropping the stream must cancel the abandoned turn");
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let sessions = runtime.list_sessions().await.expect("sessions");
+                if sessions
+                    .iter()
+                    .all(|session| session.active_op_id.is_none())
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the operation slot must be released after cancellation");
     }
 }

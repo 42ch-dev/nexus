@@ -10,7 +10,7 @@ use nexus_contracts::{CoreError, CoreErrorCode, ProviderCall, ProviderEventBatch
 use nexus_core::host::types::{HostError, ProviderId};
 use nexus_core::host::{
     admit_validated_provider_recipe, host_error_to_core_error, reject_caller_recipe_payload,
-    HostRuntime,
+    HostRuntimeSlot,
 };
 use nexus_provider_ports::{ProviderPort, ProviderResult};
 
@@ -95,7 +95,7 @@ struct PendingTerminalBatch {
 }
 
 pub struct AdmittingProviderPort {
-    runtime: Arc<dyn HostRuntime>,
+    runtime: HostRuntimeSlot,
     workspace_root: PathBuf,
     inner: Arc<dyn ProviderPort>,
     state: Arc<super::env_state::EnvState>,
@@ -108,7 +108,7 @@ pub struct AdmittingProviderPort {
 
 impl AdmittingProviderPort {
     pub fn new(
-        runtime: Arc<dyn HostRuntime>,
+        runtime: HostRuntimeSlot,
         workspace_root: PathBuf,
         inner: Arc<dyn ProviderPort>,
         state: Arc<super::env_state::EnvState>,
@@ -128,8 +128,9 @@ impl AdmittingProviderPort {
         reject_caller_recipe_payload(&request.payload).map_err(map_host_error)?;
         let provider_id_raw = provider_id_from_payload(&request.payload)?;
         let provider_id = ProviderId::new(provider_id_raw.clone());
+        let runtime = self.runtime.current();
         let admitted =
-            admit_validated_provider_recipe(self.runtime.as_ref(), &provider_id, &self.workspace_root)
+            admit_validated_provider_recipe(runtime.as_ref(), &provider_id, &self.workspace_root)
                 .await
                 .map_err(map_host_error)?;
         let recipe_value = serde_json::to_value(&admitted).map_err(|e| CoreError {
@@ -371,6 +372,7 @@ mod tests {
     use async_trait::async_trait;
     use nexus_contracts::provider_call::ProviderCallMethod;
     use nexus_contracts::{CoreError, CoreErrorCode, ProviderReply};
+    use nexus_core::host::HostRuntime;
     use nexus_provider_ports::{ProviderPort, ProviderResult};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -415,7 +417,7 @@ mod tests {
             &root,
             nexus_core::host::types::AgentHostConfig::default(),
         );
-        AdmittingProviderPort::new(runtime, root, inner, state)
+        AdmittingProviderPort::new(HostRuntimeSlot::new(runtime), root, inner, state)
     }
 
     fn launch_request(provider_id: &str, request_id: &str) -> ProviderCall {
@@ -980,5 +982,172 @@ mod tests {
             Some("op-y".to_string()),
             "the session keeps its active op when the cancel targets a different operation"
         );
+    }
+
+    struct CatalogRuntime {
+        catalog: nexus_core::host::discovery::ProviderCatalog,
+    }
+
+    #[async_trait]
+    impl nexus_core::host::HostRuntime for CatalogRuntime {
+        async fn create_session(
+            &self,
+            _request: nexus_core::host::types::CreateSessionRequest,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostSession> {
+            Err(HostError::internal("unused"))
+        }
+
+        async fn exec(
+            &self,
+            _session_id: nexus_core::host::types::HostSessionId,
+            _op: nexus_core::host::types::HostOperation,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostEventStream> {
+            Err(HostError::internal("unused"))
+        }
+
+        async fn cancel(
+            &self,
+            _op_id: nexus_core::host::types::HostOperationId,
+        ) -> nexus_core::host::types::HostResult<()> {
+            Ok(())
+        }
+
+        async fn health(
+            &self,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostHealth> {
+            Ok(nexus_core::host::types::HostHealth {
+                running: true,
+                active_sessions: 0,
+                active_operations: 0,
+            })
+        }
+
+        async fn shutdown(&self) -> nexus_core::host::types::HostResult<()> {
+            Ok(())
+        }
+
+        async fn shutdown_session(
+            &self,
+            _session_id: nexus_core::host::types::HostSessionId,
+        ) -> nexus_core::host::types::HostResult<()> {
+            Ok(())
+        }
+
+        async fn list_sessions(
+            &self,
+        ) -> nexus_core::host::types::HostResult<Vec<nexus_core::host::types::HostSession>>
+        {
+            Ok(Vec::new())
+        }
+
+        async fn provider_catalog(
+            &self,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::discovery::ProviderCatalog>
+        {
+            Ok(self.catalog.clone())
+        }
+
+        fn subscribe_events(
+            &self,
+            _session_id: nexus_core::host::types::HostSessionId,
+        ) -> tokio::sync::broadcast::Receiver<nexus_contracts::ProviderHostEvent> {
+            tokio::sync::broadcast::channel(1).0.subscribe()
+        }
+
+        fn agent_config(&self) -> nexus_core::host::types::AgentHostConfig {
+            nexus_core::host::types::AgentHostConfig::default()
+        }
+    }
+
+    fn catalog_with(provider_id: &str) -> nexus_core::host::discovery::ProviderCatalog {
+        use nexus_core::host::discovery::ProviderCatalog;
+        use nexus_core::host::types::{
+            CapabilityDescriptor, DiscoverySource, LaunchStrategy, ProtocolKind,
+            ProviderCatalogEntry, ProviderHealth, ProviderId, TrustLevel,
+        };
+        let command = std::env::current_exe()
+            .expect("current exe")
+            .to_string_lossy()
+            .into_owned();
+        let pid = ProviderId::new(provider_id);
+        ProviderCatalog {
+            entries: vec![ProviderCatalogEntry {
+                provider_id: pid.clone(),
+                display_name: provider_id.to_string(),
+                protocol_kind: ProtocolKind::Acp,
+                launch: LaunchStrategy::Acp {
+                    command,
+                    args: Vec::new(),
+                    env: HashMap::new(),
+                },
+                source: DiscoverySource::Config,
+                trust: TrustLevel::Explicit,
+                capabilities: CapabilityDescriptor::acp_full(),
+                health: ProviderHealth {
+                    provider_id: pid,
+                    available: false,
+                    latency_ms: None,
+                    message: None,
+                },
+            }],
+        }
+    }
+
+    fn probe_request(provider_id: &str, request_id: &str) -> ProviderCall {
+        let mut payload = serde_json::Map::new();
+        payload.insert(
+            "provider_id".into(),
+            serde_json::Value::String(provider_id.into()),
+        );
+        ProviderCall {
+            method: ProviderCallMethod::Probe,
+            request_id: request_id.into(),
+            session_id: None,
+            operation_id: None,
+            deadline_ms: 5_000,
+            payload,
+        }
+    }
+
+    /// A reload replaces the slot's runtime, so recipe admission for JS probes
+    /// must observe the new provider catalog instead of the open-time snapshot.
+    #[tokio::test]
+    async fn reload_slot_makes_new_provider_visible_to_probe_admission() {
+        let state = Arc::new(EnvState::new());
+        let inner = Arc::new(EchoPort {
+            calls: AtomicUsize::new(0),
+        });
+        let old_runtime: Arc<dyn HostRuntime> = Arc::new(CatalogRuntime {
+            catalog: catalog_with("old-provider"),
+        });
+        let slot = HostRuntimeSlot::new(old_runtime);
+        let port =
+            AdmittingProviderPort::new(slot.clone(), std::env::temp_dir(), inner.clone(), state);
+
+        port.call(probe_request("old-provider", "p1"))
+            .await
+            .expect("the old provider is admitted before reload");
+        assert_eq!(inner.calls.load(Ordering::SeqCst), 1);
+
+        let new_runtime: Arc<dyn HostRuntime> = Arc::new(CatalogRuntime {
+            catalog: catalog_with("new-provider"),
+        });
+        let _ = slot.replace(new_runtime);
+
+        let err = port
+            .call(probe_request("old-provider", "p2"))
+            .await
+            .expect_err("the old provider is gone after reload");
+        assert_eq!(err.code, CoreErrorCode::NotFound);
+        assert_eq!(
+            inner.calls.load(Ordering::SeqCst),
+            1,
+            "a refused probe never reaches the JS adapter"
+        );
+
+        port.call(probe_request("new-provider", "p3"))
+            .await
+            .expect("the new provider is admitted after reload");
+        assert_eq!(inner.calls.load(Ordering::SeqCst), 2);
     }
 }

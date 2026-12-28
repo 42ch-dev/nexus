@@ -512,11 +512,9 @@ impl ActorSessionRegistry {
     /// Returns `invalid_input` when the path is relative, traverses, or
     /// cannot be resolved.
     fn canonicalize_cwd(cwd: &Path) -> CoreResult<PathBuf> {
-        crate::host::discovery::validate_workspace_path(cwd).map_err(|e| {
-            CoreError::InvalidInput {
-                field: "cwd".into(),
-                reason: e.to_string(),
-            }
+        crate::host::discovery::validate_workspace_path(cwd).map_err(|e| CoreError::InvalidInput {
+            field: "cwd".into(),
+            reason: e.to_string(),
         })
     }
 

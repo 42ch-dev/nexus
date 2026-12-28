@@ -7,6 +7,8 @@ const CLOSE_CANCEL_PHASE: Duration = Duration::from_secs(2);
 
 use std::sync::Arc;
 
+use nexus_contracts::native_open_options::NativeOpenOptionsAccess;
+use nexus_contracts::{CoreCloseReport, CoreCloseReportState, NativeOpenOptions};
 use nexus_core::host::discovery::{
     agent_host_config_path, discover_provider_catalog, load_config_from_path,
     validate_workspace_path,
@@ -14,9 +16,7 @@ use nexus_core::host::discovery::{
 use nexus_core::host::types::{
     AgentHostConfig, HostError, HostStartConfig, ProviderCatalogEntry, SessionOwner,
 };
-use nexus_core::host::{start_host_runtime, HostRuntime};
-use nexus_contracts::native_open_options::NativeOpenOptionsAccess;
-use nexus_contracts::{CoreCloseReport, CoreCloseReportState, NativeOpenOptions};
+use nexus_core::host::{start_host_runtime, HostRuntime, HostRuntimeSlot};
 use nexus_core::{CoreAccess, CoreError, CoreOpenOptions, CoreService, HostHandle};
 use nexus_home_layout::active_context::{
     try_resolve_state_db_path, try_resolve_state_db_path_read_only, CliConfigSnapshot,
@@ -1043,9 +1043,10 @@ async fn publish_full_core(
     // session can be admitted (the core refuses session creation without the
     // pin); keep the Host boundary at the Nexus root rather than widening it to
     // the whole user home.
-    let workspace_root = probe_owner
-        .as_ref()
-        .map_or_else(|| core.nexus_home().to_path_buf(), |owner| owner.workspace_root.clone());
+    let workspace_root = probe_owner.as_ref().map_or_else(
+        || core.nexus_home().to_path_buf(),
+        |owner| owner.workspace_root.clone(),
+    );
     let start_config = HostStartConfig {
         config_path: admission.config_path,
         workspace_root: workspace_root.clone(),
@@ -1072,9 +1073,10 @@ async fn publish_full_core(
         }
     };
 
+    let runtime_slot = HostRuntimeSlot::new(host);
     let provider_port: Arc<dyn ProviderPort> = if let Some(port) = js_port.clone() {
         Arc::new(AdmittingProviderPort::new(
-            host.clone(),
+            runtime_slot.clone(),
             workspace_root,
             port,
             state.clone(),
@@ -1090,7 +1092,7 @@ async fn publish_full_core(
     // configuration, the recipe admission over that manager, and the
     // provider-only JS tracking all stay the same instances. A failed attach
     // enters the same rollback owner as every other open failure.
-    let authority = match attach_adopted_host(&core, host.clone(), provider_port.clone()) {
+    let authority = match attach_adopted_host(&core, runtime_slot.clone(), provider_port.clone()) {
         Ok(authority) => Arc::new(authority),
         Err(err) => {
             let reason = open_err(err);
@@ -1098,7 +1100,7 @@ async fn publish_full_core(
                 state.clone(),
                 mode,
                 Some(core),
-                Some(HostOwner::Unattached(host)),
+                Some(HostOwner::Unattached(runtime_slot.current())),
                 js_port.clone(),
             )
             .await;
@@ -1165,7 +1167,7 @@ async fn publish_full_core(
 /// adoption at all, which is exactly the shape the rollback must handle).
 fn attach_adopted_host(
     core: &Arc<CoreService>,
-    host: Arc<dyn HostRuntime>,
+    host: HostRuntimeSlot,
     port: Arc<dyn ProviderPort>,
 ) -> Result<HostHandle, CoreError> {
     #[cfg(test)]
@@ -1174,7 +1176,7 @@ fn attach_adopted_host(
             category: "forced_attach_failure".into(),
         });
     }
-    core.attach_host(host, port)
+    core.attach_host_slot(host, port)
 }
 
 /// Wait for the close currently in flight to publish its report.
@@ -1432,11 +1434,11 @@ mod tests {
     #[tokio::test]
     async fn open_retains_admitted_catalog_snapshot() {
         use crate::wire_fixture::seed_wire_home;
+        use nexus_contracts::native_open_options::NativeOpenOptionsAccess;
+        use nexus_contracts::NativeOpenOptions;
         use nexus_core::host::discovery::{
             agent_host_config_path, discover_provider_catalog, load_config_from_path,
         };
-        use nexus_contracts::native_open_options::NativeOpenOptionsAccess;
-        use nexus_contracts::NativeOpenOptions;
         use tempfile::tempdir;
 
         let _seams = forcing::seam_lock::acquire().await;
@@ -2623,7 +2625,9 @@ mod tests {
             Ok(())
         }
 
-        async fn health(&self) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostHealth> {
+        async fn health(
+            &self,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostHealth> {
             Ok(nexus_core::host::types::HostHealth {
                 running: true,
                 active_sessions: 0,
@@ -2644,13 +2648,15 @@ mod tests {
 
         async fn list_sessions(
             &self,
-        ) -> nexus_core::host::types::HostResult<Vec<nexus_core::host::types::HostSession>> {
+        ) -> nexus_core::host::types::HostResult<Vec<nexus_core::host::types::HostSession>>
+        {
             Ok(Vec::new())
         }
 
         async fn provider_catalog(
             &self,
-        ) -> nexus_core::host::types::HostResult<nexus_core::host::discovery::ProviderCatalog> {
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::discovery::ProviderCatalog>
+        {
             Ok(self.catalog.clone())
         }
 
@@ -2670,8 +2676,8 @@ mod tests {
         use crate::wire_fixture::seed_wire_home;
         use nexus_core::host::discovery::ProviderCatalog;
         use nexus_core::host::types::{
-            CapabilityDescriptor, DiscoverySource, LaunchStrategy, ProviderCatalogEntry,
-            ProviderConfig, ProviderHealth, ProviderId, ProtocolKind, TrustLevel,
+            CapabilityDescriptor, DiscoverySource, LaunchStrategy, ProtocolKind,
+            ProviderCatalogEntry, ProviderConfig, ProviderHealth, ProviderId, TrustLevel,
         };
         use nexus_core::{CoreAccess, CoreOpenOptions, CoreService};
         use tempfile::tempdir;
@@ -2727,7 +2733,9 @@ mod tests {
         *state.core.lock().expect("core") = Some(core.clone());
         *state.host.lock().expect("host") = Some(handle);
         *state.provider_port.lock().expect("port") = Some(port);
-        let native = crate::NativeCore { inner: state.clone() };
+        let native = crate::NativeCore {
+            inner: state.clone(),
+        };
         let buffer = native
             .start_execution_owner()
             .await

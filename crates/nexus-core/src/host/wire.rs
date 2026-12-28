@@ -263,7 +263,13 @@ mod tests {
             other => panic!("expected MessageDelta, got {other:?}"),
         }
 
-        match frame_to_wire(SESSION, OP, &TurnFrame::Thought { delta: "think".into() }) {
+        match frame_to_wire(
+            SESSION,
+            OP,
+            &TurnFrame::Thought {
+                delta: "think".into(),
+            },
+        ) {
             Some(ProviderHostEvent::ThoughtDelta(event)) => {
                 assert_eq!(event.session_id, SESSION);
                 assert_eq!(event.op_id, OP);
@@ -290,7 +296,13 @@ mod tests {
             other => panic!("expected ToolCall, got {other:?}"),
         }
 
-        match frame_to_wire(SESSION, OP, &TurnFrame::Plan { text: "plan".into() }) {
+        match frame_to_wire(
+            SESSION,
+            OP,
+            &TurnFrame::Plan {
+                text: "plan".into(),
+            },
+        ) {
             Some(ProviderHostEvent::PlanUpdate(event)) => {
                 assert_eq!(event.session_id, SESSION);
                 assert_eq!(event.op_id, OP);
@@ -321,7 +333,13 @@ mod tests {
             other => panic!("expected ToolCallUpdate, got {other:?}"),
         }
 
-        match frame_to_wire(SESSION, OP, &TurnFrame::Status { message: "ok".into() }) {
+        match frame_to_wire(
+            SESSION,
+            OP,
+            &TurnFrame::Status {
+                message: "ok".into(),
+            },
+        ) {
             Some(ProviderHostEvent::Status(event)) => {
                 assert_eq!(event.session_id.as_deref(), Some(SESSION));
                 assert!(matches!(event.level, ProviderHostEventStatusLevel::Info));
@@ -463,7 +481,9 @@ mod tests {
         assert!(turn.terminal_emitted());
 
         assert!(matches!(
-            turn.frame(&TurnFrame::Text { delta: "late".into() }),
+            turn.frame(&TurnFrame::Text {
+                delta: "late".into()
+            }),
             Err(WireMapError::AfterTerminal)
         ));
         assert!(matches!(

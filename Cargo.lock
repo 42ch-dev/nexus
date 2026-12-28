@@ -4548,6 +4548,7 @@ dependencies = [
  "nexus-orchestration",
  "nexus-pattern",
  "nexus-preset",
+ "nexus-provider-conformance",
  "nexus-provider-ports",
  "nexus-session-storage",
  "nexus-spoke-adapter",

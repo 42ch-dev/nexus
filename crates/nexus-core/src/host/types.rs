@@ -1046,15 +1046,16 @@ pub struct HostStartConfig {
 
 /// Retained wire host event re-exported for the host runtime boundary.
 pub use nexus_contracts::generated::core::provider_host_event::{
-    ProviderHostEventFinishReason as FinishReason, ProviderHostEventOpFailed as OperationFailedEvent,
+    ProviderHostEventFinishReason as FinishReason,
+    ProviderHostEventOpFailed as OperationFailedEvent,
     ProviderHostEventOpFinished as OperationFinishedEvent,
     ProviderHostEventOpStarted as OperationStartedEvent,
     ProviderHostEventPlanUpdate as PlanUpdateEvent,
     ProviderHostEventSessionCreated as SessionCreatedEvent,
     ProviderHostEventSessionStopReason as SessionStopReason,
-    ProviderHostEventSessionStopped as SessionStoppedEvent,
-    ProviderHostEventStatus as StatusEvent, ProviderHostEventStatusLevel as StatusLevel,
-    ProviderHostEventTextDelta as TextDeltaEvent, ProviderHostEventToolCall as ToolCallEvent,
+    ProviderHostEventSessionStopped as SessionStoppedEvent, ProviderHostEventStatus as StatusEvent,
+    ProviderHostEventStatusLevel as StatusLevel, ProviderHostEventTextDelta as TextDeltaEvent,
+    ProviderHostEventToolCall as ToolCallEvent,
     ProviderHostEventToolCallUpdate as ToolCallUpdateEvent,
 };
 /// Retained host event sum type (the wire `ProviderHostEvent` contract).

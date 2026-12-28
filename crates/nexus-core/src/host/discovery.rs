@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use agents_hub::manifest::Entry;
 use agents_hub::{
-    AcpAgentSpec, AgentsHub, CapabilitySupportSet, Discovery, DiscoveryOptions, Discovered,
+    AcpAgentSpec, AgentsHub, CapabilitySupportSet, Discovered, Discovery, DiscoveryOptions,
     HostAuthStatus, PathEnrichment, ProbeEnv, ProbeReport, Refusal, Refused, RuntimeHandle,
     SessionProfile, Transport,
 };
@@ -453,7 +453,9 @@ pub fn validate_provider_config(pc: &ProviderConfig) -> HostResult<()> {
     }
     if protocol == "native_cli"
         && !NATIVE_PROVIDER_IDS.contains(&pc.id.as_str())
-        && !known_native_cli_provider_ids().iter().any(|id| id == &pc.id)
+        && !known_native_cli_provider_ids()
+            .iter()
+            .any(|id| id == &pc.id)
     {
         return Err(HostError::internal(format!(
             "unsupported native_cli provider id '{}'; expected one of {} or a \
@@ -662,9 +664,12 @@ const REGISTRY_CACHE_MAX_AGE: Duration = Duration::from_hours(24);
 const REGISTRY_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 const REGISTRY_CACHE_FILE: &str = "cache.json";
 const REGISTRY_CACHE_META_FILE: &str = "cache_meta.json";
+/// In-memory registry entry snapshot lifetime; expired entries re-read the
+/// disk cache (and trigger a refresh when it is stale).
+const REGISTRY_ENTRIES_CACHE_TTL: Duration = Duration::from_secs(300);
 
 static REGISTRY_ENTRIES_CACHE: LazyLock<
-    tokio::sync::Mutex<Option<(PathBuf, Vec<ProviderCatalogEntry>)>>,
+    tokio::sync::Mutex<Option<(PathBuf, Vec<ProviderCatalogEntry>, Instant)>>,
 > = LazyLock::new(|| tokio::sync::Mutex::new(None));
 
 fn registry_cache_dir(home: &Path) -> PathBuf {
@@ -716,10 +721,11 @@ async fn fetch_registry() -> Option<RegistryManifest> {
         .timeout(REGISTRY_FETCH_TIMEOUT)
         .build()
         .ok()?;
-    let response = tokio::time::timeout(REGISTRY_FETCH_TIMEOUT, client.get(ACP_REGISTRY_URL).send())
-        .await
-        .ok()?
-        .ok()?;
+    let response =
+        tokio::time::timeout(REGISTRY_FETCH_TIMEOUT, client.get(ACP_REGISTRY_URL).send())
+            .await
+            .ok()?
+            .ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -730,44 +736,64 @@ async fn fetch_registry() -> Option<RegistryManifest> {
     serde_json::from_str(&body).ok()
 }
 
+fn registry_entries_cache_is_fresh(cached_at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(cached_at) < REGISTRY_ENTRIES_CACHE_TTL
+}
+
+async fn publish_refreshed_registry(home: &Path, manifest: &RegistryManifest) {
+    save_registry_cache(&registry_cache_dir(home), manifest);
+    let entries = registry_entries_from_manifest(manifest);
+    *REGISTRY_ENTRIES_CACHE.lock().await = Some((home.to_path_buf(), entries, Instant::now()));
+}
+
 /// Retrieve ACP Registry candidates through the local cache and a bounded,
 /// non-fatal fetch. A missing or unreachable registry yields no registry rows
-/// rather than fabricated candidates.
+/// rather than fabricated candidates, and failures are never cached.
 pub async fn discover_registry_entries(env: &ProbeEnv) -> Vec<ProviderCatalogEntry> {
-    let mut cached = REGISTRY_ENTRIES_CACHE.lock().await;
-    if let Some((home, entries)) = cached.as_ref() {
-        if home == &env.home {
-            return entries.clone();
+    let now = Instant::now();
+    {
+        let cached = REGISTRY_ENTRIES_CACHE.lock().await;
+        if let Some((home, entries, cached_at)) = cached.as_ref() {
+            if home == &env.home && registry_entries_cache_is_fresh(*cached_at, now) {
+                return entries.clone();
+            }
         }
     }
     let cache_dir = registry_cache_dir(&env.home);
-    let entries = if let Some((manifest, fresh)) = load_registry_cache(&cache_dir) {
+    let (entries, publish) = if let Some((manifest, fresh)) = load_registry_cache(&cache_dir) {
         if !fresh {
-            let refresh_dir = cache_dir.clone();
+            let refresh_home = env.home.clone();
             tokio::spawn(async move {
                 if let Some(manifest) = fetch_registry().await {
-                    save_registry_cache(&refresh_dir, &manifest);
+                    publish_refreshed_registry(&refresh_home, &manifest).await;
                 }
             });
         }
-        registry_entries_from_manifest(&manifest)
+        (registry_entries_from_manifest(&manifest), true)
     } else {
         match fetch_registry().await {
             Some(manifest) => {
                 save_registry_cache(&cache_dir, &manifest);
-                registry_entries_from_manifest(&manifest)
+                (registry_entries_from_manifest(&manifest), true)
             }
-            None => Vec::new(),
+            None => (Vec::new(), false),
         }
     };
-    *cached = Some((env.home.clone(), entries.clone()));
+    if publish {
+        *REGISTRY_ENTRIES_CACHE.lock().await =
+            Some((env.home.clone(), entries.clone(), Instant::now()));
+    }
     entries
 }
 
 /// Map one ACP Registry manifest to registry catalog entries.
 #[must_use]
 pub fn registry_entries_from_manifest(manifest: &RegistryManifest) -> Vec<ProviderCatalogEntry> {
-    manifest.agents.iter().map(registry_entry_from_agent).collect()
+    manifest
+        .agents
+        .iter()
+        .map(registry_entry_from_agent)
+        .collect()
 }
 
 fn registry_entry_from_agent(agent: &RegistryAgentEntry) -> ProviderCatalogEntry {
@@ -951,10 +977,7 @@ pub async fn discover_path_entries(
         }
 
         let (protocol_kind, args) = entry_protocol(entry);
-        let command = entry
-            .command
-            .clone()
-            .unwrap_or_else(|| entry.id.clone());
+        let command = entry.command.clone().unwrap_or_else(|| entry.id.clone());
         let display_name = match protocol_kind {
             ProtocolKind::Acp => format!("{command} (ACP)"),
             ProtocolKind::NativeCli => format!("{command} (native CLI)"),
@@ -967,10 +990,10 @@ pub async fn discover_path_entries(
 
         let (launch_command, health) = match verdicts.get(entry.id.as_str()) {
             Some(Discovered::Verified(handle)) => {
-                let resolved = hub
-                    .registry()
-                    .resolve(handle)
-                    .map_or_else(|_| command.clone(), |runtime| runtime.canonical.to_string_lossy().into_owned());
+                let resolved = hub.registry().resolve(handle).map_or_else(
+                    |_| command.clone(),
+                    |runtime| runtime.canonical.to_string_lossy().into_owned(),
+                );
                 (
                     resolved,
                     candidate_unavailable_health(&pid, "path candidate; bounded probe required"),
@@ -1180,10 +1203,7 @@ pub async fn probe_runtime(
     });
 
     let health = health_from_probe_result(provider_id, &result, latency_ms);
-    let capabilities = result
-        .as_ref()
-        .ok()
-        .map(capability_descriptor_from_probe);
+    let capabilities = result.as_ref().ok().map(capability_descriptor_from_probe);
     ProbeOutcome {
         health,
         capabilities,
@@ -1347,13 +1367,7 @@ mod tests {
             ("PATH".to_string(), path),
             ("HOME".to_string(), home.to_string_lossy().into_owned()),
         ]);
-        ProbeEnv::new(
-            "/bin/sh",
-            home,
-            current.uid,
-            Duration::from_secs(2),
-            env,
-        )
+        ProbeEnv::new("/bin/sh", home, current.uid, Duration::from_secs(2), env)
     }
 
     // -- config tests migrated from nexus-agent-host/src/config.rs ----------
@@ -1601,9 +1615,7 @@ enabled = true
 
         std::fs::write(&config_path, "this is not valid toml {{{{").expect("write");
         assert_eq!(
-            load_config_from_path(&config_path)
-                .unwrap_err()
-                .category(),
+            load_config_from_path(&config_path).unwrap_err().category(),
             "internal_host_error"
         );
     }
@@ -1660,13 +1672,39 @@ enabled = true
 
     #[test]
     fn validate_provider_config_rules() {
-        assert!(validate_provider_config(&provider("claude-native", "native_cli", Some("claude"), true)).is_ok());
-        assert!(validate_provider_config(&provider("claude-native", "native_cli", None, true)).is_err());
-        assert!(validate_provider_config(&provider("claude-native", "native_cli", Some(" "), true)).is_err());
-        assert!(validate_provider_config(&provider("unknown-native", "native_cli", Some("cmd"), true)).is_err());
+        assert!(validate_provider_config(&provider(
+            "claude-native",
+            "native_cli",
+            Some("claude"),
+            true
+        ))
+        .is_ok());
+        assert!(
+            validate_provider_config(&provider("claude-native", "native_cli", None, true)).is_err()
+        );
+        assert!(validate_provider_config(&provider(
+            "claude-native",
+            "native_cli",
+            Some(" "),
+            true
+        ))
+        .is_err());
+        assert!(validate_provider_config(&provider(
+            "unknown-native",
+            "native_cli",
+            Some("cmd"),
+            true
+        ))
+        .is_err());
         assert!(validate_provider_config(&provider("bad", "unknown", Some("cmd"), true)).is_err());
         assert!(validate_provider_config(&provider("", "acp", Some("cmd"), true)).is_err());
-        assert!(validate_provider_config(&provider("claude-native", "native_cli", Some("claude"), false)).is_ok());
+        assert!(validate_provider_config(&provider(
+            "claude-native",
+            "native_cli",
+            Some("claude"),
+            false
+        ))
+        .is_ok());
 
         let mut with_args = provider("claude-native", "native_cli", Some("claude"), true);
         with_args.args = vec!["-p".to_string()];
@@ -1692,7 +1730,12 @@ enabled = true
         let err = entries_from_config(&with_args).expect_err("native args rejected");
         assert_eq!(err.category(), "internal_host_error");
 
-        let config = config_with(vec![provider("claude-native", "native_cli", Some("claude"), true)]);
+        let config = config_with(vec![provider(
+            "claude-native",
+            "native_cli",
+            Some("claude"),
+            true,
+        )]);
         let entries = entries_from_config(&config).expect("ok");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].provider_id.0, "claude-native");
@@ -1767,7 +1810,12 @@ enabled = true
 
     #[test]
     fn disabled_config_suppresses_matching_auto_discovery() {
-        let config = config_with(vec![provider("claude-native", "native_cli", Some("cmd"), false)]);
+        let config = config_with(vec![provider(
+            "claude-native",
+            "native_cli",
+            Some("cmd"),
+            false,
+        )]);
         let catalog = ProviderCatalog::build_from_sources(
             &config,
             vec![path_entry("claude-native")],
@@ -1779,13 +1827,15 @@ enabled = true
 
     #[test]
     fn config_wins_over_path_collision() {
-        let config = config_with(vec![provider("claude-native", "native_cli", Some("cmd"), true)]);
-        let catalog = ProviderCatalog::build_from_sources(
-            &config,
-            vec![path_entry("claude-native")],
-            vec![],
-        )
-        .expect("ok");
+        let config = config_with(vec![provider(
+            "claude-native",
+            "native_cli",
+            Some("cmd"),
+            true,
+        )]);
+        let catalog =
+            ProviderCatalog::build_from_sources(&config, vec![path_entry("claude-native")], vec![])
+                .expect("ok");
         assert_eq!(catalog.entries.len(), 1);
         assert_eq!(catalog.entries[0].source, DiscoverySource::Config);
     }
@@ -1869,7 +1919,10 @@ enabled = true
         match &entries[0].launch {
             LaunchStrategy::Acp { command, args, .. } => {
                 assert_eq!(command, "npx");
-                assert_eq!(args, &vec!["@scope/agent@1.0.0".to_string(), "--flag".to_string()]);
+                assert_eq!(
+                    args,
+                    &vec!["@scope/agent@1.0.0".to_string(), "--flag".to_string()]
+                );
             }
             LaunchStrategy::NativeCli { .. } => panic!("registry entries use ACP"),
         }
@@ -1959,7 +2012,10 @@ enabled = true
         assert!(!omp.capabilities.set_mode);
         match &omp.launch {
             LaunchStrategy::Acp { command, args, .. } => {
-                assert_eq!(command, &std::fs::canonicalize(&omp_stub).expect("canonical"));
+                assert_eq!(
+                    command,
+                    &std::fs::canonicalize(&omp_stub).expect("canonical")
+                );
                 assert_eq!(args, &vec!["--mode".to_string(), "acp".to_string()]);
             }
             LaunchStrategy::NativeCli { .. } => panic!("omp must launch via ACP"),
@@ -1990,14 +2046,10 @@ enabled = true
         // Caller PATH is empty; the extra dir must come from PathEnrichment.
         let env = isolated_probe_env(tmp.path(), &[]);
         let options = DiscoveryOptions::new().with_extra_dirs(vec![bin.clone()]);
-        let entries = discover_provider_catalog_with(
-            &AgentHostConfig::default(),
-            &env,
-            &options,
-            vec![],
-        )
-        .await
-        .expect("discovery succeeds");
+        let entries =
+            discover_provider_catalog_with(&AgentHostConfig::default(), &env, &options, vec![])
+                .await
+                .expect("discovery succeeds");
 
         let codex = entries
             .iter()
@@ -2048,14 +2100,10 @@ enabled = true
             registry_entry("alpha-reg"),
             registry_entry("omp"),
         ];
-        let entries = discover_provider_catalog_with(
-            &config,
-            &env,
-            &DiscoveryOptions::new(),
-            registry,
-        )
-        .await
-        .expect("catalog discovery succeeds");
+        let entries =
+            discover_provider_catalog_with(&config, &env, &DiscoveryOptions::new(), registry)
+                .await
+                .expect("catalog discovery succeeds");
 
         // Config entries first, in config order; config wins over PATH/registry.
         assert_eq!(entries[0].provider_id.0, "codex-native");
@@ -2174,11 +2222,8 @@ enabled = true
         assert!(!cleanup.available);
         assert_eq!(cleanup.message.as_deref(), Some("cleanup unconfirmed"));
 
-        let spawn = health_from_probe_result(
-            &pid,
-            &Err(Refused::new(Refusal::SpawnFailed, "spawn")),
-            7,
-        );
+        let spawn =
+            health_from_probe_result(&pid, &Err(Refused::new(Refusal::SpawnFailed, "spawn")), 7);
         assert_eq!(spawn.message.as_deref(), Some("launch failed"));
     }
 
@@ -2231,10 +2276,12 @@ enabled = true
             "spawn failed",
             None
         )));
-        assert!(!is_launch_class_failure(&HostError::capability_unsupported(
-            "mock", "x", "no"
+        assert!(!is_launch_class_failure(
+            &HostError::capability_unsupported("mock", "x", "no")
+        ));
+        assert!(!is_launch_class_failure(&HostError::policy_denied(
+            "denied"
         )));
-        assert!(!is_launch_class_failure(&HostError::policy_denied("denied")));
         assert!(!is_launch_class_failure(&HostError::internal("boom")));
 
         assert_eq!(
@@ -2440,15 +2487,8 @@ enabled = true
     async fn probe_runtime_uses_probe_for_and_records_ready_host_auth() {
         let (_tmp, hub, handle) = mock_hub(Arc::new(MockDriver::new(HostAuthStatus::Ready)));
         let pid = ProviderId::new("mock-acp");
-        let outcome = probe_runtime(
-            &hub,
-            &pid,
-            &handle,
-            SessionProfile::Agentic,
-            None,
-            1_000,
-        )
-        .await;
+        let outcome =
+            probe_runtime(&hub, &pid, &handle, SessionProfile::Agentic, None, 1_000).await;
         assert!(outcome.health.available);
         assert!(outcome.health.latency_ms.is_some());
         assert_eq!(
@@ -2522,8 +2562,7 @@ enabled = true
         let (_tmp, hub, handle) = mock_hub(Arc::new(slow));
         let pid = ProviderId::new("mock-acp");
 
-        let outcome =
-            probe_runtime(&hub, &pid, &handle, SessionProfile::Agentic, None, 10).await;
+        let outcome = probe_runtime(&hub, &pid, &handle, SessionProfile::Agentic, None, 10).await;
         assert!(!outcome.health.available);
         assert_eq!(
             outcome.health.message.as_deref(),
@@ -2531,5 +2570,85 @@ enabled = true
         );
         assert!(outcome.capabilities.is_none());
         assert_eq!(outcome.host_auth, HostAuthStatus::Unobserved);
+    }
+
+    fn test_registry_manifest(version: &str, agent_id: &str) -> RegistryManifest {
+        use nexus_contracts::local::acp_runtime::registry_manifest::{
+            AgentEntry, Distribution, NpxDistribution,
+        };
+        RegistryManifest {
+            version: version.to_string(),
+            agents: vec![AgentEntry {
+                id: agent_id.to_string(),
+                name: agent_id.to_string(),
+                version: "1.0.0".to_string(),
+                description: None,
+                repository: None,
+                authors: None,
+                license: None,
+                icon: None,
+                distribution: Distribution {
+                    npx: Some(NpxDistribution {
+                        package: format!("@fixture/{agent_id}"),
+                        args: None,
+                        env: None,
+                    }),
+                    binary: None,
+                },
+            }],
+            extensions: None,
+        }
+    }
+
+    #[test]
+    fn registry_entries_cache_ttl_bounds_freshness() {
+        let start = Instant::now();
+        assert!(registry_entries_cache_is_fresh(
+            start,
+            start + REGISTRY_ENTRIES_CACHE_TTL - Duration::from_secs(1)
+        ));
+        assert!(!registry_entries_cache_is_fresh(
+            start,
+            start + REGISTRY_ENTRIES_CACHE_TTL
+        ));
+    }
+
+    #[tokio::test]
+    async fn registry_entries_cache_expires_and_publishes_refresh() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let home = tmp.path();
+        let cache_dir = registry_cache_dir(home);
+        save_registry_cache(&cache_dir, &test_registry_manifest("1.0.0", "cached-a"));
+        let env = isolated_probe_env(home, &[]);
+
+        let first = discover_registry_entries(&env).await;
+        assert_eq!(first[0].provider_id.0, "cached-a");
+
+        save_registry_cache(&cache_dir, &test_registry_manifest("2.0.0", "cached-b"));
+        let cached = discover_registry_entries(&env).await;
+        assert_eq!(
+            cached[0].provider_id.0, "cached-a",
+            "a fresh in-memory snapshot is reused before its TTL"
+        );
+
+        {
+            let mut guard = REGISTRY_ENTRIES_CACHE.lock().await;
+            if let Some((_, _, cached_at)) = guard.as_mut() {
+                *cached_at = Instant::now() - REGISTRY_ENTRIES_CACHE_TTL - Duration::from_secs(1);
+            }
+        }
+        let refreshed = discover_registry_entries(&env).await;
+        assert_eq!(
+            refreshed[0].provider_id.0, "cached-b",
+            "an expired snapshot re-reads the refreshed disk cache"
+        );
+
+        let manifest_c = test_registry_manifest("3.0.0", "cached-c");
+        publish_refreshed_registry(home, &manifest_c).await;
+        let published = discover_registry_entries(&env).await;
+        assert_eq!(
+            published[0].provider_id.0, "cached-c",
+            "a background refresh publishes its entries into memory"
+        );
     }
 }

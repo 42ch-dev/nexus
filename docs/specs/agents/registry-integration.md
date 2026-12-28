@@ -69,7 +69,7 @@ A stale cache is returned immediately even when background refresh fails; 24 hou
 
 ### 4. Cache policy
 
-**Shipped cache contract:** [`discovery.rs`](../../../crates/nexus-core/src/host/discovery.rs) and the CLI [`apps/nexus42/src/commands/acp/mod.rs`](../../../apps/nexus42/src/commands/acp/mod.rs) store `cache.json` (full registry response) and `cache_meta.json` (`fetched_at`, `registry_version`) under **`$HOME/.nexus42/registry/`**. Fresh cache (<24h) skips the network; stale cache (≥24h with metadata) is served immediately and discovery triggers a bounded background refresh. `RegistryClient::refresh()` in the CLI bypasses freshness; CLI registry probing calls it. There is no separate icon/package/version-list cache or config/doctor invalidation mechanism.
+**Shipped cache contract:** [`discovery.rs`](../../../crates/nexus-core/src/host/discovery.rs) and the CLI [`apps/nexus42/src/commands/acp/mod.rs`](../../../apps/nexus42/src/commands/acp/mod.rs) store `cache.json` (full registry response) and `cache_meta.json` (`fetched_at`, `registry_version`) under **`$HOME/.nexus42/registry/`**. Fresh cache (<24h) skips the network; stale cache (≥24h) or a cache with missing/unreadable metadata is served immediately and both discovery and the CLI trigger a bounded background refresh. `RegistryClient::refresh()` in the CLI bypasses freshness; CLI registry probing calls it. There is no separate icon/package/version-list cache or config/doctor invalidation mechanism.
 
 ### 5. Selection and filtering rules
 

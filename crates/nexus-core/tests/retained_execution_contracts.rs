@@ -49,15 +49,6 @@
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use nexus_core::host::discovery::ProviderCatalog;
-use nexus_core::host::types::{
-    CapabilityDescriptor, CreateSessionRequest, DiscoverySource, FinishReason, HostError,
-    HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
-    HostSession, HostSessionId, LaunchStrategy, OperationFinishedEvent, OperationStartedEvent,
-    ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId, SessionState,
-    TextDeltaEvent, TimeoutConfig, TrustLevel,
-};
-use nexus_core::host::HostRuntime;
 use nexus_capability::{CapabilityError, DaemonToolDispatch};
 use nexus_capability::{CapabilityRegistry, CapabilityRegistryHolder};
 use nexus_contracts::generated::core::{
@@ -73,10 +64,19 @@ use nexus_contracts::{
     CoreWorkspaceCommitRequestChangesItem, CoreWorkspaceCommitRequestChangesItemOp, ProviderCall,
     ProviderEventBatch, ProviderReply,
 };
+use nexus_core::host::discovery::ProviderCatalog;
+use nexus_core::host::types::{
+    CapabilityDescriptor, CreateSessionRequest, DiscoverySource, FinishReason, HostError,
+    HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
+    HostSession, HostSessionId, LaunchStrategy, OperationFinishedEvent, OperationStartedEvent,
+    ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId, SessionState, TextDeltaEvent,
+    TimeoutConfig, TrustLevel,
+};
+use nexus_core::host::HostRuntime;
+use nexus_core::owner::prompt_executor::HostPromptExecutor;
 use nexus_core::owner::{ExecutionHandle, RunnerDeps};
 use nexus_core::{CoreAccess, CoreOpenOptions, CoreService, Principal};
 use nexus_execution::authority::WorkspaceAuthorityLease;
-use nexus_core::owner::prompt_executor::HostPromptExecutor;
 use nexus_execution::run_events::{MAX_RECORDS_PER_RUN, MAX_SUBSCRIBERS_PER_RUN};
 use nexus_execution::schedules::chronology::{
     parse_interval_secs, run_one_tick as chronology_run_one_tick, AutoChronologyConfig,

@@ -32,6 +32,7 @@ use registry::{AgentEntry, DistributionExt, Platform, RegistryClient, REGISTRY_U
 /// CLI's local cache and CDN fetch behavior without any ACP SDK edge.
 mod registry {
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
     use anyhow::Context;
@@ -88,6 +89,45 @@ mod registry {
         }
     }
 
+    /// Write `data` to a sibling temp file and rename it over `path`, so readers
+    /// never observe a truncated cache file.
+    fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let name = path
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("cache");
+        let tmp = path.with_file_name(format!(
+            "{name}.{}.{}.tmp",
+            std::process::id(),
+            TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        if let Err(e) = std::fs::write(&tmp, data) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn save_to_dir(dir: &Path, registry: &Registry) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let cache_data = serde_json::to_vec_pretty(registry)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        write_atomic(&dir.join(CACHE_FILE), &cache_data)?;
+        let meta = CacheMeta {
+            fetched_at: chrono::Utc::now().to_rfc3339(),
+            registry_version: registry.version.clone(),
+        };
+        let meta_data = serde_json::to_vec_pretty(&meta)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        write_atomic(&dir.join(CACHE_META_FILE), &meta_data)?;
+        Ok(())
+    }
+
     /// ACP registry client over `$HOME/.nexus42/registry/`.
     pub struct RegistryClient {
         cache_dir: PathBuf,
@@ -129,18 +169,7 @@ mod registry {
         }
 
         fn save_cache(&self, registry: &Registry) -> std::io::Result<()> {
-            std::fs::create_dir_all(&self.cache_dir)?;
-            let cache_data = serde_json::to_vec_pretty(registry)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-            std::fs::write(self.cache_file_path(), cache_data)?;
-            let meta = CacheMeta {
-                fetched_at: chrono::Utc::now().to_rfc3339(),
-                registry_version: registry.version.clone(),
-            };
-            let meta_data = serde_json::to_vec_pretty(&meta)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-            std::fs::write(self.meta_file_path(), meta_data)?;
-            Ok(())
+            save_to_dir(&self.cache_dir, registry)
         }
 
         async fn fetch_from_cdn(&self) -> anyhow::Result<Registry> {
@@ -188,35 +217,22 @@ mod registry {
             let body = response.text().await?;
             let registry: Registry =
                 serde_json::from_str(&body).context("Failed to parse background fetch response")?;
-            let cache_data = serde_json::to_vec_pretty(&registry)?;
-            std::fs::create_dir_all(&cache_dir)?;
-            std::fs::write(cache_dir.join(CACHE_FILE), cache_data)?;
-            let meta = CacheMeta {
-                fetched_at: chrono::Utc::now().to_rfc3339(),
-                registry_version: registry.version.clone(),
-            };
-            std::fs::write(
-                cache_dir.join(CACHE_META_FILE),
-                serde_json::to_vec_pretty(&meta)?,
-            )?;
+            save_to_dir(&cache_dir, &registry)?;
             Ok(())
         }
 
         pub async fn get_registry(&self) -> anyhow::Result<Registry> {
             if let Some(cached) = self.load_cached() {
-                if let Some(meta) = self.load_meta() {
-                    if meta.is_fresh() {
-                        return Ok(cached);
-                    }
-                    let cache_dir = self.cache_dir.clone();
-                    let http = self.http.clone();
-                    tokio::spawn(async move {
-                        if let Err(e) = Self::refresh_cache(http, cache_dir).await {
-                            tracing::warn!("Background registry refresh failed: {e}");
-                        }
-                    });
+                if self.load_meta().is_some_and(|meta| meta.is_fresh()) {
                     return Ok(cached);
                 }
+                let cache_dir = self.cache_dir.clone();
+                let http = self.http.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = Self::refresh_cache(http, cache_dir).await {
+                        tracing::warn!("Background registry refresh failed: {e}");
+                    }
+                });
                 return Ok(cached);
             }
             self.fetch_and_cache().await
@@ -226,11 +242,7 @@ mod registry {
             self.fetch_and_cache().await
         }
 
-        pub fn find_agent<'a>(
-            &self,
-            registry: &'a Registry,
-            query: &str,
-        ) -> Option<&'a AgentEntry> {
+        pub fn find_agent<'a>(registry: &'a Registry, query: &str) -> Option<&'a AgentEntry> {
             let query_lower = query.to_lowercase();
             registry
                 .agents
@@ -266,7 +278,8 @@ mod registry {
     }
 
     impl Platform {
-        pub const fn current() -> Option<Self> {
+        /// Current platform, or `None` on unsupported targets.
+        pub const CURRENT: Option<Self> = {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             {
                 Some(Self::DarwinAarch64)
@@ -297,7 +310,7 @@ mod registry {
             {
                 None
             }
-        }
+        };
 
         pub const fn as_str(self) -> &'static str {
             match self {
@@ -307,6 +320,64 @@ mod registry {
                 Self::LinuxX86_64 => "linux-x86_64",
                 Self::WindowsX86_64 => "windows-x86_64",
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn test_registry() -> Registry {
+            Registry {
+                version: "1.0.0".to_string(),
+                agents: Vec::new(),
+                extensions: None,
+            }
+        }
+
+        fn leftover_temp_files(dir: &Path) -> Vec<String> {
+            std::fs::read_dir(dir)
+                .expect("read cache directory")
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| {
+                    Path::new(name)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
+                })
+                .collect()
+        }
+
+        #[test]
+        fn save_cache_writes_both_files_without_leftover_temp_files() {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let client = RegistryClient {
+                cache_dir: tmp.path().to_path_buf(),
+                http: reqwest::Client::new(),
+            };
+            client.save_cache(&test_registry()).expect("save cache");
+            assert!(client.cache_file_path().is_file());
+            assert!(client.meta_file_path().is_file());
+            assert_eq!(leftover_temp_files(tmp.path()), Vec::<String>::new());
+        }
+
+        #[test]
+        fn failed_cache_rename_leaves_no_temp_files() {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            // A directory where the cache file belongs makes the atomic rename fail.
+            std::fs::create_dir(tmp.path().join(CACHE_FILE)).expect("block cache path");
+            let client = RegistryClient {
+                cache_dir: tmp.path().to_path_buf(),
+                http: reqwest::Client::new(),
+            };
+            client
+                .save_cache(&test_registry())
+                .expect_err("rename over a directory must fail");
+            assert!(
+                leftover_temp_files(tmp.path()).is_empty(),
+                "failed atomic write must clean its temp file, found: {:?}",
+                leftover_temp_files(tmp.path())
+            );
         }
     }
 }
@@ -533,7 +604,7 @@ async fn probe_agent(agent_ref: &str) -> Result<()> {
     let client = RegistryClient::new()?;
     let registry = client.get_registry().await?;
 
-    let agent = client.find_agent(&registry, agent_ref).ok_or_else(|| {
+    let agent = RegistryClient::find_agent(&registry, agent_ref).ok_or_else(|| {
         crate::errors::CliError::Other(format!(
             "Agent '{agent_ref}' not found. Run `nexus42 acp registry list` to see available agents."
         ))
@@ -709,7 +780,7 @@ pub(super) async fn cmd_registry_inspect(agent_ref: &str) -> Result<()> {
     let client = RegistryClient::new()?;
     let registry = client.get_registry().await?;
 
-    let agent = client.find_agent(&registry, agent_ref).ok_or_else(|| {
+    let agent = RegistryClient::find_agent(&registry, agent_ref).ok_or_else(|| {
         crate::errors::CliError::Other(format!(
             "Agent '{agent_ref}' not found. Run `nexus42 acp registry list` to see available agents."
         ))
@@ -884,7 +955,7 @@ pub(super) fn resolve_launch_command(agent: &AgentEntry) -> Result<(String, Vec<
         }
         Ok(("npx".to_string(), args))
     } else if let Some(ref binary) = agent.distribution.binary {
-        let platform = Platform::current().ok_or_else(|| {
+        let platform = Platform::CURRENT.ok_or_else(|| {
             crate::errors::CliError::Other(
                 "Current platform is not supported by ACP binary distribution.".to_string(),
             )
@@ -926,7 +997,7 @@ fn describe_distribution(agent: &AgentEntry) -> String {
         "binary" => agent.distribution.binary.as_ref().map_or_else(
             || "binary".to_string(),
             |binary| {
-                Platform::current().map_or_else(
+                Platform::CURRENT.map_or_else(
                     || "binary (unsupported platform)".to_string(),
                     |platform| {
                         let has_platform = match platform {
@@ -1040,7 +1111,7 @@ async fn cmd_run_inner(
     let client = RegistryClient::new()?;
     let registry = client.get_registry().await?;
 
-    let agent = client.find_agent(&registry, agent_ref).ok_or_else(|| {
+    let agent = RegistryClient::find_agent(&registry, agent_ref).ok_or_else(|| {
         crate::errors::CliError::Other(format!(
             "Agent '{agent_ref}' not found. Run `nexus42 acp registry list` to see available agents."
         ))

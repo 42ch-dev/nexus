@@ -40,13 +40,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use futures_util::StreamExt;
 use crate::host::types::{
     CreateSessionRequest, HostContentBlock, HostEvent, HostOperation, HostOperationId, ProviderId,
     SessionOwner, TimeoutConfig,
 };
 use crate::host::HostRuntime;
+use async_trait::async_trait;
+use futures_util::StreamExt;
 use nexus_capability::{CapabilityError, PromptExecutor, PromptRequest, PromptResult};
 use nexus_session_storage::{
     run_state::{PromptAttempt, PromptPhase, WorkflowStateStore},
@@ -443,7 +443,6 @@ impl HostPromptExecutor {
             }
         }
     }
-
 }
 
 #[async_trait]
@@ -870,4 +869,3 @@ impl PromptExecutor for HostPromptExecutor {
         Ok(())
     }
 }
-

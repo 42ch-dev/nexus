@@ -186,6 +186,7 @@ nexus-core = { path = ".", features = [
 ] }
 serial_test = "4"
 tempfile = "3"
+nexus-provider-conformance = { path = "../nexus-provider-conformance" }
 base64 = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 # Only `parking_lot` needs a dev-dep: the relocated execution regression module

@@ -413,9 +413,10 @@ impl NativeCore {
             workspace_root: root.to_path_buf(),
             orchestration_run_id: None,
         });
-        let workspace_root = probe_owner
-            .as_ref()
-            .map_or_else(|| core.nexus_home().to_path_buf(), |owner| owner.workspace_root.clone());
+        let workspace_root = probe_owner.as_ref().map_or_else(
+            || core.nexus_home().to_path_buf(),
+            |owner| owner.workspace_root.clone(),
+        );
         let start_config = HostStartConfig {
             config_path: admission.config_path,
             workspace_root,
@@ -426,9 +427,9 @@ impl NativeCore {
             admitted_catalog: Some(admission.admitted_catalog),
             probe_owner,
         };
-        host.reload_host(start_config).await.map_err(|error| {
-            core_error::napi_error_from_wire(host_error_to_core_error(&error))
-        })?;
+        host.reload_host(start_config)
+            .await
+            .map_err(|error| core_error::napi_error_from_wire(host_error_to_core_error(&error)))?;
 
         publish_execution_owner(&core, providers, host.runtime()).await
     }
@@ -1236,8 +1237,8 @@ impl NativeCore {
 mod tests {
     use super::*;
     use nexus_core::host::types::{
-        CapabilityDescriptor, DiscoverySource, LaunchStrategy, ProviderHealth, ProviderId,
-        ProtocolKind, ProviderConfig, ProviderCatalogEntry, TrustLevel,
+        CapabilityDescriptor, DiscoverySource, LaunchStrategy, ProtocolKind, ProviderCatalogEntry,
+        ProviderConfig, ProviderHealth, ProviderId, TrustLevel,
     };
 
     fn configured(id: &str, enabled: bool) -> ProviderConfig {
