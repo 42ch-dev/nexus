@@ -18,7 +18,10 @@
 use std::sync::Arc;
 
 use crate::error::{CoreError, CoreResult};
-use crate::memory::{record_keywords, CharacterTomService, MemoryAdapter};
+use crate::memory::{
+    character_subject_id, namespaced_record_kind, record_keywords, CharacterTomService,
+    MemoryAdapter, CHARACTER_KIND_NS, NEXUS_MEMORY_KINDS,
+};
 use crate::memory_binding::MemoryProviderBinding;
 use crate::memory_pipeline::{internal_err, map_local_db_error, sqlx_internal, MemoryPipelineCtx};
 use crate::principal::Principal;
@@ -33,11 +36,10 @@ use nexus_contracts::generated::daemon_api::memory::soul_narrative_response::{
 use nexus_creator_memory::bearer::MemoryBearerRef;
 use nexus_creator_memory::errors::MemoryError;
 use nexus_creator_memory::long_term_memory::{LongTermMemory, LongTermMemoryFrontmatter};
+#[cfg(feature = "test-hooks")]
+use nexus_creator_memory::mindcore::MindcoreMemoryPort;
 use nexus_creator_memory::soul_narrative::{SoulNarrativeSynthesisInput, SoulNarrativeSynthesizer};
 use nexus_local_db::SoulNarrativeFragmentStats;
-#[cfg(feature = "test-hooks")]
-use nexus_memory_provider::LocalMemoryProvider;
-use nexus_memory_provider::{created_at_cmp, legacy, policy};
 use nexus_moment_context_assembly::recall::{
     memory_display_id, memory_document, memory_slug, partition, FragmentMemory, FACT_KIND,
 };
@@ -45,6 +47,29 @@ use nexus_moment_context_assembly::CharacterMindInput;
 use nexus_spoke_adapter::spoke_schemas::RetainedRecord;
 use serde_json::json;
 use sqlx::SqlitePool;
+
+/// Time order for a merged read: RFC 3339 and the SQLite/bare-`T` forms parse
+/// to one instant order; unparseable text sorts after every parsed instant by
+/// its raw value.
+fn parse_timestamp(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return Some(parsed.with_timezone(&chrono::Utc));
+    }
+    ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"]
+        .into_iter()
+        .find_map(|format| chrono::NaiveDateTime::parse_from_str(raw, format).ok())
+        .map(|naive| naive.and_utc())
+}
+
+fn created_at_cmp(left: &str, right: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (parse_timestamp(left), parse_timestamp(right)) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => left.cmp(right),
+    }
+}
 
 /// Maximum Unicode scalar chars persisted for a synthesized narrative.
 pub const SOUL_NARRATIVE_MAX_CHARS: usize = 16 * 1024;
@@ -693,8 +718,8 @@ pub async fn load_character_mind_projection(
         pool.clone(),
         memory,
         principal,
-        legacy::character_subject_id(character_id),
-        legacy::CHARACTER_KIND_NS,
+        character_subject_id(character_id),
+        CHARACTER_KIND_NS,
         character_id,
     )
     .await?;
@@ -750,9 +775,9 @@ pub async fn load_character_mind_projection(
         )
         .collect();
 
-    let authored_kinds: Vec<String> = policy::NEXUS_MEMORY_KINDS
+    let authored_kinds: Vec<String> = NEXUS_MEMORY_KINDS
         .iter()
-        .map(|kind| policy::namespaced_record_kind(kind))
+        .map(|kind| namespaced_record_kind(kind))
         .collect();
     let authored_kind_refs: Vec<&str> = authored_kinds.iter().map(String::as_str).collect();
     let mut long_term_memories = read.family(selection, &authored_kind_refs).await?;
@@ -886,7 +911,7 @@ impl CoreCharacterMind {
     #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
     #[must_use]
-    pub fn local_for_test(pool: SqlitePool, memory: Arc<LocalMemoryProvider>) -> Self {
+    pub fn local_for_test(pool: SqlitePool, memory: Arc<MindcoreMemoryPort>) -> Self {
         Self::new(pool, Arc::new(MemoryProviderBinding::pin_local(memory)))
     }
 

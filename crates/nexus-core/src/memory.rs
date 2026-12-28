@@ -64,16 +64,99 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::memory_provider_error::{
-    provider_error_with_resource, LEGACY_MIGRATION_RESOURCE, REVIEW_DISPOSITION_RESOURCE,
-    SOUL_RECOVERY_RESOURCE,
+    provider_error_with_resource, LEGACY_MIGRATION_RESOURCE, PROVIDER_OPEN_RESOURCE,
 };
 use crate::principal::Principal;
 use crate::service::CoreService;
-use nexus_memory_provider::legacy;
-use nexus_memory_provider::policy;
-use nexus_memory_provider::profile;
-use nexus_memory_provider::{CaptureBinding, LegacyContentMigration, MemoryDisposition};
+use nexus_memory_provider::LocalMemoryProvider;
 use spoke_operations::{spoke_schemas, SpokeReject, SpokeRejectCode, SpokeResult};
+
+/// Subject namespace of the workspace's Creator bearer (`kind.ns`).
+pub(crate) const CREATOR_KIND_NS: &str = "nexus_creator";
+/// Subject namespace of a Character bearer (its `kind_id` is the character id).
+pub(crate) const CHARACTER_KIND_NS: &str = "nexus_character";
+/// Legacy source family of a Character pending-review row.
+const FAMILY_CHARACTER_PENDING_REVIEW: &str = "character_memory_pending_review";
+const FAMILY_MEMORY_PENDING_REVIEW: &str = "memory_pending_review";
+const FAMILY_CHARACTER_FRAGMENTS: &str = "character_memory_fragments";
+const FAMILY_MEMORY_LONG_TERM: &str = "memory_long_term";
+const LEGACY_ID_PREFIX: &str = "lgc";
+const LEGACY_HEX_DIGITS: [u8; 16] = *b"0123456789ABCDEF";
+
+/// The nine authored record kinds, namespaced (D-7's lossless bijection).
+pub(crate) const NEXUS_MEMORY_KINDS: [&str; 9] = [
+    "story_summary",
+    "research_material",
+    "review_note",
+    "character_note",
+    "world_building",
+    "plot_outline",
+    "theme_analysis",
+    "personality_core",
+    "custom",
+];
+
+/// D-7: every Nexus authored kind keeps its own name under `nexus.`.
+pub(crate) fn namespaced_record_kind(memory_kind: &str) -> String {
+    format!("nexus.{memory_kind}")
+}
+
+/// The inverse mapping, for the adapter boundary that renders an authored kind.
+fn memory_kind_of(record_kind: &str) -> Option<&str> {
+    record_kind
+        .strip_prefix("nexus.")
+        .filter(|kind| NEXUS_MEMORY_KINDS.contains(kind))
+}
+
+/// The provider subject id of the workspace Creator's bearer.
+pub(crate) fn creator_subject_id(creator_id: &str) -> String {
+    format!("sbj_legacy_creator_{creator_id}")
+}
+
+/// The provider subject id of a Character bearer.
+pub(crate) fn character_subject_id(character_id: &str) -> String {
+    format!("sbj_legacy_character_{character_id}")
+}
+
+fn encode_component(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push(char::from(LEGACY_HEX_DIGITS[usize::from(byte >> 4)]));
+            encoded.push(char::from(LEGACY_HEX_DIGITS[usize::from(byte & 0x0F)]));
+        }
+    }
+    encoded
+}
+
+/// `lgc:<family>:<component>[:<component>…]`, each component percent-escaped.
+fn external_id(family: &str, components: &[&str]) -> String {
+    let mut id = format!("{LEGACY_ID_PREFIX}:{family}");
+    for component in components {
+        id.push(':');
+        id.push_str(&encode_component(component));
+    }
+    id
+}
+
+fn pending_review_candidate_id(pending_id: &str) -> String {
+    external_id(FAMILY_MEMORY_PENDING_REVIEW, &[pending_id])
+}
+
+fn character_pending_review_candidate_id(pending_id: &str) -> String {
+    external_id(FAMILY_CHARACTER_PENDING_REVIEW, &[pending_id])
+}
+
+fn character_fragment_record_id(fragment_id: &str) -> String {
+    external_id(FAMILY_CHARACTER_FRAGMENTS, &[fragment_id])
+}
+
+fn memory_long_term_record_id(creator_id: &str, slug: &str) -> String {
+    external_id(FAMILY_MEMORY_LONG_TERM, &[creator_id, slug])
+}
 
 /// Per-Character review-call budget (mirrors the Creator review handler — the
 /// batch drains at most one bounded slice per call and reports `has_more`).
@@ -88,6 +171,17 @@ fn wire_err(err: impl std::fmt::Display) -> CoreError {
 fn map_wire<T: serde::de::DeserializeOwned>(value: impl serde::Serialize) -> CoreResult<T> {
     let json = serde_json::to_value(value).map_err(wire_err)?;
     serde_json::from_value(json).map_err(wire_err)
+}
+
+/// The MindCore capture source anchor: the session names the source, the
+/// captured digest its quoted byte span.
+fn capture_anchor_extensions(session_id: &str, raw_digest: &str) -> Value {
+    json!({
+        "mindcore": {
+            "source_id": session_id,
+            "quote_span": { "start": 0, "end": raw_digest.len() },
+        }
+    })
 }
 
 fn not_found(resource: &str, id: &str) -> CoreError {
@@ -665,7 +759,7 @@ fn pending_row_in_scope(row: &PendingMemoryRow, binding_id: Option<&str>) -> boo
 /// authenticated principal that addresses it.
 ///
 /// A subject opts into the bridge's legacy projection by naming its bearer in
-/// its own kind (`legacy::CREATOR_KIND_NS` / `CHARACTER_KIND_NS`), so every E4
+/// its own kind ([`CREATOR_KIND_NS`] / [`CHARACTER_KIND_NS`]), so every E4
 /// handler ensures that subject before it reads or mutates; the id comes from
 /// the bridge's deterministic scheme, which P5's migration key shares.
 ///
@@ -723,7 +817,7 @@ impl MemoryAdapter {
                 return Err(memory_reject_for(&binding, &reject));
             }
         }
-        let character_id = (kind_ns == legacy::CHARACTER_KIND_NS).then(|| kind_id.to_string());
+        let character_id = (kind_ns == CHARACTER_KIND_NS).then(|| kind_id.to_string());
         Ok(Self {
             pool,
             binding,
@@ -731,25 +825,6 @@ impl MemoryAdapter {
             subject_id,
             character_id,
         })
-    }
-
-    /// The bearer's memory-disposition section, when this binding serves the
-    /// local provider: a review drain holds it across the consumed-check, the
-    /// classification and the persistence of every row it processes (NXM-5 Task
-    /// 2 fix round 2, finding F1).
-    ///
-    /// A remote binding has no provider-local section: its candidate CAS and
-    /// atomic review supply the exclusion, so the drain runs without one.
-    async fn review_claim(&self) -> CoreResult<Option<MemoryDisposition>> {
-        if !self.is_local() {
-            return Ok(None);
-        }
-        let local = self.binding.local()?;
-        let section = local
-            .review_disposition(&self.subject_id)
-            .await
-            .map_err(|error| provider_error_with_resource(error, REVIEW_DISPOSITION_RESOURCE))?;
-        Ok(Some(section))
     }
 
     /// The provider subject this adapter speaks for: the bearer a write under
@@ -1072,38 +1147,35 @@ impl MemoryAdapter {
         filter: Option<&[String]>,
         want: Option<usize>,
     ) -> CoreResult<Vec<Value>> {
-        self.records_from(selection, kinds, filter, want, true)
-            .await
+        self.records_from(selection, kinds, filter, want).await
     }
 
     /// The Creator's authored long-term records as the provider itself stores
-    /// them, without the bridge's projection.
+    /// them.
     ///
     /// A promoted memory is provider-native (a minted id) and carries its slug
     /// only as authored content, so it can be found only by the authored-kind
-    /// read — but the merged read would open every bearer memory file, and one
-    /// malformed file must not break the read of another (fix round 5, B2).
+    /// read (fix round 5, B2).
     async fn native_records(&self) -> CoreResult<Vec<Value>> {
         let kinds = creator_record_kinds();
         let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
-        self.records_from(json!({ "mode": "shared_only" }), &kinds, None, None, false)
+        self.records_from(json!({ "mode": "shared_only" }), &kinds, None, None)
             .await
     }
 
-    /// [`Self::records`] with the legacy bridge's projection made optional.
+    /// [`Self::records`] with an optional row bound.
     async fn records_from(
         &self,
         selection: Value,
         kinds: &[&str],
         filter: Option<&[String]>,
         want: Option<usize>,
-        project_legacy: bool,
     ) -> CoreResult<Vec<Value>> {
         let mut rows: Vec<Value> = Vec::new();
         let mut cursor: Option<String> = None;
         loop {
             let request = self.records_request(&selection, kinds, filter, cursor.as_deref())?;
-            let body = self.list_page(request, project_legacy).await?;
+            let body = self.list_page(request).await?;
             rows.extend(body["records"].as_array().cloned().unwrap_or_default());
             if want.is_some_and(|want| rows.len() >= want) {
                 break;
@@ -1140,27 +1212,15 @@ impl MemoryAdapter {
     }
 
     /// One mapped `memory.records.list` page in the pinned space.
-    ///
-    /// A local binding serves the same read with the legacy bridge's projection
-    /// applied (per `project_legacy`); a remote binding serves its own objects
-    /// only, so selecting it never merges local legacy content into the read.
     async fn list_page(
         &self,
         request: spoke_schemas::MemoryRecordsListRequest,
-        project_legacy: bool,
     ) -> CoreResult<Value> {
-        if self.is_local() {
-            let local = self.binding.local()?;
-            self.ok(local
-                .list_records_scoped(&self.principal, request, project_legacy)
-                .await)
-        } else {
-            self.ok(self
-                .binding
-                .port()
-                .list_records(&self.principal, request)
-                .await)
-        }
+        self.ok(self
+            .binding
+            .port()
+            .list_records(&self.principal, request)
+            .await)
     }
 
     /// One kind-filtered family read of the subject's retained records, as the
@@ -1268,59 +1328,11 @@ impl MemoryAdapter {
         }
     }
 
-    /// Dismiss one legacy-derived pending row: adopt it under the bridge's
-    /// deterministic id and consume it **in one guarded transaction** (NXM-5
-    /// Task 2 fix round 1, finding F4).
-    ///
-    /// `Ok(false)` means nothing was pending under that id — absent, already
-    /// consumed, or concurrently dismissed — which the handlers render as their
-    /// retained not-found answer.
-    ///
-    /// A remote binding serves no legacy projection, so the bridge's
-    /// deterministic id names nothing there: the same `Ok(false)`, with no
-    /// provider write.
-    async fn dismiss_legacy(&self, candidate_id: &str) -> CoreResult<bool> {
-        if !self.is_local() {
-            return Ok(false);
-        }
-        let local = self.binding.local()?;
-        let digest = match spoke_operations::jcs_sha256_hex(&json!(candidate_id)) {
-            SpokeResult::Ok(digest) => digest,
-            SpokeResult::Reject(reject) => return Err(memory_reject(&reject)),
-        };
-        match local
-            .dismiss_legacy_candidate(
-                &self.principal,
-                &self.subject_id,
-                candidate_id,
-                None,
-                &format!("e4dismiss:{digest}"),
-            )
-            .await
-        {
-            SpokeResult::Ok(_) => Ok(true),
-            SpokeResult::Reject(reject)
-                if self.proves(
-                    &reject,
-                    &[
-                        SpokeRejectCode::NotFound,
-                        SpokeRejectCode::CandidateConsumed,
-                        SpokeRejectCode::RevisionConflict,
-                    ],
-                ) =>
-            {
-                Ok(false)
-            }
-            SpokeResult::Reject(reject) => Err(self.refuse(&reject)),
-        }
-    }
-
     /// Dismiss one provider-native pending candidate (a row captured through
     /// [`CoreService::create_pending_review`]): its candidate id is minted, so
     /// the retained `pending_id` can only address it through the row itself.
     ///
-    /// `Ok(false)` folds the same outcomes as [`Self::dismiss_legacy`]: absent,
-    /// already consumed, or lost the revision race.
+    /// `Ok(false)` means absent, already consumed, or lost the revision race.
     ///
     /// A committed dismissal is a disposal acknowledgement (D18): the candidate
     /// fact for `binding_id` moves to `released` in its own local transaction.
@@ -1463,7 +1475,7 @@ impl MemoryAdapter {
         candidate_id: &str,
         expected_revision: u64,
         decision: Value,
-        section: Option<&MemoryDisposition>,
+        _section: Option<&impl Sized>,
         binding_id: Option<&str>,
     ) -> CoreResult<()> {
         let request: spoke_schemas::MemoryCandidatesReviewRequest = map_wire(json!({
@@ -1473,22 +1485,6 @@ impl MemoryAdapter {
             "decision": decision.clone(),
             "idempotency_key": idempotency_key("review", candidate_id)?,
         }))?;
-        if self.is_local() {
-            let local = self.binding.local()?;
-            let section = section.ok_or_else(|| {
-                internal_err(
-                    "memory_review_section",
-                    "a local review drain requires the disposition section",
-                )
-            })?;
-            return match local
-                .review_legacy_candidate(&self.principal, &self.subject_id, request, section)
-                .await
-            {
-                SpokeResult::Ok(_) => Ok(()),
-                SpokeResult::Reject(reject) => Err(self.refuse(&reject)),
-            };
-        }
         let attempt = self.admit_remote_review_attempt(binding_id).await?;
         let issued_space = request.space_id.as_str().to_string();
         let issued_key = request.idempotency_key.as_str().to_string();
@@ -1545,7 +1541,7 @@ impl MemoryAdapter {
     /// with the authored kinds — again without projecting a bearer file, so a
     /// damaged unrelated memory cannot break it (fix round 5, B2).
     async fn memory_by_slug(&self, creator_id: &str, slug: &str) -> CoreResult<Option<Value>> {
-        let record_id = legacy::memory_long_term_record_id(creator_id, slug);
+        let record_id = memory_long_term_record_id(creator_id, slug);
         let stored = self.record(&record_id).await?;
         if stored
             .as_ref()
@@ -1565,7 +1561,7 @@ impl MemoryAdapter {
         let request: spoke_schemas::MemoryProfileGetRequest = map_wire(json!({
             "space_id": self.binding.space_id(),
             "subject_id": self.subject_id,
-            "profile_kinds": [profile::SOUL_PROFILE_KIND],
+            "profile_kinds": [SOUL_PROFILE_KIND],
         }))?;
         let body = self.ok(self
             .binding
@@ -1623,19 +1619,12 @@ impl MemoryAdapter {
             "content": content,
             "idempotency_key": idempotency_key,
         }))?;
-        if self.is_local() {
-            let local = self.binding.local()?;
-            self.ok(local
-                .update_legacy_record(&self.principal, &self.subject_id, request)
-                .await)
-        } else {
-            self.ok(self
-                .binding
-                .port()
-                .update_record(&self.principal, request)
-                .await)
-        }
-        .map(|_| ())
+        self.ok(self
+            .binding
+            .port()
+            .update_record(&self.principal, request)
+            .await)
+            .map(|_| ())
     }
 
     /// Tombstone one Creator record on the expected revision, adopting a
@@ -1654,19 +1643,12 @@ impl MemoryAdapter {
             "reason": "deleted through the creator memory CLI",
             "idempotency_key": idempotency_key,
         }))?;
-        if self.is_local() {
-            let local = self.binding.local()?;
-            self.ok(local
-                .delete_legacy_record(&self.principal, &self.subject_id, request)
-                .await)
-        } else {
-            self.ok(self
-                .binding
-                .port()
-                .delete_record(&self.principal, request)
-                .await)
-        }
-        .map(|_| ())
+        self.ok(self
+            .binding
+            .port()
+            .delete_record(&self.principal, request)
+            .await)
+            .map(|_| ())
     }
 
     /// Write the `personality` profile document.
@@ -1706,7 +1688,7 @@ impl MemoryAdapter {
         let request: spoke_schemas::MemoryProfileUpdateRequest = map_wire(json!({
             "space_id": self.binding.space_id(),
             "subject_id": self.subject_id,
-            "profile_kind": profile::SOUL_PROFILE_KIND,
+            "profile_kind": SOUL_PROFILE_KIND,
             "expected_revision": expected_revision,
             "document": { "format": "markdown", "body": body },
             "idempotency_key": idempotency_key,
@@ -1758,7 +1740,7 @@ impl MemoryAdapter {
         if let Some(record) = self.record(fragment_id).await? {
             return Ok(Some(record));
         }
-        self.record(&legacy::character_fragment_record_id(fragment_id))
+        self.record(&character_fragment_record_id(fragment_id))
             .await
     }
 
@@ -1779,30 +1761,18 @@ impl MemoryAdapter {
     ) -> CoreResult<()> {
         let key = idempotency_key("promote", record_id)?;
         let issued_space = self.binding.space_id().to_string();
-        let result = if self.is_local() {
-            let local = self.binding.local()?;
-            local
-                .promote_character_fragment(
-                    &self.principal,
-                    &self.subject_id,
-                    record_id,
-                    expected_revision,
-                    &key,
-                )
-                .await
-        } else {
-            let request: spoke_schemas::MemoryRecordsPromoteRequest = map_wire(json!({
-                "space_id": &issued_space,
-                "record_id": record_id,
-                "target_scope": { "visibility": "shared" },
-                "expected_revision": expected_revision,
-                "idempotency_key": &key,
-            }))?;
-            self.binding
-                .port()
-                .promote_record(&self.principal, request)
-                .await
-        };
+        let request: spoke_schemas::MemoryRecordsPromoteRequest = map_wire(json!({
+            "space_id": &issued_space,
+            "record_id": record_id,
+            "target_scope": { "visibility": "shared" },
+            "expected_revision": expected_revision,
+            "idempotency_key": &key,
+        }))?;
+        let result = self
+            .binding
+            .port()
+            .promote_record(&self.principal, request)
+            .await;
         match result {
             SpokeResult::Ok(receipt) => {
                 if !self.is_local() {
@@ -1834,30 +1804,14 @@ impl MemoryAdapter {
     /// The placement a committed promotion left for one record, while the
     /// SOUL-narrative invalidation it owes has not run (R4-F3 round 2).
     ///
-    /// The recovery row is provider-local state, so a remote binding reports no
-    /// outstanding invalidation.
-    async fn soul_invalidation_binding(&self, record_id: &str) -> CoreResult<Option<String>> {
-        if !self.is_local() {
-            return Ok(None);
-        }
-        self.binding
-            .local()?
-            .soul_invalidation_binding(record_id)
-            .await
-            .map_err(|error| provider_error_with_resource(error, SOUL_RECOVERY_RESOURCE))
+    /// The MindCore port keeps no provider-local recovery row.
+    async fn soul_invalidation_binding(&self, _record_id: &str) -> CoreResult<Option<String>> {
+        Ok(None)
     }
 
-    /// Clear that recovery row once the invalidation ran; a remote binding has
-    /// no row to clear.
-    async fn finish_soul_invalidation(&self, record_id: &str) -> CoreResult<()> {
-        if !self.is_local() {
-            return Ok(());
-        }
-        self.binding
-            .local()?
-            .finish_soul_invalidation(record_id)
-            .await
-            .map_err(|error| provider_error_with_resource(error, SOUL_RECOVERY_RESOURCE))
+    /// Clear that recovery row once the invalidation ran.
+    async fn finish_soul_invalidation(&self, _record_id: &str) -> CoreResult<()> {
+        Ok(())
     }
 }
 
@@ -1951,8 +1905,8 @@ impl CoreService {
             self.inner.pool.clone(),
             binding,
             principal,
-            legacy::creator_subject_id(principal.creator_id()),
-            legacy::CREATOR_KIND_NS,
+            creator_subject_id(principal.creator_id()),
+            CREATOR_KIND_NS,
             principal.creator_id(),
         )
         .await
@@ -1966,8 +1920,8 @@ impl CoreService {
             self.inner.pool.clone(),
             binding,
             principal,
-            legacy::creator_subject_id(principal.creator_id()),
-            legacy::CREATOR_KIND_NS,
+            creator_subject_id(principal.creator_id()),
+            CREATOR_KIND_NS,
             principal.creator_id(),
         )
         .await
@@ -1984,8 +1938,8 @@ impl CoreService {
             self.inner.pool.clone(),
             binding,
             principal,
-            legacy::character_subject_id(character_id),
-            legacy::CHARACTER_KIND_NS,
+            character_subject_id(character_id),
+            CHARACTER_KIND_NS,
             character_id,
         )
         .await
@@ -2003,8 +1957,8 @@ impl CoreService {
             self.inner.pool.clone(),
             binding,
             principal,
-            legacy::character_subject_id(character_id),
-            legacy::CHARACTER_KIND_NS,
+            character_subject_id(character_id),
+            CHARACTER_KIND_NS,
             character_id,
         )
         .await
@@ -2095,9 +2049,9 @@ fn creator_slug(record: &Value) -> Option<&str> {
 
 /// The nine authored record kinds, namespaced (D-7's lossless bijection).
 fn creator_record_kinds() -> Vec<String> {
-    policy::NEXUS_MEMORY_KINDS
+    NEXUS_MEMORY_KINDS
         .iter()
-        .map(|kind| policy::namespaced_record_kind(kind))
+        .map(|kind| namespaced_record_kind(kind))
         .collect()
 }
 
@@ -2206,7 +2160,7 @@ fn creator_memory_identity(record: &Value) -> (String, String, Vec<String>) {
         .or_else(|| {
             record["kind"]
                 .as_str()
-                .and_then(policy::memory_kind_of)
+                .and_then(memory_kind_of)
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "custom".to_string());
@@ -2421,6 +2375,7 @@ impl CoreService {
                 "schema_version": 1,
                 "extensions": {},
             }],
+            "extensions": capture_anchor_extensions(&session_id, &raw_digest),
             "kind_hint": task_kind_to_memory_kind(&task_kind),
             "idempotency_key": format!("e4capture:{digest}"),
         }))?;
@@ -2496,7 +2451,7 @@ impl CoreService {
         let content = creator_memory_content(slug, kind, &memory_id, body, &[]);
         memory
             .create_memory_record(
-                &policy::namespaced_record_kind(kind),
+                &namespaced_record_kind(kind),
                 content,
                 &creator_memory_key("create", &memory_id, body),
             )
@@ -2727,7 +2682,7 @@ impl CoreService {
             );
             memory
                 .create_memory_record(
-                    &policy::namespaced_record_kind("personality_core"),
+                    &namespaced_record_kind("personality_core"),
                     content,
                     &creator_memory_key("personality", &memory_id, personality),
                 )
@@ -2798,13 +2753,8 @@ impl CoreService {
         let memory = self
             .character_memory_writer(principal, &character_id)
             .await?;
-        let binding = binding_id.map(|binding| CaptureBinding {
-            owner_creator: principal.creator_id(),
-            character: &character_id,
-            binding,
-        });
         let mut origin = json!({
-            "family": legacy::FAMILY_CHARACTER_PENDING_REVIEW,
+            "family": FAMILY_CHARACTER_PENDING_REVIEW,
             "pending_id": pending_id.as_str(),
             "session_id": session_id.as_str(),
             "actor_world_binding_id": binding_id,
@@ -2827,43 +2777,26 @@ impl CoreService {
                 |binding| json!({ "visibility": "context", "context_id": binding }),
             ),
             "source_context_ids": binding_id.iter().collect::<Vec<_>>(),
+            "extensions": capture_anchor_extensions(&session_id, &raw_digest),
             "kind_hint": task_kind_to_memory_kind(&task_kind),
             "idempotency_key": character_capture_key(&pending_id)?,
         }))?;
-        if memory.binding.is_local() {
-            let local = memory.binding.local()?;
-            let candidate_id = legacy::character_pending_review_candidate_id(&pending_id);
-            match local
-                .capture_identified(&memory.principal, capture, &candidate_id, binding.as_ref())
-                .await
-            {
-                Ok(SpokeResult::Ok(_)) => {}
-                Ok(SpokeResult::Reject(reject)) => return Err(memory.refuse(&reject)),
-                Err(error) => return Err(map_local_db_error(error)),
-            }
-        } else {
-            match binding_id {
-                Some(binding_id) => {
-                    self.capture_remote_binding_scoped(
-                        principal,
-                        &memory,
-                        &character_id,
-                        binding_id,
-                        capture,
-                    )
-                    .await?;
-                }
-                None => {
-                    if let SpokeResult::Reject(reject) = memory
-                        .binding
-                        .port()
-                        .capture(&memory.principal, capture)
-                        .await
-                    {
-                        return Err(memory.refuse(&reject));
-                    }
-                }
-            }
+        if let (Some(binding_id), false) = (binding_id, memory.binding.is_local()) {
+            self.capture_remote_binding_scoped(
+                principal,
+                &memory,
+                &character_id,
+                binding_id,
+                capture,
+            )
+            .await?;
+        } else if let SpokeResult::Reject(reject) = memory
+            .binding
+            .port()
+            .capture(&memory.principal, capture)
+            .await
+        {
+            return Err(memory.refuse(&reject));
         }
 
         map_wire(json!({
@@ -3140,20 +3073,10 @@ impl CoreService {
         let memory = self
             .character_memory_writer(principal, &character_id)
             .await?;
-        let candidate_id = legacy::character_pending_review_candidate_id(&pending_id);
+        let candidate_id = character_pending_review_candidate_id(&pending_id);
         let missing = || not_found("pending review", &format!("'{pending_id}'"));
         let pending = pending_now(&memory, &candidate_id).await?;
-        if memory.is_local() {
-            if pending {
-                if !memory.dismiss_legacy(&candidate_id).await? {
-                    return Err(missing());
-                }
-                return map_wire(json!({
-                    "success": true,
-                    "pending_id": pending_id,
-                }));
-            }
-        } else if pending
+        if pending
             && memory
                 .dismiss_provider_candidate(&candidate_id, &pending_id)
                 .await?
@@ -3232,7 +3155,7 @@ impl CoreService {
         let mut cursor: Option<String> = None;
         'walk: loop {
             let request = memory.records_request(&selection, &["fact"], None, cursor.as_deref())?;
-            let mut body = memory.list_page(request, true).await?;
+            let mut body = memory.list_page(request).await?;
             let rows = body
                 .get_mut("records")
                 .and_then(Value::as_array_mut)
@@ -3490,7 +3413,6 @@ impl CoreService {
         #[cfg(feature = "test-hooks")]
         self.park_memory_review(MemoryReviewPause::AfterFetchCheck)
             .await;
-        let section = memory.review_claim().await?;
         let rechecked: Vec<String> = rows.iter().map(|row| row.candidate_id.clone()).collect();
         let consumed = consumed_candidates(&memory, rechecked).await?;
         rows.retain(|row| !consumed.contains(&row.candidate_id));
@@ -3513,9 +3435,7 @@ impl CoreService {
         };
         let deadline = tokio::time::Instant::now() + REVIEW_CALL_TIMEOUT;
         let mut outcome =
-            process_bearer_review_batch(&batch_rows, bearer, &memory, section.as_ref(), deadline)
-                .await?;
-        drop(section);
+            process_bearer_review_batch(&batch_rows, bearer, &memory, None, deadline).await?;
         drop(ctx);
         let deadline_stopped = outcome.processed < processing_slice;
         outcome.has_more = more_in_db || deadline_stopped || outcome.any_row_remained_pending;
@@ -3891,16 +3811,12 @@ impl CoreService {
     ) -> CoreResult<DeletePendingReviewResponse> {
         self.verify_principal(principal)?;
         let memory = self.creator_memory_writer(principal).await?;
-        let candidate_id = legacy::pending_review_candidate_id(&pending_id);
+        let candidate_id = pending_review_candidate_id(&pending_id);
         let pending = pending_now(&memory, &candidate_id).await?;
-        let dismissed = if memory.is_local() {
-            pending && memory.dismiss_legacy(&candidate_id).await?
-        } else {
-            pending
-                && memory
-                    .dismiss_provider_candidate(&candidate_id, &pending_id)
-                    .await?
-        };
+        let dismissed = pending
+            && memory
+                .dismiss_provider_candidate(&candidate_id, &pending_id)
+                .await?;
         if dismissed {
             return Ok(DeletePendingReviewResponse {
                 success: true,
@@ -4059,7 +3975,6 @@ impl CoreService {
         #[cfg(feature = "test-hooks")]
         self.park_memory_review(MemoryReviewPause::AfterFetchCheck)
             .await;
-        let section = memory.review_claim().await?;
         let rechecked: Vec<String> = rows.iter().map(|row| row.candidate_id.clone()).collect();
         let consumed = consumed_candidates(&memory, rechecked).await?;
         rows.retain(|row| !consumed.contains(&row.candidate_id));
@@ -4082,11 +3997,10 @@ impl CoreService {
             &batch_rows,
             MemoryBearerRef::Creator(principal.creator_id()),
             &memory,
-            section.as_ref(),
+            None,
             deadline,
         )
         .await?;
-        drop(section);
 
         let deadline_stopped = batch.processed < processing_slice;
         let has_more = more_in_db || deadline_stopped || batch.any_row_remained_pending;
@@ -5369,7 +5283,7 @@ impl CoreService {
     pub async fn migrate_legacy_content(
         &self,
         principal: &Principal,
-    ) -> CoreResult<LegacyContentMigration> {
+    ) -> CoreResult<crate::LegacyContentMigration> {
         self.verify_principal(principal)?;
         let binding = self.memory_writer_binding()?;
         if !binding.is_local() {
@@ -5378,7 +5292,19 @@ impl CoreService {
                 message: "legacy migration requires the local provider".to_string(),
             });
         }
-        let provider = binding.local()?;
+        let user_home = self
+            .inner
+            .nexus_home
+            .parent()
+            .unwrap_or(&self.inner.nexus_home)
+            .to_path_buf();
+        let provider = LocalMemoryProvider::open(
+            user_home,
+            principal.creator_id(),
+            principal.workspace_slug(),
+        )
+        .await
+        .map_err(|error| provider_error_with_resource(error, PROVIDER_OPEN_RESOURCE))?;
         let spoke_principal: spoke_schemas::Principal = map_wire(json!({
             "principal_id": principal.creator_id(),
             "extensions": {},
@@ -5575,7 +5501,7 @@ mod tests {
     /// space grant and return the provider candidate id addressing it.
     async fn foreign_candidate(memory: &MemoryAdapter) -> String {
         const FOREIGN_CREATOR: &str = "ctr_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        let foreign_subject = legacy::creator_subject_id(FOREIGN_CREATOR);
+        let foreign_subject = creator_subject_id(FOREIGN_CREATOR);
         memory
             .ok(memory
                 .binding
@@ -5585,7 +5511,7 @@ mod tests {
                     map_wire(json!({
                         "space_id": memory.binding.space_id(),
                         "subject_id": foreign_subject,
-                        "kind": { "ns": legacy::CREATOR_KIND_NS, "id": FOREIGN_CREATOR },
+                        "kind": { "ns": CREATOR_KIND_NS, "id": FOREIGN_CREATOR },
                     }))
                     .unwrap(),
                 )
@@ -5606,6 +5532,10 @@ mod tests {
             },
             "capture_scope": { "visibility": "shared" },
             "source_context_ids": [],
+            "extensions": capture_anchor_extensions(
+                "sess_identity_foreign",
+                "Foreign bearer pending row.",
+            ),
             "kind_hint": "story_summary",
             "idempotency_key": "identity-foreign-capture",
         }))

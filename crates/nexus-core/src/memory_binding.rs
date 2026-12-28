@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use spoke_operations::MemoryPort;
 
-use crate::error::{CoreError, CoreResult};
-use nexus_memory_provider::{LocalMemoryProvider, LOCAL_AUTHORITY_HOST_ID};
+use nexus_creator_memory::mindcore::{
+    MindcoreMemoryPort, LOCAL_AUTHORITY_HOST_ID, MAX_PAGE_SIZE_BOUND,
+};
 
 /// The local provider provisions its one space at generation `1`
 /// (`storage.rs::provision` inserts it with `INSERT OR IGNORE` and never bumps
@@ -21,7 +22,6 @@ const LOCAL_AUTHORITY_GENERATION: NonZeroU64 = NonZeroU64::MIN;
 /// The single provider authority one `CoreService` open serves memory from.
 pub struct MemoryProviderBinding {
     port: Arc<dyn MemoryPort + Send + Sync>,
-    local: Option<Arc<LocalMemoryProvider>>,
     /// The established Connect session a remote binding serves through
     /// (§4.1). Only a successful negotiated, authority-pinned open constructs
     /// one, so `Some` here always means `port` is that adapter.
@@ -44,17 +44,16 @@ pub struct MemoryProviderBinding {
 }
 
 impl MemoryProviderBinding {
-    /// Pin the local provider: its one default space is the authority.
-    pub(crate) fn pin_local(provider: Arc<LocalMemoryProvider>) -> Self {
+    /// Pin the local MindCore-backed port: its one default space is the authority.
+    pub(crate) fn pin_local(port: Arc<MindcoreMemoryPort>) -> Self {
         Self {
-            writable: provider.is_writable(),
+            writable: port.is_writable(),
             client_identity: None,
-            space_id: provider.space_id().to_string(),
+            space_id: port.space_id().to_string(),
             authority_host_id: LOCAL_AUTHORITY_HOST_ID.to_string(),
             authority_generation: LOCAL_AUTHORITY_GENERATION,
-            max_page_size: nexus_memory_provider::policy::MAX_PAGE_SIZE_BOUND,
-            port: Arc::clone(&provider) as Arc<dyn MemoryPort + Send + Sync>,
-            local: Some(provider),
+            max_page_size: MAX_PAGE_SIZE_BOUND,
+            port: Arc::clone(&port) as Arc<dyn MemoryPort + Send + Sync>,
             #[cfg(feature = "memory-remote")]
             remote: None,
         }
@@ -83,9 +82,8 @@ impl MemoryProviderBinding {
             space_id,
             authority_host_id,
             authority_generation,
-            max_page_size: max_page_size.min(nexus_memory_provider::policy::MAX_PAGE_SIZE_BOUND),
+            max_page_size: max_page_size.min(MAX_PAGE_SIZE_BOUND),
             port: Arc::clone(&adapter) as Arc<dyn MemoryPort + Send + Sync>,
-            local: None,
             remote: Some(adapter),
         }
     }
@@ -93,6 +91,12 @@ impl MemoryProviderBinding {
     /// The `MemoryPort` every standard operation runs through.
     pub(crate) fn port(&self) -> &(dyn MemoryPort + Send + Sync) {
         self.port.as_ref()
+    }
+
+    /// The pinned port handle, for the crate-external test accessor.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn port_arc(&self) -> Arc<dyn MemoryPort + Send + Sync> {
+        Arc::clone(&self.port)
     }
 
     /// The provider space this open serves.
@@ -106,47 +110,34 @@ impl MemoryProviderBinding {
         self.max_page_size
     }
 
-    /// Close the provider handle this binding pins (§4.1 `close`).
+    /// Close the established remote session this binding pins (§4.1 `close`).
     ///
-    /// A local binding closes the one provider it owns, so the writer
-    /// admission that provider opened ends with this open. A remote binding
-    /// closes its established session through the adapter's own idempotent
-    /// `close`; it never chooses another provider. Idempotent either way.
+    /// A local binding owns no session: the workspace pool its port borrows is
+    /// released by `CoreService::close`. A remote binding closes its
+    /// established session through the adapter's own idempotent `close`; it
+    /// never chooses another provider. Idempotent either way.
     pub(crate) async fn close(&self) {
-        if let Some(local) = &self.local {
-            local.close().await;
-        }
         #[cfg(feature = "memory-remote")]
         if let Some(remote) = &self.remote {
             remote.close();
         }
     }
 
-    /// The provider-local concrete handle, for strict local-only internals.
-    ///
-    /// Ordinary local/remote dispatch must use [`Self::is_local`] instead, so an
-    /// expected remote branch never constructs the refusal below.
-    ///
-    /// # Errors
-    ///
-    /// Returns an internal refusal when this binding does not serve the local
-    /// provider; local-only code must never reach a remote binding.
-    pub(crate) fn local(&self) -> CoreResult<&Arc<LocalMemoryProvider>> {
-        self.local.as_ref().ok_or_else(|| CoreError::Internal {
-            category: "memory binding is not local".to_string(),
-        })
-    }
-
     /// Whether this open pinned the local provider.
     ///
-    /// The cheap read-only discriminator for ordinary local/remote dispatch: it
-    /// reads the immutable pinned slot, deriving the answer from existing state
-    /// rather than any second flag, so selecting the expected branch allocates
-    /// nothing. Use [`Self::local`] only where a local-only path actually needs
-    /// the provider handle.
+    /// The cheap read-only discriminator for ordinary local/remote dispatch:
+    /// a binding with no remote session serves the local port, so selecting
+    /// the expected branch allocates nothing.
     #[must_use]
     pub(crate) const fn is_local(&self) -> bool {
-        self.local.is_some()
+        #[cfg(feature = "memory-remote")]
+        {
+            self.remote.is_none()
+        }
+        #[cfg(not(feature = "memory-remote"))]
+        {
+            true
+        }
     }
 
     /// Whether this open may mutate provider state.
@@ -177,13 +168,12 @@ impl MemoryProviderBinding {
 
 /// A dropped binding releases an established remote session.
 ///
-/// [`MemoryProviderBinding::close`] stays the normal path — it also closes the
-/// local provider. Nothing else ends a *delivered* remote session: the SDK's
-/// receive task keeps its own `Arc` on the adapter, so dropping the last handle
-/// alone would leave the authenticated socket and that task running after an
-/// error. The adapter's `close` is idempotent, so a binding already closed
-/// explicitly is unaffected; a local binding owns no session, and its provider
-/// close is async, so it is left to `close`.
+/// [`MemoryProviderBinding::close`] stays the normal path. Nothing else ends a
+/// *delivered* remote session: the SDK's receive task keeps its own `Arc` on
+/// the adapter, so dropping the last handle alone would leave the authenticated
+/// socket and that task running after an error. The adapter's `close` is
+/// idempotent, so a binding already closed explicitly is unaffected; a local
+/// binding owns no session.
 impl Drop for MemoryProviderBinding {
     fn drop(&mut self) {
         #[cfg(feature = "memory-remote")]

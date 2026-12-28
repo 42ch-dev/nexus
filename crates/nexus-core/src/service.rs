@@ -24,11 +24,13 @@ use crate::actor_fence::ActorFenceTable;
 use crate::changes::read_changes;
 use crate::error::{local_db_err, CoreError, CoreResult};
 use crate::memory_binding::MemoryProviderBinding;
-use crate::memory_provider_error::{provider_error_with_resource, PROVIDER_OPEN_RESOURCE};
+use crate::memory_provider_error::PROVIDER_OPEN_RESOURCE;
 use crate::memory_selection::MemoryProviderSelection;
 use crate::principal::Principal;
 use crate::world_kb::{candidates, graph, patch};
-use nexus_memory_provider::LocalMemoryProvider;
+use nexus_creator_memory::mindcore::MindcoreMemoryPort;
+#[cfg(feature = "test-hooks")]
+use spoke_operations::MemoryPort;
 
 /// Refuse an open whose config-resolved database is not the caller's bound one.
 ///
@@ -354,6 +356,7 @@ impl CoreService {
     async fn pin_memory_provider(
         options: &CoreOpenOptions,
         nexus_home: &Path,
+        pool: SqlitePool,
         creator_id: &str,
         workspace_slug: &str,
     ) -> CoreResult<Arc<MemoryProviderBinding>> {
@@ -365,26 +368,19 @@ impl CoreService {
         selection.validate()?;
         match selection {
             MemoryProviderSelection::Local => {
-                let user_home = options.user_home.clone();
-                let provider = match options.access {
-                    CoreAccess::ReadOnly => {
-                        LocalMemoryProvider::open_read_only(user_home, creator_id, workspace_slug)
-                            .await
-                            .map_err(|error| {
-                                provider_error_with_resource(error, PROVIDER_OPEN_RESOURCE)
-                            })?
-                    }
-                    CoreAccess::DirectWriter | CoreAccess::EngineOwner => {
-                        LocalMemoryProvider::open(user_home, creator_id, workspace_slug)
-                            .await
-                            .map_err(|error| {
-                                provider_error_with_resource(error, PROVIDER_OPEN_RESOURCE)
-                            })?
-                    }
-                };
-                Ok(Arc::new(MemoryProviderBinding::pin_local(Arc::new(
-                    provider,
-                ))))
+                let file_root = nexus_home_layout::operational_workspace_dir(
+                    &options.user_home,
+                    creator_id,
+                    workspace_slug,
+                )
+                .join(nexus_creator_memory::journal::FILES_DIR);
+                let writable = !matches!(options.access, CoreAccess::ReadOnly);
+                let port = MindcoreMemoryPort::open(pool, creator_id, file_root, writable)
+                    .await
+                    .map_err(|error| CoreError::Internal {
+                        category: format!("{PROVIDER_OPEN_RESOURCE}: {error}"),
+                    })?;
+                Ok(Arc::new(MemoryProviderBinding::pin_local(Arc::new(port))))
             }
             MemoryProviderSelection::Remote(selection) => {
                 #[cfg(feature = "memory-remote")]
@@ -504,16 +500,21 @@ impl CoreService {
 
         let (pool, guarded) = Self::open_admissions(&db_path, &creator_id, options.access).await?;
 
-        let memory =
-            match Self::pin_memory_provider(&options, &nexus_home, &creator_id, &workspace_slug)
-                .await
-            {
-                Ok(binding) => Some(binding),
-                Err(error) => {
-                    Self::release_failed_open(pool, guarded).await;
-                    return Err(error);
-                }
-            };
+        let memory = match Self::pin_memory_provider(
+            &options,
+            &nexus_home,
+            pool.clone(),
+            &creator_id,
+            &workspace_slug,
+        )
+        .await
+        {
+            Ok(binding) => Some(binding),
+            Err(error) => {
+                Self::release_failed_open(pool, guarded).await;
+                return Err(error);
+            }
+        };
 
         Ok(Self {
             inner: Arc::new(CoreInner {
@@ -569,13 +570,12 @@ impl CoreService {
     /// handlers use). Compiled out of a production build.
     ///
     /// # Errors
-    /// [`CoreError::Closing`] after a close began, or an internal refusal when
-    /// the pinned binding is not local.
+    /// [`CoreError::Closing`] after a close began.
     #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
-    pub fn memory_provider_for_test(&self) -> CoreResult<Arc<LocalMemoryProvider>> {
+    pub fn memory_port_for_test(&self) -> CoreResult<Arc<dyn MemoryPort + Send + Sync>> {
         let binding = self.memory_binding()?;
-        Ok(Arc::clone(binding.local()?))
+        Ok(binding.port_arc())
     }
 
     /// The provider authority this open pinned for the memory family.
