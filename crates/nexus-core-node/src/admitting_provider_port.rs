@@ -528,7 +528,6 @@ mod tests {
         let core = nexus_core::CoreService::open(nexus_core::CoreOpenOptions {
             user_home,
             access,
-            memory: None,
         })
         .await
         .expect("core open");

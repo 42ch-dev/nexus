@@ -79,7 +79,6 @@ async fn open_core(env: &Env) -> (CoreService, Principal) {
     let core = CoreService::open(CoreOpenOptions {
         user_home: env.user_home.clone(),
         access: CoreAccess::EngineOwner,
-        memory: None,
     })
     .await
     .unwrap();
@@ -100,7 +99,7 @@ async fn pending_candidates(core: &CoreService) -> Vec<Value> {
                 &spoke_principal(),
                 dto(json!({
                     "space_id": nexus_creator_memory::mindcore::LOCAL_SPACE_ID,
-                    "subject_id": nexus_memory_provider::legacy::creator_subject_id(CREATOR),
+                    "subject_id": format!("sbj_legacy_creator_{CREATOR}"),
                     "status": "pending",
                 })),
             )

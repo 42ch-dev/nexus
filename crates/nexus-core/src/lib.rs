@@ -28,13 +28,7 @@ mod home;
 pub mod host;
 mod knowledge;
 mod memory;
-mod memory_binding;
-mod memory_credentials;
 mod memory_pipeline;
-pub(crate) mod memory_provider_error;
-#[cfg(feature = "memory-remote")]
-mod memory_remote;
-mod memory_selection;
 #[cfg(feature = "operation-id")]
 pub mod operation_id;
 mod operation_receipts;
@@ -99,8 +93,8 @@ pub use content::{resolve_guarded_path, resolve_guarded_path_async, CoreChapterC
 pub use context::{LocalDirectiveStore, ReadOnlyDirectiveStore};
 pub use creators::CREATOR_INTERNAL_CODES;
 pub use error::{
-    CoreError, CoreResult, MemoryProviderRefusal, StrategyAlreadyApprovedError,
-    StrategyCandidateConflictError, MEMORY_INTERNAL_CODES,
+    CoreError, CoreResult, StrategyAlreadyApprovedError, StrategyCandidateConflictError,
+    MEMORY_INTERNAL_CODES,
 };
 pub use findings::{
     format_routing_hint, CreateFindingRequest, ListFindingsQuery, ListFindingsResponse,
@@ -120,10 +114,7 @@ pub use memory::{
 /// (NXM-5 Task 2 fix round 2, finding F1). Test builds only.
 #[cfg(feature = "test-hooks")]
 pub use memory::{MemoryReviewPause, MemoryReviewRendezvous};
-pub use memory_credentials::MemoryCredential;
-pub use memory_selection::{MemoryProviderSelection, RemoteMemoryProviderSelection};
-pub use nexus_home_layout::MemoryProviderConfig;
-pub use nexus_memory_provider::{LegacyContentMigration, LegacyMigrationStatus};
+
 #[cfg(feature = "execution")]
 pub use owner::{ExecutionBuildObserver, ExecutionHandle, ExecutionOpenError, RunnerDeps};
 pub use presets::PresetError;

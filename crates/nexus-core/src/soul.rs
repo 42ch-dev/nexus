@@ -22,7 +22,7 @@ use crate::memory::{
     character_subject_id, namespaced_record_kind, record_keywords, CharacterTomService,
     MemoryAdapter, CHARACTER_KIND_NS, NEXUS_MEMORY_KINDS,
 };
-use crate::memory_binding::MemoryProviderBinding;
+
 use crate::memory_pipeline::{internal_err, map_local_db_error, sqlx_internal, MemoryPipelineCtx};
 use crate::principal::Principal;
 use crate::service::CoreService;
@@ -36,7 +36,6 @@ use nexus_contracts::generated::daemon_api::memory::soul_narrative_response::{
 use nexus_creator_memory::bearer::MemoryBearerRef;
 use nexus_creator_memory::errors::MemoryError;
 use nexus_creator_memory::long_term_memory::{LongTermMemory, LongTermMemoryFrontmatter};
-#[cfg(feature = "test-hooks")]
 use nexus_creator_memory::mindcore::MindcoreMemoryPort;
 use nexus_creator_memory::soul_narrative::{SoulNarrativeSynthesisInput, SoulNarrativeSynthesizer};
 use nexus_local_db::SoulNarrativeFragmentStats;
@@ -698,8 +697,8 @@ fn format_tom_belief_line(row: &crate::memory::CharacterTomBeliefRow) -> String 
 /// Returns an internal/`DATABASE_ERROR`/validation [`CoreError`] on any
 /// projection read failure other than a recognised absent-data condition.
 pub async fn load_character_mind_projection(
-    pool: &SqlitePool,
-    memory: Arc<MemoryProviderBinding>,
+    _pool: &SqlitePool,
+    memory: Arc<MindcoreMemoryPort>,
     principal: &Principal,
     owner_creator_id: &str,
     character_id: &str,
@@ -715,7 +714,6 @@ pub async fn load_character_mind_projection(
     })?;
 
     let read = MemoryAdapter::open(
-        pool.clone(),
         memory,
         principal,
         character_subject_id(character_id),
@@ -839,7 +837,7 @@ fn memory_document_line(record: &RetainedRecord) -> CoreResult<String> {
 /// Load bounded SOUL/Memory plus L1-then-L2 `ToM` for an admitted Character run.
 pub async fn load_character_mind_projection_with_tom(
     pool: &SqlitePool,
-    memory: Arc<MemoryProviderBinding>,
+    memory: Arc<MindcoreMemoryPort>,
     principal: &Principal,
     owner_creator_id: &str,
     character_id: &str,
@@ -886,13 +884,13 @@ pub async fn load_character_mind_projection_with_tom(
 /// principal-verified families around it. No admission is performed here —
 /// callers guarantee stored ownership exactly as before the migration.
 ///
-/// The reader holds the open's pinned [`MemoryProviderBinding`] (NXM-7, N3
-/// §5), so E6 reads the same `MemoryPort` and space the E4 memory family does;
-/// the pool remains only for the `ToM` family, which N2 does not reroute.
+/// The reader holds the open's pinned [`MindcoreMemoryPort`] (NXM-7, N3 §5),
+/// so E6 reads the same `MemoryPort` and space the E4 memory family does; the
+/// pool remains only for the `ToM` family, which N2 does not reroute.
 #[derive(Clone)]
 pub struct CoreCharacterMind {
     pool: SqlitePool,
-    memory: Arc<MemoryProviderBinding>,
+    memory: Arc<MindcoreMemoryPort>,
 }
 
 impl CoreCharacterMind {
@@ -900,7 +898,7 @@ impl CoreCharacterMind {
     /// provider binding (the provider-host composition and the test seam).
     #[cfg(any(feature = "provider-host", feature = "test-hooks"))]
     #[must_use]
-    pub(crate) const fn new(pool: SqlitePool, memory: Arc<MemoryProviderBinding>) -> Self {
+    pub(crate) const fn new(pool: SqlitePool, memory: Arc<MindcoreMemoryPort>) -> Self {
         Self { pool, memory }
     }
 
@@ -912,7 +910,7 @@ impl CoreCharacterMind {
     #[doc(hidden)]
     #[must_use]
     pub fn local_for_test(pool: SqlitePool, memory: Arc<MindcoreMemoryPort>) -> Self {
-        Self::new(pool, Arc::new(MemoryProviderBinding::pin_local(memory)))
+        Self::new(pool, memory)
     }
 
     /// Bounded SOUL/Memory projection for one Character scope.

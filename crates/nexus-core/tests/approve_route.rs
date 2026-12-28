@@ -44,7 +44,6 @@ async fn setup() -> Setup {
     let core = CoreService::open(CoreOpenOptions {
         user_home: user_home.clone(),
         access: CoreAccess::DirectWriter,
-        memory: None,
     })
     .await
     .unwrap();

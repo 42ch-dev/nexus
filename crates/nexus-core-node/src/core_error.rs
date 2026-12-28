@@ -4,7 +4,7 @@ use napi::bindgen_prelude::Error;
 use nexus_agent_host::core::readiness::safe_provider_message;
 use nexus_agent_host::HostError;
 use nexus_contracts::{CoreError, CoreErrorCode};
-use nexus_core::{CoreError as DomainError, MemoryProviderRefusal};
+use nexus_core::CoreError as DomainError;
 use serde_json::Value;
 
 /// Serialize a wire [`CoreError`] as the N-API rejection reason.
@@ -480,46 +480,6 @@ pub fn wire_core_error_from_domain(err: DomainError) -> CoreError {
             )]),
             http_status: Some(500),
         },
-        DomainError::MemoryProviderRefused {
-            code,
-            wire_code,
-            retry_class,
-            family,
-            conflict_code,
-        } => {
-            let mut details = serde_json::Map::new();
-            details.insert("memory_code".into(), Value::String(code.clone()));
-            if let Some(wire_code) = wire_code {
-                details.insert("wire_code".into(), Value::String(wire_code));
-            }
-            details.insert("retry_class".into(), Value::String(retry_class));
-            match conflict_code {
-                Some(conflict_code) => {
-                    details.insert("conflict_code".into(), Value::String(conflict_code));
-                    CoreError {
-                        code: CoreErrorCode::OwnerBusy,
-                        message: "memory revision mismatch".into(),
-                        details,
-                        http_status: Some(409),
-                    }
-                }
-                None => {
-                    let (wire_code_name, http_status) = match family {
-                        MemoryProviderRefusal::NotFound => (CoreErrorCode::NotFound, 404),
-                        MemoryProviderRefusal::Forbidden => (CoreErrorCode::Forbidden, 403),
-                        MemoryProviderRefusal::InvalidInput => (CoreErrorCode::InvalidInput, 400),
-                        MemoryProviderRefusal::Conflict => (CoreErrorCode::OwnerBusy, 409),
-                        MemoryProviderRefusal::Unavailable => (CoreErrorCode::Busy, 503),
-                    };
-                    CoreError {
-                        code: wire_code_name,
-                        message: format!("memory provider refused: {code}"),
-                        details,
-                        http_status: Some(http_status),
-                    }
-                }
-            }
-        }
     }
 }
 

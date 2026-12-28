@@ -1819,7 +1819,7 @@ impl HostHandle {
                         "Character host launch requires an active binding",
                     )
                 })?;
-                let mind = CoreCharacterMind::new(pool.clone(), self.core.memory_binding()?)
+                let mind = CoreCharacterMind::new(pool.clone(), self.core.memory_port()?)
                     .projection_with_tom(
                         principal,
                         creator_id,

@@ -100,7 +100,6 @@ async fn open_seed_core(env: &MemoryEnv) -> (CoreService, Principal) {
     let core = CoreService::open(CoreOpenOptions {
         user_home: env.fixture.home.path().to_path_buf(),
         access: CoreAccess::DirectWriter,
-        memory: None,
     })
     .await
     .expect("seed core opens on the fixture home");

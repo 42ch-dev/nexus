@@ -17,7 +17,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use nexus_core::{CoreAccess, CoreOpenOptions, CoreService};
-use nexus_memory_provider::profile::SOUL_PROFILE_KIND;
+
+const SOUL_PROFILE_KIND: &str = "personality";
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use spoke_operations::spoke_schemas as schemas;
@@ -50,7 +51,6 @@ async fn open_port(env: &Env) -> (CoreService, Arc<dyn MemoryPort + Send + Sync>
     let core = CoreService::open(CoreOpenOptions {
         user_home: env.user_home.clone(),
         access: CoreAccess::EngineOwner,
-        memory: None,
     })
     .await
     .expect("core open");

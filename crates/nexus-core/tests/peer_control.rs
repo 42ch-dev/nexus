@@ -523,7 +523,6 @@ async fn lane_fixture() -> LaneFixture {
     let core = CoreService::open(CoreOpenOptions {
         user_home: user_home.clone(),
         access: CoreAccess::EngineOwner,
-        memory: None,
     })
     .await
     .expect("engine-owner core open");

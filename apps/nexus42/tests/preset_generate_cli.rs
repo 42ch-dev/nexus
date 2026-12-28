@@ -124,7 +124,6 @@ async fn chain_core(fixture: &DirectFixture) -> (CoreService, nexus_core::Princi
     let core = CoreService::open(CoreOpenOptions {
         user_home: fixture.home.path().to_path_buf(),
         access: CoreAccess::EngineOwner,
-        memory: None,
     })
     .await
     .expect("the fixture home opens for the chain");

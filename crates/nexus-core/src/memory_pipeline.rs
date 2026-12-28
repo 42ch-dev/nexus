@@ -29,7 +29,6 @@ use nexus_creator_memory::bearer::MemoryBearerRef;
 use nexus_creator_memory::errors::MemoryError;
 use nexus_creator_memory::review::{ReviewAction, SessionDigestSummarizer};
 use nexus_local_db::LocalDbError;
-use nexus_memory_provider::MemoryDisposition;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
@@ -278,15 +277,10 @@ pub struct ReviewBatchRow {
 /// write-idle (compass D6). The deadline semantics (stop on expiry, partial
 /// progress, `any_row_remained_pending`) are unchanged.
 ///
-/// `section` is the bearer's memory-disposition section when the binding is
-/// local, already held by the caller across the whole batch: every consumption
-/// here runs under it. A remote binding has none (its candidate CAS supplies
-/// the exclusion), so the batch runs without one.
 pub async fn process_bearer_review_batch(
     rows: &[ReviewBatchRow],
     bearer: MemoryBearerRef<'_>,
     memory: &MemoryAdapter,
-    section: Option<&MemoryDisposition>,
     deadline: tokio::time::Instant,
 ) -> CoreResult<ReviewBatchOutcome> {
     let mut outcome = ReviewBatchOutcome::new();
@@ -303,8 +297,7 @@ pub async fn process_bearer_review_batch(
         }
 
         let decision = nexus_creator_memory::review::classify_pending_review(&row.input);
-        let action_counts =
-            consume_review_decision(&decision.action, row, bearer, memory, section).await;
+        let action_counts = consume_review_decision(&decision.action, row, bearer, memory).await;
 
         outcome.processed += 1;
         outcome.promoted += action_counts.promoted;
@@ -327,7 +320,6 @@ async fn consume_review_decision(
     row: &ReviewBatchRow,
     bearer: MemoryBearerRef<'_>,
     memory: &MemoryAdapter,
-    section: Option<&MemoryDisposition>,
 ) -> RowActionCounts {
     let mut counts = RowActionCounts {
         promoted: 0,
@@ -360,19 +352,8 @@ async fn consume_review_decision(
         }
     };
 
-    let binding_id = if row.binding_local {
-        row.input.scope_id.as_deref()
-    } else {
-        None
-    };
     match memory
-        .review(
-            &row.candidate_id,
-            row.expected_revision,
-            decision,
-            section,
-            binding_id,
-        )
+        .review(&row.candidate_id, row.expected_revision, decision)
         .await
     {
         Ok(()) => match action {
@@ -443,7 +424,7 @@ async fn promote_decision(
     })?;
     Ok(json!({
         "action": "promote",
-        "kind": nexus_memory_provider::policy::namespaced_record_kind(memory_kind),
+        "kind": crate::memory::namespaced_record_kind(memory_kind),
         "content_override": {
             "text": body,
             "structured": { "nexus_legacy": {

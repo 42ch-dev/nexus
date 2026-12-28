@@ -53,23 +53,19 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use crate::actors::AdmittedActor;
-use crate::error::{CoreError, CoreResult, MemoryProviderRefusal};
-use crate::memory_binding::MemoryProviderBinding;
+use crate::error::{CoreError, CoreResult};
 use crate::memory_pipeline::{
     internal_err, map_local_db_error, process_bearer_review_batch, sqlx_internal,
     MemoryPipelineCtx, ReviewBatchRow, REVIEW_BATCH_LIMIT,
 };
 use nexus_creator_memory::bearer::MemoryBearerRef;
+use nexus_creator_memory::mindcore::MindcoreMemoryPort;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::memory_provider_error::{
-    provider_error_with_resource, LEGACY_MIGRATION_RESOURCE, PROVIDER_OPEN_RESOURCE,
-};
 use crate::principal::Principal;
 use crate::service::CoreService;
-use nexus_memory_provider::LocalMemoryProvider;
-use spoke_operations::{spoke_schemas, SpokeReject, SpokeRejectCode, SpokeResult};
+use spoke_operations::{spoke_schemas, MemoryPort, SpokeReject, SpokeRejectCode, SpokeResult};
 
 /// Subject namespace of the workspace's Creator bearer (`kind.ns`).
 pub(crate) const CREATOR_KIND_NS: &str = "nexus_creator";
@@ -198,82 +194,7 @@ fn optional_str(value: Option<&impl std::ops::Deref<Target = String>>) -> Option
     value.map(|s| s.as_str())
 }
 
-/// One local metadata timestamp (RFC 3339 UTC) for D18 dependency rows.
-fn now_iso() -> String {
-    chrono::Utc::now().to_rfc3339()
-}
 
-/// The effective outcome one remote provider result actually proves.
-///
-/// One decision for every remote-capable path: it governs the caller-visible
-/// class/family, whether a durable admission may be retired, and whether a
-/// retained absence/consumed/conflict shortcut may run. A `terminal` class
-/// alone is not enough: `INTERNAL_ERROR` and the contract's own
-/// `OUTCOME_UNCERTAIN` never prove an outcome, and a missing/unknown class
-/// leaves the attempt unknown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RemoteOutcome {
-    /// The provider proved a definite refusal of the reported code.
-    Definite,
-    /// A transient failure: no effect was proven, but neither is the code's
-    /// own outcome (e.g. a `NOT_FOUND` while the provider is degraded).
-    Retryable,
-    /// The attempt may have committed; nothing may be read as a clean outcome.
-    Uncertain,
-}
-
-/// The §14.2 retry class the provider declared, when it is a known one.
-fn declared_retry_class(reject: &SpokeReject) -> Option<&str> {
-    reject
-        .details
-        .as_ref()
-        .and_then(|details| details.get("retry_class"))
-        .and_then(Value::as_str)
-        .filter(|class| matches!(*class, "terminal" | "retryable" | "uncertain"))
-}
-
-/// The one effective-outcome decision for a remote provider result.
-///
-/// Codes that can never prove an outcome win over the declared class (a
-/// contradictory `terminal` beside them stays unknown), and any missing,
-/// unknown or `uncertain` class stays unknown as well.
-fn remote_outcome(reject: &SpokeReject) -> RemoteOutcome {
-    if matches!(
-        reject.code,
-        SpokeRejectCode::OutcomeUncertain
-            | SpokeRejectCode::InternalError
-            | SpokeRejectCode::CapabilityPortMissing
-    ) {
-        return RemoteOutcome::Uncertain;
-    }
-    match declared_retry_class(reject) {
-        Some("terminal") => RemoteOutcome::Definite,
-        Some("retryable") => RemoteOutcome::Retryable,
-        _ => RemoteOutcome::Uncertain,
-    }
-}
-
-/// Whether one refusal proves the named no-effect outcome.
-///
-/// A local provider is authoritative by code: its in-process refusals carry no
-/// remote retry class and the retained local shortcuts stay unchanged. A remote
-/// provider must prove the outcome through [`remote_outcome`], so a transient or
-/// unknown result never reads as absence, consumption or a definite conflict.
-fn refusal_proves(binding_is_local: bool, reject: &SpokeReject, codes: &[SpokeRejectCode]) -> bool {
-    codes.contains(&reject.code)
-        && (binding_is_local || remote_outcome(reject) == RemoteOutcome::Definite)
-}
-
-/// Whether one capture refusal proves this wire attempt had no effect (D18).
-///
-/// §14.2 classifies every memory reject in `details.retry_class`, and the
-/// provider documents `OUTCOME_UNCERTAIN` — including a response-projection
-/// failure *after* commit — as an effect that may already exist. Only a
-/// definite (`terminal`) class on a pre-effect refusal code proves a clean
-/// no-effect result. A retryable/uncertain class, a missing or unknown class,
-/// and any code whose mutation semantics do not prove a pre-effect refusal all
-/// keep the durable admission. The capture and the review entry share this one
-/// policy: neither invents a second retirement rule.
 /// The record ids one committed review must name, validated against the
 /// decision Core actually issued (`spoke-memory-protocol` §7.15).
 ///
@@ -367,107 +288,6 @@ fn review_result_record_ids(
     Ok(record_ids)
 }
 
-/// The candidate ids one committed capture receipt proves for THIS request.
-///
-/// A committed capture may legitimately produce no candidate, so an empty list
-/// is consistent. The receipt must still be *this* request's: its echoed
-/// `space_id` and `idempotency_key` are bound to the issued request and the
-/// pinned space, exactly as [`review_result_record_ids`] requires. A stale
-/// receipt for another key would otherwise publish its objects and retire the
-/// new attempt's admission, while that attempt's own candidates stay
-/// unprotected. Every mismatch is static: no peer-authored byte reaches a
-/// message.
-fn capture_result_candidate_ids(
-    body: &Value,
-    issued_space: &str,
-    issued_key: &str,
-) -> CoreResult<Vec<String>> {
-    let malformed = |reason: &'static str| internal_err("memory_capture_receipt", reason);
-    let space = body
-        .get("space_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| malformed("the committed capture result carries no space"))?;
-    if space != issued_space {
-        return Err(malformed(
-            "the committed capture result space does not match the issued request",
-        ));
-    }
-    let key = body
-        .get("idempotency_key")
-        .and_then(Value::as_str)
-        .ok_or_else(|| malformed("the committed capture result carries no idempotency key"))?;
-    if key != issued_key {
-        return Err(malformed(
-            "the committed capture result echoes a different idempotency key than the issued request",
-        ));
-    }
-    let ids = body
-        .pointer("/result/candidate_ids")
-        .and_then(Value::as_array)
-        .ok_or_else(|| malformed("the committed capture result carries no candidate_ids"))?;
-    let mut candidate_ids = Vec::with_capacity(ids.len());
-    for id in ids {
-        let id = id.as_str().filter(|id| !id.is_empty()).ok_or_else(|| {
-            malformed("the committed capture result names an empty or non-string candidate id")
-        })?;
-        candidate_ids.push(id.to_string());
-    }
-    Ok(candidate_ids)
-}
-
-/// The record id one committed promotion receipt proves for THIS request.
-///
-/// D18: a committed promotion releases the record's binding dependency, so the
-/// receipt must prove this exact request — the echoed `space_id` and
-/// `idempotency_key`, the requested record, and the shared placement the
-/// request asked for. A stale or mismatched receipt would otherwise release
-/// another live record's protection. Every mismatch is static.
-fn promote_result_record_id(
-    body: &Value,
-    issued_space: &str,
-    issued_key: &str,
-    issued_record_id: &str,
-) -> CoreResult<String> {
-    let malformed = |reason: &'static str| internal_err("memory_promote_receipt", reason);
-    let space = body
-        .get("space_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| malformed("the committed promotion result carries no space"))?;
-    if space != issued_space {
-        return Err(malformed(
-            "the committed promotion result space does not match the issued request",
-        ));
-    }
-    let key = body
-        .get("idempotency_key")
-        .and_then(Value::as_str)
-        .ok_or_else(|| malformed("the committed promotion result carries no idempotency key"))?;
-    if key != issued_key {
-        return Err(malformed(
-            "the committed promotion result echoes a different idempotency key than the issued request",
-        ));
-    }
-    let record = body
-        .pointer("/result/record_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| malformed("the committed promotion result carries no record_id"))?;
-    if record != issued_record_id {
-        return Err(malformed(
-            "the committed promotion result names a different record than the issued request",
-        ));
-    }
-    let visibility = body
-        .pointer("/result/scope/visibility")
-        .and_then(Value::as_str)
-        .ok_or_else(|| malformed("the committed promotion result carries no target scope"))?;
-    if visibility != "shared" {
-        return Err(malformed(
-            "the committed promotion result does not report the requested shared placement",
-        ));
-    }
-    Ok(record.to_string())
-}
-
 /// The candidate one committed dismissal receipt proves for THIS request.
 ///
 /// §7.14's atomic result is `{ candidate_id, outcome: "dismissed" }` (MEM-R009),
@@ -524,20 +344,6 @@ fn dismiss_result_candidate_id(
     Ok(candidate.to_string())
 }
 
-fn remote_capture_reject_proves_no_effect(reject: &SpokeReject) -> bool {
-    refusal_proves(
-        false,
-        reject,
-        &[
-            SpokeRejectCode::NotAuthorized,
-            SpokeRejectCode::SpaceFrozen,
-            SpokeRejectCode::SubjectFenced,
-            SpokeRejectCode::InvalidInput,
-            SpokeRejectCode::NotFound,
-        ],
-    )
-}
-
 fn pagination_info(limit: u32, has_more: bool, next_cursor: Option<&str>) -> serde_json::Value {
     serde_json::json!({
         "limit": limit,
@@ -574,111 +380,6 @@ fn memory_reject(reject: &SpokeReject) -> CoreError {
             message: reject.message.clone(),
         },
         _ => internal_err("memory_provider", reject.message.clone()),
-    }
-}
-
-/// Map one port refusal under the pinned binding.
-///
-/// A local provider is trusted: its retained taxonomy, message and conflict
-/// detection stay exactly as before. A remote provider never contributes peer
-/// text here — only the whitelisted effective code, a wire code that names a
-/// known memory code, and the whitelisted §14.2 retry class survive (§3.1).
-fn memory_reject_for(binding: &MemoryProviderBinding, reject: &SpokeReject) -> CoreError {
-    if binding.is_local() {
-        memory_reject(reject)
-    } else {
-        remote_refusal(reject)
-    }
-}
-
-/// The shared safe policy for one refusal raised by a remote provider (§3.1).
-///
-/// The peer controls its own message and extra details, so neither is trusted
-/// or copied: only the whitelisted effective code, the peer's wire code when it
-/// names a known memory code, the effective outcome and — for a proven definite
-/// stale-revision conflict — the retained consumer-visible conflict code
-/// survive. The class and coarse family come from [`remote_outcome`], the same
-/// decision the admission and shortcut rules use, so a transient or unknown
-/// result is never presented as a definite 400/404/409.
-fn remote_refusal(reject: &SpokeReject) -> CoreError {
-    let outcome = remote_outcome(reject);
-    let retry_class = match outcome {
-        RemoteOutcome::Definite => "terminal",
-        RemoteOutcome::Retryable => "retryable",
-        RemoteOutcome::Uncertain => "uncertain",
-    };
-    let family = match outcome {
-        RemoteOutcome::Definite => memory_refusal_family(reject.code),
-        RemoteOutcome::Retryable | RemoteOutcome::Uncertain => MemoryProviderRefusal::Unavailable,
-    };
-    let wire_code = reject
-        .details
-        .as_ref()
-        .and_then(|details| details.get("wire_code"))
-        .and_then(Value::as_str)
-        .filter(|code| SpokeRejectCode::try_from_str(code).is_some())
-        .map(str::to_string);
-    CoreError::MemoryProviderRefused {
-        conflict_code: (outcome == RemoteOutcome::Definite
-            && reject.code == SpokeRejectCode::RevisionConflict)
-            .then(|| "version_mismatch".to_string()),
-        code: reject.code.as_str().to_string(),
-        wire_code,
-        retry_class: retry_class.to_string(),
-        family,
-    }
-}
-
-/// The coarse transport family for one whitelisted memory rejection code.
-const fn memory_refusal_family(code: SpokeRejectCode) -> MemoryProviderRefusal {
-    match code {
-        SpokeRejectCode::NotFound
-        | SpokeRejectCode::KnowledgeEntryNotFound
-        | SpokeRejectCode::RelationNotFound => MemoryProviderRefusal::NotFound,
-        SpokeRejectCode::NotAuthorized | SpokeRejectCode::GrantRevoked => {
-            MemoryProviderRefusal::Forbidden
-        }
-        SpokeRejectCode::InvalidInput
-        | SpokeRejectCode::InvalidStatus
-        | SpokeRejectCode::InvalidStatusTransition
-        | SpokeRejectCode::EmptyCanonicalName
-        | SpokeRejectCode::MergeTargetSelf
-        | SpokeRejectCode::MissingRequiredField
-        | SpokeRejectCode::InvalidPacketInput
-        | SpokeRejectCode::InvalidKnowledgeEntryStatus
-        | SpokeRejectCode::InvalidKnowledgeEntryStatusTransition
-        | SpokeRejectCode::RelationSelfEdge
-        | SpokeRejectCode::RelationMissingEndpoint
-        | SpokeRejectCode::ProfileIncomplete
-        | SpokeRejectCode::InsufficientData
-        | SpokeRejectCode::CursorInvalid => MemoryProviderRefusal::InvalidInput,
-        SpokeRejectCode::RevisionConflict
-        | SpokeRejectCode::StoredRevisionStale
-        | SpokeRejectCode::CandidateNotProvisional
-        | SpokeRejectCode::CandidateTerminalStatus
-        | SpokeRejectCode::CandidateConsumed
-        | SpokeRejectCode::DuplicateActiveKnowledgeEntry
-        | SpokeRejectCode::KnowledgeEntryAlreadyExists
-        | SpokeRejectCode::RelationAlreadyExists
-        | SpokeRejectCode::KnowledgeEntryTerminalStatus
-        | SpokeRejectCode::IdempotencyConflict
-        | SpokeRejectCode::ExportExpired
-        | SpokeRejectCode::ReceiptExpired
-        | SpokeRejectCode::ImportConflict
-        | SpokeRejectCode::SpaceFrozen
-        | SpokeRejectCode::SubjectFenced => MemoryProviderRefusal::Conflict,
-        _ => MemoryProviderRefusal::Unavailable,
-    }
-}
-
-/// The success body of a port result as JSON, or its refusal under the binding.
-fn memory_ok_for<T: serde::Serialize>(
-    binding: &MemoryProviderBinding,
-    result: SpokeResult<T>,
-) -> CoreResult<Value> {
-    match result {
-        SpokeResult::Ok(value) => serde_json::to_value(&value).map_err(wire_err),
-        SpokeResult::Reject(reject) => Err(memory_reject_for(binding, &reject)),
     }
 }
 
@@ -766,36 +467,24 @@ fn pending_row_in_scope(row: &PendingMemoryRow, binding_id: Option<&str>) -> boo
 /// E6's Character mind projection (`crate::soul`) reads through the same
 /// adapter: one merged-read address for both entry points (NXM-7).
 ///
-/// The adapter holds the open's pinned [`MemoryProviderBinding`] (N3 §5):
-/// standard reads and writes run through `binding.port()` in the binding's own
-/// space, while the provider-local internals (the legacy bridge, JIT adoption,
-/// review disposition and the SOUL-invalidation journal) are reached only
-/// through [`MemoryProviderBinding::local`].
+/// The adapter holds the open's pinned [`MindcoreMemoryPort`]: standard reads
+/// and writes run through it in the port's own space.
 pub struct MemoryAdapter {
-    pool: SqlitePool,
-    binding: Arc<MemoryProviderBinding>,
+    port: Arc<MindcoreMemoryPort>,
     principal: spoke_schemas::Principal,
     subject_id: String,
-    /// The Nexus Character this bearer belongs to (`None` for the Creator
-    /// bearer): the D18 dependency namespace needs the Nexus subject, not only
-    /// the provider subject id.
+    #[allow(dead_code)]
     character_id: Option<String>,
 }
 
 impl MemoryAdapter {
     /// The adapter for one bearer, get-or-creating its provider subject.
     ///
-    /// Ensuring the subject is the write that opts the bearer into the bridge's
-    /// legacy projection, so it runs only on a writable binding: a read-only
-    /// core (NXM-5 Task 2 fix round 1, finding F6) serves the projection of the
+    /// Ensuring the subject runs only on a writable port: a read-only core
+    /// (NXM-5 Task 2 fix round 1, finding F6) serves the projection of the
     /// subject an earlier writer open already ensured, and writes nothing.
-    ///
-    /// `pool` is the workspace pool: D18 dependency facts (admission retirement,
-    /// known-object acknowledgements) are written on it in their own short
-    /// transactions and only for a nonlocal binding.
     pub async fn open(
-        pool: SqlitePool,
-        binding: Arc<MemoryProviderBinding>,
+        port: Arc<MindcoreMemoryPort>,
         principal: &Principal,
         subject_id: String,
         kind_ns: &str,
@@ -803,24 +492,21 @@ impl MemoryAdapter {
     ) -> CoreResult<Self> {
         let spoke_principal: spoke_schemas::Principal =
             map_wire(json!({ "principal_id": principal.creator_id(), "extensions": {} }))?;
-        if binding.is_writable() {
+        if port.is_writable() {
             let request: spoke_schemas::MemorySubjectsEnsureRequest = map_wire(json!({
-                "space_id": binding.space_id(),
+                "space_id": port.space_id(),
                 "subject_id": subject_id,
                 "kind": { "ns": kind_ns, "id": kind_id },
             }))?;
-            if let SpokeResult::Reject(reject) = binding
-                .port()
-                .ensure_subject(&spoke_principal, request)
-                .await
+            if let SpokeResult::Reject(reject) =
+                port.ensure_subject(&spoke_principal, request).await
             {
-                return Err(memory_reject_for(&binding, &reject));
+                return Err(memory_reject(&reject));
             }
         }
         let character_id = (kind_ns == CHARACTER_KIND_NS).then(|| kind_id.to_string());
         Ok(Self {
-            pool,
-            binding,
+            port,
             principal: spoke_principal,
             subject_id,
             character_id,
@@ -833,221 +519,23 @@ impl MemoryAdapter {
         self.subject_id.as_str()
     }
 
-    /// Whether the open pinned the local provider. Provider-local internals
-    /// (the narrative-cache invalidation behind a promotion) run only here.
-    pub(crate) fn is_local(&self) -> bool {
-        self.binding.is_local()
-    }
-
-    /// Map a port result under this binding (see [`memory_ok_for`]).
+    /// Map a port result as JSON, or its refusal.
     fn ok<T: serde::Serialize>(&self, result: SpokeResult<T>) -> CoreResult<Value> {
-        memory_ok_for(&self.binding, result)
+        match result {
+            SpokeResult::Ok(value) => serde_json::to_value(&value).map_err(wire_err),
+            SpokeResult::Reject(reject) => Err(memory_reject(&reject)),
+        }
     }
 
-    /// Map a port refusal under this binding (see [`memory_reject_for`]).
+    /// Map a port refusal onto the retained core error taxonomy.
     fn refuse(&self, reject: &SpokeReject) -> CoreError {
-        memory_reject_for(&self.binding, reject)
+        memory_reject(reject)
     }
 
     /// Whether this refusal proves the retained no-effect answer for one of
-    /// `codes` (see [`refusal_proves`]).
+    /// `codes`.
     fn proves(&self, reject: &SpokeReject, codes: &[SpokeRejectCode]) -> bool {
-        refusal_proves(self.is_local(), reject, codes)
-    }
-
-    /// The remote dependency namespace this adapter may record facts under
-    /// (D18, §5.1): only a nonlocal binding with a pinned public client
-    /// identity and a Character bearer has remote binding-local memory to
-    /// protect. A local binding — or a nonlocal one whose identity was not
-    /// pinned — records nothing instead of falling back to another namespace.
-    fn remote_namespace<'a>(
-        &'a self,
-        binding_id: &'a str,
-    ) -> Option<nexus_local_db::RemoteBindingNamespace<'a>> {
-        let character_id = self.character_id.as_deref()?;
-        let client_identity = self.binding.client_identity()?;
-        let (authority_host_id, authority_generation) = self.binding.authority();
-        Some(nexus_local_db::RemoteBindingNamespace::new(
-            self.principal.principal_id.as_str(),
-            character_id,
-            binding_id,
-            authority_host_id,
-            authority_generation.get(),
-            self.binding.space_id(),
-            client_identity,
-        ))
-    }
-
-    /// Record one known remote provider-object fact for this binding (D18).
-    ///
-    /// The write is monotone and conditional on the binding still existing, so
-    /// a late acknowledgement cannot resurrect a terminal fact or a deleted
-    /// binding. Local bindings (and nonlocal ones without a pinned identity)
-    /// record nothing here and keep their existing behavior.
-    async fn record_remote_object(
-        &self,
-        binding_id: Option<&str>,
-        kind: nexus_local_db::RemoteBindingObjectKind,
-        object_id: &str,
-        state: nexus_local_db::RemoteBindingObjectState,
-    ) -> CoreResult<()> {
-        let Some(binding_id) = binding_id else {
-            return Ok(());
-        };
-        let Some(namespace) = self.remote_namespace(binding_id) else {
-            return Ok(());
-        };
-        let mut tx = nexus_local_db::begin_immediate(&self.pool)
-            .await
-            .map_err(map_local_db_error)?;
-        nexus_local_db::record_remote_binding_object_tx(
-            &mut tx,
-            &namespace,
-            kind,
-            object_id,
-            state,
-            &now_iso(),
-        )
-        .await
-        .map_err(map_local_db_error)?;
-        tx.commit().await.map_err(sqlx_internal)?;
-        Ok(())
-    }
-
-    /// Record a committed review outcome (D18) in one local transaction: the
-    /// consumed candidate, the record references the provider's receipt
-    /// returned, **and** the retirement of this one attempt. A later
-    /// capture-result publication can then neither resurrect the consumed
-    /// candidate nor overwrite these record references, and a committed review
-    /// can never leave its facts without its own attempt retired (or the
-    /// reverse) — they settle together or not at all.
-    async fn record_remote_review(
-        &self,
-        attempt: Option<&str>,
-        binding_id: Option<&str>,
-        candidate_id: &str,
-        record_ids: &[String],
-    ) -> CoreResult<()> {
-        let Some(binding_id) = binding_id else {
-            return Ok(());
-        };
-        let Some(namespace) = self.remote_namespace(binding_id) else {
-            return Ok(());
-        };
-        let now = now_iso();
-        let mut tx = nexus_local_db::begin_immediate(&self.pool)
-            .await
-            .map_err(map_local_db_error)?;
-        nexus_local_db::record_remote_binding_object_tx(
-            &mut tx,
-            &namespace,
-            nexus_local_db::RemoteBindingObjectKind::Candidate,
-            candidate_id,
-            nexus_local_db::RemoteBindingObjectState::Consumed,
-            &now,
-        )
-        .await
-        .map_err(map_local_db_error)?;
-        for record_id in record_ids {
-            nexus_local_db::record_remote_binding_object_tx(
-                &mut tx,
-                &namespace,
-                nexus_local_db::RemoteBindingObjectKind::Record,
-                record_id,
-                nexus_local_db::RemoteBindingObjectState::Live,
-                &now,
-            )
-            .await
-            .map_err(map_local_db_error)?;
-        }
-        if let Some(attempt) = attempt {
-            nexus_local_db::retire_remote_binding_admission_tx(&mut tx, attempt, &namespace)
-                .await
-                .map_err(map_local_db_error)?;
-        }
-        tx.commit().await.map_err(sqlx_internal)?;
-        Ok(())
-    }
-
-    /// Durably admit one remote binding-local review attempt before the RPC.
-    ///
-    /// The drain can consume a candidate Core did not capture itself — an
-    /// independent signed writer may create it with the legacy pending shape
-    /// and a context scope naming this binding — so such a candidate carries no
-    /// admission and no candidate fact. This commits the same per-attempt
-    /// admission the capture arm uses: the exact dependency namespace, one
-    /// `BEGIN IMMEDIATE` writer transaction and the same owned-provenance gate.
-    /// It lands before the provider call, so an uncertain, cancelled or
-    /// locally-unsettled attempt keeps the binding protected.
-    ///
-    /// Shared/Creator candidates and local bindings own no binding dependency
-    /// and admit nothing (`Ok(None)`).
-    async fn admit_remote_review_attempt(
-        &self,
-        binding_id: Option<&str>,
-    ) -> CoreResult<Option<String>> {
-        let Some(binding_id) = binding_id else {
-            return Ok(None);
-        };
-        let Some(character_id) = self.character_id.as_deref() else {
-            return Ok(None);
-        };
-        let Some(namespace) = self.remote_namespace(binding_id) else {
-            return Ok(None);
-        };
-        let admission_id = uuid::Uuid::new_v4().to_string();
-        let admitted_at = now_iso();
-        let mut tx = nexus_local_db::begin_immediate(&self.pool)
-            .await
-            .map_err(map_local_db_error)?;
-        nexus_local_db::require_valid_provenance_tx(
-            &mut tx,
-            self.principal.principal_id.as_str(),
-            character_id,
-            Some(binding_id),
-        )
-        .await
-        .map_err(map_local_db_error)?;
-        nexus_local_db::insert_remote_binding_admission_tx(
-            &mut tx,
-            &admission_id,
-            &namespace,
-            &admitted_at,
-        )
-        .await
-        .map_err(map_local_db_error)?;
-        tx.commit().await.map_err(sqlx_internal)?;
-        Ok(Some(admission_id))
-    }
-
-    /// Apply the D18 consequence of one review refusal.
-    ///
-    /// Only the shared proven-no-effect policy may retire this attempt: an
-    /// uncertain, retryable, unknown or contradictory outcome keeps it, and a
-    /// local retirement failure keeps it too.
-    async fn settle_remote_review_reject(
-        &self,
-        attempt: Option<&str>,
-        binding_id: Option<&str>,
-        reject: &SpokeReject,
-    ) -> CoreResult<()> {
-        let (Some(attempt), Some(binding_id)) = (attempt, binding_id) else {
-            return Ok(());
-        };
-        if !remote_capture_reject_proves_no_effect(reject) {
-            return Ok(());
-        }
-        let Some(namespace) = self.remote_namespace(binding_id) else {
-            return Ok(());
-        };
-        let mut tx = nexus_local_db::begin_immediate(&self.pool)
-            .await
-            .map_err(map_local_db_error)?;
-        nexus_local_db::retire_remote_binding_admission_tx(&mut tx, attempt, &namespace)
-            .await
-            .map_err(map_local_db_error)?;
-        tx.commit().await.map_err(sqlx_internal)?;
-        Ok(())
+        codes.contains(&reject.code)
     }
 
     /// Every pending candidate of the subject, newest first in the retained
@@ -1063,15 +551,14 @@ impl MemoryAdapter {
         let mut cursor: Option<String> = None;
         loop {
             let request: spoke_schemas::MemoryCandidatesListRequest = map_wire(json!({
-                "space_id": self.binding.space_id(),
+                "space_id": self.port.space_id(),
                 "subject_id": self.subject_id,
                 "status": "pending",
-                "limit": self.binding.page_size().get(),
+                "limit": self.port.page_size().get(),
                 "cursor": cursor,
             }))?;
             let body = self.ok(self
-                .binding
-                .port()
+                .port
                 .list_candidates(&self.principal, request)
                 .await)?;
             rows.extend(
@@ -1107,15 +594,14 @@ impl MemoryAdapter {
         let mut cursor: Option<String> = None;
         loop {
             let request: spoke_schemas::MemoryCandidatesListRequest = map_wire(json!({
-                "space_id": self.binding.space_id(),
+                "space_id": self.port.space_id(),
                 "subject_id": self.subject_id,
                 "status": "pending",
-                "limit": self.binding.page_size().get(),
+                "limit": self.port.page_size().get(),
                 "cursor": cursor,
             }))?;
             let body = self.ok(self
-                .binding
-                .port()
+                .port
                 .list_candidates(&self.principal, request)
                 .await)?;
             count += body["candidates"]
@@ -1201,12 +687,12 @@ impl MemoryAdapter {
         cursor: Option<&str>,
     ) -> CoreResult<spoke_schemas::MemoryRecordsListRequest> {
         map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "subject_id": self.subject_id,
             "selection": selection,
             "kinds": kinds,
             "filter": filter.map(|ids| json!({ "source_context_ids": ids })),
-            "limit": self.binding.page_size().get(),
+            "limit": self.port.page_size().get(),
             "cursor": cursor,
         }))
     }
@@ -1217,8 +703,7 @@ impl MemoryAdapter {
         request: spoke_schemas::MemoryRecordsListRequest,
     ) -> CoreResult<Value> {
         self.ok(self
-            .binding
-            .port()
+            .port
             .list_records(&self.principal, request)
             .await)
     }
@@ -1262,12 +747,11 @@ impl MemoryAdapter {
     /// carries no records either way, so its absence is not an archive.
     async fn subject_archived(&self) -> CoreResult<bool> {
         let request: spoke_schemas::MemorySubjectsGetRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "subject_id": self.subject_id,
         }))?;
         match self
-            .binding
-            .port()
+            .port
             .get_subject(&self.principal, request)
             .await
         {
@@ -1286,13 +770,12 @@ impl MemoryAdapter {
     /// renders it. `None` is the honest-empty answer for an absent document.
     pub(crate) async fn personality(&self) -> CoreResult<Option<String>> {
         let request: spoke_schemas::MemoryProfileGetRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "subject_id": self.subject_id,
             "profile_kinds": [SOUL_PROFILE_KIND],
         }))?;
         let body = self.ok(self
-            .binding
-            .port()
+            .port
             .get_profile(&self.principal, request)
             .await)?;
         Ok(body["profiles"]
@@ -1308,12 +791,11 @@ impl MemoryAdapter {
     /// `None` is the retained not-found answer.
     async fn candidate(&self, candidate_id: &str) -> CoreResult<Option<Value>> {
         let request: spoke_schemas::MemoryCandidatesGetRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "candidate_id": candidate_id,
         }))?;
         match self
-            .binding
-            .port()
+            .port
             .get_candidate(&self.principal, request)
             .await
         {
@@ -1334,24 +816,12 @@ impl MemoryAdapter {
     ///
     /// `Ok(false)` means absent, already consumed, or lost the revision race.
     ///
-    /// A committed dismissal is a disposal acknowledgement (D18): the candidate
-    /// fact for `binding_id` moves to `released` in its own local transaction.
-    /// The write is monotone and conditional, so an acknowledgement that lands
-    /// before the capture result is published is durable and a later result
-    /// publication cannot resurrect it.
-    ///
-    /// Before the release, the committed result must be this request's receipt
-    /// (space, idempotency key, candidate and `dismissed` outcome); a
-    /// schema-valid but stale or mismatched receipt is refused as malformed and
-    /// the candidate fact stays live, so the binding stays unremovable.
-    async fn dismiss_native(
-        &self,
-        candidate_id: &str,
-        revision: u64,
-        binding_id: Option<&str>,
-    ) -> CoreResult<bool> {
+    /// The committed result must be this request's receipt (space, idempotency
+    /// key, candidate and `dismissed` outcome); a schema-valid but stale or
+    /// mismatched receipt is refused as malformed.
+    async fn dismiss_native(&self, candidate_id: &str, revision: u64) -> CoreResult<bool> {
         let request: spoke_schemas::MemoryCandidatesDismissRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "candidate_id": candidate_id,
             "expected_revision": revision,
             "idempotency_key": format!("e4dismiss-native:{candidate_id}"),
@@ -1359,22 +829,13 @@ impl MemoryAdapter {
         let issued_space = request.space_id.as_str().to_string();
         let issued_key = request.idempotency_key.as_str().to_string();
         match self
-            .binding
-            .port()
+            .port
             .dismiss_candidate(&self.principal, request)
             .await
         {
             SpokeResult::Ok(receipt) => {
                 let body = serde_json::to_value(&receipt).map_err(wire_err)?;
-                let released =
-                    dismiss_result_candidate_id(&body, &issued_space, &issued_key, candidate_id)?;
-                self.record_remote_object(
-                    binding_id,
-                    nexus_local_db::RemoteBindingObjectKind::Candidate,
-                    &released,
-                    nexus_local_db::RemoteBindingObjectState::Released,
-                )
-                .await?;
+                dismiss_result_candidate_id(&body, &issued_space, &issued_key, candidate_id)?;
                 Ok(true)
             }
             SpokeResult::Reject(reject)
@@ -1420,11 +881,7 @@ impl MemoryAdapter {
         let Some(row) = self.matched_pending_row(&candidate, pending_id) else {
             return Ok(false);
         };
-        let binding_id = candidate
-            .pointer("/capture_scope/context_id")
-            .and_then(Value::as_str);
-        self.dismiss_native(&row.candidate_id, row.revision, binding_id)
-            .await
+        self.dismiss_native(&row.candidate_id, row.revision).await
     }
 
     /// The retained pending row one fetched provider candidate may be dismissed
@@ -1449,76 +906,34 @@ impl MemoryAdapter {
     /// Consume one pending candidate with the review decision the drain built.
     ///
     /// The decision is the §7.15 wire decision (`promote` / `fragment` /
-    /// `drop`). A legacy-derived candidate is adopted under the bridge's
-    /// deterministic id inside the same guarded transaction that consumes it
-    /// (NXM-5's mutation-time adoption, reused — not redefined — by NXM-8),
-    /// under the bearer's disposition section the caller holds.
-    ///
-    /// A remote binding-local review durably admits this attempt in the exact
-    /// dependency namespace **before** the provider call, because the candidate
-    /// the drain consumes may have been created by an independent signed writer
-    /// and therefore carry no Core admission or candidate fact. A definite
-    /// committed receipt settles in one local transaction: the consumed
-    /// candidate, the record references it returned, and the retirement of this
-    /// attempt. **Before** settling, the committed result must be consistent
-    /// with the decision Core issued (`drop` → no records, `promote` → one,
-    /// `fragment` → one per issued fragment, with valid ids) **and** must be
-    /// this request's receipt: its echoed idempotency key and space are bound
-    /// to the issued request and the pinned space. A schema-valid but
-    /// inconsistent or stale receipt is refused as malformed, so the attempt
-    /// keeps its admission. An uncertain, cancelled, malformed or locally-unsettled
-    /// attempt therefore keeps its admission, and the binding stays unremovable;
-    /// only the shared proven-no-effect refusal policy retires an attempt, and
-    /// never another one.
+    /// `drop`). The committed result must be consistent with the decision Core
+    /// issued and must be this request's receipt.
     pub(crate) async fn review(
         &self,
         candidate_id: &str,
         expected_revision: u64,
         decision: Value,
-        _section: Option<&impl Sized>,
-        binding_id: Option<&str>,
     ) -> CoreResult<()> {
         let request: spoke_schemas::MemoryCandidatesReviewRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "candidate_id": candidate_id,
             "expected_revision": expected_revision,
             "decision": decision.clone(),
             "idempotency_key": idempotency_key("review", candidate_id)?,
         }))?;
-        let attempt = self.admit_remote_review_attempt(binding_id).await?;
         let issued_space = request.space_id.as_str().to_string();
         let issued_key = request.idempotency_key.as_str().to_string();
         match self
-            .binding
-            .port()
+            .port
             .review_candidate(&self.principal, request)
             .await
         {
             SpokeResult::Ok(receipt) => {
                 let body = serde_json::to_value(&receipt).map_err(wire_err)?;
-                let record_ids =
-                    review_result_record_ids(&decision, &body, &issued_space, &issued_key)?;
-                self.record_remote_review(
-                    attempt.as_deref(),
-                    binding_id,
-                    candidate_id,
-                    &record_ids,
-                )
-                .await?;
+                review_result_record_ids(&decision, &body, &issued_space, &issued_key)?;
                 Ok(())
             }
-            SpokeResult::Reject(reject) => {
-                if let Err(error) = self
-                    .settle_remote_review_reject(attempt.as_deref(), binding_id, &reject)
-                    .await
-                {
-                    tracing::warn!(
-                        error = %error,
-                        "review refusal settlement could not persist; the attempt keeps protection"
-                    );
-                }
-                Err(self.refuse(&reject))
-            }
+            SpokeResult::Reject(reject) => Err(self.refuse(&reject)),
         }
     }
 
@@ -1559,13 +974,12 @@ impl MemoryAdapter {
     /// The Creator's `personality` profile (`SOUL.md`), if authored.
     async fn personality_profile(&self) -> CoreResult<Option<Value>> {
         let request: spoke_schemas::MemoryProfileGetRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "subject_id": self.subject_id,
             "profile_kinds": [SOUL_PROFILE_KIND],
         }))?;
         let body = self.ok(self
-            .binding
-            .port()
+            .port
             .get_profile(&self.principal, request)
             .await)?;
         Ok(body["profiles"]
@@ -1582,7 +996,7 @@ impl MemoryAdapter {
         idempotency_key: &str,
     ) -> CoreResult<()> {
         let request: spoke_schemas::MemoryRecordsCreateRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "subject_id": self.subject_id,
             "kind": kind,
             "content": content,
@@ -1591,8 +1005,7 @@ impl MemoryAdapter {
             "idempotency_key": idempotency_key,
         }))?;
         self.ok(self
-            .binding
-            .port()
+            .port
             .create_record(&self.principal, request)
             .await)
             .map(|_| ())
@@ -1613,15 +1026,14 @@ impl MemoryAdapter {
         idempotency_key: &str,
     ) -> CoreResult<()> {
         let request: spoke_schemas::MemoryRecordsUpdateRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "record_id": record_id,
             "expected_revision": expected_revision,
             "content": content,
             "idempotency_key": idempotency_key,
         }))?;
         self.ok(self
-            .binding
-            .port()
+            .port
             .update_record(&self.principal, request)
             .await)
             .map(|_| ())
@@ -1637,15 +1049,14 @@ impl MemoryAdapter {
         idempotency_key: &str,
     ) -> CoreResult<()> {
         let request: spoke_schemas::MemoryRecordsDeleteRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "record_id": record_id,
             "expected_revision": expected_revision,
             "reason": "deleted through the creator memory CLI",
             "idempotency_key": idempotency_key,
         }))?;
         self.ok(self
-            .binding
-            .port()
+            .port
             .delete_record(&self.principal, request)
             .await)
             .map(|_| ())
@@ -1686,7 +1097,7 @@ impl MemoryAdapter {
         idempotency_key: &str,
     ) -> CoreResult<()> {
         let request: spoke_schemas::MemoryProfileUpdateRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "subject_id": self.subject_id,
             "profile_kind": SOUL_PROFILE_KIND,
             "expected_revision": expected_revision,
@@ -1694,8 +1105,7 @@ impl MemoryAdapter {
             "idempotency_key": idempotency_key,
         }))?;
         self.ok(self
-            .binding
-            .port()
+            .port
             .update_profile(&self.principal, request)
             .await)
             .map(|_| ())
@@ -1704,12 +1114,11 @@ impl MemoryAdapter {
     /// One provider record (a projected legacy row included) by id.
     async fn record(&self, record_id: &str) -> CoreResult<Option<Value>> {
         let request: spoke_schemas::MemoryRecordsGetRequest = map_wire(json!({
-            "space_id": self.binding.space_id(),
+            "space_id": self.port.space_id(),
             "record_id": record_id,
         }))?;
         match self
-            .binding
-            .port()
+            .port
             .get_record(&self.principal, request)
             .await
         {
@@ -1733,7 +1142,7 @@ impl MemoryAdapter {
     ///
     /// This resolves *which* record an id names; it does not decide whether that
     /// record is a Nexus Character fragment. The serving caller classifies the
-    /// resolved record with [`MemoryAdapter::character_fragment_origin`] before
+    /// resolved record with [`character_fragment_family`] before
     /// it uses or mutates it, so a record without proven origin is never served
     /// as a fragment and known damage is never hidden.
     async fn character_fragment(&self, fragment_id: &str) -> CoreResult<Option<Value>> {
@@ -1747,52 +1156,27 @@ impl MemoryAdapter {
     /// §7.21 explicit placement change to shared, revision-checked, adopting a
     /// still-projected legacy row inside the promotion's transaction. A CAS miss
     /// keeps the retained `version_mismatch` conflict; an absent record keeps
-    /// the retained not-found answer. A remote binding has no projection to
-    /// adopt and runs the ordinary `memory.records.promote`.
+    /// the retained not-found answer.
     ///
     /// On success the provider transaction has committed exactly the placement
     /// change this call requested, so the caller states the outcome from the
     /// record it already validated instead of reading the record again.
-    async fn promote_fragment(
-        &self,
-        record_id: &str,
-        expected_revision: u64,
-        binding_id: &str,
-    ) -> CoreResult<()> {
+    async fn promote_fragment(&self, record_id: &str, expected_revision: u64) -> CoreResult<()> {
         let key = idempotency_key("promote", record_id)?;
-        let issued_space = self.binding.space_id().to_string();
         let request: spoke_schemas::MemoryRecordsPromoteRequest = map_wire(json!({
-            "space_id": &issued_space,
+            "space_id": self.port.space_id(),
             "record_id": record_id,
             "target_scope": { "visibility": "shared" },
             "expected_revision": expected_revision,
             "idempotency_key": &key,
         }))?;
-        let result = self
-            .binding
-            .port()
-            .promote_record(&self.principal, request)
-            .await;
-        match result {
-            SpokeResult::Ok(receipt) => {
-                if !self.is_local() {
-                    let body = serde_json::to_value(&receipt).map_err(wire_err)?;
-                    let promoted = promote_result_record_id(&body, &issued_space, &key, record_id)?;
-                    self.record_remote_object(
-                        Some(binding_id),
-                        nexus_local_db::RemoteBindingObjectKind::Record,
-                        &promoted,
-                        nexus_local_db::RemoteBindingObjectState::Released,
-                    )
-                    .await?;
-                }
-                Ok(())
-            }
+        match self.port.promote_record(&self.principal, request).await {
+            SpokeResult::Ok(_) => Ok(()),
             SpokeResult::Reject(reject) => Err(match reject.code {
                 SpokeRejectCode::NotFound if self.proves(&reject, &[SpokeRejectCode::NotFound]) => {
                     not_found("character memory fragment", &format!("'{record_id}'"))
                 }
-                SpokeRejectCode::RevisionConflict if self.is_local() => CoreError::ActorConflict {
+                SpokeRejectCode::RevisionConflict => CoreError::ActorConflict {
                     code: "version_mismatch".to_string(),
                     message: format!("fragment revision mismatch: {}", reject.message),
                 },
@@ -1900,10 +1284,9 @@ impl CoreService {
     /// The provider adapter for the principal's own Creator bearer, over the
     /// pinned binding (a read-only core serves reads from its own provider too).
     pub(crate) async fn creator_memory(&self, principal: &Principal) -> CoreResult<MemoryAdapter> {
-        let binding = self.memory_binding()?;
+        let port = self.memory_port()?;
         MemoryAdapter::open(
-            self.inner.pool.clone(),
-            binding,
+            port,
             principal,
             creator_subject_id(principal.creator_id()),
             CREATOR_KIND_NS,
@@ -1915,10 +1298,9 @@ impl CoreService {
     /// The adapter the dismissal write paths use: a read-only core refuses here
     /// with the retained typed error instead of attempting the write.
     async fn creator_memory_writer(&self, principal: &Principal) -> CoreResult<MemoryAdapter> {
-        let binding = self.memory_writer_binding()?;
+        let port = self.memory_writer_port()?;
         MemoryAdapter::open(
-            self.inner.pool.clone(),
-            binding,
+            port,
             principal,
             creator_subject_id(principal.creator_id()),
             CREATOR_KIND_NS,
@@ -1933,10 +1315,9 @@ impl CoreService {
         principal: &Principal,
         character_id: &str,
     ) -> CoreResult<MemoryAdapter> {
-        let binding = self.memory_binding()?;
+        let port = self.memory_port()?;
         MemoryAdapter::open(
-            self.inner.pool.clone(),
-            binding,
+            port,
             principal,
             character_subject_id(character_id),
             CHARACTER_KIND_NS,
@@ -1952,10 +1333,9 @@ impl CoreService {
         principal: &Principal,
         character_id: &str,
     ) -> CoreResult<MemoryAdapter> {
-        let binding = self.memory_writer_binding()?;
+        let port = self.memory_writer_port()?;
         MemoryAdapter::open(
-            self.inner.pool.clone(),
-            binding,
+            port,
             principal,
             character_subject_id(character_id),
             CHARACTER_KIND_NS,
@@ -2362,7 +1742,7 @@ impl CoreService {
             legacy["created_at"] = json!(created_at);
         }
         let capture: spoke_schemas::MemoryCaptureRequest = map_wire(json!({
-            "space_id": memory.binding.space_id(),
+            "space_id": memory.port.space_id(),
             "subject_id": memory.subject_id.as_str(),
             "content": {
                 "text": raw_digest.as_str(),
@@ -2380,8 +1760,7 @@ impl CoreService {
             "idempotency_key": format!("e4capture:{digest}"),
         }))?;
         memory.ok(memory
-            .binding
-            .port()
+            .port
             .capture(&memory.principal, capture)
             .await)?;
         map_wire(json!({ "success": true, "pending_id": pending_id }))
@@ -2766,7 +2145,7 @@ impl CoreService {
             origin["created_at"] = json!(created_at);
         }
         let capture: spoke_schemas::MemoryCaptureRequest = map_wire(json!({
-            "space_id": memory.binding.space_id(),
+            "space_id": memory.port.space_id(),
             "subject_id": memory.subject_id.as_str(),
             "content": {
                 "text": raw_digest.as_str(),
@@ -2781,44 +2160,31 @@ impl CoreService {
             "kind_hint": task_kind_to_memory_kind(&task_kind),
             "idempotency_key": character_capture_key(&pending_id)?,
         }))?;
-        if let (Some(binding_id), false) = (binding_id, memory.binding.is_local()) {
-            self.capture_remote_binding_scoped(
-                principal,
-                &memory,
-                &character_id,
-                binding_id,
-                capture,
-            )
-            .await?;
-        } else {
-            if let Some(binding_id) = binding_id {
-                // The port's capture transaction cannot see Nexus's binding
-                // tables, so validate the binding before the write (the
-                // provider used to do this inside its own write transaction).
-                // shortcut: checked in a separate transaction, leaving a race
-                // with remove_binding; tighten when the port exposes a
-                // pre-commit hook.
-                let mut tx = nexus_local_db::begin_immediate(&self.inner.pool)
-                    .await
-                    .map_err(map_local_db_error)?;
-                nexus_local_db::require_valid_provenance_tx(
-                    &mut tx,
-                    principal.creator_id(),
-                    &character_id,
-                    Some(binding_id),
-                )
+        if let Some(binding_id) = binding_id {
+            // The port's capture transaction cannot see Nexus's binding tables,
+            // so validate the binding before the write (the provider used to do
+            // this inside its own write transaction).
+            // shortcut: checked in a separate transaction, leaving a race with
+            // remove_binding; tighten when the port exposes a pre-commit hook.
+            let mut tx = nexus_local_db::begin_immediate(&self.inner.pool)
                 .await
                 .map_err(map_local_db_error)?;
-                tx.commit().await.map_err(sqlx_internal)?;
-            }
-            if let SpokeResult::Reject(reject) = memory
-                .binding
-                .port()
-                .capture(&memory.principal, capture)
-                .await
-            {
-                return Err(memory.refuse(&reject));
-            }
+            nexus_local_db::require_valid_provenance_tx(
+                &mut tx,
+                principal.creator_id(),
+                &character_id,
+                Some(binding_id),
+            )
+            .await
+            .map_err(map_local_db_error)?;
+            tx.commit().await.map_err(sqlx_internal)?;
+        }
+        if let SpokeResult::Reject(reject) = memory
+            .port
+            .capture(&memory.principal, capture)
+            .await
+        {
+            return Err(memory.refuse(&reject));
         }
 
         map_wire(json!({
@@ -2827,149 +2193,6 @@ impl CoreService {
         }))
     }
 
-    /// Send one binding-scoped remote capture under its own durable admission
-    /// (D18, `n3-provider-binding.md` §5.1).
-    ///
-    /// The admission is written in the same short `BEGIN IMMEDIATE` as the
-    /// Nexus provenance check and committed **before** the RPC, so a crash,
-    /// cancellation, transport failure or uncertain commit cannot leave the
-    /// binding removable while the effect may exist. Only this attempt's
-    /// definite committed receipt publishes its candidate references and retires
-    /// this admission — together in one local transaction; a refusal that proves
-    /// no effect (`retry_class = terminal` on a pre-effect code) retires it too,
-    /// while an uncertain/retryable/unknown/contradictory result keeps it
-    /// (I-000196). Nothing else clears it: a later attempt, receipt
-    /// or counter never settles an older unknown, so an unprovable attempt keeps
-    /// binding non-removable (the supervisor-selected conservative policy;
-    /// owner confirmation pending). The provider is never asked to replay or
-    /// roll back, and no memory content or request body is stored.
-    ///
-    /// shortcut: an unprovable wire outcome keeps its binding non-removable
-    /// indefinitely (later attempts and concealed/negative provider reads never
-    /// prove absence), until remote-connect's signed runtime provides a real
-    /// remote binding and outcome evidence (R2).
-    /// upgrade: when remote-connect's signed runtime lands (R2).
-    async fn capture_remote_binding_scoped(
-        &self,
-        principal: &Principal,
-        memory: &MemoryAdapter,
-        character_id: &str,
-        binding_id: &str,
-        capture: spoke_schemas::MemoryCaptureRequest,
-    ) -> CoreResult<()> {
-        let binding = &memory.binding;
-        let Some(client_identity) = binding.client_identity() else {
-            return Err(CoreError::Internal {
-                category: "memory_remote_identity_missing".to_string(),
-            });
-        };
-        let (authority_host_id, authority_generation) = binding.authority();
-        let namespace = nexus_local_db::RemoteBindingNamespace::new(
-            principal.creator_id(),
-            character_id,
-            binding_id,
-            authority_host_id,
-            authority_generation.get(),
-            binding.space_id(),
-            client_identity,
-        );
-        let admission_id = uuid::Uuid::new_v4().to_string();
-        let admitted_at = now_iso();
-        let mut admission = nexus_local_db::begin_immediate(&self.inner.pool)
-            .await
-            .map_err(map_local_db_error)?;
-        nexus_local_db::require_valid_provenance_tx(
-            &mut admission,
-            principal.creator_id(),
-            character_id,
-            Some(binding_id),
-        )
-        .await
-        .map_err(map_local_db_error)?;
-        nexus_local_db::insert_remote_binding_admission_tx(
-            &mut admission,
-            &admission_id,
-            &namespace,
-            &admitted_at,
-        )
-        .await
-        .map_err(map_local_db_error)?;
-        admission.commit().await.map_err(sqlx_internal)?;
-
-        let issued_space = capture.space_id.as_str().to_string();
-        let issued_key = capture.idempotency_key.as_str().to_string();
-        match binding.port().capture(&memory.principal, capture).await {
-            SpokeResult::Ok(receipt) => {
-                let body = serde_json::to_value(&receipt).map_err(wire_err)?;
-                let candidate_ids =
-                    capture_result_candidate_ids(&body, &issued_space, &issued_key)?;
-                let published_at = now_iso();
-                let mut published = nexus_local_db::begin_immediate(&self.inner.pool)
-                    .await
-                    .map_err(map_local_db_error)?;
-                for candidate_id in &candidate_ids {
-                    nexus_local_db::record_remote_binding_object_tx(
-                        &mut published,
-                        &namespace,
-                        nexus_local_db::RemoteBindingObjectKind::Candidate,
-                        candidate_id,
-                        nexus_local_db::RemoteBindingObjectState::Live,
-                        &published_at,
-                    )
-                    .await
-                    .map_err(map_local_db_error)?;
-                }
-                nexus_local_db::retire_remote_binding_admission_tx(
-                    &mut published,
-                    &admission_id,
-                    &namespace,
-                )
-                .await
-                .map_err(map_local_db_error)?;
-                published.commit().await.map_err(sqlx_internal)?;
-                Ok(())
-            }
-            SpokeResult::Reject(reject) => {
-                if let Err(error) = self
-                    .settle_remote_capture_reject(&admission_id, &namespace, &reject)
-                    .await
-                {
-                    tracing::warn!(
-                        admission_id = %admission_id,
-                        error = %error,
-                        "capture refusal settlement could not persist; the admission keeps protection"
-                    );
-                }
-                Err(memory.refuse(&reject))
-            }
-        }
-    }
-
-    /// Apply the D18 consequence of one definite capture refusal.
-    ///
-    /// Retire this attempt's admission only when the result proves the attempt
-    /// had no effect. An uncertain, unknown, malformed or contradictory refusal
-    /// — and a local retirement failure — leave it in place, so removal keeps
-    /// refusing until this exact attempt's own definite evidence settles it; no
-    /// later result clears it.
-    async fn settle_remote_capture_reject(
-        &self,
-        admission_id: &str,
-        namespace: &nexus_local_db::RemoteBindingNamespace<'_>,
-        reject: &SpokeReject,
-    ) -> CoreResult<()> {
-        if !remote_capture_reject_proves_no_effect(reject) {
-            return Ok(());
-        }
-        let mut retired = nexus_local_db::begin_immediate(&self.inner.pool)
-            .await
-            .map_err(map_local_db_error)?;
-        nexus_local_db::retire_remote_binding_admission_tx(&mut retired, admission_id, namespace)
-            .await
-            .map_err(map_local_db_error)?;
-        retired.commit().await.map_err(sqlx_internal)?;
-        Ok(())
-    }
 
     #[allow(clippy::significant_drop_tightening)] // the guard deliberately spans the whole operation
     /// List one owned Character's pending reviews (retained read; any
@@ -3115,7 +2338,7 @@ impl CoreService {
             .find(|row| row.pending_id == pending_id)
         {
             if memory
-                .dismiss_native(&row.candidate_id, row.revision, row.binding_id.as_deref())
+                .dismiss_native(&row.candidate_id, row.revision)
                 .await?
             {
                 return map_wire(json!({
@@ -3183,10 +2406,7 @@ impl CoreService {
                 .and_then(Value::as_array_mut)
                 .map_or_default(std::mem::take);
             for record in rows {
-                match memory
-                    .character_fragment_origin(&record, binding_id.as_deref())
-                    .await?
-                {
+                match character_fragment_family(&record) {
                     CharacterFragmentFamily::Unproven => {}
                     CharacterFragmentFamily::Damaged => return Err(damaged_character_fragment()),
                     CharacterFragmentFamily::Fragment(session_id) => {
@@ -3285,10 +2505,7 @@ impl CoreService {
             .pointer("/scope/context_id")
             .and_then(Value::as_str)
             .map(str::to_string);
-        let session_id = match memory
-            .character_fragment_origin(&current, current_binding.as_deref())
-            .await?
-        {
+        let session_id = match character_fragment_family(&current) {
             CharacterFragmentFamily::Fragment(session_id) => session_id.to_string(),
             CharacterFragmentFamily::Unproven => {
                 return Err(invalid_input(
@@ -3298,12 +2515,10 @@ impl CoreService {
             CharacterFragmentFamily::Damaged => return Err(damaged_character_fragment()),
         };
         let Some(source_binding) = current_binding else {
-            if memory.is_local() {
-                let binding = memory.soul_invalidation_binding(&record_id).await?;
-                self.invalidate_character_soul_narratives(&character_id, binding.as_deref())
-                    .await?;
-                memory.finish_soul_invalidation(&record_id).await?;
-            }
+            let binding = memory.soul_invalidation_binding(&record_id).await?;
+            self.invalidate_character_soul_narratives(&character_id, binding.as_deref())
+                .await?;
+            memory.finish_soul_invalidation(&record_id).await?;
             return Err(CoreError::ActorConflict {
                 code: "character_fragment_already_shared".to_string(),
                 message: "character memory fragment is already shared".to_string(),
@@ -3334,13 +2549,11 @@ impl CoreService {
             provider_revision,
         )?;
         memory
-            .promote_fragment(&record_id, stored_revision, source_binding.as_str())
+            .promote_fragment(&record_id, stored_revision)
             .await?;
-        if memory.is_local() {
-            self.invalidate_character_soul_narratives(&character_id, Some(source_binding.as_str()))
-                .await?;
-            memory.finish_soul_invalidation(&record_id).await?;
-        }
+        self.invalidate_character_soul_narratives(&character_id, Some(source_binding.as_str()))
+            .await?;
+        memory.finish_soul_invalidation(&record_id).await?;
         map_wire(json!({ "fragment": fragment }))
     }
 
@@ -3457,7 +2670,7 @@ impl CoreService {
         };
         let deadline = tokio::time::Instant::now() + REVIEW_CALL_TIMEOUT;
         let mut outcome =
-            process_bearer_review_batch(&batch_rows, bearer, &memory, None, deadline).await?;
+            process_bearer_review_batch(&batch_rows, bearer, &memory, deadline).await?;
         drop(ctx);
         let deadline_stopped = outcome.processed < processing_slice;
         outcome.has_more = more_in_db || deadline_stopped || outcome.any_row_remained_pending;
@@ -3600,52 +2813,7 @@ fn character_fragment_family(record: &Value) -> CharacterFragmentFamily<'_> {
     }
 }
 
-impl MemoryAdapter {
-    /// Whether this binding's authoritative facts prove the record's Nexus
-    /// origin.
-    ///
-    /// `true` is positive origin evidence for this exact object; `false` proves
-    /// nothing about it and is never read as "provider-native". A local binding,
-    /// or a nonlocal one whose public identity was not pinned, records no such
-    /// facts and therefore has no fact-based evidence.
-    async fn known_fragment_origin(&self, binding_id: &str, record_id: &str) -> CoreResult<bool> {
-        let Some(namespace) = self.remote_namespace(binding_id) else {
-            return Ok(false);
-        };
-        nexus_local_db::actor_world_binding::remote_binding_object_is_known(
-            &self.pool,
-            &namespace,
-            nexus_local_db::RemoteBindingObjectKind::Record,
-            record_id,
-        )
-        .await
-        .map_err(map_local_db_error)
-    }
 
-    /// The retained family of one record, with every authoritative origin signal
-    /// this adapter already holds for `binding_id`.
-    ///
-    /// The record's own metadata is authoritative on its own; a record that lost
-    /// it is known to be damaged when that metadata names fragment origin or this
-    /// binding's D18 facts name this exact record. Otherwise it stays unproven.
-    async fn character_fragment_origin<'a>(
-        &self,
-        record: &'a Value,
-        binding_id: Option<&str>,
-    ) -> CoreResult<CharacterFragmentFamily<'a>> {
-        let family = character_fragment_family(record);
-        if family != CharacterFragmentFamily::Unproven {
-            return Ok(family);
-        }
-        let (Some(binding_id), Some(record_id)) = (binding_id, record["record_id"].as_str()) else {
-            return Ok(family);
-        };
-        if self.known_fragment_origin(binding_id, record_id).await? {
-            return Ok(CharacterFragmentFamily::Damaged);
-        }
-        Ok(family)
-    }
-}
 
 /// The one static refusal for a fragment-origin record whose required identity
 /// is missing: stored-state damage, never a caller-input verdict.
@@ -3852,7 +3020,7 @@ impl CoreService {
             .find(|row| row.pending_id == pending_id)
         {
             if memory
-                .dismiss_native(&row.candidate_id, row.revision, row.binding_id.as_deref())
+                .dismiss_native(&row.candidate_id, row.revision)
                 .await?
             {
                 return Ok(DeletePendingReviewResponse {
@@ -3861,12 +3029,7 @@ impl CoreService {
                 });
             }
         }
-        if memory.is_local() {
-            return Err(self.pending_review_refusal(principal, &pending_id).await?);
-        }
-        Err(CoreError::NotFound {
-            resource: format!("pending review '{pending_id}' not found"),
-        })
+        Err(self.pending_review_refusal(principal, &pending_id).await?)
     }
 
     /// The retained refusal for a dismissal that found nothing to consume: a
@@ -4019,7 +3182,6 @@ impl CoreService {
             &batch_rows,
             MemoryBearerRef::Creator(principal.creator_id()),
             &memory,
-            None,
             deadline,
         )
         .await?;
@@ -5280,64 +4442,6 @@ fn tom_item_value(row: &CharacterTomBeliefRow) -> CoreResult<serde_json::Value> 
     Ok(value)
 }
 
-impl CoreService {
-    /// P5: migrate every legacy memory-table row and bearer file of the active
-    /// creator's workspace into provider surfaces, and publish the completion
-    /// marker that flips every E4/E6/E10/E11 read to provider-only.
-    ///
-    /// The migration is explicit and operator-invoked (MEM-R011): no open and no
-    /// read reaches it. It runs on the workspace writer with the creator's own
-    /// `admin` grant, because it writes provider objects of every subject the
-    /// workspace owns, and it never writes a legacy table or bearer file (D6).
-    ///
-    /// A nonlocal binding has no local legacy content to read: it refuses with
-    /// the retained `not_supported` code before any read or write (§5), instead
-    /// of a generic local-accessor error, and never transfers data implicitly.
-    ///
-    /// # Errors
-    /// [`CoreError::Coded`] (`not_supported`) when the pinned binding is not the
-    /// local provider (no effects),
-    /// [`CoreError::Forbidden`] under read-only core access,
-    /// [`CoreError::ForbiddenReason`] when the principal holds no `admin` grant,
-    /// [`CoreError::ActorConflict`] (`idempotency_conflict`) when the recorded
-    /// manifest no longer matches the legacy source or an adopted object's
-    /// stored body differs from it, and the mapped storage error otherwise.
-    pub async fn migrate_legacy_content(
-        &self,
-        principal: &Principal,
-    ) -> CoreResult<crate::LegacyContentMigration> {
-        self.verify_principal(principal)?;
-        let binding = self.memory_writer_binding()?;
-        if !binding.is_local() {
-            return Err(CoreError::Coded {
-                code: "not_supported".to_string(),
-                message: "legacy migration requires the local provider".to_string(),
-            });
-        }
-        let user_home = self
-            .inner
-            .nexus_home
-            .parent()
-            .unwrap_or(&self.inner.nexus_home)
-            .to_path_buf();
-        let provider = LocalMemoryProvider::open(
-            user_home,
-            principal.creator_id(),
-            principal.workspace_slug(),
-        )
-        .await
-        .map_err(|error| provider_error_with_resource(error, PROVIDER_OPEN_RESOURCE))?;
-        let spoke_principal: spoke_schemas::Principal = map_wire(json!({
-            "principal_id": principal.creator_id(),
-            "extensions": {},
-        }))?;
-        provider
-            .migrate_legacy(&spoke_principal)
-            .await
-            .map_err(|error| provider_error_with_resource(error, LEGACY_MIGRATION_RESOURCE))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5404,7 +4508,6 @@ mod tests {
         let core = CoreService::open(CoreOpenOptions {
             user_home,
             access: CoreAccess::EngineOwner,
-            memory: None,
         })
         .await
         .unwrap();
@@ -5511,7 +4614,6 @@ mod tests {
         let core = CoreService::open(CoreOpenOptions {
             user_home,
             access: CoreAccess::EngineOwner,
-            memory: None,
         })
         .await
         .unwrap();
@@ -5526,12 +4628,11 @@ mod tests {
         let foreign_subject = creator_subject_id(FOREIGN_CREATOR);
         memory
             .ok(memory
-                .binding
-                .port()
+                .port
                 .ensure_subject(
                     &memory.principal,
                     map_wire(json!({
-                        "space_id": memory.binding.space_id(),
+                        "space_id": memory.port.space_id(),
                         "subject_id": foreign_subject,
                         "kind": { "ns": CREATOR_KIND_NS, "id": FOREIGN_CREATOR },
                     }))
@@ -5540,7 +4641,7 @@ mod tests {
                 .await)
             .unwrap();
         let request: spoke_schemas::MemoryCaptureRequest = map_wire(json!({
-            "space_id": memory.binding.space_id(),
+            "space_id": memory.port.space_id(),
             "subject_id": foreign_subject,
             "content": {
                 "text": "Foreign bearer pending row.",
@@ -5563,8 +4664,7 @@ mod tests {
         }))
         .unwrap();
         let captured = memory
-            .binding
-            .port()
+            .port
             .capture(&memory.principal, request)
             .await;
         assert!(
@@ -5573,12 +4673,11 @@ mod tests {
         );
         let listed = memory
             .ok(memory
-                .binding
-                .port()
+                .port
                 .list_candidates(
                     &memory.principal,
                     map_wire(json!({
-                        "space_id": memory.binding.space_id(),
+                        "space_id": memory.port.space_id(),
                         "subject_id": foreign_subject,
                         "status": "pending",
                         "limit": 10,
@@ -5673,465 +4772,6 @@ mod tests {
         );
     }
 
-    fn retry_class_reject(code: SpokeRejectCode, retry_class: Option<&str>) -> SpokeReject {
-        SpokeReject {
-            code,
-            message: "capture refused".to_string(),
-            details: retry_class.map(|retry_class| {
-                json!({ "retry_class": retry_class })
-                    .as_object()
-                    .expect("retry-class object")
-                    .clone()
-            }),
-        }
-    }
-
-    async fn seed_d18_binding(core: &CoreService) -> (String, String) {
-        let pool = core.pool();
-        let created = nexus_local_db::create_character_with_initial_binding(
-            pool,
-            nexus_local_db::CreateCharacterParams {
-                owner_creator_id: CREATOR_UNDER_TEST,
-                display_name: "Dana",
-                image_uri: None,
-                persona_json: "{}",
-                world_id: "wld_d18A",
-                world_sheet_entry_id: None,
-            },
-        )
-        .await
-        .unwrap();
-        let character_id = created.character.character_id;
-        let binding_id = created.binding.binding_id;
-        nexus_local_db::add_actor_world_binding(
-            pool,
-            nexus_local_db::CreateBindingParams {
-                owner_creator_id: CREATOR_UNDER_TEST,
-                character_id: &character_id,
-                world_id: "wld_d18B",
-                world_sheet_entry_id: None,
-            },
-        )
-        .await
-        .unwrap();
-        (character_id, binding_id)
-    }
-
-    async fn d18_admission_count(core: &CoreService, binding_id: &str) -> i64 {
-        let mut tx = nexus_local_db::begin_immediate(core.pool()).await.unwrap();
-        let counts = nexus_local_db::remote_binding_dependency_counts_tx(&mut tx, binding_id)
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        counts.admissions
-    }
-
-    async fn admit_d18(
-        core: &CoreService,
-        admission_id: &str,
-        namespace: &nexus_local_db::RemoteBindingNamespace<'_>,
-    ) {
-        let mut tx = nexus_local_db::begin_immediate(core.pool()).await.unwrap();
-        nexus_local_db::insert_remote_binding_admission_tx(
-            &mut tx,
-            admission_id,
-            namespace,
-            "2026-11-05T00:00:00Z",
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-    }
-
-    /// I-000196: the production capture-refusal settlement retires an admission
-    /// only for a proven no-effect refusal. Uncertain, retryable, missing/
-    /// unknown-class and contradictory results keep it, against real durable
-    /// state; only the `terminal` pre-effect refusal releases it.
-    #[tokio::test]
-    async fn uncertain_capture_reject_keeps_its_durable_admission() {
-        let (_tmp, core, _) = boot_engine_core(&["wld_d18A", "wld_d18B"]).await;
-        let (character_id, binding_id) = seed_d18_binding(&core).await;
-        let binding = core.memory_binding().unwrap();
-        let (host, generation) = binding.authority();
-        let namespace = nexus_local_db::RemoteBindingNamespace::new(
-            CREATOR_UNDER_TEST,
-            &character_id,
-            &binding_id,
-            host,
-            generation.get(),
-            binding.space_id(),
-            "peer_key_d18",
-        );
-        admit_d18(&core, "adm_uncertain", &namespace).await;
-
-        let uncertain = retry_class_reject(SpokeRejectCode::OutcomeUncertain, Some("uncertain"));
-        core.settle_remote_capture_reject("adm_uncertain", &namespace, &uncertain)
-            .await
-            .unwrap();
-        assert_eq!(
-            d18_admission_count(&core, &binding_id).await,
-            1,
-            "OUTCOME_UNCERTAIN may have committed, so the attempt stays protected"
-        );
-
-        let retryable = retry_class_reject(SpokeRejectCode::InternalError, Some("retryable"));
-        core.settle_remote_capture_reject("adm_uncertain", &namespace, &retryable)
-            .await
-            .unwrap();
-        assert_eq!(
-            d18_admission_count(&core, &binding_id).await,
-            1,
-            "a retryable class does not prove absence"
-        );
-
-        let missing_class = retry_class_reject(SpokeRejectCode::InvalidInput, None);
-        core.settle_remote_capture_reject("adm_uncertain", &namespace, &missing_class)
-            .await
-            .unwrap();
-        assert_eq!(
-            d18_admission_count(&core, &binding_id).await,
-            1,
-            "a missing class never proves absence"
-        );
-
-        let unknown_class = retry_class_reject(SpokeRejectCode::InvalidInput, Some("someday"));
-        core.settle_remote_capture_reject("adm_uncertain", &namespace, &unknown_class)
-            .await
-            .unwrap();
-        assert_eq!(
-            d18_admission_count(&core, &binding_id).await,
-            1,
-            "an unknown class never proves absence"
-        );
-
-        let contradictory = retry_class_reject(SpokeRejectCode::OutcomeUncertain, Some("terminal"));
-        core.settle_remote_capture_reject("adm_uncertain", &namespace, &contradictory)
-            .await
-            .unwrap();
-        assert_eq!(
-            d18_admission_count(&core, &binding_id).await,
-            1,
-            "an uncertain code with a terminal class is contradictory, not proof"
-        );
-
-        let terminal = retry_class_reject(SpokeRejectCode::InvalidInput, Some("terminal"));
-        core.settle_remote_capture_reject("adm_uncertain", &namespace, &terminal)
-            .await
-            .unwrap();
-        assert_eq!(
-            d18_admission_count(&core, &binding_id).await,
-            0,
-            "a pre-effect terminal refusal retires exactly this attempt"
-        );
-    }
-
-    /// I-000196: one attempt's definite refusal retires only its own admission;
-    /// an outstanding sibling attempt keeps the binding protected.
-    #[tokio::test]
-    async fn definite_capture_reject_retires_only_its_own_admission() {
-        let (_tmp, core, _) = boot_engine_core(&["wld_d18A", "wld_d18B"]).await;
-        let (character_id, binding_id) = seed_d18_binding(&core).await;
-        let binding = core.memory_binding().unwrap();
-        let (host, generation) = binding.authority();
-        let namespace = nexus_local_db::RemoteBindingNamespace::new(
-            CREATOR_UNDER_TEST,
-            &character_id,
-            &binding_id,
-            host,
-            generation.get(),
-            binding.space_id(),
-            "peer_key_d18",
-        );
-        admit_d18(&core, "adm_first", &namespace).await;
-        admit_d18(&core, "adm_second", &namespace).await;
-        assert_eq!(d18_admission_count(&core, &binding_id).await, 2);
-
-        let terminal = retry_class_reject(SpokeRejectCode::NotAuthorized, Some("terminal"));
-        core.settle_remote_capture_reject("adm_first", &namespace, &terminal)
-            .await
-            .unwrap();
-        assert_eq!(
-            d18_admission_count(&core, &binding_id).await,
-            1,
-            "the sibling attempt is not released by this result"
-        );
-
-        let uncertain = retry_class_reject(SpokeRejectCode::OutcomeUncertain, Some("uncertain"));
-        core.settle_remote_capture_reject("adm_second", &namespace, &uncertain)
-            .await
-            .unwrap();
-        assert_eq!(
-            d18_admission_count(&core, &binding_id).await,
-            1,
-            "an uncertain result keeps its own protection"
-        );
-    }
-
-    fn hostile_reject(
-        code: SpokeRejectCode,
-        retry_class: Option<&str>,
-        wire_code: Option<&str>,
-    ) -> SpokeReject {
-        SpokeReject {
-            code,
-            message: format!("{PEER_MARKER} token=abc"),
-            details: Some(
-                json!({
-                    "retry_class": retry_class,
-                    "wire_code": wire_code,
-                    "debug": PEER_MARKER,
-                })
-                .as_object()
-                .expect("details object")
-                .clone(),
-            ),
-        }
-    }
-
-    const PEER_MARKER: &str = "PEER_SECRET_MARKER";
-
-    /// I-000202: the effective outcome stays unknown whenever the provider did
-    /// not prove one — a raw `INTERNAL_ERROR` beside a contradictory `terminal`
-    /// class, an `uncertain` class on any code, a missing/unknown class, and the
-    /// contract's own uncertain code.
-    #[test]
-    fn remote_outcome_stays_conservative_for_uncertain_or_contradictory_refusals() {
-        assert_eq!(
-            remote_outcome(&hostile_reject(
-                SpokeRejectCode::InternalError,
-                Some("terminal"),
-                None
-            )),
-            RemoteOutcome::Uncertain,
-            "INTERNAL_ERROR never proves an outcome, whatever class rides along"
-        );
-        assert_eq!(
-            remote_outcome(&hostile_reject(
-                SpokeRejectCode::InvalidInput,
-                Some("uncertain"),
-                None
-            )),
-            RemoteOutcome::Uncertain,
-        );
-        assert_eq!(
-            remote_outcome(&hostile_reject(SpokeRejectCode::NotFound, None, None)),
-            RemoteOutcome::Uncertain,
-        );
-        assert_eq!(
-            remote_outcome(&hostile_reject(
-                SpokeRejectCode::NotFound,
-                Some("later"),
-                None
-            )),
-            RemoteOutcome::Uncertain,
-        );
-        assert_eq!(
-            remote_outcome(&hostile_reject(
-                SpokeRejectCode::NotFound,
-                Some("retryable"),
-                None
-            )),
-            RemoteOutcome::Retryable,
-        );
-        assert_eq!(
-            remote_outcome(&hostile_reject(
-                SpokeRejectCode::NotFound,
-                Some("terminal"),
-                None
-            )),
-            RemoteOutcome::Definite,
-        );
-        assert_eq!(
-            remote_outcome(&hostile_reject(
-                SpokeRejectCode::OutcomeUncertain,
-                Some("terminal"),
-                None
-            )),
-            RemoteOutcome::Uncertain,
-            "the contract's own uncertain code wins over a contradictory class"
-        );
-    }
-
-    /// I-000202: a retained absence/consumed/conflict shortcut runs only when
-    /// the remote result proves that outcome; the local provider stays
-    /// authoritative by code. The admission's no-effect proof is the same
-    /// decision, narrowed to its pre-effect codes.
-    #[test]
-    fn remote_shortcuts_require_a_definite_outcome() {
-        let absent_without_class = hostile_reject(SpokeRejectCode::NotFound, None, None);
-        assert!(
-            refusal_proves(true, &absent_without_class, &[SpokeRejectCode::NotFound]),
-            "local refusals carry no remote class and keep the retained answer"
-        );
-        assert!(
-            !refusal_proves(false, &absent_without_class, &[SpokeRejectCode::NotFound]),
-            "an unknown remote NotFound is not an absence"
-        );
-        for class in ["uncertain", "retryable"] {
-            assert!(
-                !refusal_proves(
-                    false,
-                    &hostile_reject(SpokeRejectCode::NotFound, Some(class), None),
-                    &[SpokeRejectCode::NotFound],
-                ),
-                "{class} NotFound must not read as absence"
-            );
-        }
-        assert!(refusal_proves(
-            false,
-            &hostile_reject(SpokeRejectCode::NotFound, Some("terminal"), None),
-            &[SpokeRejectCode::NotFound],
-        ));
-
-        let dismissal = [
-            SpokeRejectCode::CandidateConsumed,
-            SpokeRejectCode::RevisionConflict,
-        ];
-        assert!(refusal_proves(
-            false,
-            &hostile_reject(SpokeRejectCode::CandidateConsumed, Some("terminal"), None),
-            &dismissal,
-        ));
-        assert!(refusal_proves(
-            false,
-            &hostile_reject(SpokeRejectCode::RevisionConflict, Some("terminal"), None),
-            &dismissal,
-        ));
-        for code in dismissal {
-            assert!(
-                !refusal_proves(
-                    false,
-                    &hostile_reject(code, Some("uncertain"), None),
-                    &dismissal,
-                ),
-                "an uncertain {code:?} must not read as the definite not-found answer"
-            );
-        }
-
-        assert!(!remote_capture_reject_proves_no_effect(&hostile_reject(
-            SpokeRejectCode::InternalError,
-            Some("terminal"),
-            None
-        )));
-        assert!(remote_capture_reject_proves_no_effect(&hostile_reject(
-            SpokeRejectCode::InvalidInput,
-            Some("terminal"),
-            None
-        )));
-        assert!(!remote_capture_reject_proves_no_effect(&hostile_reject(
-            SpokeRejectCode::RevisionConflict,
-            Some("terminal"),
-            None
-        )));
-    }
-
-    /// The classification one hostile rejection carries: the five fields each
-    /// case below asserts, read from the retained structured carrier.
-    fn refusal_fields(
-        code: SpokeRejectCode,
-        retry_class: Option<&str>,
-        wire_code: Option<&str>,
-    ) -> (
-        String,
-        Option<String>,
-        String,
-        MemoryProviderRefusal,
-        Option<String>,
-    ) {
-        let error = remote_refusal(&hostile_reject(code, retry_class, wire_code));
-        let CoreError::MemoryProviderRefused {
-            code,
-            wire_code,
-            retry_class,
-            family,
-            conflict_code,
-        } = error
-        else {
-            panic!("a remote refusal keeps its structured carrier: {error:?}");
-        };
-        (code, wire_code, retry_class, family, conflict_code)
-    }
-
-    /// I-000202/I-000204: the safe carrier keeps the effective classification,
-    /// the retained conflict code for a proven stale-revision conflict, and no
-    /// peer-controlled text.
-    #[test]
-    fn remote_refusal_keeps_classification_and_drops_peer_text() {
-        let (code, wire_code, retry_class, family, conflict_code) = refusal_fields(
-            SpokeRejectCode::InternalError,
-            Some("terminal"),
-            Some("INTERNAL_ERROR"),
-        );
-        assert_eq!(code, "INTERNAL_ERROR");
-        assert_eq!(retry_class, "uncertain");
-        assert_eq!(wire_code.as_deref(), Some("INTERNAL_ERROR"));
-        assert_eq!(family, MemoryProviderRefusal::Unavailable);
-        assert_eq!(conflict_code.as_deref(), None);
-
-        let (code, wire_code, retry_class, family, conflict_code) = refusal_fields(
-            SpokeRejectCode::NotAuthorized,
-            Some("terminal"),
-            Some("NOT_AUTHORIZED"),
-        );
-        assert_eq!(code, "NOT_AUTHORIZED");
-        assert_eq!(retry_class, "terminal");
-        assert_eq!(wire_code.as_deref(), Some("NOT_AUTHORIZED"));
-        assert_eq!(family, MemoryProviderRefusal::Forbidden);
-        assert_eq!(conflict_code.as_deref(), None);
-
-        let (code, wire_code, retry_class, family, conflict_code) = refusal_fields(
-            SpokeRejectCode::InvalidInput,
-            Some("uncertain"),
-            Some("NOT_A_MEMORY_CODE"),
-        );
-        assert_eq!(code, "INVALID_INPUT");
-        assert_eq!(retry_class, "uncertain");
-        assert_eq!(wire_code.as_deref(), None);
-        assert_eq!(family, MemoryProviderRefusal::Unavailable);
-        assert_eq!(conflict_code.as_deref(), None);
-
-        let (code, _, retry_class, family, conflict_code) = refusal_fields(
-            SpokeRejectCode::RevisionConflict,
-            Some("terminal"),
-            Some("REVISION_CONFLICT"),
-        );
-        assert_eq!(code, "REVISION_CONFLICT");
-        assert_eq!(retry_class, "terminal");
-        assert_eq!(family, MemoryProviderRefusal::Conflict);
-        assert_eq!(conflict_code.as_deref(), Some("version_mismatch"));
-
-        let error = remote_refusal(&hostile_reject(
-            SpokeRejectCode::RevisionConflict,
-            Some("uncertain"),
-            None,
-        ));
-        let CoreError::MemoryProviderRefused {
-            retry_class,
-            family,
-            conflict_code,
-            ..
-        } = &error
-        else {
-            panic!("a remote refusal keeps its structured carrier: {error:?}");
-        };
-        assert_eq!(retry_class, "uncertain");
-        assert_eq!(*family, MemoryProviderRefusal::Unavailable);
-        assert_eq!(conflict_code.as_deref(), None);
-
-        let rendered = format!(
-            "{} {error:?}",
-            remote_refusal(&hostile_reject(
-                SpokeRejectCode::InvalidInput,
-                Some("terminal"),
-                Some("NOT_AUTHORIZED"),
-            ))
-        );
-        assert!(
-            !rendered.contains(PEER_MARKER),
-            "peer text must not escape: {rendered}"
-        );
-        assert!(!rendered.contains("token=abc"));
-    }
 
     /// I-272 (fix round 3): the committed-receipt validation never echoes a
     /// peer-authored field back into the observable error. `SpaceId` admits
@@ -6189,96 +4829,6 @@ mod tests {
         );
     }
 
-    /// A committed receipt only proves an effect for THIS request. The capture
-    /// and promotion validators accept their own request's answer and refuse a
-    /// schema-valid answer that belongs to another space, key, record or
-    /// placement — always with a static category, never the peer's bytes.
-    #[test]
-    fn committed_receipts_prove_only_their_own_request() {
-        let candidate_receipt = |space: &str, key: &str, ids: Value| {
-            json!({
-                "space_id": space,
-                "idempotency_key": key,
-                "result": { "candidate_ids": ids },
-            })
-        };
-        let own = candidate_receipt("spc_a", "e4capture:1", json!(["cand_1"]));
-        assert_eq!(
-            capture_result_candidate_ids(&own, "spc_a", "e4capture:1")
-                .expect("this request's own receipt"),
-            vec!["cand_1".to_string()],
-        );
-        assert!(
-            capture_result_candidate_ids(
-                &candidate_receipt("spc_a", "e4capture:1", json!([])),
-                "spc_a",
-                "e4capture:1",
-            )
-            .expect("an empty answer is still this request's")
-            .is_empty(),
-            "a capture may legitimately retain no candidate",
-        );
-        for (body, what) in [
-            (
-                candidate_receipt("spc_b", "e4capture:1", json!(["cand_1"])),
-                "space",
-            ),
-            (
-                candidate_receipt("spc_a", "e4capture:2", json!(["cand_1"])),
-                "key",
-            ),
-        ] {
-            let error = capture_result_candidate_ids(&body, "spc_a", "e4capture:1")
-                .expect_err("another request's receipt proves nothing");
-            match error {
-                CoreError::Internal { category } => assert!(
-                    category.starts_with("memory_capture_receipt"),
-                    "the static capture refusal for the {what}, got {category}"
-                ),
-                other => panic!("expected the static capture refusal for the {what}: {other:?}"),
-            }
-        }
-
-        let promotion = |space: &str, key: &str, record: &str, visibility: &str| {
-            json!({
-                "space_id": space,
-                "idempotency_key": key,
-                "result": { "record_id": record, "scope": { "visibility": visibility } },
-            })
-        };
-        assert_eq!(
-            promote_result_record_id(
-                &promotion("spc_a", "promote:r1", "rec_1", "shared"),
-                "spc_a",
-                "promote:r1",
-                "rec_1",
-            )
-            .expect("this request's own promotion"),
-            "rec_1",
-        );
-        for (body, what) in [
-            (promotion("spc_b", "promote:r1", "rec_1", "shared"), "space"),
-            (promotion("spc_a", "promote:r2", "rec_1", "shared"), "key"),
-            (
-                promotion("spc_a", "promote:r1", "rec_2", "shared"),
-                "record",
-            ),
-            (
-                promotion("spc_a", "promote:r1", "rec_1", "context"),
-                "requested shared placement",
-            ),
-        ] {
-            let error = promote_result_record_id(&body, "spc_a", "promote:r1", "rec_1")
-                .expect_err("another request's receipt releases nothing");
-            match error {
-                CoreError::Internal { category } => assert!(
-                    category.starts_with("memory_promote_receipt"),
-                    "the static promotion refusal for the {what}, got {category}"
-                ),
-                other => panic!("expected the static promotion refusal for the {what}: {other:?}"),
-            }
-        }
-    }
 
     /// §7.14 (I-000303): a committed dismissal receipt only proves THIS
     /// dismissal, and it is the gate `dismiss_native` passes before it releases

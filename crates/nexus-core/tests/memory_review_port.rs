@@ -18,7 +18,13 @@ use nexus_local_db::kb_store::seed::{world_with, WorldSeed};
 use nexus_local_db::{
     create_character_with_initial_binding, ensure_creator_row, CreateCharacterParams,
 };
-use nexus_memory_provider::legacy;
+fn legacy_creator_subject_id(creator_id: &str) -> String {
+    format!("sbj_legacy_creator_{creator_id}")
+}
+
+fn legacy_character_subject_id(character_id: &str) -> String {
+    format!("sbj_legacy_character_{character_id}")
+}
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -200,7 +206,7 @@ async fn binding_local_promote_is_coerced_to_a_fact_fragment() {
         "SELECT status, capture_context_id FROM memory_candidates \
          WHERE subject_id = ? AND capture_context_id = ? ORDER BY candidate_id LIMIT 1",
     )
-    .bind(legacy::character_subject_id(&character_id))
+    .bind(legacy_character_subject_id(&character_id))
     .bind(&binding_id)
     .fetch_optional(&pool)
     .await
@@ -357,7 +363,7 @@ async fn explicit_promotion_uses_provider_cas_and_keeps_the_0_to_1_sequence() {
         "SELECT status FROM memory_candidates \
          WHERE subject_id = ? AND capture_context_id = ? LIMIT 1",
     )
-    .bind(legacy::character_subject_id(&character_id))
+    .bind(legacy_character_subject_id(&character_id))
     .bind(&binding_id)
     .fetch_optional(&pool)
     .await
@@ -427,7 +433,7 @@ async fn creator_promote_writes_a_provider_record_and_leaves_the_legacy_queue_al
     let status: Option<String> = sqlx::query_scalar(
         "SELECT status FROM memory_candidates WHERE subject_id = ? LIMIT 1",
     )
-    .bind(legacy::creator_subject_id(CREATOR))
+    .bind(legacy_creator_subject_id(CREATOR))
     .fetch_optional(&pool)
     .await
     .unwrap();
@@ -581,7 +587,7 @@ async fn seed_fragment_record(
                  '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
     )
     .bind(record_id)
-    .bind(legacy::character_subject_id(character_id))
+    .bind(legacy_character_subject_id(character_id))
     .bind(placement_context)
     .bind(
         serde_json::to_string(&serde_json::json!({
@@ -677,7 +683,7 @@ async fn promotion_refuses_another_characters_record_and_a_non_fragment() {
                  '{\"text\":\"summary\"}', 'context', ?, ?, NULL, NULL, NULL, 1, \
                  '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
     )
-    .bind(legacy::character_subject_id(&character_id))
+    .bind(legacy_character_subject_id(&character_id))
     .bind(&binding_id)
     .bind(format!(
         "{{\"source_context_ids\":[\"{binding_id}\"],\"anchors\":[],\
