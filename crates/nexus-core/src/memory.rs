@@ -2790,13 +2790,35 @@ impl CoreService {
                 capture,
             )
             .await?;
-        } else if let SpokeResult::Reject(reject) = memory
-            .binding
-            .port()
-            .capture(&memory.principal, capture)
-            .await
-        {
-            return Err(memory.refuse(&reject));
+        } else {
+            if let Some(binding_id) = binding_id {
+                // The port's capture transaction cannot see Nexus's binding
+                // tables, so validate the binding before the write (the
+                // provider used to do this inside its own write transaction).
+                // shortcut: checked in a separate transaction, leaving a race
+                // with remove_binding; tighten when the port exposes a
+                // pre-commit hook.
+                let mut tx = nexus_local_db::begin_immediate(&self.inner.pool)
+                    .await
+                    .map_err(map_local_db_error)?;
+                nexus_local_db::require_valid_provenance_tx(
+                    &mut tx,
+                    principal.creator_id(),
+                    &character_id,
+                    Some(binding_id),
+                )
+                .await
+                .map_err(map_local_db_error)?;
+                tx.commit().await.map_err(sqlx_internal)?;
+            }
+            if let SpokeResult::Reject(reject) = memory
+                .binding
+                .port()
+                .capture(&memory.principal, capture)
+                .await
+            {
+                return Err(memory.refuse(&reject));
+            }
         }
 
         map_wire(json!({

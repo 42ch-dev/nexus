@@ -6,7 +6,7 @@
 //! hermetic direct-core home — no daemon fixture, no HTTP client. The capture
 //! case takes the command's default timestamp path (no `--created-at`), so the
 //! request construction, the queued candidate and its rendering are exercised;
-//! the remaining queue rows are seeded on the released workspace DB and every
+//! the remaining queue rows are seeded through the pinned memory port and every
 //! read is the typed core's own bearer operation. `pending-show` walks list
 //! pagination (PR #230 Greptile P1) so an ID past the first 50-row page is still
 //! found.
@@ -22,8 +22,9 @@ use assert_cmd::cargo::CommandCargoExt;
 use cli_support::{json_stdout, stderr, stdout};
 use direct::DirectFixture;
 use direct_actor::fixture_creator_id;
+use nexus_contracts::{CreatePendingReviewRequest, ReviewRequest};
+use nexus_core::{CoreAccess, CoreOpenOptions, CoreService, Principal};
 use nexus_home_layout::workspace_state_db_path;
-use nexus_local_db::pending_review::{create_pending_review, PendingReviewRecord};
 use nexus_local_db::writer_protocol::release_retained_writer_guards;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -94,56 +95,109 @@ impl WorkspaceSeed {
     }
 }
 
-/// Seed `n` pending-review rows for the fixture creator.
+/// Open the direct-writer core over the fixture home for authorized seeding.
+async fn open_seed_core(env: &MemoryEnv) -> (CoreService, Principal) {
+    let core = CoreService::open(CoreOpenOptions {
+        user_home: env.fixture.home.path().to_path_buf(),
+        access: CoreAccess::DirectWriter,
+        memory: None,
+    })
+    .await
+    .expect("seed core opens on the fixture home");
+    let principal = core
+        .active_principal()
+        .await
+        .expect("fixture registers an active principal");
+    (core, principal)
+}
+
+/// Close the seed core and release its retained writer so the CLI child admits
+/// its own workspace claim.
+async fn close_seed_core(env: &MemoryEnv, core: CoreService) {
+    core.close().await.expect("seed core closes");
+    let db_path =
+        workspace_state_db_path(env.fixture.home.path(), &env.creator_id, WORKSPACE_SLUG);
+    release_retained_writer_guards(&db_path);
+}
+
+/// One research capture request for the fixture creator.
+fn pending_capture(
+    env: &MemoryEnv,
+    index: usize,
+    raw_digest: &str,
+    created_at: Option<String>,
+) -> CreatePendingReviewRequest {
+    serde_json::from_value(serde_json::json!({
+        "pending_id": format!("pending_test_{index}"),
+        "session_id": format!("sess_test_{index}"),
+        "creator_id": env.creator_id.as_str(),
+        "world_id": "wld_test_world",
+        "task_kind": "research",
+        "raw_digest": raw_digest,
+        "created_at": created_at,
+    }))
+    .expect("wire-valid capture body")
+}
+
+/// Seed `n` pending-review rows for the fixture creator through the pinned
+/// memory port (the same capture path the CLI uses).
 async fn seed_pending(env: &MemoryEnv, n: usize) {
-    let seed = WorkspaceSeed::open(env).await;
+    let (core, principal) = open_seed_core(env).await;
     for i in 0..n {
-        let record = PendingReviewRecord {
-            pending_id: format!("pending_test_{i}"),
-            session_id: format!("sess_test_{i}"),
-            creator_id: env.creator_id.clone(),
-            world_id: Some("wld_test_world".to_string()),
-            task_kind: "research".to_string(),
-            raw_digest: format!(
-                "Research digest for pending review {i}: a sufficiently long body of \
-                 informational content that classifies as FragmentOnly for research tasks."
-            ),
-            created_at: chrono::Utc::now().to_rfc3339(),
-        };
-        create_pending_review(&seed.pool, &record)
+        let digest = format!(
+            "Research digest for pending review {i}: a sufficiently long body of \
+             informational content that classifies as FragmentOnly for research tasks."
+        );
+        core.create_pending_review(&principal, pending_capture(env, i, &digest, None))
             .await
             .expect("seed pending review");
     }
-    seed.release().await;
+    close_seed_core(env, core).await;
 }
 
 /// Seed `n` pending-review rows with strictly-decreasing `created_at` so the
 /// core's `created_at DESC` page order is deterministic (row `0` newest).
 async fn seed_pending_desc(env: &MemoryEnv, n: usize) {
-    let seed = WorkspaceSeed::open(env).await;
+    let (core, principal) = open_seed_core(env).await;
     let base = chrono::Utc::now();
     for i in 0..n {
         let minutes_back = i64::try_from(i).expect("seed count fits in i64");
-        let record = PendingReviewRecord {
-            pending_id: format!("pending_test_{i}"),
-            session_id: format!("sess_test_{i}"),
-            creator_id: env.creator_id.clone(),
-            world_id: Some("wld_test_world".to_string()),
-            task_kind: "research".to_string(),
-            raw_digest: format!(
-                "Research digest for pending review {i}: a sufficiently long body of \
-                 informational content that counts as FragmentOnly for research tasks."
-            ),
-            created_at: (base - chrono::Duration::minutes(minutes_back)).to_rfc3339(),
-        };
-        create_pending_review(&seed.pool, &record)
+        let digest = format!(
+            "Research digest for pending review {i}: a sufficiently long body of \
+             informational content that counts as FragmentOnly for research tasks."
+        );
+        let created_at = Some((base - chrono::Duration::minutes(minutes_back)).to_rfc3339());
+        core.create_pending_review(&principal, pending_capture(env, i, &digest, created_at))
             .await
             .expect("seed pending review");
     }
-    seed.release().await;
+    close_seed_core(env, core).await;
 }
 
-/// Seed one stored memory fragment for the fixture creator.
+/// Seed one port-backed memory fragment through capture + review and return
+/// its digest (the rendered fragment summary).
+async fn seed_port_fragment(env: &MemoryEnv) -> &'static str {
+    const DIGEST: &str =
+        "A test fragment summary: a sufficiently long research digest that fragments on review.";
+    let (core, principal) = open_seed_core(env).await;
+    core.create_pending_review(&principal, pending_capture(env, 1, DIGEST, None))
+        .await
+        .expect("seed pending review");
+    let reviewed = core
+        .review_memory(
+            &principal,
+            ReviewRequest {
+                creator_id: env.creator_id.clone(),
+            },
+        )
+        .await
+        .expect("seed review");
+    assert_eq!(reviewed.fragmented, 1, "seed digest must fragment");
+    close_seed_core(env, core).await;
+    DIGEST
+}
+
+/// Seed one legacy `memory_fragments` row for the `migrate-legacy` fixture.
 async fn seed_fragment(env: &MemoryEnv) {
     let seed = WorkspaceSeed::open(env).await;
     sqlx::query(
@@ -306,7 +360,7 @@ async fn pending_list_json_emits_dto_verbatim() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fragments_json_emits_wrapper_dto() {
     let env = fresh_env().await;
-    seed_fragment(&env).await;
+    let digest = seed_port_fragment(&env).await;
 
     let out = env.cli(&["creator", "memory", "fragments", "--json"]);
     assert!(out.status.success(), "fragments failed: {}", stderr(&out));
@@ -315,8 +369,13 @@ async fn fragments_json_emits_wrapper_dto() {
         .as_array()
         .expect("fragments wrapper array");
     assert_eq!(fragments.len(), 1);
-    assert_eq!(fragments[0]["fragment_id"], "frag_test_1");
-    assert_eq!(fragments[0]["summary"], "A test fragment summary");
+    assert!(
+        fragments[0]["fragment_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty()),
+        "fragment_id must be present: {parsed}"
+    );
+    assert_eq!(fragments[0]["summary"], digest);
 }
 
 // ── pending-show pagination walk (PR #230 Greptile P1) ────────────────────
