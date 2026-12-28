@@ -22,7 +22,7 @@ more — a general Markdown linter belongs elsewhere:
   `docs/specs/` — a link that leaves the corpus or names a non-page file is
   a violation.
 - **No retired modules in the architecture tree**: the fenced crate tree whose
-  first line is `crates/nexus-agent-host/` (with `Cargo.toml` and `└── src/`
+  first line is `crates/nexus-core/` (with `Cargo.toml` and `└── src/`
   children) must not name the removed `capability/risk.rs` or
   `policy/permission.rs`; other code blocks and prose may record their
   retirement.
@@ -76,10 +76,10 @@ PLAN_TEXT = [
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 BLOCK_HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
 
-# Retired modules must not reappear in the agent-host architecture tree. Only a
+# Retired modules must not reappear in the current architecture tree. Only a
 # fenced tree rooted at this path (first line, with `Cargo.toml` and `└── src/`
 # children) is scanned; other code blocks and prose may mention retired paths.
-ARCHITECTURE_MAP_MARKER = "crates/nexus-agent-host/"
+ARCHITECTURE_MAP_MARKER = "crates/nexus-core/"
 RETIRED_MODULES = ("risk.rs", "permission.rs")
 RETIRED_SESSION_NAMES = ("sessions.json", "nexus-acp-host::SessionManager")
 LIVE_LOCALE_SESSION_PATHS = (
@@ -299,7 +299,7 @@ def is_architecture_tree(block: list[tuple[int, str]]) -> bool:
 
 
 def architecture_map_lines(text: str) -> list[tuple[int, str]]:
-    """Lines of every fenced block that is the `crates/nexus-agent-host/` tree."""
+    """Lines of every fenced block that is the `crates/nexus-core/` tree."""
     return [
         line
         for block in fenced_blocks(text)
@@ -446,7 +446,7 @@ def self_test() -> list[str]:
             out.append(f"expected filename {'rejected' if should_match else 'accepted'}: {name}")
     fenced = (
         "```text\n"
-        "crates/nexus-agent-host/\n"
+        "crates/nexus-core/\n"
         "├── Cargo.toml\n"
         "└── src/\n"
         "    ├── capability/\n"
@@ -466,7 +466,7 @@ def self_test() -> list[str]:
         )
     code_block = (
         "```bash\n"
-        "sed -n '1,20p' crates/nexus-agent-host/src/capability/risk.rs\n"
+        "sed -n '1,20p' crates/nexus-core/src/capability/risk.rs\n"
         "```\n"
     )
     code_hits = retired_reference_violations(

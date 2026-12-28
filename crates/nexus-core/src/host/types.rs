@@ -846,7 +846,11 @@ pub struct CapabilityDescriptor {
 }
 
 impl CapabilityDescriptor {
-    /// ACP full capability descriptor.
+    /// Conservative ACP capability descriptor.
+    ///
+    /// Mirrors the retained projection of the `agents-hub` ACP driver's
+    /// declared capabilities: only text/streaming/cancellation/resume/stdio
+    /// MCP are advertised; fields without a proven driver surface stay false.
     #[must_use]
     pub const fn acp_full() -> Self {
         Self {
@@ -854,16 +858,16 @@ impl CapabilityDescriptor {
             streaming: true,
             cancellation: true,
             session_restore: true,
-            structured_tool_calls: true,
-            mcp_http: true,
-            mcp_sse: true,
+            structured_tool_calls: false,
+            mcp_http: false,
+            mcp_sse: false,
             mcp_stdio: true,
-            images: true,
-            audio: true,
-            embedded_context: true,
+            images: false,
+            audio: false,
+            embedded_context: false,
             set_model: false,
-            set_mode: true,
-            diagnostics: true,
+            set_mode: false,
+            diagnostics: false,
         }
     }
 
@@ -1102,6 +1106,8 @@ pub enum HostOperation {
     },
     /// Switch the model for the current session.
     SetModel {
+        /// Unique operation ID for tracking.
+        op_id: HostOperationId,
         /// Model identifier.
         model: String,
     },
@@ -1305,8 +1311,11 @@ mod tests {
     }
 
     #[test]
-    fn acp_full_set_mode_is_true_stable_rpc() {
-        assert!(CapabilityDescriptor::acp_full().set_mode);
+    fn acp_full_never_claims_unproven_capabilities() {
+        let desc = CapabilityDescriptor::acp_full();
+        assert!(!desc.structured_tool_calls);
+        assert!(!desc.mcp_http);
+        assert!(!desc.set_mode);
     }
 
     #[test]
@@ -1367,7 +1376,7 @@ mod tests {
         assert!(desc.streaming);
         assert!(desc.cancellation);
         assert!(desc.session_restore);
-        assert!(desc.structured_tool_calls);
+        assert!(!desc.structured_tool_calls);
     }
 
     #[test]

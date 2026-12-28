@@ -43,7 +43,7 @@ use super::types::{
     HostSessionId, ProviderCatalogEntry, ProviderId, SessionOwner, SessionState,
 };
 use super::wire::{WireMapError, WireTurn};
-use super::HostRuntime;
+use super::{HostRuntime, MAX_PENDING_MESSAGES_PER_OP};
 
 /// The retained result of opening a session through the runtime.
 #[derive(Debug, Clone)]
@@ -543,7 +543,7 @@ impl HubRuntime {
         session_id: &HostSessionId,
         op_id: &HostOperationId,
         prompt: String,
-        on_event: F,
+        mut on_event: F,
     ) -> HostResult<()>
     where
         F: FnMut(ProviderHostEvent) + Send,
@@ -558,7 +558,10 @@ impl HubRuntime {
             session_id,
             op_id,
             prompt,
-            on_event,
+            move |event| {
+                on_event(event);
+                Ok(())
+            },
         )
         .await
     }
@@ -758,7 +761,7 @@ impl HostRuntime for HubRuntime {
                 let (session, guard, provider_id) = self.begin_operation(&session_id, &op_id)?;
                 let broadcast = self.broadcast.clone();
                 let catalog = Arc::clone(&self.catalog);
-                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                let (tx, rx) = tokio::sync::mpsc::channel(MAX_PENDING_MESSAGES_PER_OP);
                 tokio::spawn(async move {
                     let _ = run_turn_emitting_with(
                         broadcast,
@@ -769,8 +772,14 @@ impl HostRuntime for HubRuntime {
                         &session_id,
                         &op_id,
                         prompt,
-                        |event| {
-                            let _ = tx.send(Ok(event));
+                        move |event| match tx.try_send(Ok(event)) {
+                            Ok(()) => Ok(()),
+                            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => Err(
+                                Refused::new(Refusal::Internal, "event delivery queue full"),
+                            ),
+                            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => Err(
+                                Refused::new(Refusal::Cancelled, "event stream dropped"),
+                            ),
                         },
                     )
                     .await;
@@ -780,13 +789,12 @@ impl HostRuntime for HubRuntime {
                 });
                 Ok(Box::pin(stream))
             }
-            HostOperation::SetModel { model } => {
-                let session = self.session_handle(&session_id)?;
+            HostOperation::SetModel { op_id, model } => {
+                let (session, guard, _provider_id) = self.begin_operation(&session_id, &op_id)?;
                 session
                     .set_model(ModelSelection::new(model))
                     .await
                     .map_err(|refused| refusal_to_host_error(&refused, "set_model"))?;
-                let op_id = HostOperationId::new();
                 let started = ProviderHostEvent::OpStarted(
                     nexus_contracts::generated::core::provider_host_event::ProviderHostEventOpStarted {
                         session_id: session_id.to_string(),
@@ -800,10 +808,14 @@ impl HostRuntime for HubRuntime {
                         reason: nexus_contracts::generated::core::provider_host_event::ProviderHostEventFinishReason::EndTurn,
                     },
                 );
-                Ok(Box::pin(futures_util::stream::iter(vec![
-                    Ok(started),
-                    Ok(finished),
-                ])))
+                let events = vec![Ok(started), Ok(finished)].into_iter();
+                let stream = futures_util::stream::unfold(
+                    (events, guard),
+                    |(mut events, guard)| async move {
+                        events.next().map(|item| (item, (events, guard)))
+                    },
+                );
+                Ok(Box::pin(stream))
             }
             HostOperation::SetMode { .. } => Err(HostError::capability_unsupported(
                 ProviderId::new("agents-hub"),
@@ -828,12 +840,18 @@ impl HostRuntime for HubRuntime {
 
     async fn shutdown(&self) -> HostResult<()> {
         let results = self.close_all_sessions().await;
-        if results.iter().all(CleanupResult::is_confirmed) {
+        let unconfirmed: Vec<String> = results
+            .iter()
+            .filter(|result| !result.is_confirmed())
+            .map(|result| result.session_id.to_string())
+            .collect();
+        if unconfirmed.is_empty() {
             Ok(())
         } else {
-            Err(HostError::cleanup_unconfirmed(
-                "one or more sessions could not confirm cleanup",
-            ))
+            Err(HostError::cleanup_unconfirmed(format!(
+                "sessions could not confirm cleanup: {}",
+                unconfirmed.join(", ")
+            )))
         }
     }
 
@@ -934,14 +952,16 @@ async fn run_turn_emitting_with<F>(
     mut on_event: F,
 ) -> HostResult<()>
 where
-    F: FnMut(ProviderHostEvent) + Send,
+    F: FnMut(ProviderHostEvent) -> Result<(), Refused> + Send,
 {
     let mut turn = WireTurn::new(session_id.to_string(), op_id.to_string());
-    let mut send = |event: ProviderHostEvent| {
+    let mut send = |event: ProviderHostEvent| -> Result<(), Refused> {
         let _ = broadcast.send(event.clone());
-        on_event(event);
+        on_event(event)
     };
-    send(turn.op_started());
+    if send(turn.op_started()).is_err() {
+        return Ok(());
+    }
     let result = {
         let mut sink = WireSink {
             turn: &mut turn,
@@ -958,25 +978,22 @@ where
     let terminal = turn
         .finish(result)
         .map_err(|_| HostError::internal("agents-hub turn produced a duplicate terminal"))?;
-    send(terminal);
+    let _ = send(terminal);
     Ok(())
 }
 
-struct WireSink<'a, F: FnMut(ProviderHostEvent)> {
+struct WireSink<'a, F: FnMut(ProviderHostEvent) -> Result<(), Refused>> {
     turn: &'a mut WireTurn,
     emit: &'a mut F,
 }
 
 impl<F> FrameSink for WireSink<'_, F>
 where
-    F: FnMut(ProviderHostEvent) + Send,
+    F: FnMut(ProviderHostEvent) -> Result<(), Refused> + Send,
 {
     fn push(&mut self, frame: TurnFrame) -> Result<(), Refused> {
         match self.turn.frame(&frame) {
-            Ok(Some(event)) => {
-                (self.emit)(event);
-                Ok(())
-            }
+            Ok(Some(event)) => (self.emit)(event),
             Ok(None) => Ok(()),
             Err(WireMapError::AfterTerminal | WireMapError::DuplicateTerminal) => Err(Refused::new(
                 Refusal::ProtocolError,
@@ -1078,8 +1095,9 @@ fn refusal_to_host_error(refused: &Refused, stage: &str) -> HostError {
         Refusal::DescendantsAlive | Refusal::ReclaimUnverified => {
             HostError::cleanup_unconfirmed(message)
         }
-        Refusal::InvalidInput | Refusal::Unsupported | Refusal::CapabilityUnproven => {
-            HostError::policy_denied(message)
+        Refusal::InvalidInput => HostError::policy_denied(message),
+        Refusal::Unsupported | Refusal::CapabilityUnproven => {
+            HostError::capability_unsupported("agents-hub", stage, message)
         }
         Refusal::SpawnFailed => HostError::launch_failed("agents-hub", message, None),
         Refusal::NotInstalled
@@ -1187,6 +1205,7 @@ mod tests {
         frames: Vec<TurnFrame>,
         stop: StopReason,
         turn_refusal: Option<(Refusal, String)>,
+        set_model_supported: bool,
         cancel_results: Mutex<VecDeque<Result<(), Refused>>>,
         close_results: Mutex<VecDeque<Result<ReclaimProof, Refused>>>,
         cancelled: AtomicBool,
@@ -1207,6 +1226,7 @@ mod tests {
                 frames,
                 stop,
                 turn_refusal: None,
+                set_model_supported: false,
                 cancel_results: Mutex::new(VecDeque::new()),
                 close_results: Mutex::new(VecDeque::new()),
                 cancelled: AtomicBool::new(false),
@@ -1216,6 +1236,11 @@ mod tests {
 
         fn with_turn_refusal(mut self, code: Refusal, message: &str) -> Self {
             self.turn_refusal = Some((code, message.to_owned()));
+            self
+        }
+
+        const fn with_set_model_supported(mut self) -> Self {
+            self.set_model_supported = true;
             self
         }
 
@@ -1259,6 +1284,14 @@ mod tests {
                 stop: self.stop,
                 usage: None,
             })
+        }
+
+        async fn set_model(&self, _selection: ModelSelection) -> Result<(), Refused> {
+            if self.set_model_supported {
+                Ok(())
+            } else {
+                Err(Refusal::Unsupported.into())
+            }
         }
 
         async fn cancel(&self) -> Result<(), Refused> {
@@ -1576,6 +1609,61 @@ mod tests {
         assert!(report.cleanup_confirmed);
         assert!(matches!(report.state, CoreCloseReportState::Closed));
         assert!(mock.closed.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn set_model_uses_caller_op_id_and_maps_unsupported_to_capability_unsupported() {
+        use futures_util::StreamExt;
+
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let runtime = temp_runtime(tmp.path(), AgentHostConfig::default());
+        let supported = runtime.insert_test_session(
+            owner("creator-a", tmp.path()),
+            tmp.path().to_path_buf(),
+            Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn).with_set_model_supported()),
+        );
+        let op_id = HostOperationId::new();
+        let mut stream = runtime
+            .exec(
+                supported.clone(),
+                HostOperation::SetModel {
+                    op_id: op_id.clone(),
+                    model: "model-b".into(),
+                },
+            )
+            .await
+            .expect("supported set_model starts");
+        let mut events = Vec::new();
+        while let Some(event) = stream.next().await {
+            events.push(event.expect("event"));
+        }
+        assert_eq!(events.len(), 2);
+        match &events[0] {
+            ProviderHostEvent::OpStarted(event) => assert_eq!(event.op_id, op_id.to_string()),
+            other => panic!("expected OpStarted, got {other:?}"),
+        }
+        match &events[1] {
+            ProviderHostEvent::OpFinished(event) => assert_eq!(event.op_id, op_id.to_string()),
+            other => panic!("expected OpFinished, got {other:?}"),
+        }
+
+        let unsupported = runtime.insert_test_session(
+            owner("creator-a", tmp.path()),
+            tmp.path().to_path_buf(),
+            Arc::new(MockSession::new(Vec::new(), StopReason::EndTurn)),
+        );
+        let err = runtime
+            .exec(
+                unsupported,
+                HostOperation::SetModel {
+                    op_id: HostOperationId::new(),
+                    model: "model-b".into(),
+                },
+            )
+            .await
+            .err()
+            .expect("unsupported set_model is refused");
+        assert_eq!(err.category(), "capability_unsupported");
     }
 
     #[test]

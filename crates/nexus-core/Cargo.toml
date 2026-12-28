@@ -19,7 +19,7 @@ default = []
 # v1.190 architecture §Cohorts — optional edges. The default/domain cohort
 # pulls none of these; each `dep:` edge stays inert until its feature is
 # requested. `compute` is never enabled by default/domain/Connect-host.
-provider-host = ["dep:agents-hub", "dep:nexus-provider-ports", "dep:futures-util"]
+provider-host = ["dep:agents-hub", "dep:reqwest", "dep:nexus-provider-ports", "dep:futures-util"]
 # v1.207 P3-T1 (spec §B.1): the stable durable operation id layer alone. It
 # needs only the hashing edge, and the Connect host — which links neither
 # `execution` nor `compute` — resolves ids through it, so it is its own
@@ -123,6 +123,7 @@ nexus-provider-ports = { path = "../nexus-provider-ports", optional = true }
 graph-flow = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 agents-hub = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
 # v1.190 P4-T2: the Host authority composes the selected provider port and
 # drains Host event streams (both provider-host cohort edges).
 futures-util = { workspace = true, optional = true }

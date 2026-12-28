@@ -9,8 +9,6 @@
 //! `OpFailed`). [`WireTurn`] latches the terminal so a later frame or a second
 //! finish is rejected instead of being appended after the terminal.
 
-#![allow(dead_code)] // Wired into HostHandle by the host runtime migration.
-
 use agents_hub::{Refusal, Refused, StopReason, TurnFrame, TurnOutcome};
 use nexus_contracts::generated::core::provider_host_event::{
     ProviderHostEventFinishReason, ProviderHostEventOpFailed, ProviderHostEventOpFinished,
@@ -228,6 +226,7 @@ impl WireTurn {
     }
 
     /// Whether the turn's terminal event has been emitted.
+    #[cfg(test)]
     pub(crate) const fn terminal_emitted(&self) -> bool {
         self.terminal
     }

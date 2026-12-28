@@ -403,6 +403,76 @@ const fn wire_scan_protocol(kind: ProtocolKind) -> NexusAgentScanEntryProtocolKi
     }
 }
 
+/// Discoverable ACP Registry agents whose launch binary resolves on this PATH.
+///
+/// The repair form stores a bare command (no argv), so only binary
+/// distributions qualify; a registry that cannot be read yields no rows.
+async fn registry_scan_entries(probe_dirs: &[PathBuf]) -> Vec<NexusAgentScanEntry> {
+    let env = ::agents_hub::ProbeEnv::current();
+    discovery::discover_registry_entries(&env)
+        .await
+        .into_iter()
+        .filter_map(|entry| {
+            let LaunchStrategy::Acp { command, args, .. } = &entry.launch else {
+                return None;
+            };
+            if !args.is_empty() || !command_on_path(probe_dirs, command) {
+                return None;
+            }
+            Some(NexusAgentScanEntry {
+                name: entry.display_name,
+                registry_agent_id: Some(entry.provider_id.to_string()),
+                launch_command: Some(command.clone()),
+                launch_args: Vec::new(),
+                protocol_kind: Some(NexusAgentScanEntryProtocolKind::Acp),
+                installed: true,
+                version: None,
+                description: None,
+                icon_url: None,
+            })
+        })
+        .collect()
+}
+
+fn command_on_path(probe_dirs: &[PathBuf], command: &str) -> bool {
+    let path = Path::new(command);
+    if path.is_absolute() || path.components().count() > 1 {
+        return is_executable_file(path);
+    }
+    probe_dirs.iter().any(|dir| {
+        if is_executable_file(&dir.join(command)) {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            let exts = std::env::var("PATHEXT")
+                .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+            return exts
+                .split(';')
+                .filter(|ext| !ext.is_empty())
+                .any(|ext| is_executable_file(&dir.join(format!("{command}{ext}"))));
+        }
+        #[cfg(not(windows))]
+        false
+    })
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 /// One row per (provider id, protocol) across the native roster and registry
 /// candidates.
 ///
@@ -553,7 +623,13 @@ impl CoreService {
         let admitted_catalog = discover_provider_catalog(&host_config)
             .await
             .map_err(config_err)?;
-        let hub = ::agents_hub::AgentsHub::new().with_cwd(&nexus_root);
+        #[cfg(feature = "execution")]
+        let hub_root = self
+            .admission_creative_root()
+            .map_or_else(|| nexus_root.clone(), Path::to_path_buf);
+        #[cfg(not(feature = "execution"))]
+        let hub_root = nexus_root.clone();
+        let hub = ::agents_hub::AgentsHub::new().with_cwd(&hub_root);
         let runtime = Arc::new(HubRuntime::new(hub, host_config));
         runtime.start_discovery().await.map_err(host_err)?;
         runtime.set_catalog(admitted_catalog);
@@ -821,7 +897,16 @@ impl HostHandle {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             std::mem::replace(&mut *slot, runtime)
         };
-        let _ = previous.shutdown().await;
+        if let Err(err) = previous.shutdown().await {
+            // Keep the previous runtime in place for a later retry; only a
+            // confirmed reclaim publishes the new runtime.
+            let mut slot = self
+                .host
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *slot = previous;
+            return Err(err);
+        }
         Ok(())
     }
 
@@ -1245,8 +1330,11 @@ impl HostHandle {
                     }
                 }
             };
-            let canonical_root = match &actor {
-                AdmittedActor::Character { .. } => character_session_cwd(&request, &self.core)?,
+            let (canonical_root, owner_workspace_root) = match &actor {
+                AdmittedActor::Character { .. } => {
+                    let pin = character_session_cwd(&request, &self.core)?;
+                    (pin.clone(), pin)
+                }
                 AdmittedActor::Creator { .. } => session_cwd(&request, &self.core)?,
             };
             let admission = CoreActorAdmission::new(self.core.inner.pool.clone());
@@ -1269,8 +1357,12 @@ impl HostHandle {
                 &ctx,
                 knowledge.identity(),
             )?;
-            let host_req =
-                Self::host_create_request(&request, &canonical_root, &ctx.owner_creator_id);
+            let host_req = Self::host_create_request(
+                &request,
+                &canonical_root,
+                &owner_workspace_root,
+                &ctx.owner_creator_id,
+            );
             let host = self.runtime();
             let host_for_create = host.clone();
             let session = self
@@ -1298,8 +1390,13 @@ impl HostHandle {
                 viewpoint,
             ));
         }
-        let canonical_root = session_cwd(&request, &self.core)?;
-        let host_req = Self::host_create_request(&request, &canonical_root, &creator_id);
+        let (canonical_root, owner_workspace_root) = session_cwd(&request, &self.core)?;
+        let host_req = Self::host_create_request(
+            &request,
+            &canonical_root,
+            &owner_workspace_root,
+            &creator_id,
+        );
         let model = request.model.clone();
         let session = self.runtime().create_session(host_req).await.map_err(host_err)?;
         Ok(session_wire(
@@ -1502,8 +1599,15 @@ impl HostHandle {
                 })
             }
             ExecuteOperationRequest::SetModel { model } => {
-                self.exec_non_prompt(sid, HostOperation::SetModel { model }, op_id)
-                    .await
+                self.exec_non_prompt(
+                    sid,
+                    HostOperation::SetModel {
+                        op_id: op_id.clone(),
+                        model,
+                    },
+                    op_id,
+                )
+                .await
             }
             ExecuteOperationRequest::SetMode { mode } => {
                 self.exec_non_prompt(sid, HostOperation::SetMode { mode }, op_id)
@@ -1606,7 +1710,8 @@ impl HostHandle {
                         let native = native_scan_entries(&config, &probe_dirs)
                             .await
                             .map_err(host_err)?;
-                        let entries = merge_scan_entries(native, Vec::new());
+                        let registry = registry_scan_entries(&probe_dirs).await;
+                        let entries = merge_scan_entries(native, registry);
                         Ok(CoreHostQueryResponse {
                             scan: Some(CoreHostQueryResponseScan { entries }),
                             health: None,
@@ -2012,19 +2117,20 @@ impl HostHandle {
 
     fn host_create_request(
         request: &CreateSessionRequest,
-        canonical_root: &std::path::Path,
+        canonical_cwd: &std::path::Path,
+        owner_workspace_root: &std::path::Path,
         owner_creator_id: &str,
     ) -> HostCreateRequest {
         HostCreateRequest {
             provider_id: ProviderId::new(&request.provider_id),
-            cwd: canonical_root.to_path_buf(),
+            cwd: canonical_cwd.to_path_buf(),
             model: request.model.clone(),
             mode: request.mode.clone(),
             mcp_servers: vec![],
             metadata: serde_json::Value::Null,
             owner: SessionOwner {
                 creator_id: owner_creator_id.to_string(),
-                workspace_root: canonical_root.to_path_buf(),
+                workspace_root: owner_workspace_root.to_path_buf(),
                 orchestration_run_id: None,
             },
         }
@@ -2167,17 +2273,58 @@ fn port_err(err: nexus_contracts::CoreError) -> CoreError {
     }
 }
 
-fn session_cwd(request: &CreateSessionRequest, core: &CoreService) -> CoreResult<PathBuf> {
-    request.cwd.as_ref().map_or_else(
-        || {
-            validate_workspace_path(&core.inner.nexus_home)
-                .map_err(|e| invalid("cwd", e.to_string()))
-        },
-        |cwd| {
-            validate_workspace_path(std::path::Path::new(cwd))
-                .map_err(|e| invalid("cwd", e.to_string()))
-        },
-    )
+/// The verified admitted workspace root every session must stay inside.
+///
+/// With the execution edge the engine-owner admission pins the Creator
+/// workspace ONCE at open; a session without that pin is refused instead of
+/// falling back to the Nexus root. Without the edge there is no admission pin,
+/// so the Host's own Nexus root is the boundary.
+#[cfg(feature = "execution")]
+fn admitted_workspace_root(core: &CoreService) -> CoreResult<PathBuf> {
+    let Some(pin) = core.admission_creative_root() else {
+        return Err(invalid(
+            "cwd",
+            "a session requires an admitted workspace root",
+        ));
+    };
+    let resolved = validate_workspace_path(pin)
+        .map_err(|_| invalid("cwd", "the admitted workspace root is no longer resolvable"))?;
+    if resolved.as_path() != pin {
+        return Err(invalid(
+            "cwd",
+            "the admitted workspace root no longer resolves to itself",
+        ));
+    }
+    Ok(resolved)
+}
+
+#[cfg(not(feature = "execution"))]
+fn admitted_workspace_root(core: &CoreService) -> CoreResult<PathBuf> {
+    validate_workspace_path(&core.inner.nexus_home).map_err(|e| invalid("cwd", e.to_string()))
+}
+
+/// Validate the session cwd against the admitted workspace root and return
+/// `(canonical_cwd, owner_workspace_root)`.
+fn session_cwd(
+    request: &CreateSessionRequest,
+    core: &CoreService,
+) -> CoreResult<(PathBuf, PathBuf)> {
+    let root = admitted_workspace_root(core)?;
+    let cwd = match request.cwd.as_ref() {
+        None => root.clone(),
+        Some(cwd) => {
+            let canonical = validate_workspace_path(std::path::Path::new(cwd))
+                .map_err(|e| invalid("cwd", e.to_string()))?;
+            if !canonical.starts_with(&root) {
+                return Err(invalid(
+                    "cwd",
+                    "a session cwd must be inside the admitted workspace root",
+                ));
+            }
+            canonical
+        }
+    };
+    Ok((cwd, root))
 }
 
 /// The session cwd for a Character Actor create: the admission's own

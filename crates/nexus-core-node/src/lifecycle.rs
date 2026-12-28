@@ -1039,9 +1039,13 @@ async fn publish_full_core(
     } else {
         None
     };
+    // Without an admitted workspace root there is no probe owner and no
+    // session can be admitted (the core refuses session creation without the
+    // pin); keep the Host boundary at the Nexus root rather than widening it to
+    // the whole user home.
     let workspace_root = probe_owner
         .as_ref()
-        .map_or_else(|| user_home.clone(), |owner| owner.workspace_root.clone());
+        .map_or_else(|| core.nexus_home().to_path_buf(), |owner| owner.workspace_root.clone());
     let start_config = HostStartConfig {
         config_path: admission.config_path,
         workspace_root: workspace_root.clone(),

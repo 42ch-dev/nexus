@@ -30,7 +30,7 @@ Define the Nexus agent-host boundary hosted by the core/service composition (`ne
 3. **ACP-first preferred** — native CLI is supplementary, not a second control plane.
 4. **Host is not an ACP Server** — hosting agents does not make the local host an ACP Agent advertised on Registry.
 5. **Tool execution is mediated** — external clients never speak raw provider protocol; normalized host operations only.
-6. **No Nexus host library** — `nexus-agent-host` and `nexus-acp-host` are retired; there is no replacement library or maintained equivalent layer. Wiring calls `agents-hub` directly at the single `nexus-core` host location.
+6. **No Nexus host library** — `nexus-agent-host` and `nexus-acp-host` are retired; there is no replacement library or maintained equivalent layer. The primary wiring calls `agents-hub` directly at the `nexus-core` host location; the `apps/nexus42` CLI is the second direct `agents-hub` caller (`PathEnrichment` in `main.rs`) and keeps its raw-spawn ACP runner as a recorded residual.
 7. **SDK single source of truth** — `agents-hub` owns the local third-party SDK settings and edges (`agent-client-protocol`, `claude-codes`, `codex-codes`, `deepseek-harness-sdk`). Nexus manifests keep no direct edges to those SDKs.
 8. **Fail-closed permissions** — interactive approval defaults to deny-all; no trusted grant surface is introduced by the replacement.
 
@@ -39,7 +39,7 @@ Define the Nexus agent-host boundary hosted by the core/service composition (`ne
 ### 3. Topology
 
 ```text
-OSS CLI (cli-spec)
+OSS CLI (cli-spec) / apps/nexus42 (direct agents-hub PATH enrichment; raw-spawn ACP CLI residual)
   └─ apps/nexus-service (TS host — serves /v1/daemon/agent-host/* over core)
        ├─ /v1/daemon/agent-host/*  (Daemon API wire family — retained surface)
        └─ crates/nexus-core (`provider-host` feature) / crates/nexus-core-node
@@ -97,7 +97,7 @@ Nexus remains ACP Client and the host is not an ACP Server. CLI-only `nexus42 ac
 1. Execution flows through normalized retained **`ProviderHostEvent`** / **`ProviderCall`** / **`ProviderReply`** / **`ProviderEventBatch`** contracts. Wire shapes live in `schemas/` and generated `nexus-contracts`.
 2. **Provider-native streaming, unified relay:** `agents-hub` drivers may use internal transports; the host exposes a single normalized event stream to HTTP clients (SSE over the daemon API wire family).
 3. Cancel and health are **control-plane** actions, not execution operations.
-4. **Capability translation:** `agents-hub` `Capabilities` and `CapabilitySupport` are translated into the retained product capability descriptor. An unproven capability is not advertised; the descriptor must never claim what the driver cannot deliver. Capability negotiation remains part of session creation and admission, and later descriptor-gated operations check the negotiated descriptor.
+4. **Capability translation:** `agents-hub` `Capabilities` and `CapabilitySupport` are translated into the retained product capability descriptor. An unproven capability is not advertised; the descriptor must never claim what the driver cannot deliver. Static ACP catalog rows use the same conservative projection (`set_mode`, `structured_tool_calls`, `mcp_http` false), so catalog and session descriptors agree. Capability negotiation remains part of session creation and admission, and later descriptor-gated operations check the negotiated descriptor.
 5. **Wire mapping and losses:** `crates/nexus-core/src/host/wire.rs` maps `TurnFrame`, `TurnOutcome`, `StopReason` and `Refused` to `ProviderHostEvent`:
    - `Text` → `MessageDelta`; `Thought` → `ThoughtDelta`; `Plan` → `PlanUpdate`;
    - `ToolCall` → `ToolCall` (structured input is dropped; the retained wire event has only call id and tool name);
@@ -106,7 +106,8 @@ Nexus remains ACP Client and the host is not an ACP Server. CLI-only `nexus42 ac
    - `StopReason::EndTurn` → `OpFinished(EndTurn)`; `StopReason::MaxTurns` → `OpFinished(MaxTurnRequests)`; `StopReason::Cancelled` → `OpFinished(Cancelled)`;
    - `Err(Refused)` → `OpFailed` with a retained closed `error_category` token and a 512-byte-bounded message;
    - unrecognized future frames are dropped, and unrecognized stop reasons map to `OpFailed` rather than fabricated success;
-   - `TurnOutcome::usage` is dropped because the retained wire event has no usage field.
+   - `TurnOutcome::usage` is dropped because the retained wire event has no usage field;
+   - `HostContentBlock::ResourceLink` in prompt content is dropped (only `Text` blocks are forwarded, joined with `\n`).
 6. **Terminal invariants:** every turn emits exactly one terminal event (`OpFinished` or `OpFailed`); no frame or second terminal may follow it. `WireTurn` latches the terminal and rejects post-terminal frames or duplicate terminals.
 7. **dsh message-level real time:** complete root assistant messages become ordered nonempty `MessageDelta` events during the driver run, after one `OpStarted`. If any root text was emitted, ignore `final_response` entirely; otherwise emit its nonempty text once. Malformed recognized content, empty-only/non-success results, premature exit and overflow produce one terminal failure, including after partial text. No text follows the terminal. This is not token streaming; dsh advertises streaming true and cancellation false.
 8. **Bounds and causality:** Nexus delivery bounds are 64 queued messages, 256 KiB serialized event, 1 MiB pending payload and 4 MiB text per operation. The driver/SDK may accumulate unbounded internal events/frames; no end-to-end RSS bound is claimed. Observer output is not proof of causal submitted-message identity.
@@ -130,7 +131,7 @@ Discovery uses `agents-hub` discovery/manifest/probe surfaces while retaining th
 - Later launch/initialize/session failure invalidates that same health; a prompt-content timeout after initialization does not. Public setup followed by daemon/Host restart is the existing re-probe path, not a new retry daemon.
 - Public health diagnostics contain static safe categories, never raw SDK/subprocess/config/env text. `GET /v1/daemon/agent-host/providers` keeps its existing wire fields.
 
-**Known residual (Task 7):** the provider-only raw lane (`providerCall`/`nextProviderEvents`) is backed only by an installed JS provider callback port; without JS callbacks it returns `not_supported` because native providers execute solely through the `agents-hub` Host runtime. `reload_host` replaces the runtime and shuts down sessions on the previous runtime instead of migrating them. See the replacement ADR residual record for PM disposition.
+**Known residuals (PM-accepted):** the provider-only raw lane (`providerCall`/`nextProviderEvents`) is backed only by an installed JS provider callback port; without JS callbacks it returns `not_supported` because native providers execute solely through the `agents-hub` Host runtime. `reload_host` replaces the runtime and shuts down sessions on the previous runtime instead of migrating them; a non-confirmed previous shutdown returns `cleanup_unconfirmed` naming the retained sessions and restores the previous runtime for retry (the new runtime is published only after confirmed reclaim). The `apps/nexus42` ACP CLI keeps its raw-spawn agent runner and local registry cache as an accepted residual. See the replacement ADR residual record.
 
 ---
 

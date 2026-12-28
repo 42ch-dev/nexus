@@ -415,7 +415,7 @@ impl NativeCore {
         });
         let workspace_root = probe_owner
             .as_ref()
-            .map_or_else(|| home.clone(), |owner| owner.workspace_root.clone());
+            .map_or_else(|| core.nexus_home().to_path_buf(), |owner| owner.workspace_root.clone());
         let start_config = HostStartConfig {
             config_path: admission.config_path,
             workspace_root,

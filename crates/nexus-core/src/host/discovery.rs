@@ -24,6 +24,9 @@ use agents_hub::{
     HostAuthStatus, PathEnrichment, ProbeEnv, ProbeReport, Refusal, Refused, RuntimeHandle,
     SessionProfile, Transport,
 };
+use nexus_contracts::local::acp_runtime::registry_manifest::{
+    AgentEntry as RegistryAgentEntry, BinaryDistribution, RegistryManifest,
+};
 
 use super::types::{
     AgentHostConfig, CapabilityDescriptor, DiscoverySource, HostError, HostResult, LaunchStrategy,
@@ -652,6 +655,213 @@ pub fn registry_entry_from_spec(spec: &AcpAgentSpec) -> ProviderCatalogEntry {
     }
 }
 
+/// Canonical upstream ACP Registry index endpoint.
+pub const ACP_REGISTRY_URL: &str =
+    "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
+const REGISTRY_CACHE_MAX_AGE: Duration = Duration::from_hours(24);
+const REGISTRY_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+const REGISTRY_CACHE_FILE: &str = "cache.json";
+const REGISTRY_CACHE_META_FILE: &str = "cache_meta.json";
+
+static REGISTRY_ENTRIES_CACHE: LazyLock<
+    tokio::sync::Mutex<Option<(PathBuf, Vec<ProviderCatalogEntry>)>>,
+> = LazyLock::new(|| tokio::sync::Mutex::new(None));
+
+fn registry_cache_dir(home: &Path) -> PathBuf {
+    home.join(".nexus42").join("registry")
+}
+
+fn registry_cache_is_fresh(meta: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(meta)
+        .ok()
+        .and_then(|value| value.get("fetched_at")?.as_str().map(str::to_owned))
+        .and_then(|fetched| chrono::DateTime::parse_from_rfc3339(&fetched).ok())
+        .map(std::time::SystemTime::from)
+        .is_some_and(|fetched| {
+            std::time::SystemTime::now()
+                .duration_since(fetched)
+                .unwrap_or(Duration::ZERO)
+                < REGISTRY_CACHE_MAX_AGE
+        })
+}
+
+fn load_registry_cache(dir: &Path) -> Option<(RegistryManifest, bool)> {
+    let data = std::fs::read_to_string(dir.join(REGISTRY_CACHE_FILE)).ok()?;
+    let manifest: RegistryManifest = serde_json::from_str(&data).ok()?;
+    let fresh = std::fs::read_to_string(dir.join(REGISTRY_CACHE_META_FILE))
+        .ok()
+        .is_some_and(|meta| registry_cache_is_fresh(&meta));
+    Some((manifest, fresh))
+}
+
+fn save_registry_cache(dir: &Path, manifest: &RegistryManifest) {
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let Ok(data) = serde_json::to_vec_pretty(manifest) else {
+        return;
+    };
+    let _ = std::fs::write(dir.join(REGISTRY_CACHE_FILE), data);
+    let meta = serde_json::json!({
+        "fetched_at": chrono::Utc::now().to_rfc3339(),
+        "registry_version": manifest.version,
+    });
+    if let Ok(meta_data) = serde_json::to_vec_pretty(&meta) {
+        let _ = std::fs::write(dir.join(REGISTRY_CACHE_META_FILE), meta_data);
+    }
+}
+
+async fn fetch_registry() -> Option<RegistryManifest> {
+    let client = reqwest::Client::builder()
+        .timeout(REGISTRY_FETCH_TIMEOUT)
+        .build()
+        .ok()?;
+    let response = tokio::time::timeout(REGISTRY_FETCH_TIMEOUT, client.get(ACP_REGISTRY_URL).send())
+        .await
+        .ok()?
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body = tokio::time::timeout(REGISTRY_FETCH_TIMEOUT, response.text())
+        .await
+        .ok()?
+        .ok()?;
+    serde_json::from_str(&body).ok()
+}
+
+/// Retrieve ACP Registry candidates through the local cache and a bounded,
+/// non-fatal fetch. A missing or unreachable registry yields no registry rows
+/// rather than fabricated candidates.
+pub async fn discover_registry_entries(env: &ProbeEnv) -> Vec<ProviderCatalogEntry> {
+    let mut cached = REGISTRY_ENTRIES_CACHE.lock().await;
+    if let Some((home, entries)) = cached.as_ref() {
+        if home == &env.home {
+            return entries.clone();
+        }
+    }
+    let cache_dir = registry_cache_dir(&env.home);
+    let entries = if let Some((manifest, fresh)) = load_registry_cache(&cache_dir) {
+        if !fresh {
+            let refresh_dir = cache_dir.clone();
+            tokio::spawn(async move {
+                if let Some(manifest) = fetch_registry().await {
+                    save_registry_cache(&refresh_dir, &manifest);
+                }
+            });
+        }
+        registry_entries_from_manifest(&manifest)
+    } else {
+        match fetch_registry().await {
+            Some(manifest) => {
+                save_registry_cache(&cache_dir, &manifest);
+                registry_entries_from_manifest(&manifest)
+            }
+            None => Vec::new(),
+        }
+    };
+    *cached = Some((env.home.clone(), entries.clone()));
+    entries
+}
+
+/// Map one ACP Registry manifest to registry catalog entries.
+#[must_use]
+pub fn registry_entries_from_manifest(manifest: &RegistryManifest) -> Vec<ProviderCatalogEntry> {
+    manifest.agents.iter().map(registry_entry_from_agent).collect()
+}
+
+fn registry_entry_from_agent(agent: &RegistryAgentEntry) -> ProviderCatalogEntry {
+    let pid = ProviderId::new(&agent.id);
+    let (command, args, env) = if let Some(npx) = &agent.distribution.npx {
+        let mut argv = vec![npx.package.clone()];
+        if let Some(extra) = &npx.args {
+            argv.extend(extra.iter().cloned());
+        }
+        ("npx".to_string(), argv, npx.env.clone().unwrap_or_default())
+    } else if let Some(binary) = &agent.distribution.binary {
+        (
+            pick_platform_binary(binary).to_string(),
+            Vec::new(),
+            HashMap::new(),
+        )
+    } else {
+        (agent.id.clone(), Vec::new(), HashMap::new())
+    };
+    ProviderCatalogEntry {
+        provider_id: pid.clone(),
+        display_name: agent.name.clone(),
+        protocol_kind: ProtocolKind::Acp,
+        launch: LaunchStrategy::Acp { command, args, env },
+        source: DiscoverySource::AcpRegistry,
+        trust: TrustLevel::Registry,
+        capabilities: CapabilityDescriptor::acp_full(),
+        health: candidate_unavailable_health(&pid, "registry candidate; bounded probe required"),
+    }
+}
+
+const fn platform_key() -> &'static str {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "darwin-aarch64"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "darwin-x86_64"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "linux-aarch64"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        "linux-x86_64"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "windows-aarch64"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "windows-x86_64"
+    }
+    #[cfg(not(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64"),
+    )))]
+    {
+        "unknown"
+    }
+}
+
+fn pick_platform_binary(binary: &BinaryDistribution) -> &str {
+    let platform_binary = match platform_key() {
+        "darwin-aarch64" => binary.darwin_aarch64.as_ref(),
+        "darwin-x86_64" => binary.darwin_x86_64.as_ref(),
+        "linux-aarch64" => binary.linux_aarch64.as_ref(),
+        "linux-x86_64" => binary.linux_x86_64.as_ref(),
+        "windows-aarch64" => binary.windows_aarch64.as_ref(),
+        "windows-x86_64" => binary.windows_x86_64.as_ref(),
+        _ => None,
+    };
+    if let Some(found) = platform_binary {
+        return &found.cmd;
+    }
+    [
+        binary.darwin_aarch64.as_ref(),
+        binary.darwin_x86_64.as_ref(),
+        binary.linux_aarch64.as_ref(),
+        binary.linux_x86_64.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .next()
+    .map_or("unknown", |found| found.cmd.as_str())
+}
+
 /// Merge `extra_dirs` into a probe environment's `PATH` through the
 /// `agents-hub` login-equivalent [`PathEnrichment`] merge.
 #[must_use]
@@ -843,7 +1053,8 @@ pub async fn discover_provider_catalog(
 ) -> HostResult<Vec<ProviderCatalogEntry>> {
     let env = ProbeEnv::current();
     let options = DiscoveryOptions::new();
-    discover_provider_catalog_with(host_config, &env, &options, Vec::new()).await
+    let registry_entries = discover_registry_entries(&env).await;
+    discover_provider_catalog_with(host_config, &env, &options, registry_entries).await
 }
 
 // ---------------------------------------------------------------------------
@@ -1595,6 +1806,84 @@ enabled = true
     }
 
     #[test]
+    fn registry_entries_from_manifest_maps_npx_and_binary_agents() {
+        use nexus_contracts::local::acp_runtime::registry_manifest::{
+            AgentEntry, Distribution, NpxDistribution, PlatformBinary,
+        };
+        let manifest = RegistryManifest {
+            version: "1.0.0".to_string(),
+            agents: vec![
+                AgentEntry {
+                    id: "npx-agent".to_string(),
+                    name: "NPX Agent".to_string(),
+                    version: "1.0.0".to_string(),
+                    description: None,
+                    repository: None,
+                    authors: None,
+                    license: None,
+                    icon: None,
+                    distribution: Distribution {
+                        npx: Some(NpxDistribution {
+                            package: "@scope/agent@1.0.0".to_string(),
+                            args: Some(vec!["--flag".to_string()]),
+                            env: None,
+                        }),
+                        binary: None,
+                    },
+                },
+                AgentEntry {
+                    id: "bin-agent".to_string(),
+                    name: "Binary Agent".to_string(),
+                    version: "2.0.0".to_string(),
+                    description: None,
+                    repository: None,
+                    authors: None,
+                    license: None,
+                    icon: None,
+                    distribution: Distribution {
+                        npx: None,
+                        binary: Some(BinaryDistribution {
+                            darwin_aarch64: Some(PlatformBinary {
+                                archive: "https://example.invalid/bin.tar.gz".to_string(),
+                                cmd: "bin-agent".to_string(),
+                                args: None,
+                            }),
+                            darwin_x86_64: None,
+                            linux_aarch64: None,
+                            linux_x86_64: None,
+                            windows_aarch64: None,
+                            windows_x86_64: None,
+                        }),
+                    },
+                },
+            ],
+            extensions: None,
+        };
+        let entries = registry_entries_from_manifest(&manifest);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].provider_id.0, "npx-agent");
+        assert_eq!(entries[0].source, DiscoverySource::AcpRegistry);
+        assert_eq!(entries[0].trust, TrustLevel::Registry);
+        assert!(!entries[0].capabilities.set_mode);
+        assert!(!entries[0].health.available);
+        match &entries[0].launch {
+            LaunchStrategy::Acp { command, args, .. } => {
+                assert_eq!(command, "npx");
+                assert_eq!(args, &vec!["@scope/agent@1.0.0".to_string(), "--flag".to_string()]);
+            }
+            LaunchStrategy::NativeCli { .. } => panic!("registry entries use ACP"),
+        }
+        assert_eq!(entries[1].provider_id.0, "bin-agent");
+        match &entries[1].launch {
+            LaunchStrategy::Acp { command, args, .. } => {
+                assert_eq!(command, "bin-agent");
+                assert!(args.is_empty());
+            }
+            LaunchStrategy::NativeCli { .. } => panic!("registry entries use ACP"),
+        }
+    }
+
+    #[test]
     fn registry_entry_from_spec_maps_acp_registration() {
         let spec = AcpAgentSpec::new("claude-acp", "npx")
             .with_argv(vec!["@anthropic/claude-acp".to_string()]);
@@ -1603,7 +1892,7 @@ enabled = true
         assert_eq!(entry.protocol_kind, ProtocolKind::Acp);
         assert_eq!(entry.source, DiscoverySource::AcpRegistry);
         assert_eq!(entry.trust, TrustLevel::Registry);
-        assert!(entry.capabilities.set_mode);
+        assert!(!entry.capabilities.set_mode);
         assert!(!entry.health.available);
         match entry.launch {
             LaunchStrategy::Acp { command, args, .. } => {
@@ -1667,7 +1956,7 @@ enabled = true
 
         let omp = by_id("omp");
         assert_eq!(omp.protocol_kind, ProtocolKind::Acp);
-        assert!(omp.capabilities.set_mode);
+        assert!(!omp.capabilities.set_mode);
         match &omp.launch {
             LaunchStrategy::Acp { command, args, .. } => {
                 assert_eq!(command, &std::fs::canonicalize(&omp_stub).expect("canonical"));
