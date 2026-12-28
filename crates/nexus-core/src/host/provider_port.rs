@@ -335,8 +335,8 @@ mod tests {
     use crate::host::discovery::ProviderCatalog;
     use crate::host::types::{
         AgentHostConfig, CapabilityDescriptor, DiscoverySource, FinishReason, HostContentBlock,
-        HostHealth, HostResult, HostSession, LaunchStrategy, OperationFinishedEvent, ProtocolKind,
-        ProviderCatalogEntry, SessionOwner, SessionState, TextDeltaEvent, TrustLevel,
+        HostError, HostHealth, HostResult, HostSession, LaunchStrategy, OperationFinishedEvent,
+        ProtocolKind, ProviderCatalogEntry, SessionOwner, SessionState, TextDeltaEvent, TrustLevel,
     };
     use crate::host::HostRuntime;
     use nexus_contracts::generated::core::provider_event_batch::{
@@ -412,6 +412,17 @@ mod tests {
             session_id: HostSessionId,
             op: HostOperation,
         ) -> HostResult<HostEventStream> {
+            if !self
+                .sessions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .any(|session| session.id == session_id)
+            {
+                return Err(HostError::internal(format!(
+                    "no provider mapped for session {session_id}"
+                )));
+            }
             let op_id = match &op {
                 HostOperation::Prompt { op_id, .. } | HostOperation::SetModel { op_id, .. } => {
                     op_id.clone()
@@ -644,6 +655,41 @@ mod tests {
             1,
             "exactly one terminal event: {:?}",
             batch.events
+        );
+    }
+
+    #[tokio::test]
+    async fn execute_with_unknown_session_reports_base_no_provider_mapped() {
+        let runtime = Arc::new(FakeRuntime::new());
+        let port = port(runtime);
+        let session_id = Uuid::new_v4();
+        let payload = serde_json::to_value(HostOperation::Prompt {
+            op_id: HostOperationId::new(),
+            content: vec![HostContentBlock::Text {
+                text: "probe".to_string(),
+            }],
+            permission_scope: None,
+        })
+        .expect("prompt payload")
+        .as_object()
+        .expect("payload object")
+        .clone();
+        let err = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Execute,
+                operation_id: None,
+                payload,
+                request_id: "r-exec-unknown".to_string(),
+                session_id: Some(session_id.to_string()),
+            })
+            .await
+            .expect_err("unknown session must fail");
+        assert_eq!(err.code, CoreErrorCode::Internal);
+        assert_eq!(err.http_status, Some(500));
+        assert_eq!(
+            err.message,
+            format!("internal host error: no provider mapped for session {session_id}")
         );
     }
 

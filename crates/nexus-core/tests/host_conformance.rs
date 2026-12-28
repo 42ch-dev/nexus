@@ -394,6 +394,33 @@ async fn scripted_host_runtime_stream_conforms() {
     );
 }
 
+/// Unknown/original session id: the real runtime reports the Base
+/// `no provider mapped for session <uuid>` internal error.
+#[tokio::test]
+async fn unknown_session_execute_reports_no_provider_mapped() {
+    let (_tmp, runtime, _root) = open_runtime(Scenario::Happy);
+    let session_id = HostSessionId::new();
+    let err = runtime
+        .exec(
+            session_id.clone(),
+            HostOperation::Prompt {
+                op_id: HostOperationId::new(),
+                content: vec![HostContentBlock::Text {
+                    text: "hello".to_string(),
+                }],
+                permission_scope: None,
+            },
+        )
+        .await
+        .err()
+        .expect("unknown session must fail");
+    assert!(
+        err.to_string()
+            .contains(&format!("no provider mapped for session {session_id}")),
+        "unexpected error: {err}"
+    );
+}
+
 /// Base claude/codex/dsh mid-stream tool-call scenarios.
 #[tokio::test]
 async fn scripted_mid_stream_tool_call_maps_tool_events_and_conforms() {

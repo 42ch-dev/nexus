@@ -637,10 +637,9 @@ impl HubRuntime {
         let mut state = self.lock_state();
         let max_ops = self.config.max_ops_per_session;
         let session = {
-            let entry = state
-                .entries
-                .get_mut(session_id)
-                .ok_or_else(|| HostError::internal(format!("unknown session {session_id}")))?;
+            let entry = state.entries.get_mut(session_id).ok_or_else(|| {
+                HostError::internal(format!("no provider mapped for session {session_id}"))
+            })?;
             if entry.closing {
                 return Err(HostError::policy_denied(format!(
                     "session {session_id} is closing"
@@ -673,7 +672,9 @@ impl HubRuntime {
             .entries
             .get(session_id)
             .map(|entry| Arc::clone(&entry.session))
-            .ok_or_else(|| HostError::internal(format!("unknown session {session_id}")))
+            .ok_or_else(|| {
+                HostError::internal(format!("no provider mapped for session {session_id}"))
+            })
     }
 
     /// Request cancellation of the session's active turn through `agents-hub`.
@@ -727,10 +728,9 @@ impl HubRuntime {
     ) -> HostResult<CleanupResult> {
         let mut rx = {
             let mut state = self.lock_state();
-            let entry = state
-                .entries
-                .get_mut(session_id)
-                .ok_or_else(|| HostError::internal(format!("unknown session {session_id}")))?;
+            let entry = state.entries.get_mut(session_id).ok_or_else(|| {
+                HostError::internal(format!("no provider mapped for session {session_id}"))
+            })?;
             entry.closing = true;
             let rx = if let Some(rx) = entry.close.as_ref() {
                 rx.clone()

@@ -86,7 +86,7 @@ Multica / OpenDesign are reference architectures only, not runtime dependencies.
 
 **Turn lifecycle:** `HostFacade`-equivalent calls in the wiring use `agents-hub` session/turn/cancel/close operations and map results to the retained wire events. Cancellation requests the provider's supported primitive, then waits boundedly for owned cleanup. Dropping a future or deleting a session-map entry is not teardown. Unconfirmed cleanup remains visibly interrupted/retained; direct-child exit does not establish a process-tree or restart no-leak guarantee. Host owns transport handles and process identity; the daemon does not implement a second SDK client.
 
-Nexus remains ACP Client and the host is not an ACP Server. CLI-only `nexus42 acp run` remains separate from workflow execution and recovery.
+Nexus remains ACP Client and the host is not an ACP Server. CLI-only `nexus42 acp run` is a standalone CLI ACP runner separate from daemon/workflow host execution and recovery and is not a host driver; daemon and JS host operations are served only by the `nexus-core` host over `agents-hub`.
 
 **Runtime rule:** the serving host (`apps/nexus-service` over `nexus-core` / `nexus-core-node`) depends only on retained host contracts, never on provider-specific crates or direct third-party SDKs.
 
