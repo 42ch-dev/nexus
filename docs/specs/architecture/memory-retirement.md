@@ -1,4 +1,4 @@
-# Memory Retirement — Surface Inventory and Placeholder Contract
+# Memory Retirement — Retired Surface Inventory and Placeholder Record
 
 ## Scope
 
@@ -6,14 +6,14 @@ The memory surfaces Nexus owns today — the provider crate, `nexus-creator-memo
 
 ## Current state
 
-> **Status:** Active inventory, revised for plan `memory-mindcore-0.4`: S2, S4 and S5a have landed, S3 was skipped and Q1 retired, so S4 was the entry stage and the placeholder was never implemented. S5b drops only the ten retired tables and keeps the ten MindCore shared tables. All six surface kinds are inventoried below with a reproducible count.
+> **Status:** Active inventory, revised for plan `memory-mindcore-0.4`: S2, S4, S5a and S5b have landed, S3 was skipped and Q1 retired, so S4 was the entry stage and the placeholder was never implemented. S5b dropped only the ten retired tables and kept the ten MindCore shared tables. All six surface kinds are inventoried below with a reproducible count.
 > **Document class:** Master
 > **Scope:** The Nexus-owned memory surface, its consumer counts, the retirement stages and the placeholder contract that a future stage may use to replace memory semantics.
 > **Related:** [Spoke Memory Provider Binding](spoke-memory-provider-binding.md), [Rust Core Service Boundary](rust-core-service-boundary.md), [Daemon API Consumers](../contracts/daemon-api-consumers.md), [Local DB Schema](../runtime/local-db-schema.md), [Embedding Readiness](../runtime/embedding-readiness.md).
 
-Nexus owns memory semantics at three layers that move in one direction. `crates/nexus-memory-provider` implements a durable SPOKE provider and carries no product *runtime* dependency, but it has exactly one production consumer: `crates/nexus-core` opens `LocalMemoryProvider` from `CoreService::pin_memory_provider`, so the crate stays declared until the core stops selecting it. `crates/nexus-creator-memory` is the product-facing pipeline with five product dependents. `crates/nexus-core/src/memory.rs` holds the adapter that turns provider records into memory fragments, and `crates/nexus-core/src/memory_binding.rs` pins one binding per service open. The released MindCore crates are declared only by `crates/nexus-creator-memory/Cargo.toml`, and `MindcoreMemoryPort` is the port this page paved; the direction it serves is recorded in `.agents/adr/proposed/architecture/2026-12-14-memory-retirement-before-mindcore.md`.
+Nexus owns memory semantics at three layers that move in one direction. `crates/nexus-memory-provider` implements a durable SPOKE provider and carries no product *runtime* dependency, but it has exactly one production consumer: `crates/nexus-core` opens `LocalMemoryProvider` from `CoreService::pin_memory_provider`, so the crate stays declared until the core stops selecting it. `crates/nexus-creator-memory` is the product-facing pipeline with five product dependents. `crates/nexus-core/src/memory.rs` holds the adapter that turns provider records into memory fragments, and `crates/nexus-core/src/memory_binding.rs` pins one binding per service open. The released MindCore crates are declared only by `crates/nexus-creator-memory/Cargo.toml`, and `MindcoreMemoryPort` is the port this page paved; the direction it serves is recorded in `.agents/adr/implemented/architecture/2026-12-14-memory-retirement-before-mindcore.md`.
 
-The six kinds and their totals: five crates or modules, 39 schema files (38 under `schemas/daemon-api/`, one domain schema), 17 route rows reached from 16 web call sites, 20 live tables, one UI route with seven query hooks, and 27 CLI subcommands across three enum blocks. Each total comes from the command printed beside it in `## Surface inventory`; a number the command does not print is stale.
+The six kinds and their totals: five crates or modules, 39 schema files (38 under `schemas/daemon-api/`, one domain schema), 17 route rows reached from 16 web call sites, 10 live memory tables, one UI route with seven query hooks, and 27 CLI subcommands across three enum blocks. Each total comes from the command printed beside it in `## Surface inventory`; a number the command does not print is stale.
 
 ## Invariants
 
@@ -34,7 +34,7 @@ The six kinds and their totals: five crates or modules, 39 schema files (38 unde
 - `crates/nexus-local-db/migrations/` — the memory tables; `crates/nexus-local-db/src/` — their local consumers; `crates/nexus-local-db/tests/migrations_apply.rs` — the expected-table list.
 - `apps/web/src/App.tsx`, `apps/web/src/pages/memory-page.tsx`, `apps/web/src/components/memory/`, `apps/web/src/api/queries.ts`, `apps/web/src/lib/nexus/browser-client.ts` — the web surface.
 - `apps/nexus42/src/commands/creator/{memory,character,soul}.rs` — the CLI families; `apps/nexus42/tests/creator_memory_remote.rs` — the pinned-provider CLI cohort; root `Cargo.toml` — the workspace member list; `.github/workflows/ci.yml` — the package selectors and the memory-remote job.
-- `.agents/adr/proposed/architecture/2026-12-14-memory-retirement-before-mindcore.md` — the direction record; `tooling/check-docs-specs.py` — the corpus guard.
+- `.agents/adr/implemented/architecture/2026-12-14-memory-retirement-before-mindcore.md` — the direction record; `tooling/check-docs-specs.py` — the corpus guard.
 
 ## Change obligations
 
@@ -181,43 +181,40 @@ The three columns mean: `names` is every line mentioning the name outside the mi
 
 | Table | Cohort | Local references | All consumers (n/r/w) | Runtime only (n/r/w) | Drops in |
 |---|---|---|---|---|---|
-| `memory_fragments` | Creator | none | 11/6/2 | 0/0/0 | S5b |
-| `memory_pending_review` | Creator | none | 8/5/1 | 0/0/0 | S5b |
-| `memory_soul_narratives` | Creator | none | 1/0/0 | 0/0/0 | S5b |
-| `soul_meta` | Creator | none | 3/0/0 | 0/0/0 | S5b |
-| `character_memory_fragments` | Character | none | 5/4/0 | 0/0/0 | S5b |
-| `character_memory_pending_review` | Character | none | 12/7/4 | 0/0/0 | S5b |
-| `character_soul_narratives` | Character | none | 0/0/0 | 0/0/0 | S5b |
-| `character_soul_meta` | Character | none | 0/0/0 | 0/0/0 | S5b |
-| `memory_candidates` | MindCore shared | none | 22/16/0 | 0/0/0 | kept in S5b |
-| `memory_records` | MindCore shared | none | 15/8/6 | 0/0/0 | kept in S5b |
-| `memory_spaces` | MindCore shared | none | 2/1/0 | 0/0/0 | kept in S5b |
-| `memory_subjects` | MindCore shared | none | 1/0/0 | 0/0/0 | kept in S5b |
-| `memory_grants` | MindCore shared | none | 1/0/0 | 0/0/0 | kept in S5b |
-| `memory_receipts` | MindCore shared | none | 1/0/0 | 0/0/0 | kept in S5b |
-| `memory_profiles` | MindCore shared | none | 7/3/3 | 0/0/0 | kept in S5b |
-| `memory_provider_meta` | MindCore shared | none | 1/0/0 | 0/0/0 | kept in S5b |
-| `memory_journal` | MindCore shared | none | 3/2/0 | 0/0/0 | kept in S5b |
-| `memory_reflections` | MindCore shared | none | 1/0/0 | 0/0/0 | kept in S5b |
-| `remote_binding_memory_admissions` | binding metadata | none | 4/0/3 | 0/0/0 | S5b |
-| `remote_binding_memory_objects` | binding metadata | none | 3/0/3 | 0/0/0 | S5b |
+| `memory_candidates` | MindCore shared | none | 22/16/0 | 0/0/0 | kept |
+| `memory_records` | MindCore shared | none | 15/8/6 | 0/0/0 | kept |
+| `memory_spaces` | MindCore shared | none | 2/1/0 | 0/0/0 | kept |
+| `memory_subjects` | MindCore shared | none | 1/0/0 | 0/0/0 | kept |
+| `memory_grants` | MindCore shared | none | 1/0/0 | 0/0/0 | kept |
+| `memory_receipts` | MindCore shared | none | 1/0/0 | 0/0/0 | kept |
+| `memory_profiles` | MindCore shared | none | 7/3/3 | 0/0/0 | kept |
+| `memory_provider_meta` | MindCore shared | none | 1/0/0 | 0/0/0 | kept |
+| `memory_journal` | MindCore shared | none | 3/2/0 | 0/0/0 | kept |
+| `memory_reflections` | MindCore shared | none | 1/0/0 | 0/0/0 | kept |
 
-The 20 live tables split into two cohorts with different fates. The ten retired tables drop in S5b: the eight Creator and Character tables (`memory_fragments`, `memory_pending_review`, `memory_soul_narratives`, `soul_meta`, `character_memory_fragments`, `character_memory_pending_review`, `character_soul_narratives`, `character_soul_meta`) and the two binding-metadata tables (`remote_binding_memory_admissions`, `remote_binding_memory_objects`). The ten MindCore shared tables stay: `memory_spaces`, `memory_subjects`, `memory_grants`, `memory_candidates`, `memory_records`, `memory_profiles`, `memory_receipts`, `memory_provider_meta`, `memory_journal` and `memory_reflections` are read and written at runtime by `mindcore-sqlite`'s `SqliteMemoryRepository` through `MindcoreMemoryPort`, so no Nexus scan can ever read zero for them and the drop gate applies only to the ten retired names.
+The ten retired tables dropped in S5b: the eight Creator and Character tables (`memory_fragments`, `memory_pending_review`, `memory_soul_narratives`, `soul_meta`, `character_memory_fragments`, `character_memory_pending_review`, `character_soul_narratives`, `character_soul_meta`) and the two binding-metadata tables (`remote_binding_memory_admissions`, `remote_binding_memory_objects`), with their guard and outbox trigger families. The ten MindCore shared tables remain, listed above: `mindcore-sqlite`'s `SqliteMemoryRepository` reads and writes them at runtime through `MindcoreMemoryPort`, so no Nexus scan can ever read zero for them and the drop gate applies only to the ten retired names.
 
-The command prints 22 distinct `CREATE` names and 20 live ones: the two excluded names are rebuild artifacts, not tables — `memory_soul_narratives_new` is the temp table two column-list-copy migrations create and drop, and `memory_receipts_tombstone` is the source table of the receipt rebuild. Its second block prints the reference split as numbers, not labels: 0 tables have a reference inside `crates/nexus-local-db/src` and 20 have none.
+The command prints 22 distinct `CREATE` names and 20 created live ones: the two excluded names are rebuild artifacts, not tables — `memory_soul_narratives_new` is the temp table two column-list-copy migrations create and drop, and `memory_receipts_tombstone` is the source table of the receipt rebuild. Ten of those 20 dropped in S5b and the table above lists the ten that remain. Its second block prints the reference split as numbers, not labels: 0 tables have a reference inside `crates/nexus-local-db/src` and 20 have none.
 
-S5a removed every runtime consumer: the retired local-db DAOs, the `creators.rs` retained-list entries, the binding-removal memory probes and the remote binding-metadata SQL. The remaining `All consumers` counts are schema assertions and test fixtures, which gate B keeps until S5b rewrites the two assertion fixtures in the same change as the drops.
+S5a removed every runtime consumer: the retired local-db DAOs, the `creators.rs` retained-list entries, the binding-removal memory probes and the remote binding-metadata SQL. S5b rewrote the two schema-assertion fixtures and dropped the ten retired tables in the same change.
 
-Gate A is the runtime gate. It excludes the migrations, the schema-version log and every test tree, because a test that asserts a table exists is schema evidence, not a consumer: the two assertion fixtures (`crates/nexus-local-db/tests/migrations_apply.rs`, `crates/nexus-local-db/tests/versions_roundtrip.rs`) and the behaviour tests that drive the retired DAOs must survive S5a. It exits non-zero while any name still has a runtime consumer.
+Gate A is the runtime gate. It excludes the migrations, the schema-version log and every test tree, because a test that asserts a table exists is schema evidence, not a consumer: the two assertion fixtures (`crates/nexus-local-db/tests/migrations_apply.rs`, `crates/nexus-local-db/tests/versions_roundtrip.rs`) and the behaviour tests that drive the retired DAOs must survive S5a. Both gates scan the ten retired table names only — the ten kept MindCore shared tables are legitimately referenced and are not gate targets. It exits non-zero while any retired name still has a runtime consumer.
 
 ```bash
-all=$(grep -rhoE 'CREATE TABLE (IF NOT EXISTS )?[a-z_]+' crates/nexus-local-db/migrations \
-  | sed -E 's/CREATE TABLE (IF NOT EXISTS )?//' | sort -u | grep -iE 'memory|soul|review')
-live=$(printf '%s\n' "$all" | grep -viE '(_new|_tombstone)$')
+retired='memory_fragments
+memory_pending_review
+memory_soul_narratives
+soul_meta
+character_memory_fragments
+character_memory_pending_review
+character_soul_narratives
+character_soul_meta
+remote_binding_memory_admissions
+remote_binding_memory_objects'
 WRITE='(INSERT[[:space:]]+INTO|UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+'
 EXCL_A=(':!crates/nexus-local-db/migrations' ':!crates/nexus-local-db/src/version.rs' ':!**/tests/**')
 fail=0
-for t in $live; do
+for t in $retired; do
   n=$(git grep -hE "(^|[^a-z_])$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" | wc -l)
   w=$(git grep -hE "$WRITE$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" | wc -l)
   r=$(git grep -hE "(FROM|JOIN)[[:space:]]+$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" \
@@ -229,16 +226,23 @@ printf 'runtime gate: %s\n' "$([ "$fail" -eq 0 ] && echo pass || echo FAIL)"
 exit "$fail"
 ```
 
-Gate B is the same scan with the test trees included, so it also covers the schema-assertion fixtures. It is S5b's pre-drop check and its exit, and both runs come after S5b has rewritten those two fixtures in the same change: the run before the rewrite would fail on an assertion the rewrite is about to change and therefore proves nothing, and the run after the rewrite is what admits the migration.
+Gate B is the same scan with the test trees included, so it also covers the schema-assertion fixtures. It scans the ten retired table names only. It is S5b's pre-drop check and its exit, and both runs come after S5b has rewritten those two fixtures in the same change: the run before the rewrite would fail on an assertion the rewrite is about to change and therefore proves nothing, and the run after the rewrite is what admits the migration.
 
 ```bash
-all=$(grep -rhoE 'CREATE TABLE (IF NOT EXISTS )?[a-z_]+' crates/nexus-local-db/migrations \
-  | sed -E 's/CREATE TABLE (IF NOT EXISTS )?//' | sort -u | grep -iE 'memory|soul|review')
-live=$(printf '%s\n' "$all" | grep -viE '(_new|_tombstone)$')
+retired='memory_fragments
+memory_pending_review
+memory_soul_narratives
+soul_meta
+character_memory_fragments
+character_memory_pending_review
+character_soul_narratives
+character_soul_meta
+remote_binding_memory_admissions
+remote_binding_memory_objects'
 WRITE='(INSERT[[:space:]]+INTO|UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+'
 EXCL_B=(':!crates/nexus-local-db/migrations' ':!crates/nexus-local-db/src/version.rs')
 fail=0
-for t in $live; do
+for t in $retired; do
   n=$(git grep -hE "(^|[^a-z_])$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_B[@]}" | wc -l)
   w=$(git grep -hE "$WRITE$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_B[@]}" | wc -l)
   r=$(git grep -hE "(FROM|JOIN)[[:space:]]+$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_B[@]}" \
@@ -250,11 +254,11 @@ printf 'full gate: %s\n' "$([ "$fail" -eq 0 ] && echo pass || echo FAIL)"
 exit "$fail"
 ```
 
-Gate A exits 0 on this tree: S5a removed the runtime code named in the `names` column, including the `creators.rs` retained-list entry that read `soul_meta` dynamically. Gate B still exits 1 until S5b rewrites the two assertion fixtures in that same change: the pre-drop check is the post-rewrite run, never the pre-rewrite one.
+Gate A exits 0 on this tree: S5a removed the runtime code named in the `names` column, including the `creators.rs` retained-list entry that read `soul_meta` dynamically. Gate B exits 0 after S5b rewrote the two assertion fixtures and dropped the ten retired tables in the same change: the pre-drop check is the post-rewrite run, never the pre-rewrite one.
 
 Both gates are repo-only scans: their `git grep` reaches `crates/` and `apps/` in this repository and nothing else. SQL inside a dependency crate is invisible to them — `mindcore-sqlite`'s `SqliteMemoryRepository` reads and writes the ten shared tables from outside the tree, and no gate run can see it. For the ten retired names that blind spot is empty, because no dependency names them; for the ten shared tables it is the reason a zero from either gate would be a false reading, and why they are kept rather than dropped. The gates admit the drop of the ten retired names only; they say nothing about the shared ten.
 
-No table is dropped before S5b. The eight Creator and Character tables lose their writers in S4 (the port) and their last runtime references in S5a. Six of them were read by the provider's legacy bridge — `memory_fragments`, `character_memory_fragments`, `memory_soul_narratives`, `character_soul_narratives`, `memory_pending_review`, `character_memory_pending_review`. S5a removed those last references: `pending_review_refusal` now answers `NotFound` only, and the Character narrative cache lives in the bearer's `soul_narrative` profile document through the port, so promotion updates that profile instead of deleting legacy rows. The two binding-metadata tables follow the same gate and drop with the eight in S5b; the ten MindCore shared tables stay.
+No table was dropped before S5b. The eight Creator and Character tables lost their writers in S4 (the port) and their last runtime references in S5a. Six of them were read by the provider's legacy bridge — `memory_fragments`, `character_memory_fragments`, `memory_soul_narratives`, `character_soul_narratives`, `memory_pending_review`, `character_memory_pending_review`. S5a removed those last references: `pending_review_refusal` now answers `NotFound` only, and the Character narrative cache lives in the bearer's `soul_narrative` profile document through the port, so promotion updates that profile instead of deleting legacy rows. The two binding-metadata tables followed the same gate and dropped with the eight in S5b; the ten MindCore shared tables stay.
 
 ### 5. UI routes
 
@@ -320,7 +324,7 @@ The stages, ordered provider-ward first. S5 lands as two changes — `S5a` remov
 
 | Stage | What moves | Files | Exit | Rollback |
 |---|---|---|---|---|
-| **S1 — record** | No runtime file. The inventory, the stage contract and the direction record land together. | `docs/specs/architecture/memory-retirement.md`, its row in `docs/specs/README.md`, `.agents/adr/proposed/architecture/2026-12-14-memory-retirement-before-mindcore.md` | `git show --stat --format= <s1-commit>` lists exactly those three paths, and `git show --stat --format= <s1-commit> -- '*.rs' '*.ts' '*.tsx' '*.json' '*.yml'` prints nothing, where `<s1-commit>` is the commit that lands S1 and later review commits are not part of the check — a working-tree check is empty once committed, and a range pinned to a review point keeps drifting as the branch advances, so the check names the landing commit instead; `python3 tooling/check-docs-specs.py` exits 0; `mstar-harness lint .agents/adr/proposed/architecture/2026-12-14-memory-retirement-before-mindcore.md --type adr --profile mstar` exits 0 | Delete the two new files and revert the one index row in `docs/specs/README.md`; the README itself stays |
+| **S1 — record** | No runtime file. The inventory, the stage contract and the direction record land together. | `docs/specs/architecture/memory-retirement.md`, its row in `docs/specs/README.md`, `.agents/adr/implemented/architecture/2026-12-14-memory-retirement-before-mindcore.md` | `git show --stat --format= <s1-commit>` lists exactly those three paths, and `git show --stat --format= <s1-commit> -- '*.rs' '*.ts' '*.tsx' '*.json' '*.yml'` prints nothing, where `<s1-commit>` is the commit that lands S1 and later review commits are not part of the check — a working-tree check is empty once committed, and a range pinned to a review point keeps drifting as the branch advances, so the check names the landing commit instead; `python3 tooling/check-docs-specs.py` exits 0; `mstar-harness lint .agents/adr/implemented/architecture/2026-12-14-memory-retirement-before-mindcore.md --type adr --profile mstar` exits 0 | Delete the two new files and revert the one index row in `docs/specs/README.md`; the README itself stays |
 | **S3 — placeholder (skipped)** | Not implemented. MindCore was published on crates.io before this stage started, so the memory line entered S4 directly and Q1 (the placeholder status code) was retired unanswered. No placeholder handler, banner or status code exists. | none | none — `apps/nexus-service/src/memory.ts` holds no placeholder arm | not applicable |
 | **S4 — creator memory as a port** | Turn `nexus-creator-memory` into a port whose implementation is the MindCore-backed adapter, migrate its five product dependents, retire the Creator-side DAOs the port no longer calls, so the routes answer through the port (`MindcoreMemoryPort`) and the page renders its normal sections; this is the entry stage, since S3 was skipped. No table drops. | `crates/nexus-creator-memory/`, the six dependents' call sites, `apps/nexus42/src/commands/creator/`, `crates/nexus-local-db/src/` (the Creator DAOs `memory_fragment.rs`, `pending_review.rs`, `soul_narrative.rs` and their callers), `apps/nexus-service/src/memory.ts`, `apps/web/src/pages/memory-page.tsx`, `apps/web/src/components/memory/` | `git grep -n 'nexus-creator-memory' -- '*Cargo.toml'` lists the five product dependents' manifest edges (`nexus-core`, `nexus-capability`, `nexus-core-node`, `nexus-execution`, `nexus42`; `nexus-memory-provider` was a sixth until S5a and `nexus-orchestration` has no edge), so the port keeps its import path; each dependent's tests pass; a `curl` gets a real memory body on one Creator-scoped and one Character-scoped route and the page renders its sections; gate A still returns 1 with all eight Creator and Character names nonzero, for mixed reasons — six keep the provider's legacy-bridge reads, the core adapter also touches two of those six with one statement each (the `SELECT` in `pending_review_refusal`, the `DELETE` in `invalidate_character_soul_narratives`), `character_soul_meta` keeps its DAO, and `soul_meta` is read only through the `creators.rs` retained-table loop, so no literal read is claimed for it. That is why no drop is in this stage | Revert the port, the dependents' call sites, the retired DAOs and the service/web change together; the tables are untouched, so the previous state is code-only |
 | **S5a — core semantics** | Remove provider selection and the adapter from `nexus-core`, delete `nexus-memory-provider` with every manifest, workspace, lockfile, test and CI edge it still has, and remove the last runtime code that names a memory table (the provider's legacy bridge, the local-db binding-metadata SQL and the `creators.rs` retained-list entries). No table drops, and the ADR stays `proposed/`. | `crates/nexus-core/src/memory_selection.rs`, `memory_binding.rs`, `service.rs`, `memory.rs`, `home.rs`, `crates/nexus-core/Cargo.toml` (the `nexus-memory-provider` dependency and the `"nexus-memory-provider/test-hooks"` feature), `crates/nexus-memory-provider/`, root `Cargo.toml` (the `crates/nexus-memory-provider` member), `apps/nexus42/Cargo.toml` (the dev-dependency and the `memory-remote` wiring), `apps/nexus42/tests/creator_memory_remote.rs` (the remaining local arm: the whole target), `apps/nexus42/src/commands/creator/memory.rs` (`migrate-legacy` and `provider`), `crates/nexus-local-db/src/actor_world_binding.rs` (the binding-metadata SQL) and `crates/nexus-local-db/src/creators.rs` (the retired names in `CREATOR_RETAINED_TABLES`, `soul_meta` included), `Cargo.lock`, `.github/workflows/ci.yml` (the `memory-remote` job and its remaining steps) | `git grep -n 'MemoryProviderSelection' -- 'crates/nexus-core/src'` returns nothing; `git grep -n 'nexus-memory-provider' -- '*Cargo.toml'` returns nothing, root `Cargo.toml` included; `cargo metadata --no-deps --format-version 1` lists neither deleted crate; **gate A exits 0** for all 20 names; `cargo check --workspace` and `cargo test -p nexus-local-db` pass; the ADR is still in `proposed/` | Restore the modules and the re-export, the crate and its root `Cargo.toml` membership, the `nexus-core/Cargo.toml` dependency and feature, the `nexus42` dependency edges, the removed test target and commands, the `actor_world_binding.rs` binding SQL, the `creators.rs` retained names, `Cargo.lock` and the CI selectors and steps; the database is untouched, so the previous state is code-only |
