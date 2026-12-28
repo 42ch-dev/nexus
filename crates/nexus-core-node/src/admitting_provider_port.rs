@@ -1047,6 +1047,19 @@ mod tests {
             Ok(self.catalog.clone())
         }
 
+        async fn probe_provider(
+            &self,
+            provider_id: nexus_core::host::types::ProviderId,
+            _request: nexus_core::host::types::ProbeRequest,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::ProviderHealth> {
+            self.catalog
+                .find(&provider_id)
+                .map(|entry| entry.health.clone())
+                .ok_or_else(|| {
+                    HostError::provider_unavailable(provider_id, "provider not registered")
+                })
+        }
+
         fn subscribe_events(
             &self,
             _session_id: nexus_core::host::types::HostSessionId,

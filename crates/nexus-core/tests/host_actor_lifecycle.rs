@@ -42,9 +42,9 @@ use nexus_core::host::types::{
     AgentHostConfig, CapabilityDescriptor, CreateSessionRequest, DiscoverySource, FinishReason,
     HostError, HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
     HostSession, HostSessionId, HostStartConfig, LaunchStrategy, OperationFailedEvent,
-    OperationFinishedEvent, ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId,
-    SessionOwner, SessionState, SessionStopReason, SessionStoppedEvent, StatusEvent, StatusLevel,
-    TimeoutConfig, TrustLevel,
+    OperationFinishedEvent, ProbeRequest, ProtocolKind, ProviderCatalogEntry, ProviderHealth,
+    ProviderId, SessionOwner, SessionState, SessionStopReason, SessionStoppedEvent, StatusEvent,
+    StatusLevel, TimeoutConfig, TrustLevel,
 };
 use nexus_core::host::{HostRuntime, HostRuntimeSlot, ProviderEventReader};
 use nexus_core::{
@@ -2451,6 +2451,25 @@ impl HostRuntime for ControlProvider {
                     message: Some("control fixture".to_string()),
                 },
             }],
+        })
+    }
+
+    async fn probe_provider(
+        &self,
+        provider_id: ProviderId,
+        _request: ProbeRequest,
+    ) -> HostResult<ProviderHealth> {
+        if provider_id != Self::provider_id() {
+            return Err(HostError::provider_unavailable(
+                provider_id,
+                "provider not registered",
+            ));
+        }
+        Ok(ProviderHealth {
+            provider_id,
+            available: true,
+            latency_ms: None,
+            message: Some("control fixture".to_string()),
         })
     }
 

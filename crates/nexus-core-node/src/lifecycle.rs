@@ -16,7 +16,7 @@ use nexus_core::host::discovery::{
 use nexus_core::host::types::{
     AgentHostConfig, HostError, HostStartConfig, ProviderCatalogEntry, SessionOwner,
 };
-use nexus_core::host::{start_host_runtime, HostRuntime, HostRuntimeSlot};
+use nexus_core::host::{start_host_runtime, HostProviderPort, HostRuntime, HostRuntimeSlot};
 use nexus_core::{CoreAccess, CoreError, CoreOpenOptions, CoreService, HostHandle};
 use nexus_home_layout::active_context::{
     try_resolve_state_db_path, try_resolve_state_db_path_read_only, CliConfigSnapshot,
@@ -130,39 +130,6 @@ async fn pending_lifecycle_snapshot(runtime: &dyn HostRuntime) -> Vec<String> {
         }
     }
     pending
-}
-
-/// Provider port used when no JS provider callbacks were installed: native
-/// providers are driven by the agents-hub Host runtime, not the provider-only
-/// lane.
-struct UnavailableProviderPort;
-
-fn unavailable_provider_port_error() -> nexus_contracts::CoreError {
-    nexus_contracts::CoreError {
-        code: nexus_contracts::CoreErrorCode::NotSupported,
-        message: "provider port unavailable without JS provider callbacks".into(),
-        details: Default::default(),
-        http_status: Some(400),
-    }
-}
-
-#[async_trait::async_trait]
-impl ProviderPort for UnavailableProviderPort {
-    async fn call(
-        &self,
-        _request: nexus_contracts::ProviderCall,
-    ) -> nexus_provider_ports::ProviderResult<nexus_contracts::ProviderReply> {
-        Err(unavailable_provider_port_error())
-    }
-
-    async fn next(
-        &self,
-        _operation_id: String,
-        _max_events: u32,
-        _max_bytes: u32,
-    ) -> nexus_provider_ports::ProviderResult<nexus_contracts::ProviderEventBatch> {
-        Err(unavailable_provider_port_error())
-    }
 }
 
 async fn abort_opening(
@@ -1082,7 +1049,7 @@ async fn publish_full_core(
             state.clone(),
         ))
     } else {
-        Arc::new(UnavailableProviderPort)
+        Arc::new(HostProviderPort::new(runtime_slot.clone()))
     };
 
     let core = Arc::new(core);
@@ -2575,25 +2542,75 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unavailable_provider_port_refuses_the_provider_only_lane() {
+    async fn no_js_open_composes_the_runtime_backed_provider_port() {
+        use crate::wire_fixture::seed_wire_home;
         use nexus_contracts::provider_call::ProviderCallMethod;
+        use nexus_contracts::{CoreErrorCode, ProviderCall};
+        use tempfile::tempdir;
 
-        let port = UnavailableProviderPort;
-        let request = nexus_contracts::ProviderCall {
-            deadline_ms: 1_000,
-            method: ProviderCallMethod::Probe,
-            operation_id: None,
-            payload: Default::default(),
-            request_id: "r1".to_string(),
-            session_id: None,
-        };
-        let err = port.call(request).await.expect_err("no JS callbacks");
-        assert_eq!(err.code, nexus_contracts::CoreErrorCode::NotSupported);
-        let err = port
-            .next("op-1".to_string(), 1, 1)
+        let _seams = forcing::seam_lock::acquire().await;
+        let dir = tempdir().expect("tempdir");
+        seed_wire_home(dir.path()).await;
+        let state = Arc::new(EnvState::new());
+        open_seeded(&state, dir.path(), None)
             .await
-            .expect_err("no JS callbacks");
-        assert_eq!(err.code, nexus_contracts::CoreErrorCode::NotSupported);
+            .expect("open without JS callbacks");
+        let port = state
+            .provider_port
+            .lock()
+            .expect("port")
+            .clone()
+            .expect("the no-JS open installs a provider port");
+
+        let mut probe_payload = serde_json::Map::new();
+        probe_payload.insert(
+            "provider_id".into(),
+            serde_json::Value::String("missing-provider".into()),
+        );
+        let err = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Probe,
+                operation_id: None,
+                payload: probe_payload,
+                request_id: "r-probe".to_string(),
+                session_id: None,
+            })
+            .await
+            .expect_err("an unknown provider is NotFound, not not_supported");
+        assert_eq!(err.code, CoreErrorCode::NotFound);
+        assert_eq!(err.http_status, Some(404));
+        assert_eq!(err.message, "provider missing-provider not registered");
+
+        let session_id = uuid::Uuid::new_v4();
+        let err = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Execute,
+                operation_id: None,
+                payload: serde_json::Map::new(),
+                request_id: "r-execute".to_string(),
+                session_id: Some(session_id.to_string()),
+            })
+            .await
+            .expect_err("execute reports the Base internal error");
+        assert_eq!(err.code, CoreErrorCode::Internal);
+        assert_eq!(err.http_status, Some(500));
+        assert_eq!(
+            err.message,
+            format!("internal host error: no provider mapped for session {session_id}")
+        );
+
+        let err = port
+            .next("op-missing".to_string(), 16, 4096)
+            .await
+            .expect_err("unknown operation is NotFound");
+        assert_eq!(err.code, CoreErrorCode::NotFound);
+        assert_eq!(err.http_status, Some(404));
+
+        let closed = close_core(state).await;
+        assert_eq!(closed.state, CoreCloseReportState::Closed);
+        assert!(closed.cleanup_confirmed);
     }
 
     struct FixedHostRuntime {
@@ -2658,6 +2675,19 @@ mod tests {
         ) -> nexus_core::host::types::HostResult<nexus_core::host::discovery::ProviderCatalog>
         {
             Ok(self.catalog.clone())
+        }
+
+        async fn probe_provider(
+            &self,
+            provider_id: nexus_core::host::types::ProviderId,
+            _request: nexus_core::host::types::ProbeRequest,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::ProviderHealth> {
+            self.catalog
+                .find(&provider_id)
+                .map(|entry| entry.health.clone())
+                .ok_or_else(|| {
+                    HostError::provider_unavailable(provider_id, "provider not registered")
+                })
         }
 
         fn subscribe_events(
@@ -2727,8 +2757,9 @@ mod tests {
             }],
         };
         let runtime = Arc::new(FixedHostRuntime { config, catalog });
-        let port: Arc<dyn ProviderPort> = Arc::new(UnavailableProviderPort);
-        let handle = Arc::new(core.attach_host(runtime, port.clone()).expect("attach"));
+        let slot = HostRuntimeSlot::new(runtime);
+        let port: Arc<dyn ProviderPort> = Arc::new(HostProviderPort::new(slot.clone()));
+        let handle = Arc::new(core.attach_host_slot(slot, port.clone()).expect("attach"));
         let state = Arc::new(EnvState::new());
         *state.core.lock().expect("core") = Some(core.clone());
         *state.host.lock().expect("host") = Some(handle);

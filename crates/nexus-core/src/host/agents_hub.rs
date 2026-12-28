@@ -40,7 +40,8 @@ use super::discovery;
 use super::types::{
     AgentHostConfig, CapabilityDescriptor, CreateSessionRequest, HostContentBlock, HostError,
     HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult, HostSession,
-    HostSessionId, McpServerConfig, ProviderCatalogEntry, ProviderId, SessionOwner, SessionState,
+    HostSessionId, McpServerConfig, ProbeRequest, ProviderCatalogEntry, ProviderHealth, ProviderId,
+    SessionOwner, SessionState,
 };
 use super::wire::{WireMapError, WireTurn};
 use super::{HostRuntime, MAX_PENDING_MESSAGES_PER_OP};
@@ -945,6 +946,43 @@ impl HostRuntime for HubRuntime {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone())
+    }
+
+    async fn probe_provider(
+        &self,
+        provider_id: ProviderId,
+        request: ProbeRequest,
+    ) -> HostResult<ProviderHealth> {
+        discovery::validate_probe_owner(&request.owner, self.hub.cwd())?;
+        let runtime = self
+            .runtimes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&provider_id.0)
+            .cloned()
+            .ok_or_else(|| {
+                HostError::provider_unavailable(provider_id.clone(), "provider not registered")
+            })?;
+        let outcome = discovery::probe_runtime(
+            &self.hub,
+            &provider_id,
+            &runtime,
+            SessionProfile::Agentic,
+            None,
+            request.timeout_ms.max(1),
+        )
+        .await;
+        let health = outcome.health;
+        let mut catalog = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = catalog
+            .entries
+            .iter_mut()
+            .find(|entry| entry.provider_id == provider_id)
+        {
+            entry.health = health.clone();
+        }
+        drop(catalog);
+        Ok(health)
     }
 
     fn subscribe_events(

@@ -69,8 +69,8 @@ use nexus_core::host::types::{
     CapabilityDescriptor, CreateSessionRequest, DiscoverySource, FinishReason, HostError,
     HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
     HostSession, HostSessionId, LaunchStrategy, OperationFinishedEvent, OperationStartedEvent,
-    ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId, SessionState, TextDeltaEvent,
-    TimeoutConfig, TrustLevel,
+    ProbeRequest, ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId, SessionState,
+    TextDeltaEvent, TimeoutConfig, TrustLevel,
 };
 use nexus_core::host::HostRuntime;
 use nexus_core::owner::prompt_executor::HostPromptExecutor;
@@ -401,6 +401,25 @@ impl HostRuntime for ParkedHost {
                     message: None,
                 },
             }],
+        })
+    }
+
+    async fn probe_provider(
+        &self,
+        provider_id: ProviderId,
+        _request: ProbeRequest,
+    ) -> HostResult<ProviderHealth> {
+        if provider_id != ProviderId::new(PROVIDER) {
+            return Err(HostError::provider_unavailable(
+                provider_id,
+                "provider not registered",
+            ));
+        }
+        Ok(ProviderHealth {
+            provider_id,
+            available: true,
+            latency_ms: None,
+            message: None,
         })
     }
 

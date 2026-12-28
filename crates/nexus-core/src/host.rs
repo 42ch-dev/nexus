@@ -13,8 +13,11 @@
 
 pub mod agents_hub;
 pub mod discovery;
+pub mod provider_port;
 pub mod types;
 pub mod wire;
+
+pub use provider_port::HostProviderPort;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -41,7 +44,7 @@ use crate::host::types::{
     AgentHostConfig, CreateSessionRequest as HostCreateRequest, HostContentBlock, HostError,
     HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
     HostSession as RegistryHostSession, HostSessionId, HostStartConfig, LaunchStrategy,
-    ProtocolKind, ProviderId, SessionOwner, SessionState,
+    ProbeRequest, ProtocolKind, ProviderHealth, ProviderId, SessionOwner, SessionState,
 };
 use nexus_contracts::core_host_query::{CoreHostQuery, CoreHostQueryFormat, CoreHostQueryQuery};
 use nexus_contracts::core_host_query_response::{
@@ -124,6 +127,14 @@ pub trait HostRuntime: Send + Sync {
 
     /// Provider catalog snapshot.
     async fn provider_catalog(&self) -> HostResult<ProviderCatalog>;
+
+    /// Run a bounded readiness probe for `provider_id` and record its result in
+    /// the provider catalog.
+    async fn probe_provider(
+        &self,
+        provider_id: ProviderId,
+        request: ProbeRequest,
+    ) -> HostResult<ProviderHealth>;
 
     /// Subscribe to retained wire host events.
     fn subscribe_events(
