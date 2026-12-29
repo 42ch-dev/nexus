@@ -35,15 +35,19 @@ expose them as typed functions or traits — `nexus_local_db::works` and
 **In scope:** production Rust source under `crates/*/src` and `apps/*/src`, covering all
 product crates including memory, knowledge and cognition sites.
 
-**Out of scope:** test code and test modules (`crates/*/tests/` and `#[cfg(test)]`
-modules), DDL under `crates/nexus-local-db/migrations/`, generated contracts, and upstream
-dependencies.
+**Out of scope:** test code and `#[cfg(test)]` items — including `#[cfg(test)]` functions
+and out-of-line `#[cfg(test)] mod` files — along with `crates/*/tests/`, DDL under
+`crates/nexus-local-db/migrations/`, generated contracts, and upstream dependencies.
 
 Sites outside the owner crate that still contain `sqlx::query*` today are snapshotted in
 `tooling/sqlx-query-allowlist.tsv`; the snapshot covers the consumer crates
 `nexus-capability`, `nexus-cloud-sync`, `nexus-core`, `nexus-core-node`,
 `nexus-creator-memory`, `nexus-execution`, `nexus-orchestration`,
-`nexus-session-storage`, `nexus-spoke-adapter` and `nexus42`. The guard
+`nexus-session-storage`, `nexus-spoke-adapter` and `apps/nexus42`. Test-support sources
+that live under `src/` without a `#[cfg(test)]` gate — such as
+`crates/nexus-core-node/src/wire_fixture.rs` and the test helpers in
+`apps/nexus42/src/commands/connect/interop.rs` — count as production SQL under the
+path-based scope and are snapshotted rather than migrated in a later batch. The guard
 `bash tooling/check-sqlx-ownership.sh` prints the current per-crate counts; a number the
 command does not print is stale.
 
