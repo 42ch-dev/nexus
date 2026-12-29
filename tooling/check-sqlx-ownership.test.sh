@@ -54,6 +54,7 @@ expect allowed_local_db 0 "SQL ownership guard OK"
 # 2. New plain and turbofish queries outside the owner fail and name the file.
 expect disallowed_query 1 "FAILED: unmatched SQL site: crates/nexus-core/src/new_site.rs"
 expect disallowed_query 1 "2 unmatched SQL site(s)"
+expect disallowed_query 1 "move the query into crates/nexus-local-db behind a typed function or port"
 # 3. New macro queries outside the owner fail and name the file.
 expect disallowed_macro 1 "FAILED: unmatched SQL site: crates/nexus-core/src/new_macro.rs"
 expect disallowed_macro 1 "2 unmatched SQL site(s)"
@@ -68,9 +69,13 @@ expect disallowed_alias_import 1 "FAILED: unmatched SQL site: crates/nexus-core/
 expect disallowed_alias_import 1 "1 unmatched SQL site(s)"
 # 4b. Nested block comments do not mask following production code.
 expect nested_block_comment 1 "FAILED: unmatched SQL site: crates/nexus-core/src/comment.rs"
-# 4c. cfg(test) item bodies and out-of-line test modules are excluded.
+# 4c. cfg(test) item bodies, semicolon items and out-of-line test modules are excluded.
 expect cfg_test_fn 0 "SQL ownership guard OK"
 expect cfg_test_mod_file 0 "SQL ownership guard OK"
+expect cfg_test_semicolon_item 0 "SQL ownership guard OK"
+expect cfg_test_submodule_file 0 "SQL ownership guard OK"
+expect cfg_test_submodule_sibling_scanned 1 "FAILED: unmatched SQL site: crates/nexus-core/src/tests.rs"
+expect cfg_test_submodule_sibling_scanned 1 "1 unmatched SQL site(s)"
 
 # 5. Allowlist semantics via a temp allowlist copy.
 expect allowlist_ok 0 "SQL ownership guard OK" "$ALLOWLISTS/matching.tsv"

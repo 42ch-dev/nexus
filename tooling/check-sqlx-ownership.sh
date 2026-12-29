@@ -6,11 +6,11 @@
 # untracked-not-ignored production Rust source under `crates/*/src/**/*.rs`
 # and `apps/*/src/**/*.rs` for `sqlx::query` and its variants (`query_as`,
 # `query_scalar`, `query_unchecked`, `!` macro and turbofish forms) plus
-# `use sqlx::query…` imports that could alias a call. Every site outside the
-# owner crate needs an exact allowlist row in `tooling/sqlx-query-allowlist.tsv`:
+# `use sqlx::query…` imports that could alias a call. Existing out-of-owner
+# sites are snapshotted in `tooling/sqlx-query-allowlist.tsv`:
 #   path<TAB>symbol<TAB>expected_count<TAB>disposition
-# A new unmatched site, a stale row, a duplicate row or a count mismatch fails.
-# Never a module, line-number or comment waiver.
+# The snapshot only shrinks; a new unmatched site, a stale row, a duplicate row
+# or a count mismatch fails. Never a module, line-number or comment waiver.
 #
 # Classification: one lexer pass per file blanks comments (nested block
 # comments included) and string/char/raw string contents; test-gated item
@@ -24,7 +24,7 @@
 # Usage (from repository root):
 #   bash tooling/check-sqlx-ownership.sh                    # scan the repo
 #   bash tooling/check-sqlx-ownership.sh <path|file.rs>     # scan a fixture
-#   bash tooling/check-sqlx-ownership.sh --print-allowlist  # emit snapshot rows
+#   bash tooling/check-sqlx-ownership.sh --print-allowlist  # snapshot maintenance only
 # Fixture targets resolve allowlist paths against the target directory, so a
 # fixture tree can mirror a crate path. In fixture mode the allowlist starts
 # empty unless SQLX_OWNERSHIP_ALLOWLIST is set. SQLX_OWNERSHIP_ALLOWLIST
@@ -512,7 +512,12 @@ def test_module_spans(rel, masked):
                 i = end + 1
                 continue
             # Semicolon-terminated item (`use`, unit `struct`, trait method
-            # declaration): no body to delimit, production below stays visible.
+            # declaration): mask the attribute and item lines; production
+            # below stays visible.
+            if delim == "semi":
+                skip.update(range(i, open_line + 1))
+                i = open_line + 1
+                continue
             i += 1
             continue
         if OPAQUE_RE.match(item):
@@ -613,14 +618,19 @@ def main(argv):
     owner_count = 0
     crate_counts = {}
 
-    # Out-of-line `#[cfg(test)] mod <name>;` declarations exclude the sibling
-    # `<dir>/<name>.rs` or `<dir>/<name>/mod.rs` file from the production scan.
+    # Out-of-line `#[cfg(test)] mod <name>;` declarations exclude the resolved
+    # module file from the production scan: `<dir>/<name>.rs` or
+    # `<dir>/<name>/mod.rs` for root/`mod.rs` declarers, and
+    # `<dir>/<stem>/<name>.rs` or `<dir>/<stem>/<name>/mod.rs` otherwise.
     scanned = []
     excluded = set()
     for path, base in targets:
         lines, masked, rel, skip, test_mods = read_masked(path, base)
         scanned.append((path, lines, masked, rel, skip))
         directory = os.path.dirname(path)
+        stem = os.path.splitext(os.path.basename(path))[0]
+        if stem not in ("lib", "main", "mod"):
+            directory = os.path.join(directory, stem)
         for name in test_mods:
             for cand in (
                 os.path.join(directory, name + ".rs"),
@@ -665,8 +675,8 @@ def main(argv):
             line, _text = first_hit[(rel, symbol)]
             print(
                 f"FAILED: unmatched SQL site: {rel}:{line} {symbol} ×{count} — "
-                f"suggest allowlist row: {rel}\t{symbol}\t{count}\t"
-                f"{DEFAULT_DISPOSITION}"
+                "move the query into crates/nexus-local-db behind a typed "
+                "function or port"
             )
             continue
         expected, _disposition, num = allow[(rel, symbol)]
@@ -694,8 +704,10 @@ def main(argv):
     if violations or errors:
         print(
             f"\nSQL ownership guard FAILED: {violations} unmatched SQL site(s), "
-            f"{len(errors)} allowlist/guard error(s). Keep SQL in "
-            "crates/nexus-local-db or add an exact allowlist row."
+            f"{len(errors)} allowlist/guard error(s). Move new SQL into "
+            "crates/nexus-local-db behind a typed function or port; the "
+            "allowlist only shrinks (--print-allowlist is for snapshot "
+            "maintenance only)."
         )
     else:
         print(
