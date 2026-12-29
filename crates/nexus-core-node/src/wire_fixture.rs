@@ -74,6 +74,20 @@ pub async fn seed_wire_home(user_home: &Path) {
     std::fs::create_dir_all(&nexus_home).expect("mkdir nexus home");
     let op = nexus_home_layout::operational_workspace_dir(user_home, CREATOR, SLUG);
     std::fs::create_dir_all(&op).expect("mkdir workspace");
+    // Register the creative root so the selected workspace resolves an
+    // admitted root (local_root registration in operational meta.json).
+    let meta = serde_json::json!({
+        "schema_version": 1,
+        "creator_id": CREATOR,
+        "workspace_slug": SLUG,
+        "local_root": user_home.display().to_string(),
+        "workspace_id": null,
+    });
+    std::fs::write(
+        op.join("meta.json"),
+        serde_json::to_vec_pretty(&meta).expect("encode workspace meta"),
+    )
+    .expect("write workspace meta");
     std::fs::write(
         nexus_home.join("config.toml"),
         format!(
@@ -128,4 +142,23 @@ pub async fn seed_wire_home(user_home: &Path) {
     )
     .await;
     pool.close().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn seed_wire_home_registers_workspace_local_root() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        seed_wire_home(tmp.path()).await;
+        let op = nexus_home_layout::operational_workspace_dir(tmp.path(), CREATOR, SLUG);
+        let meta: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(op.join("meta.json")).expect("read workspace meta"),
+        )
+        .expect("parse workspace meta");
+        assert_eq!(meta["creator_id"], CREATOR);
+        assert_eq!(meta["workspace_slug"], SLUG);
+        assert_eq!(meta["local_root"], tmp.path().display().to_string());
+    }
 }
