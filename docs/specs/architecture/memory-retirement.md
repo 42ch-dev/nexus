@@ -180,7 +180,7 @@ The command prints 22 distinct `CREATE` names and 20 created live ones: the two 
 
 S5a removed every runtime consumer: the retired local-db DAOs, the `creators.rs` retained-list entries, the binding-removal memory probes and the remote binding-metadata SQL. S5b rewrote the two schema-assertion fixtures and dropped the ten retired tables in the same change.
 
-Gate A is the runtime gate. It excludes the migrations, the schema-version log and every test tree, because a test that asserts a table exists is schema evidence, not a consumer: the two assertion fixtures (`crates/nexus-local-db/tests/migrations_apply.rs`, `crates/nexus-local-db/tests/versions_roundtrip.rs`) and the behaviour tests that drive the retired DAOs must survive S5a. Both gates scan the ten retired table names only — the ten kept MindCore shared tables are legitimately referenced and are not gate targets. It exits non-zero while any retired name still has a runtime consumer. Gate A's `names` column scans code only: its post-filter strips comments and string literals before matching, so a `Forbidden` resource label or a schema description that names a retired table is not a runtime consumer. The SQL `reads`/`writes` columns stay raw pattern scans, because a table name inside SQL text is the consumer.
+Gate A is the runtime gate. It excludes the migrations, the schema-version log and every test tree, because a test that asserts a table exists is schema evidence, not a consumer: the two assertion fixtures (`crates/nexus-local-db/tests/migrations_apply.rs`, `crates/nexus-local-db/tests/versions_roundtrip.rs`) and the behaviour tests that drive the retired DAOs must survive S5a. Both gates scan the ten retired table names only — the ten kept MindCore shared tables are legitimately referenced and are not gate targets. It exits non-zero while any retired name still has a runtime consumer.
 
 ```bash
 retired='memory_fragments
@@ -195,68 +195,10 @@ remote_binding_memory_admissions
 remote_binding_memory_objects'
 WRITE='(INSERT[[:space:]]+INTO|UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+'
 EXCL_A=(':!crates/nexus-local-db/migrations' ':!crates/nexus-local-db/src/version.rs' ':!**/tests/**')
-NONSQL='FAMILY_CHARACTER_FRAGMENTS|FAMILY_CHARACTER_PENDING_REVIEW|lgc:character_memory_fragments'
-code_names() {
-  git grep -lE "(^|[^a-z_])$1([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" |
-    python3 -c '
-import re, sys
-name, nonsql = sys.argv[1], re.compile(sys.argv[2])
-hit = re.compile(r"(^|[^a-z_])" + re.escape(name) + r"([^a-z_]|$)")
-total = 0
-for path in sys.stdin.read().split():
-    state, quote = None, ""
-    rust = path.endswith(".rs")
-    for raw in open(path, encoding="utf-8", errors="ignore"):
-        line = raw.rstrip("\n")
-        out, i = [], 0
-        while i < len(line):
-            c = line[i]
-            if state == "block":
-                if line.startswith("*/", i):
-                    state = None
-                    i += 2
-                else:
-                    i += 1
-                continue
-            if state == "quote":
-                if c == "\\":
-                    i += 2
-                    continue
-                if c == quote:
-                    state = None
-                i += 1
-                continue
-            if line.startswith("//", i):
-                break
-            if line.startswith("/*", i):
-                state = "block"
-                i += 2
-                continue
-            if c == chr(34) or c == chr(96) or (c == chr(39) and not rust):
-                state, quote = "quote", c
-                i += 1
-                continue
-            if c == chr(39):
-                j = i + 1
-                if j < len(line) and line[j] == "\\":
-                    j += 2
-                else:
-                    j += 1
-                if j < len(line) and line[j] == chr(39):
-                    i = j + 1
-                    continue
-            out.append(c)
-            i += 1
-        if state == "quote" and quote == chr(39):
-            state = None
-        if not nonsql.search(line) and hit.search("".join(out)):
-            total += 1
-print(total)
-' "$1" "$NONSQL"
-}
+NONSQL='FAMILY_CHARACTER_FRAGMENTS|FAMILY_CHARACTER_PENDING_REVIEW|lgc:character_memory_fragments|resource: "memory_fragments"|memory_fragments\.(created_at|keywords)|Mirrors the `memory_pending_review` table projection'
 fail=0
 for t in $retired; do
-  n=$(code_names "$t") || { echo "names scan failed: $t" >&2; exit 1; }
+  n=$(git grep -hE "(^|[^a-z_])$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" | grep -vE "$NONSQL" | wc -l)
   w=$(git grep -hE "$WRITE$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" | wc -l)
   r=$(git grep -hE "(FROM|JOIN)[[:space:]]+$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" \
         | grep -vE "$WRITE$t" | wc -l)
@@ -282,7 +224,7 @@ remote_binding_memory_admissions
 remote_binding_memory_objects'
 WRITE='(INSERT[[:space:]]+INTO|UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+'
 EXCL_B=(':!crates/nexus-local-db/migrations' ':!crates/nexus-local-db/src/version.rs')
-NONSQL='FAMILY_CHARACTER_FRAGMENTS|FAMILY_CHARACTER_PENDING_REVIEW|lgc:character_memory_fragments|family: character_memory_fragments|"family": "character_memory_fragments"'
+NONSQL='FAMILY_CHARACTER_FRAGMENTS|FAMILY_CHARACTER_PENDING_REVIEW|lgc:character_memory_fragments|family: character_memory_fragments|"family": "character_memory_fragments"|resource: "memory_fragments"|memory_fragments\.(created_at|keywords)|Mirrors the `memory_pending_review` table projection'
 fail=0
 for t in $retired; do
   n=$(git grep -hE "(^|[^a-z_])$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_B[@]}" | grep -vE "$NONSQL" | wc -l)
@@ -296,9 +238,9 @@ printf 'full gate: %s\n' "$([ "$fail" -eq 0 ] && echo pass || echo FAIL)"
 exit "$fail"
 ```
 
-Gate A exits 0 on this tree: S5a removed the runtime code named in the `names` column, including the `creators.rs` retained-list entry that read `soul_meta` dynamically. Its code-only `names` filter excludes string literals and comments, so restored resource labels and schema descriptions that mention a retired table do not register as consumers while real code references still do. Gate B exits 0 after S5b rewrote the two assertion fixtures and dropped the ten retired tables in the same change: the pre-drop check is the post-rewrite run, never the pre-rewrite one.
+Gate A exits 0 on this tree: S5a removed the runtime code named in the `names` column, including the `creators.rs` retained-list entry that read `soul_meta` dynamically. Gate B exits 0 after S5b rewrote the two assertion fixtures and dropped the ten retired tables in the same change: the pre-drop check is the post-rewrite run, never the pre-rewrite one.
 
-Both gates carry a registered non-SQL exclusion (`NONSQL`): the constant lines `FAMILY_CHARACTER_FRAGMENTS = "character_memory_fragments"` and `FAMILY_CHARACTER_PENDING_REVIEW = "character_memory_pending_review"` in `crates/nexus-core/src/memory.rs`, and the `lgc:character_memory_fragments` legacy external-id prefix (asserted in `crates/nexus-core/tests/memory_review_port.rs`). `FAMILY_CHARACTER_FRAGMENTS` builds legacy `memory_records` external ids (`lgc:character_memory_fragments:<id>`) so old records still resolve; `FAMILY_CHARACTER_PENDING_REVIEW` is the legacy family marker the Character pending-review capture origin writes into `memory_records` structured origin so old and new rows share one family value. Both `character_memory_fragments` and `character_memory_pending_review` tables are already dropped and no SQL reads or writes them. Those identifiers are data compatibility, not table consumers, and a review thread requires keeping them, so the gates exclude those non-SQL lines rather than the constants being obfuscated. Gate B also excludes two legacy-family test fixture literals in `crates/nexus-core/tests/memory_review_port.rs` inside `damaged_legacy_family_fragment_is_reported_not_dropped` (the `family: character_memory_fragments` comment and the JSON literal `"family": "character_memory_fragments"`): they tag legacy external-id fixture data in that test, are legacy-family fixtures rather than table consumers, and are not obfuscated. With these documented non-SQL exceptions, gate A and gate B both exit 0 on this tree.
+Both gates carry a registered non-SQL exclusion (`NONSQL`): the constant lines `FAMILY_CHARACTER_FRAGMENTS = "character_memory_fragments"` and `FAMILY_CHARACTER_PENDING_REVIEW = "character_memory_pending_review"` in `crates/nexus-core/src/memory.rs`, and the `lgc:character_memory_fragments` legacy external-id prefix (asserted in `crates/nexus-core/tests/memory_review_port.rs`). `FAMILY_CHARACTER_FRAGMENTS` builds legacy `memory_records` external ids (`lgc:character_memory_fragments:<id>`) so old records still resolve; `FAMILY_CHARACTER_PENDING_REVIEW` is the legacy family marker the Character pending-review capture origin writes into `memory_records` structured origin so old and new rows share one family value. Both `character_memory_fragments` and `character_memory_pending_review` tables are already dropped and no SQL reads or writes them. Those identifiers are data compatibility, not table consumers, and a review thread requires keeping them, so the gates exclude those non-SQL lines rather than the constants being obfuscated. Gate B also excludes two legacy-family test fixture literals in `crates/nexus-core/tests/memory_review_port.rs` inside `damaged_legacy_family_fragment_is_reported_not_dropped` (the `family: character_memory_fragments` comment and the JSON literal `"family": "character_memory_fragments"`): they tag legacy external-id fixture data in that test, are legacy-family fixtures rather than table consumers, and are not obfuscated. Both gates also exempt three restored non-SQL literal patterns on a per-line basis: `resource: "memory_fragments"` (the `Forbidden` label in `crates/nexus-core-node/src/actors.rs`), `memory_fragments.created_at` and `memory_fragments.keywords` (generated contract doc comments in `crates/nexus-contracts/src/generated/daemon_api/memory/`), and the generated contract doc-comment phrase `Mirrors the ... table projection` that names `memory_pending_review`. These are API labels and documentation, not SQL against the dropped tables, so they are excluded narrowly while the literal `names` scan stays intact. With these documented non-SQL exceptions, gate A and gate B both exit 0 on this tree.
 
 Both gates are repo-only scans: their `git grep` reaches `crates/` and `apps/` in this repository and nothing else. SQL inside a dependency crate is invisible to them — `mindcore-sqlite`'s `SqliteMemoryRepository` reads and writes the ten shared tables from outside the tree, and no gate run can see it. For the ten retired names that blind spot is empty, because no dependency names them; for the ten shared tables it is the reason a zero from either gate would be a false reading, and why they are kept rather than dropped. The gates admit the drop of the ten retired names only; they say nothing about the shared ten.
 
