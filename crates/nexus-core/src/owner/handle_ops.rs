@@ -811,15 +811,12 @@ impl ExecutionHandle {
         .map_err(|e| CoreError::Internal {
             category: format!("DATABASE_ERROR: active schedule run lookup failed: {e}"),
         })?;
-        match active {
-            Some((_holder, host_session_id)) => {
-                request.caller_kind = Some(ToolsApiCallerKind::Schedule);
-                request.session_id = Some(host_session_id);
-            }
-            None => {
-                request.caller_kind = None;
-                request.session_id = None;
-            }
+        if let Some((_holder, host_session_id)) = active {
+            request.caller_kind = Some(ToolsApiCallerKind::Schedule);
+            request.session_id = Some(host_session_id);
+        } else {
+            request.caller_kind = None;
+            request.session_id = None;
         }
         let value = crate::owner::capabilities::execute_tool(&context, &request).await?;
         Ok(CoreToolExecuteResponse {

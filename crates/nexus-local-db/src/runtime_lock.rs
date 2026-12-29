@@ -569,6 +569,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)] // one fixture with four lookup scenarios
     async fn schedule_holder_for_run_matches_in_flight_host_session() {
         let (_dir, pool) = fresh_engine_pool().await;
         let now = chrono::Utc::now().timestamp();
