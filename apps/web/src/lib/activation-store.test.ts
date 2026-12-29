@@ -29,13 +29,18 @@ describe('activation store', () => {
     expect(isUnlocked('creator-a', 'work')).toBe(true);
   });
 
-  it('refuses to write unlocks with no unlock path this iteration (D17/D26)', () => {
-    unlock('creator-a', 'session');
+  it('persists the world-exists unlock for memory under the per-creator key', () => {
     unlock('creator-a', 'memory');
+    expect(window.localStorage.getItem(KEY)).toBe(JSON.stringify({ memory: true }));
+    expect(isUnlocked('creator-a', 'memory')).toBe(true);
+    expect(isUnlocked('creator-b', 'memory')).toBe(false);
+  });
+
+  it('refuses to write unlocks with no unlock path (session/world literal lock, D17/R4)', () => {
+    unlock('creator-a', 'session');
     unlock('creator-a', 'world');
     expect(window.localStorage.getItem(KEY)).toBeNull();
     expect(isUnlocked('creator-a', 'session')).toBe(false);
-    expect(isUnlocked('creator-a', 'memory')).toBe(false);
   });
 
   it('useActivation re-renders when the same tab unlocks', () => {

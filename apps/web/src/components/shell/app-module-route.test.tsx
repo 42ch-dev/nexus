@@ -22,9 +22,17 @@ import {
 import type * as AppRegistryModule from '@/lib/app-registry';
 import { renderInApp } from '@/test/test-providers';
 import { useHandlers } from '@/test/msw-server';
+import { BrowserClient } from '@/lib/nexus';
 
 const loadSpy: Mock<AppDef['load']> = vi.fn(() =>
   Promise.resolve({ default: () => <div data-testid="work-module">work module</div> }),
+);
+
+const memoryLoadSpy: Mock<AppDef['load']> = vi.fn(() =>
+  Promise.resolve({ default: () => <div data-testid="memory-module">memory module</div> }),
+);
+const sessionLoadSpy: Mock<AppDef['load']> = vi.fn(() =>
+  Promise.resolve({ default: () => <div data-testid="session-module">session module</div> }),
 );
 
 const registryApps: readonly AppDef[] = [
@@ -37,6 +45,23 @@ const registryApps: readonly AppDef[] = [
     load: loadSpy,
     lockedUntil: 'brief-saved',
     lockReason: RAIL_LOCK_REASON.work,
+  },
+  {
+    id: 'memory',
+    label: 'rail.memory',
+    icon: Globe,
+    route: '/memory',
+    load: memoryLoadSpy,
+    lockedUntil: 'world-exists',
+    lockReason: RAIL_LOCK_REASON.memory,
+  },
+  {
+    id: 'session',
+    label: 'rail.session',
+    icon: Globe,
+    route: '/sessions',
+    load: sessionLoadSpy,
+    lockReason: RAIL_LOCK_REASON.session,
   },
 ];
 
@@ -54,7 +79,7 @@ function renderRoute(appId: AppId) {
       <Route path="/works" element={<AppModuleRoute appId={appId} />} />
       <Route path="/worlds" element={<div data-testid="world-page">world</div>} />
     </Routes>,
-    { activeCreatorId: 'creator-a', initialRouterEntries: ['/works'] },
+    { activeCreatorId: 'creator-a', initialRouterEntries: ['/works'], client: new BrowserClient() },
   );
 }
 
@@ -63,11 +88,14 @@ describe('AppModuleRoute — progressive activation lazy boundary', () => {
     window.localStorage.clear();
     window.localStorage.setItem('nexus-web-locale', 'zh-CN');
     loadSpy.mockClear();
+    memoryLoadSpy.mockClear();
+    sessionLoadSpy.mockClear();
     await i18n.changeLanguage('zh-CN');
     useHandlers(
       http.get('/v1/daemon/creators', () =>
         HttpResponse.json({ items: [], pagination: { limit: 20, has_more: false } }),
       ),
+      http.get('/v1/daemon/narrative/worlds', () => HttpResponse.json({ worlds: [] })),
     );
   });
 
@@ -88,9 +116,54 @@ describe('AppModuleRoute — progressive activation lazy boundary', () => {
     expect(loadSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('registry contract sanity: only brief-saved apps consult the store', () => {
+  it('registry contract sanity: brief-saved and world-exists apps consult the store', () => {
     const work = registryApps.find((a) => a.id === 'work')!;
+    const memory = registryApps.find((a) => a.id === 'memory')!;
     expect(isAppLocked(work, () => false)).toBe(true);
     expect(isAppLocked(work, () => true)).toBe(false);
+    expect(isAppLocked(memory, () => false)).toBe(true);
+    expect(isAppLocked(memory, () => true)).toBe(false);
+  });
+
+  function renderMemoryOrSession(appId: AppId, path: string) {
+    return renderInApp(
+      <Routes>
+        <Route path={path} element={<AppModuleRoute appId={appId} />} />
+        <Route path="/worlds" element={<div data-testid="world-page">world</div>} />
+      </Routes>,
+      { activeCreatorId: 'creator-a', initialRouterEntries: [path], client: new BrowserClient() },
+    );
+  }
+
+  it('creator with a world: /memory resolves unlocked and renders the memory element', async () => {
+    useHandlers(
+      http.get('/v1/daemon/narrative/worlds', () =>
+        HttpResponse.json({ worlds: [{ world_id: 'world-1', title: 'World One' }] }),
+      ),
+    );
+    renderMemoryOrSession('memory', '/memory');
+    expect(await screen.findByTestId('memory-module')).toBeInTheDocument();
+    expect(memoryLoadSpy).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem('nexus-activation:creator-a')).toContain('memory');
+    expect(screen.queryByText('世界开始运转后解锁「记忆」')).not.toBeInTheDocument();
+  });
+
+  it('creator without a world: /memory redirects with the lock toast and never loads the chunk', async () => {
+    renderMemoryOrSession('memory', '/memory');
+    expect(await screen.findByTestId('world-page')).toBeInTheDocument();
+    expect(await screen.findByText('世界开始运转后解锁「记忆」')).toBeInTheDocument();
+    expect(memoryLoadSpy).not.toHaveBeenCalled();
+  });
+
+  it('session stays literal locked even for a creator with a world', async () => {
+    useHandlers(
+      http.get('/v1/daemon/narrative/worlds', () =>
+        HttpResponse.json({ worlds: [{ world_id: 'world-1', title: 'World One' }] }),
+      ),
+    );
+    renderMemoryOrSession('session', '/sessions');
+    expect(await screen.findByTestId('world-page')).toBeInTheDocument();
+    expect(await screen.findByText('创建作品后解锁「会话」')).toBeInTheDocument();
+    expect(sessionLoadSpy).not.toHaveBeenCalled();
   });
 });

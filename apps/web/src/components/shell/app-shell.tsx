@@ -22,8 +22,9 @@ import { ServiceDegradedBanner } from '@/components/setup/service-degraded-surfa
 import { Topnav } from '@/components/shell/topnav';
 import { AppRail } from '@/components/shell/app-rail';
 import { LoadingState } from '@/components/ui/states';
+import { useNarrativeWorlds } from '@/api/queries';
 import { appsForEntrance, isAppLocked, type AppId } from '@/lib/app-registry';
-import { useActivation } from '@/lib/activation-store';
+import { unlock, useActivation } from '@/lib/activation-store';
 import { useActiveCreatorId } from '@/lib/active-creator-context';
 import { useEntrance } from '@/lib/entrance-context';
 import { useHotkey } from '@/lib/use-hotkey';
@@ -49,6 +50,15 @@ export function AppShell() {
   const navigate = useNavigate();
   const { entrance } = useEntrance();
   const workShell = isWorkShellRoute(pathname);
+  const activeCreatorId = useActiveCreatorId();
+  const isCreator = entrance === 'content-creator';
+  const worldsQuery = useNarrativeWorlds({ enabled: isCreator });
+  const hasWorlds = (worldsQuery.data?.length ?? 0) > 0;
+
+  // R4: Memory unlocks once the active creator has at least one World.
+  useEffect(() => {
+    if (isCreator && activeCreatorId && hasWorlds) unlock(activeCreatorId, 'memory');
+  }, [isCreator, activeCreatorId, hasWorlds]);
 
   // ⌘K/Ctrl+K opens the command palette (V1.111 P0 T3 behaviour, unchanged).
   useHotkey('mod+k', () => openPalette());
@@ -133,7 +143,18 @@ export function AppModuleRoute({ appId }: { appId: AppId }) {
   const { isUnlocked } = useActivation(activeCreatorId);
   const { toast } = useToast();
   const app = appsForEntrance(entrance).find((a) => a.id === appId) ?? null;
-  const locked = app !== null && isAppLocked(app, isUnlocked);
+  const worldGated = app?.lockedUntil === 'world-exists';
+  const worldsQuery = useNarrativeWorlds({ enabled: worldGated });
+  const worldsPending = worldGated && worldsQuery.isPending;
+  const worldsNonEmpty = (worldsQuery.data?.length ?? 0) > 0;
+  const locked =
+    app !== null &&
+    !worldsPending &&
+    (worldGated ? !worldsNonEmpty : isAppLocked(app, isUnlocked));
+
+  useEffect(() => {
+    if (worldGated && activeCreatorId && worldsNonEmpty) unlock(activeCreatorId, 'memory');
+  }, [worldGated, activeCreatorId, worldsNonEmpty]);
 
   // Created only for unlocked apps: a locked app's `load` is never referenced.
   const LazyComponent = useMemo(
@@ -146,6 +167,8 @@ export function AppModuleRoute({ appId }: { appId: AppId }) {
       toast({ title: i18n.t(app.lockReason, { ns: 'shell' }), variant: 'info' });
     }
   }, [locked, app, toast]);
+
+  if (worldsPending) return <LoadingState />;
 
   if (app === null || LazyComponent === null) {
     // Locked (or unknown) app: bounce to the first unlocked app of this

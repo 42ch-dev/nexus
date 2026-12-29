@@ -20,6 +20,7 @@ import { i18n } from '@/lib/i18n/config';
 import { RAIL_LOCK_REASON, type AppDef } from '@/lib/app-registry';
 import { renderInApp } from '@/test/test-providers';
 import { useHandlers } from '@/test/msw-server';
+import { BrowserClient } from '@/lib/nexus';
 
 vi.mock('@/components/canvas/canvas-nav-commands', () => ({
   CanvasNavCommands: () => null,
@@ -32,7 +33,7 @@ vi.mock('@/components/brand/nexus-logo', () => ({
   NexusLogo: () => <div data-testid="nexus-logo">Nexus</div>,
 }));
 
-function useShellHandlers() {
+function useShellHandlers(worlds: Array<{ world_id: string; title: string }> = []) {
   useHandlers(
     http.get('/v1/daemon/creators', () =>
       HttpResponse.json({
@@ -41,6 +42,7 @@ function useShellHandlers() {
       }),
     ),
     http.post('/v1/daemon/agent-host/scan', () => HttpResponse.json({ agents: [] })),
+    http.get('/v1/daemon/narrative/worlds', () => HttpResponse.json({ worlds })),
   );
 }
 
@@ -56,7 +58,7 @@ function renderShell(entrance: 'content-creator' | 'developer' = 'content-creato
         </Routes>
       </SettingsModalProvider>
     </ThemeProvider>,
-    { activeCreatorId: 'creator-a' },
+    { activeCreatorId: 'creator-a', client: new BrowserClient() },
   );
 }
 
@@ -99,6 +101,7 @@ function makeLoadSpies(): LoadSpies {
 describe('AppShell', () => {
   beforeEach(async () => {
     window.localStorage.clear();
+    window.localStorage.setItem('nexus-web-locale', 'zh-CN');
     document.documentElement.classList.remove('dark');
     await i18n.changeLanguage('zh-CN');
   });
@@ -146,6 +149,33 @@ describe('AppShell', () => {
     await waitFor(() => expect(document.documentElement.classList.contains('dark')).toBe(true));
     await user.click(themeButton());
     await waitFor(() => expect(document.documentElement.classList.contains('dark')).toBe(false));
+  });
+
+  it('creator with a world: memory rail item unlocks, session stays locked', async () => {
+    useShellHandlers([{ world_id: 'world-1', title: 'World One' }]);
+    renderShell('content-creator');
+    await waitFor(() =>
+      expect(screen.getByTestId('rail-item-memory')).not.toHaveAttribute('aria-disabled'),
+    );
+    expect(screen.getByTestId('rail-item-memory').tagName).toBe('A');
+    expect(screen.getByTestId('rail-item-session')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('creator without a world: memory rail item stays locked with the reason copy', async () => {
+    let worldsServed = false;
+    useShellHandlers();
+    useHandlers(
+      http.get('/v1/daemon/narrative/worlds', () => {
+        worldsServed = true;
+        return HttpResponse.json({ worlds: [] });
+      }),
+    );
+    renderShell('content-creator');
+    await waitFor(() => expect(worldsServed).toBe(true));
+    const memory = screen.getByTestId('rail-item-memory');
+    expect(memory).toHaveAttribute('aria-disabled', 'true');
+    expect(memory).toHaveAttribute('title', '世界开始运转后解锁「记忆」');
+    expect(screen.getByTestId('rail-item-session')).toHaveAttribute('aria-disabled', 'true');
   });
 });
 
