@@ -59,6 +59,18 @@ expect disallowed_macro 1 "FAILED: unmatched SQL site: crates/nexus-core/src/new
 expect disallowed_macro 1 "2 unmatched SQL site(s)"
 # 4. cfg(test) module, comments and string/raw-string literals are excluded.
 expect exclusions 0 "SQL ownership guard OK"
+# 4a. Nested turbofish, multi-line/whitespace forms and alias imports fail.
+expect disallowed_nested_turbofish 1 "FAILED: unmatched SQL site: crates/nexus-core/src/nested.rs"
+expect disallowed_nested_turbofish 1 "1 unmatched SQL site(s)"
+expect disallowed_multiline_whitespace 1 "FAILED: unmatched SQL site: crates/nexus-core/src/wrapped.rs:4 wrapped ×3"
+expect disallowed_multiline_whitespace 1 "1 unmatched SQL site(s)"
+expect disallowed_alias_import 1 "FAILED: unmatched SQL site: crates/nexus-core/src/alias.rs"
+expect disallowed_alias_import 1 "1 unmatched SQL site(s)"
+# 4b. Nested block comments do not mask following production code.
+expect nested_block_comment 1 "FAILED: unmatched SQL site: crates/nexus-core/src/comment.rs"
+# 4c. cfg(test) item bodies and out-of-line test modules are excluded.
+expect cfg_test_fn 0 "SQL ownership guard OK"
+expect cfg_test_mod_file 0 "SQL ownership guard OK"
 
 # 5. Allowlist semantics via a temp allowlist copy.
 expect allowlist_ok 0 "SQL ownership guard OK" "$ALLOWLISTS/matching.tsv"

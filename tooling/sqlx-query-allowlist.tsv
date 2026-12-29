@@ -7,23 +7,6 @@
 # fails the guard.
 # Rows only shrink as sites migrate into crates/nexus-local-db; regenerate
 # candidate rows with: bash tooling/check-sqlx-ownership.sh --print-allowlist
-apps/nexus42/src/commands/connect/interop.rs	config_require_token_tokenless_peer_invoke_auth_failed_zero_side_effects	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	config_require_token_valid_token_peer_invokes_green	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	connect_live_write_settlement_fault_answers_the_committed_effect_refusal	4	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	install_settle_fault	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	n_c1_cross_world_update_promote_and_relate_are_denied_with_zero_mutation	4	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	n_c1_mixed_payload_missing_world_id_denies_whole_payload	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	n_c1_peer_upserts_promotes_relates_with_world_scoping	5	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	n_c1_relate_create_rejects_foreign_world_endpoints	2	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	n_c1_session_peer_identity_denies_spoofed_payload_claim_and_serves_claimless	2	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	n_c2_check_and_assemble_wrong_world_and_absent_scope_denied	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	n_c2_compute_request_module_override_denied	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	n_c2_compute_wrong_world_missing_module_uninstalled_and_settle_denied	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	n_c2_peer_runs_compute_over_connect	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	seed_key_block	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	seed_world	3	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	served_tool_op_scope_miss_denies_with_zero_adapter_io	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-apps/nexus42/src/commands/connect/interop.rs	token_cannot_widen_peer_scope_l2_computable_compute_denied	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 apps/nexus42/src/commands/connect/invoke.rs	outbox_commit_counter	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 apps/nexus42/src/commands/creator/mod.rs	run_demo_seed	2	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 apps/nexus42/src/commands/creator/world/kb/mod.rs	collect_missing_entries	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
@@ -46,7 +29,8 @@ crates/nexus-capability/src/builtins/timeline.rs	TimelineEventAppend::run	2	snap
 crates/nexus-capability/src/builtins/work_commit.rs	claim_work_ref_with_recording	2	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-capability/src/builtins/work_commit.rs	publish_work_identity_with_recording	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-capability/src/builtins/work_commit.rs	restore_prior	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-crates/nexus-capability/src/builtins/world.rs	WorldDeltaApply::run	3	snapshot batch 1: existing SQL outside the owner, migrates in later batches
+crates/nexus-capability/src/builtins/work_commit.rs	stored_identity	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
+crates/nexus-capability/src/builtins/world.rs	WorldDeltaApply::run	4	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-capability/src/builtins/world.rs	WorldDeltaPropose::run	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-capability/src/builtins/world.rs	workspace_slug_for	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-cloud-sync/src/outbox.rs	Outbox::append	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
@@ -76,10 +60,12 @@ crates/nexus-core/src/actor_knowledge.rs	require_owned_world	1	snapshot batch 1:
 crates/nexus-core/src/actor_knowledge.rs	require_stored_binding_tuple	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/actors.rs	require_active_binding	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/actors.rs	require_active_owned_world	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
+crates/nexus-core/src/apply.rs	CoreService::apply_strategy	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/apply.rs	CoreService::refuse_apply	2	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/apply.rs	CoreService::strategy_applied	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/apply.rs	CoreService::strategy_approvals	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/apply.rs	CoreService::verified_approval_identity	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
+crates/nexus-core/src/apply.rs	current_apply	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/apply.rs	verified_apply_document	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/approve.rs	CoreService::write_snapshot	2	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/changes.rs	read_changes	3	snapshot batch 1: existing SQL outside the owner, migrates in later batches
@@ -120,11 +106,11 @@ crates/nexus-core/src/timeline.rs	overview_page	3	snapshot batch 1: existing SQL
 crates/nexus-core/src/works.rs	apply_non_stage_fields	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/works.rs	create_work	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/works.rs	delete_work	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
+crates/nexus-core/src/world_kb.rs	check_world_owner	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_kb.rs	promote_merge	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_kb.rs	promote_reject	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_kb.rs	require_entities_in_world	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_kb.rs	require_valid_source_anchors	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-crates/nexus-core/src/world_kb.rs	sqlx::check_world_owner	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_pack.rs	CoreService::import_legacy_world_pack	3	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_pack.rs	load_pack_anchors	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_pack.rs	resolve_creator_string	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches

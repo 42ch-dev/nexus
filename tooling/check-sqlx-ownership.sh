@@ -2,22 +2,24 @@
 # ---------------------------------------------------------------------------
 # check-sqlx-ownership.sh — SQL ownership guard (storage ownership D1–D3).
 #
-# Only `crates/nexus-local-db` may hold SQL. This guard scans tracked
-# production Rust source under `crates/*/src/**/*.rs` and `apps/*/src/**/*.rs`
-# for `sqlx::query` and its variants (`query_as`, `query_scalar`,
-# `query_unchecked`, `!` macro and turbofish forms). Every site outside the
+# Only `crates/nexus-local-db` may hold SQL. This guard scans tracked and
+# untracked-not-ignored production Rust source under `crates/*/src/**/*.rs`
+# and `apps/*/src/**/*.rs` for `sqlx::query` and its variants (`query_as`,
+# `query_scalar`, `query_unchecked`, `!` macro and turbofish forms) plus
+# `use sqlx::query…` imports that could alias a call. Every site outside the
 # owner crate needs an exact allowlist row in `tooling/sqlx-query-allowlist.tsv`:
 #   path<TAB>symbol<TAB>expected_count<TAB>disposition
 # A new unmatched site, a stale row, a duplicate row or a count mismatch fails.
 # Never a module, line-number or comment waiver.
 #
-# Classification: one lexer pass per file blanks comments and string/char/raw
-# string contents; test-gated `mod … { }`, macro bodies and statement-level
-# `{ … }` blocks (`#[cfg(test)]`, `#[cfg(all(…, test))]`) are excluded with the
-# rules of check-work-artifact-writes.sh, and an unclassifiable test-gated
+# Classification: one lexer pass per file blanks comments (nested block
+# comments included) and string/char/raw string contents; test-gated item
+# bodies (`mod … { }`, macro bodies, `fn`/`impl`/`const`/`static`/`struct`/
+# `enum`/… blocks, statement-level `{ … }` under `#[cfg(test)]`,
+# `#[cfg(all(…, test))]`) and files declared by out-of-line
+# `#[cfg(test)] mod <name>;` are excluded, and an unclassifiable test-gated
 # opaque body (e.g. `include!(…)`) fails closed. `#[cfg(any(test, …))]`,
-# `#[cfg(not(test))]`, field annotations and out-of-line `mod tests;` stay
-# scanned.
+# `#[cfg(not(test))]` and field annotations stay scanned.
 #
 # Usage (from repository root):
 #   bash tooling/check-sqlx-ownership.sh                    # scan the repo
@@ -50,25 +52,36 @@ allowlist_path = allowlist_override or os.path.join(
 
 SCAN_RE = re.compile(r"^(?:crates|apps)/[^/]+/src/.+\.rs$")
 OWNER_PREFIX = "crates/nexus-local-db/"
-QUERY_RE = re.compile(r"\bsqlx::query(?:_[a-z_]+)?!?\s*(?:::<[^>]*>)?\s*\(")
+SQLX_QUERY_RE = re.compile(r"(?<![A-Za-z0-9_])sqlx\s*::\s*query(?:_[a-z_]+)?\b")
+USE_SQLX_QUERY_RE = re.compile(
+    r"(?<![A-Za-z0-9_])use\s+(?:::)?sqlx\s*::\s*query(?:_[a-z_]+)?\b"
+)
 DEFAULT_DISPOSITION = (
     "snapshot batch 1: existing SQL outside the owner, migrates in later batches"
 )
 CFG_ATTR_RE = re.compile(r"^\s*#\[cfg\((.*)\)\]")
 RAW_STRING_RE = re.compile(r'b?r(#*)"')
 MOD_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*")
-MOD_DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*\s*;")
+MOD_DECL_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;"
+)
 MACRO_BODY_RE = re.compile(r"^\s*(?:::)?(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*!\s*\{")
 ITEM_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?"
+    r"(?:(?:async|unsafe|default)\s+)*"
     r"(?:const|static|fn|use|struct|enum|impl|trait|type|extern|macro_rules!)\b"
 )
 BLOCK_RE = re.compile(r"^\s*\{")
 OPAQUE_RE = re.compile(r"^\s*(?:::)?(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*!")
 FN_RE = re.compile(r"\bfn\s+([A-Za-z_]\w*)")
 ITEM_SYM_RE = re.compile(r"\b(?:const|static)\s+([A-Za-z_]\w*)")
-IMPL_FOR_RE = re.compile(r"\bimpl(?:\s*<[^>]*>)?\s+[^{]*?\bfor\s+([A-Za-z_]\w*)")
-IMPL_RE = re.compile(r"\bimpl(?:\s*<[^>]*>)?\s+([A-Za-z_]\w*)")
+IMPL_FOR_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?impl(?:\s*<[^>]*>)?\s+"
+    r"[^{]*?\bfor\s+([A-Za-z_]\w*)"
+)
+IMPL_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?impl(?:\s*<[^>]*>)?\s+([A-Za-z_]\w*)"
+)
 
 errors = []
 
@@ -121,33 +134,32 @@ def load_allowlist():
     return rows
 
 
+def item_encloses(masked, header_line, idx):
+    """True when the item starting on `header_line` has a body containing `idx`."""
+    delim, open_line, open_col = next_body_delim(masked, header_line, 0)
+    if delim != "brace" or open_line > idx:
+        return False
+    end = body_end(masked, open_line, open_col)
+    return end is not None and end >= idx
+
+
 def enclosing_symbol(masked, idx):
     """Enclosing `Impl::name` (or bare `name`) for the 0-based hit line, from code."""
     fn = item = impl = None
-    fn_locked = item_locked = impl_locked = False
     for j in range(idx, -1, -1):
         line = masked[j]
-        if fn is None and not fn_locked:
+        if fn is None:
             m = FN_RE.search(line)
-            if m:
+            if m and item_encloses(masked, j, idx):
                 fn = m.group(1)
-        if item is None and not item_locked:
+        if item is None:
             m = ITEM_SYM_RE.search(line)
-            if m:
+            if m and item_encloses(masked, j, idx):
                 item = m.group(1)
-        if impl is None and not impl_locked:
+        if impl is None:
             m = IMPL_FOR_RE.search(line) or IMPL_RE.search(line)
-            if m:
+            if m and item_encloses(masked, j, idx):
                 impl = m.group(1)
-        if line.startswith("}"):
-            # Column-0 `}` closes a top-level item: any earlier item is a
-            # sibling, not an ancestor.
-            if fn is None:
-                fn_locked = True
-            if item is None:
-                item_locked = True
-            if impl is None:
-                impl_locked = True
         if (fn or item) and impl:
             break
     name = fn or item
@@ -263,19 +275,28 @@ def literal_span(line, k):
 def code_mask(lines):
     """Per-line copies of `lines` with comments and literals blanked to spaces.
 
-    One lexical pass per file, so a brace count sees only code. Block comments,
-    plain strings and raw strings carry across lines; a lifetime stays code.
+    One lexical pass per file, so a brace count sees only code. Nested block
+    comments, plain strings and raw strings carry across lines; a lifetime
+    stays code.
     """
     masked = []
     mode = None
+    block_depth = 0
     for line in lines:
         out = list(line)
         k = 0
         while k < len(line):
             if mode == "block":
+                if line.startswith("/*", k):
+                    out[k:k + 2] = [" "] * 2
+                    block_depth += 1
+                    k += 2
+                    continue
                 if line.startswith("*/", k):
                     out[k:k + 2] = [" "] * 2
-                    mode = None
+                    block_depth -= 1
+                    if block_depth == 0:
+                        mode = None
                     k += 2
                     continue
                 out[k] = " "
@@ -307,6 +328,7 @@ def code_mask(lines):
             if line.startswith("/*", k):
                 out[k:k + 2] = [" "] * 2
                 mode = "block"
+                block_depth = 1
                 k += 2
                 continue
             span = literal_span(line, k)
@@ -347,13 +369,73 @@ def body_end(masked, open_line, open_col):
     return None
 
 
+def next_body_delim(masked, line, col):
+    """First code `{` or `;` at or after `masked[line][col]` as `(kind, line, col)`."""
+    for idx in range(line, len(masked)):
+        text = masked[idx]
+        k = col if idx == line else 0
+        while k < len(text):
+            if text[k] == "{":
+                return "brace", idx, k
+            if text[k] == ";":
+                return "semi", idx, k
+            k += 1
+    return None, None, None
+
+
+def balanced_angle_end(text, open_idx):
+    """Index just past the `>` closing the `<` at `open_idx`, else None."""
+    depth = 0
+    k = open_idx
+    while k < len(text):
+        ch = text[k]
+        if ch == "<":
+            depth += 1
+        elif ch == ">" and not (k > open_idx and text[k - 1] == "-"):
+            depth -= 1
+            if depth == 0:
+                return k + 1
+        k += 1
+    return None
+
+
+def skip_space(text, k):
+    while k < len(text) and text[k].isspace():
+        k += 1
+    return k
+
+
+def query_hit_lines(masked):
+    """0-based line index for every `sqlx::query*` call or import in masked code."""
+    text = "\n".join(masked)
+    hits = []
+    for m in SQLX_QUERY_RE.finditer(text):
+        j = skip_space(text, m.end())
+        if j < len(text) and text[j] == "!":
+            j = skip_space(text, j + 1)
+        if text.startswith("::", j):
+            k = skip_space(text, j + 2)
+            if k < len(text) and text[k] == "<":
+                end = balanced_angle_end(text, k)
+                if end is None:
+                    hits.append(text.count("\n", 0, m.start()))
+                    continue
+                j = skip_space(text, end)
+        if j < len(text) and text[j] == "(":
+            hits.append(text.count("\n", 0, m.start()))
+    for m in USE_SQLX_QUERY_RE.finditer(text):
+        hits.append(text.count("\n", 0, m.start()))
+    return sorted(hits)
+
+
 def test_module_spans(rel, masked):
-    """Line indexes belonging to test-gated `mod … { }` / `mac! { }` spans.
+    """(line indexes to skip, out-of-line test `mod` names).
 
     Every decision reads the mask (gate, item kind, body braces); line numbers
     come from list indices, so masked and raw indices stay interchangeable.
     """
     skip = set()
+    test_mods = []
     i = 0
     while i < len(masked):
         attr = test_gate_match(masked[i])
@@ -383,9 +465,11 @@ def test_module_spans(rel, masked):
                 continue
             item_col = 0
         item = masked[item_line][item_col:]
-        if MOD_DECL_RE.match(item):
-            # Out-of-line `mod tests;`: the body is another file, so this
-            # declaration opens no span and the code below stays production.
+        mod_decl = MOD_DECL_RE.match(item)
+        if mod_decl:
+            # Out-of-line `mod tests;`: the body is the sibling file, which
+            # the caller excludes from the production scan.
+            test_mods.append(mod_decl.group(1))
             i += 1
             continue
         if MOD_RE.match(item):
@@ -415,8 +499,20 @@ def test_module_spans(rel, masked):
             i = end + 1
             continue
         if ITEM_RE.match(item):
-            # Test-only non-module item: not a cut point, so production below
-            # it stays visible.
+            delim, open_line, open_col = next_body_delim(
+                masked, item_line, item_col
+            )
+            if delim == "brace":
+                end = body_end(masked, open_line, open_col)
+                if end is None:
+                    fail(f"{rel}:{i + 1}: test-gated item body is unbalanced")
+                    i = item_line + 1
+                    continue
+                skip.update(range(i, end + 1))
+                i = end + 1
+                continue
+            # Semicolon-terminated item (`use`, unit `struct`, trait method
+            # declaration): no body to delimit, production below stays visible.
             i += 1
             continue
         if OPAQUE_RE.match(item):
@@ -428,25 +524,26 @@ def test_module_spans(rel, masked):
             continue
         # A struct field, expression or statement cannot open a module span.
         i += 1
-    return skip
+    return skip, test_mods
 
 
-def scan_file(path, base):
+def read_masked(path, base):
     with open(path, encoding="utf-8") as fh:
         lines = fh.read().splitlines()
     rel = os.path.relpath(os.path.realpath(path), os.path.realpath(base))
     rel = rel.replace(os.sep, "/")
     masked = code_mask(lines)
-    skip = test_module_spans(rel, masked)
+    skip, test_mods = test_module_spans(rel, masked)
+    return lines, masked, rel, skip, test_mods
+
+
+def scan_file(rel, lines, masked, skip):
     hits = []
-    for idx, raw in enumerate(lines):
+    for idx in query_hit_lines(masked):
         if idx in skip:
             continue
-        # Count every call, not every matching line.
-        occurrences = len(QUERY_RE.findall(masked[idx]))
-        if occurrences:
-            symbol = enclosing_symbol(masked, idx)
-            hits.extend([(idx + 1, raw.strip(), symbol)] * occurrences)
+        symbol = enclosing_symbol(masked, idx)
+        hits.append((idx + 1, lines[idx].strip(), symbol))
     return rel, hits
 
 
@@ -454,7 +551,19 @@ def repo_targets():
     files = []
     try:
         out = subprocess.run(
-            ["git", "-C", root, "ls-files", "-z", "--", "crates", "apps"],
+            [
+                "git",
+                "-C",
+                root,
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--",
+                "crates/**/*.rs",
+                "apps/**/*.rs",
+            ],
             check=True,
             capture_output=True,
         ).stdout.decode("utf-8")
@@ -504,8 +613,25 @@ def main(argv):
     owner_count = 0
     crate_counts = {}
 
+    # Out-of-line `#[cfg(test)] mod <name>;` declarations exclude the sibling
+    # `<dir>/<name>.rs` or `<dir>/<name>/mod.rs` file from the production scan.
+    scanned = []
+    excluded = set()
     for path, base in targets:
-        rel, hits = scan_file(path, base)
+        lines, masked, rel, skip, test_mods = read_masked(path, base)
+        scanned.append((path, lines, masked, rel, skip))
+        directory = os.path.dirname(path)
+        for name in test_mods:
+            for cand in (
+                os.path.join(directory, name + ".rs"),
+                os.path.join(directory, name, "mod.rs"),
+            ):
+                excluded.add(os.path.realpath(cand))
+
+    for path, lines, masked, rel, skip in scanned:
+        if os.path.realpath(path) in excluded:
+            continue
+        rel, hits = scan_file(rel, lines, masked, skip)
         crate = (
             "/".join(rel.split("/")[:2])
             if rel.startswith(("crates/", "apps/"))
