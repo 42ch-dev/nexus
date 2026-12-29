@@ -111,6 +111,9 @@ jobs:
               - '.sqlx/**'
               - 'strategy-samples/**'
               - 'tooling/check-*.sh'
+              # The SQL ownership guard fixtures run in the same job, so a
+              # fixture-only edit must trigger it too.
+              - 'tooling/fixtures/sqlx-ownership/**'
               # The guard's fixture regression runs in schema-consistency-check
               # (gated by this filter), so a test-only edit must trigger it.
               - 'tooling/check-graph-pins.test.mjs'

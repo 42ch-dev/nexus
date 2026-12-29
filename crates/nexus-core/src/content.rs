@@ -2289,20 +2289,11 @@ mod tests {
     #[tokio::test]
     async fn normal_work_lock_release_releases_once_and_drop_does_not_release_again() {
         let (_dir, pool) = lock_fixture().await;
-        for sql in [
-            "CREATE TABLE lock_writes (seq INTEGER PRIMARY KEY AUTOINCREMENT, work_id TEXT)",
-            "CREATE TRIGGER count_lock_writes AFTER UPDATE OF runtime_lock_holder ON works \
-             BEGIN INSERT INTO lock_writes (work_id) VALUES (NEW.work_id); END",
-        ] {
-            sqlx::query(sql)
-                .execute(&pool)
-                .await
-                .expect("lock write recorder");
-        }
 
         let lock = WorkLock::acquire(&pool, "ctr_test", LOCK_TEST_WORK, "http")
             .await
             .expect("acquire");
+        let holder = lock.holder.clone();
         assert!(lock_holder(&pool).await.is_some());
         lock.release().await;
         assert!(
@@ -2310,14 +2301,30 @@ mod tests {
             "explicit release clears the holder"
         );
 
+        // Put the same holder back and drop an already-released guard: a
+        // stray Drop release would clear it, so the holder must stay put.
+        sqlx::query(
+            "UPDATE works SET runtime_lock_holder = ?, runtime_lock_acquired_at = ? \
+             WHERE work_id = ?",
+        )
+        .bind(&holder)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .bind(LOCK_TEST_WORK)
+        .execute(&pool)
+        .await
+        .expect("restore holder");
+        drop(WorkLock {
+            pool: pool.clone(),
+            creator_id: "ctr_test".into(),
+            work_id: LOCK_TEST_WORK.into(),
+            holder: holder.clone(),
+            released: true,
+        });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        let writes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM lock_writes")
-            .fetch_one(&pool)
-            .await
-            .expect("count lock writes");
         assert_eq!(
-            writes, 2,
-            "one acquire update and one release update; Drop must not release again"
+            lock_holder(&pool).await.as_deref(),
+            Some(holder.as_str()),
+            "Drop must not release a guard whose explicit release already ran"
         );
     }
 

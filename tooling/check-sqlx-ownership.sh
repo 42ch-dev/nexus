@@ -502,18 +502,18 @@ def collect_sqlx_imports(text, skip):
 
 
 def query_hit_lines(masked, skip=()):
-    """0-based line index for every sqlx query call or import in masked code."""
+    """0-based line indexes for every distinct sqlx query call or import site."""
     text = "\n".join(masked)
-    starts = []
+    starts = set()
     for m in SQLX_QUERY_RE.finditer(text):
         if call_site_at(text, m.end()):
-            starts.append(m.start())
+            starts.add(m.start())
     for m in USE_SQLX_QUERY_RE.finditer(text):
-        starts.append(m.start())
+        starts.add(m.start())
     bare_names, crate_aliases, glob_import, import_starts = (
         collect_sqlx_imports(text, skip)
     )
-    starts.extend(import_starts)
+    starts.update(import_starts)
     for alias in crate_aliases:
         pattern = re.compile(
             r"(?<![A-Za-z0-9_:])"
@@ -522,7 +522,7 @@ def query_hit_lines(masked, skip=()):
         )
         for m in pattern.finditer(text):
             if call_site_at(text, m.end()):
-                starts.append(m.start())
+                starts.add(m.start())
     bare_patterns = []
     if glob_import:
         bare_patterns.append(r"query(?:_[a-z_]+)?")
@@ -535,12 +535,12 @@ def query_hit_lines(masked, skip=()):
             if is_definition_at(text, m.start()):
                 continue
             if call_site_at(text, m.end()):
-                starts.append(m.start())
-    hits = set()
+                starts.add(m.start())
+    hits = []
     for pos in starts:
         line = text.count("\n", 0, pos)
         if line not in skip:
-            hits.add(line)
+            hits.append(line)
     return sorted(hits)
 
 
