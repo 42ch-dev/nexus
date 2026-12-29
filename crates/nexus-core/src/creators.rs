@@ -69,6 +69,22 @@ fn internal(code: &str, message: impl std::fmt::Display) -> CoreError {
     }
 }
 
+/// Report a failed compensation delete without swallowing either failure: the
+/// category names the original cache failure, the orphaned creator id and the
+/// delete failure.
+fn compensation_delete_failure(
+    cache_failure: &CoreError,
+    creator_id: &str,
+    delete_failure: impl std::fmt::Display,
+) -> CoreError {
+    internal(
+        "CACHE_WRITE_ERROR",
+        format!(
+            "{cache_failure}; compensation delete failed for creator {creator_id}: {delete_failure}"
+        ),
+    )
+}
+
 impl CoreHomeService {
     /// List the registered creator Profiles (membership SSOT: directories
     /// under `<nexus_home>/creators/<id>/`), enriched with display metadata
@@ -235,6 +251,13 @@ impl CoreHomeService {
     /// which `resolved_display_name` reads when a workspace is later selected)
     /// and the enrichment cache `list_creators` reads display names from.
     ///
+    /// Contract: the cache preflight refuses a malformed cache before the
+    /// identity insert; the insert then cache publication runs after it. A
+    /// cache publication failure compensates by deleting the just-inserted
+    /// identity so the unique display name stays reusable, and returns the
+    /// original cache failure. A compensation failure is reported loudly
+    /// naming both failures and the orphaned `creator_id`.
+    ///
     /// # Errors
     /// Returns [`CoreError::InvalidInput`] for a display-name collision with an
     /// existing persistent identity, and the mapped storage/internal carriers
@@ -247,14 +270,9 @@ impl CoreHomeService {
         std::fs::create_dir_all(&self.nexus_home)
             .map_err(|e| internal("HOME_DIR_CREATE_ERROR", e))?;
 
-        // Preflight the cache before the identity insert: a malformed or
-        // unreadable cache is refused here, so this failure class cannot
-        // occupy the unique display name and leave an identity the user cannot
-        // see or reuse.
-        //
-        // Cache publication after the insert can still fail (write error or
-        // lock timeout); that pre-existing partial-commit window is tracked in
-        // I-000720 and is not closed by this preflight.
+        // Preflight refuses a malformed cache before the insert; the insert
+        // then cache publication follows, and a publication failure compensates
+        // by deleting the inserted identity so the display name stays reusable.
         let cache_path = self.nexus_home.join("creator_identity_cache.json");
         let preflight_path = cache_path.clone();
         tokio::task::spawn_blocking(move || preflight_identity_cache(&preflight_path))
@@ -291,7 +309,7 @@ impl CoreHomeService {
 
         let creator_id_owned = creator_id.to_string();
         let display_name_owned = display_name.to_string();
-        tokio::task::spawn_blocking(move || {
+        let published = tokio::task::spawn_blocking(move || {
             update_identity_cache_display_name(
                 &cache_path,
                 &creator_id_owned,
@@ -299,7 +317,41 @@ impl CoreHomeService {
             )
         })
         .await
-        .map_err(|join| cache_task_error(&join))?
+        .map_err(|join| cache_task_error(&join))
+        .and_then(|result| result);
+
+        if let Err(cache_failure) = published {
+            return Err(self
+                .compensate_creator_identity_insert(creator_id, cache_failure)
+                .await);
+        }
+        Ok(())
+    }
+
+    /// Compensate a failed cache publication by deleting the identity row the
+    /// insert just created. Returns the original cache failure when the row is
+    /// gone; otherwise reports both failures and the orphaned creator id.
+    async fn compensate_creator_identity_insert(
+        &self,
+        creator_id: &str,
+        cache_failure: CoreError,
+    ) -> CoreError {
+        let global_db = self.nexus_home.join("state.db");
+        let pool = match nexus_local_db::init_pool(&global_db).await {
+            Ok(pool) => pool,
+            Err(err) => return compensation_delete_failure(&cache_failure, creator_id, err),
+        };
+        let deleted = nexus_local_db::delete_local_identity(&pool, creator_id).await;
+        pool.close().await;
+        match deleted {
+            Ok(true) => cache_failure,
+            Ok(false) => compensation_delete_failure(
+                &cache_failure,
+                creator_id,
+                "no local_identities row was deleted",
+            ),
+            Err(err) => compensation_delete_failure(&cache_failure, creator_id, err),
+        }
     }
 
     /// Project the status/detail of one creator: identity-cache metadata,
@@ -1429,6 +1481,103 @@ mod tests {
                 .expect("the same name must be creatable once the cache is repaired");
             assert_eq!(created.display_name.as_deref(), Some(DISPLAY_NAME));
         }
+    }
+
+    /// A cache publication failure after the identity insert compensates by
+    /// deleting the inserted row, so the display name stays reusable; a retry
+    /// after the cache fault is repaired succeeds.
+    #[tokio::test]
+    async fn create_creator_compensates_identity_insert_when_cache_publication_fails() {
+        const DISPLAY_NAME: &str = "Compensate Me";
+
+        let tmp = tempfile::tempdir().expect("temp home");
+        let home = tmp.path().to_path_buf();
+        let nexus_home = home.join(".nexus42");
+        std::fs::create_dir_all(&nexus_home).expect("nexus home");
+        // Preflight reads the cache file, so the lock path being a directory
+        // lets the insert run and fails the post-insert cache publication.
+        let lock_blocker = nexus_home.join("creator_identity_cache.json.lock");
+        std::fs::create_dir(&lock_blocker).expect("block the cache lock path");
+
+        let svc = CoreHomeService::open(home).expect("open home");
+        let error = svc
+            .create_creator(DISPLAY_NAME.to_string())
+            .await
+            .expect_err("a failed cache publication must not report success");
+        let category = match error {
+            CoreError::Internal { category } => category,
+            other => panic!("expected the CACHE_WRITE_ERROR carrier, got {other:?}"),
+        };
+        assert!(
+            category.starts_with("CACHE_WRITE_ERROR:"),
+            "unexpected category: {category}"
+        );
+
+        let pool = nexus_local_db::init_pool(&nexus_home.join("state.db"))
+            .await
+            .expect("open global state db");
+        let occupied =
+            sqlx::query("SELECT creator_id FROM local_identities WHERE display_name = ?")
+                .bind(DISPLAY_NAME)
+                .fetch_optional(&pool)
+                .await
+                .expect("query local_identities");
+        pool.close().await;
+        assert!(
+            occupied.is_none(),
+            "the compensated insert must not occupy the display name"
+        );
+
+        let cache = load_identity_cache(&nexus_home);
+        if let Some(creators) = cache.get("creators").and_then(|c| c.as_object()) {
+            assert!(
+                creators.is_empty(),
+                "the failed create must not publish a cache entry: {creators:?}"
+            );
+        }
+
+        std::fs::remove_dir(&lock_blocker).expect("remove the cache lock blocker");
+        let created = svc
+            .create_creator(DISPLAY_NAME.to_string())
+            .await
+            .expect("the same name must be creatable after the cache fault is repaired");
+        assert_eq!(created.display_name.as_deref(), Some(DISPLAY_NAME));
+
+        let pool = nexus_local_db::init_pool(&nexus_home.join("state.db"))
+            .await
+            .expect("open global state db");
+        let row = nexus_local_db::get_local_identity(&pool, &created.creator_id)
+            .await
+            .expect("get local identity");
+        pool.close().await;
+        let row = row.expect("the retried create inserted the identity row");
+        assert_eq!(row.display_name.as_deref(), Some(DISPLAY_NAME));
+
+        let cache = load_identity_cache(&nexus_home);
+        assert_eq!(
+            cache["creators"][created.creator_id.as_str()]["display_name"],
+            serde_json::json!(DISPLAY_NAME)
+        );
+    }
+
+    /// A compensation delete failure is reported loudly: the category keeps the
+    /// original cache failure, names the orphaned creator id and carries the
+    /// delete failure.
+    #[test]
+    fn compensation_delete_failure_names_both_failures_and_creator() {
+        let cache_failure = internal("CACHE_WRITE_ERROR", "identity cache lock at /x: denied");
+        let error =
+            compensation_delete_failure(&cache_failure, "ctr_orphaned0", "database is locked");
+        let CoreError::Internal { category } = error else {
+            panic!("expected the CACHE_WRITE_ERROR carrier");
+        };
+        assert!(
+            category.starts_with("CACHE_WRITE_ERROR:"),
+            "unexpected category: {category}"
+        );
+        assert!(category.contains("identity cache lock at /x: denied"));
+        assert!(category.contains("compensation delete failed for creator ctr_orphaned0"));
+        assert!(category.contains("database is locked"));
     }
 
     /// DEBT-01: the locked reload revalidates the cache shape, so a stale
