@@ -91,9 +91,9 @@ dependencies = [
 
 [[package]]
 name = "agents-hub"
-version = "0.5.2"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1e09567a915ea4f8f31febf14542276e61d98c1d5b46556329fabb16dfacf85"
+checksum = "605a857f30b8d8a05e99ed3dca4da33742716fd3401dfcfd9b6d6ff2ecbb6705"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
