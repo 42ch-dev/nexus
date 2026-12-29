@@ -983,6 +983,7 @@ impl ActorSessionRegistry {
             if let Some(record) = maps.character_operations.get_mut(operation_id) {
                 record.outcome = outcome;
             }
+            drop(maps);
             return;
         }
         settle_terminal_locked(&mut maps, operation_id, |record| {

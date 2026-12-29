@@ -1436,19 +1436,19 @@ mod tests {
             "no later artifact and no created directory survives"
         );
 
-        // Explicit guarantee: the dropped batch future never ran its release, so
-        // the Work lock is left to its TTL. Clean it up for the fixture.
-        let holder = nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
-            .await
-            .expect("holder read")
-            .expect("the cancelled batch's holder is left to its TTL");
-        assert!(
-            holder.starts_with("cli:tool:fs_write:"),
-            "the batch's own holder: {holder}"
-        );
-        nexus_local_db::release_runtime_lock(&pool, CREATOR, WORK_ID, &holder)
-            .await
-            .expect("release the cancelled batch's lock");
+        // The dropped batch future never ran its explicit release, so its
+        // guard's Drop clears the holder before the TTL.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, WORK_ID)
+                .await
+                .expect("holder read")
+                .is_some()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the cancelled batch releases its lock before TTL");
     }
 
     /// Seed one running schedule run whose engine session id is `session_id`.

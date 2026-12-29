@@ -2428,10 +2428,7 @@ mod tests {
         let empty: HashSet<String> = HashSet::new();
         assert!(load_pack_anchors(&pool, &empty).await.unwrap().is_empty());
 
-        let no_rows: HashSet<String> = ["kb_anchor_missing"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let no_rows: HashSet<String> = std::iter::once("kb_anchor_missing".to_string()).collect();
         assert!(load_pack_anchors(&pool, &no_rows).await.unwrap().is_empty());
     }
 }
