@@ -1,9 +1,9 @@
 # ADR: Replace the Nexus agent-harness implementation layer with agents-hub
 
-Status: proposed — replacement landed: `agents-hub = 0.5.5` is the sole agent-harness implementation, `nexus-agent-host` / `nexus-acp-host` and the direct SDK workspace edges are deleted, and the Windows dsh launch assessment is recorded below
+Status: implemented — replacement landed: `agents-hub = 0.5.5` is the sole agent-harness implementation, `nexus-agent-host` / `nexus-acp-host` and the direct SDK workspace edges are deleted, and the Windows dsh launch assessment is recorded below
 Date: 2026-12-29
 Scope: The local agent-harness implementation layer behind the daemon agent-host surface: `nexus-agent-host`, `nexus-acp-host`, the ACP and native CLI provider adapters, provider discovery/readiness, process supervision and the direct third-party SDK edges (`agent-client-protocol`, `claude-codes`, `codex-codes`, `deepseek-harness-sdk`).
-Related: [`docs/specs/agents/agent-host.md`](../../../../docs/specs/agents/agent-host.md) (current topology and retained contracts), [`docs/specs/architecture/rust-core-service-boundary.md`](../../../../docs/specs/architecture/rust-core-service-boundary.md) (core/service composition), [`2026-12-10-acp-stateless-permission-boundary.md`](../implemented/architecture/2026-12-10-acp-stateless-permission-boundary.md) (fail-closed permission handling).
+Related: [`docs/specs/agents/agent-host.md`](../../../../docs/specs/agents/agent-host.md) (current topology and retained contracts), [`docs/specs/architecture/rust-core-service-boundary.md`](../../../../docs/specs/architecture/rust-core-service-boundary.md) (core/service composition), [`2026-12-10-acp-stateless-permission-boundary.md`](2026-12-10-acp-stateless-permission-boundary.md) (fail-closed permission handling).
 
 ## Problem
 

@@ -13,7 +13,7 @@ Host boundaries, provider model, capability contract, ownership/readiness semant
 | **Status** | Normative — `agents-hub 0.5.5` is the harness implementation source; Nexus retains the wire and product contracts |
 | **Document class** | Master |
 | **Normative scope** | Host boundaries, provider model, capability contract, ownership/readiness semantics, security/supervision invariants |
-| **Related** | [`local-runtime-boundary.md`](../architecture/local-runtime-boundary.md), [`acp-client-tech-spec.md`](acp-client-tech-spec.md), [`2026-12-29-replace-agent-harness-with-agents-hub.md`](../../../.agents/adr/proposed/architecture/2026-12-29-replace-agent-harness-with-agents-hub.md) |
+| **Related** | [`local-runtime-boundary.md`](../architecture/local-runtime-boundary.md), [`acp-client-tech-spec.md`](acp-client-tech-spec.md), [`2026-12-29-replace-agent-harness-with-agents-hub.md`](../../../.agents/adr/implemented/architecture/2026-12-29-replace-agent-harness-with-agents-hub.md) |
 
 ---
 
@@ -245,7 +245,7 @@ The normative constraints for this surface are stated in §Current state; a chan
 - `apps/nexus-service/src/routes.ts`
 - `apps/nexus-service/src/provider.ts`
 - `crates/nexus-core/src/owner/capabilities.rs`
-- `.agents/adr/proposed/architecture/2026-12-29-replace-agent-harness-with-agents-hub.md`
+- `.agents/adr/implemented/architecture/2026-12-29-replace-agent-harness-with-agents-hub.md`
 
 ## Change obligations
 
