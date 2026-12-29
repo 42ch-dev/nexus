@@ -5,22 +5,26 @@
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use nexus_core::CoreService;
 use nexus_creator_memory::journal::{EffectPublisher, StagedFilePublisher};
 use nexus_creator_memory::mindcore::LOCAL_SPACE_ID;
 use nexus_creator_memory::workflows::{
-    page_fact, vectors, AbsorbCandidateOutcome, CandidateLifecycle, ContextPack, Embedder,
-    EmbeddingIdentity, HostServices, KnowledgeReadPlan, MemoryCaptureRequest, MemoryRecallRequest,
-    MindCapabilities, PolicyDecision, PolicyHook, Principal, Reasoner, RecordFill,
-    RetainedRecord, SettledRecord, SettlementDraft, SpiError, SpiMindWorkflows,
-    StructuredReasonRequest, WorkflowBinding,
+    carrier_records, page_fact, vectors, AbsorbCandidateOutcome, CandidateLifecycle, CitedRecord,
+    CognitionReference, ContextPack, Embedder, EmbeddingIdentity, HostServices, KnowledgeReadPlan,
+    MemoryCaptureRequest, MemoryRecallRequest, MindCapabilities, PolicyDecision, PolicyHook,
+    Principal, Reasoner, RecordFill, RetainedRecord, SettledRecord, SettlementDraft, SpiError,
+    SpiMindWorkflows, StructuredReasonRequest, WorkflowBinding,
 };
 use nexus_creator_memory::MemoryError;
+use nexus_local_db::kb_store::get_knowledge_entry_in_tx;
+use nexus_local_db::kb_store::seed::{world_with, WorldSeed};
+use nexus_spoke_adapter::conversion::knowledge_record_to_spoke;
 use serde_json::{json, Value};
 use spoke_operations::spoke_schemas::{MemoryRecordsCreateRequest, MemorySubjectsEnsureRequest};
-use spoke_operations::{MemoryPort, SpokeResult};
+use spoke_operations::{MemoryPort, SpokeRejectCode, SpokeResult};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use tempfile::TempDir;
 
@@ -32,6 +36,8 @@ const PROVIDER: &str = "nexus-test";
 const MODEL: &str = "fixed-hash";
 const VERSION: &str = "1";
 const DIM: usize = 2;
+const WORLD: &str = "wld_mindcore_workflows";
+const CARRIER: &str = "kb_mindcore_carrier_workflows";
 
 fn dto<T: serde::de::DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).expect("wire-valid payload")
@@ -129,6 +135,116 @@ async fn setup() -> Env {
         port,
         admin,
     }
+}
+
+async fn seed_carrier(env: &Env) -> String {
+    world_with(
+        &env.pool,
+        WorldSeed::new(WORLD, CREATOR, "MindCore Workflows", "mindcore-workflows"),
+    )
+    .await;
+    let modules = json!({
+        "cognition": { "records": [], "world_facts": [], "extensions": {} }
+    });
+    sqlx::query(
+        "INSERT INTO kb_key_blocks \
+         (key_block_id, owner_kind, world_id, block_type, canonical_name, status, revision, \
+          body_json, created_at, modules_json, extensions_nexus_json) \
+         VALUES (?, 'world', ?, 'item', 'MindCore Carrier', 'confirmed', 1, \
+                 '{\"summary\":\"cognition carrier\"}', datetime('now'), ?, '{}')",
+    )
+    .bind(CARRIER)
+    .bind(WORLD)
+    .bind(serde_json::to_string(&modules).expect("modules json"))
+    .execute(&env.pool)
+    .await
+    .expect("seed carrier");
+    CARRIER.to_owned()
+}
+
+fn cognition_holder(carrier_id: &str) -> CognitionReference {
+    dto(json!({
+        "kind": "knowledge_entry",
+        "namespace": "mindcore",
+        "id": carrier_id,
+    }))
+}
+
+fn cognition_record(carrier_id: &str, record_id: &str, order: i64) -> Value {
+    json!({
+        "kind": "belief",
+        "order": order,
+        "record_id": record_id,
+        "holder": {
+            "kind": "knowledge_entry",
+            "id": carrier_id,
+            "namespace": "mindcore",
+        },
+        "target": {
+            "carrier": {
+                "kind": "knowledge_entry",
+                "id": "kb_shared_north_gate",
+                "namespace": "mindcore",
+            },
+            "target_id": "prop_north_gate_closed",
+            "kind": "proposition",
+        },
+        "assessor": {
+            "kind": "knowledge_entry",
+            "id": carrier_id,
+            "namespace": "mindcore",
+        },
+        "assessor_role": "holder_self_report",
+        "basis": {
+            "kind": "evidence",
+            "evidence": [{
+                "kind": "memory_record",
+                "id": "mem_hearsay",
+                "namespace": "mindcore",
+            }],
+        },
+        "assessment_context": { "context_id": "ctx_dusk_at_the_gate" },
+        "effective_at": "2026-11-19T18:00:00Z",
+        "assessed_at": "2026-11-19T18:05:00Z",
+        "view": "current",
+        "q": {
+            "value": 0.4,
+            "assertion": "belief_attribution",
+            "method": "single_self_report",
+            "calibration": "uncalibrated",
+        },
+        "extensions": {},
+    })
+}
+
+async fn run_commit(
+    env: &Env,
+    binding: &nexus_core::NexusWorkflowBinding,
+    holder: &CognitionReference,
+    expected_revision: u64,
+    record: Value,
+    cited: &[CitedRecord],
+) -> (Result<u64, SpiError>, Transaction<'static, Sqlite>) {
+    let tx = begin_immediate(&env.pool).await;
+    binding.lend_transaction(tx).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let result = WorkflowBinding::commit_cognition(
+        binding,
+        &env.admin,
+        LOCAL_SPACE_ID,
+        Some(SUBJECT),
+        holder,
+        expected_revision,
+        record,
+        cited,
+        deadline,
+    )
+    .await;
+    let tx = binding
+        .take_transaction()
+        .await
+        .expect("caller transaction returned");
+    (result, tx)
 }
 
 async fn create_record(env: &Env, key: &str, text: &str) -> (String, u64) {
@@ -468,6 +584,224 @@ async fn cognition_settlement_uses_guarded_writer() {
     .await
     .unwrap();
     assert_eq!(committed_changes, 2, "commit persists both outbox events");
+
+    // Deliberate leg: citation revalidation, carrier revision/head and the
+    // cognition append share one caller transaction and advance or roll back
+    // together.
+    let carrier_id = seed_carrier(&env).await;
+    let holder = cognition_holder(&carrier_id);
+    let (cited_id, cited_revision) =
+        create_record(&env, "k-guarded-citation", "The bell tower rings at noon.").await;
+    let cited = [CitedRecord {
+        record_id: cited_id.clone(),
+        revision: cited_revision,
+    }];
+    let cognition = cognition_record(&carrier_id, "rec_guarded", 1);
+
+    // Rollback: all three effects disappear together.
+    let tx = begin_immediate(&env.pool).await;
+    binding.lend_transaction(tx).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let appended = WorkflowBinding::commit_cognition(
+        &binding,
+        &env.admin,
+        LOCAL_SPACE_ID,
+        Some(SUBJECT),
+        &holder,
+        1,
+        cognition.clone(),
+        &cited,
+        deadline,
+    )
+    .await
+    .expect("cognition append on caller transaction");
+    let mut tx = binding
+        .take_transaction()
+        .await
+        .expect("caller transaction returned");
+    assert_eq!(appended, 2);
+    // Citation effect: the cited memory record advances in the same transaction.
+    sqlx::query("UPDATE memory_records SET revision = revision + 1 WHERE record_id = ?")
+        .bind(&cited_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let inside_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM cognition_records WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(inside_rows, 1);
+    let inside_head: i64 = sqlx::query_scalar(
+        "SELECT head_seq FROM cognition_carrier_heads WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(inside_head, 1);
+    let inside_carrier: i64 =
+        sqlx::query_scalar("SELECT revision FROM kb_key_blocks WHERE key_block_id = ?")
+            .bind(&carrier_id)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(inside_carrier, 2);
+    let inside_changes: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_changes \
+         WHERE resource_kind IN ('cognition_records', 'cognition_carrier_heads') \
+            OR (resource_kind = 'kb_key_blocks' AND resource_id = ? AND change_kind = 'update') \
+            OR (resource_kind = 'memory_records' AND resource_id = ? AND change_kind = 'update')",
+    )
+    .bind(&carrier_id)
+    .bind(&cited_id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        inside_changes, 4,
+        "the deliberate effects and citation share the tx"
+    );
+    tx.rollback().await.unwrap();
+
+    let after_rollback_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM cognition_records WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(after_rollback_rows, 0, "rollback removes the cognition append");
+    let after_rollback_head: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM cognition_carrier_heads WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(after_rollback_head, 0, "rollback removes the carrier head");
+    let after_rollback_carrier: i64 =
+        sqlx::query_scalar("SELECT revision FROM kb_key_blocks WHERE key_block_id = ?")
+            .bind(&carrier_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        after_rollback_carrier, 1,
+        "rollback restores the carrier revision"
+    );
+    let after_rollback_cited: i64 =
+        sqlx::query_scalar("SELECT revision FROM memory_records WHERE record_id = ?")
+            .bind(&cited_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        u64::try_from(after_rollback_cited).unwrap(),
+        cited_revision,
+        "rollback restores the citation revision"
+    );
+    let rolled_back_changes: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_changes \
+         WHERE resource_kind IN ('cognition_records', 'cognition_carrier_heads') \
+            OR (resource_kind = 'kb_key_blocks' AND resource_id = ? AND change_kind = 'update') \
+            OR (resource_kind = 'memory_records' AND resource_id = ? AND change_kind = 'update')",
+    )
+    .bind(&carrier_id)
+    .bind(&cited_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rolled_back_changes, 0,
+        "rollback removes the deliberate outbox events"
+    );
+
+    // Commit: the same writes advance together.
+    let tx = begin_immediate(&env.pool).await;
+    binding.lend_transaction(tx).await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let appended = WorkflowBinding::commit_cognition(
+        &binding,
+        &env.admin,
+        LOCAL_SPACE_ID,
+        Some(SUBJECT),
+        &holder,
+        1,
+        cognition,
+        &cited,
+        deadline,
+    )
+    .await
+    .expect("cognition append on caller transaction");
+    let mut tx = binding
+        .take_transaction()
+        .await
+        .expect("caller transaction returned");
+    assert_eq!(appended, 2);
+    sqlx::query("UPDATE memory_records SET revision = revision + 1 WHERE record_id = ?")
+        .bind(&cited_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let committed_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM cognition_records WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(committed_rows, 1);
+    let committed_head: i64 = sqlx::query_scalar(
+        "SELECT head_seq FROM cognition_carrier_heads WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(committed_head, 1);
+    let committed_carrier: i64 =
+        sqlx::query_scalar("SELECT revision FROM kb_key_blocks WHERE key_block_id = ?")
+            .bind(&carrier_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(committed_carrier, 2);
+    let committed_cited: i64 =
+        sqlx::query_scalar("SELECT revision FROM memory_records WHERE record_id = ?")
+            .bind(&cited_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        u64::try_from(committed_cited).unwrap(),
+        cited_revision + 1
+    );
+    let committed_changes: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_changes \
+         WHERE resource_kind IN ('cognition_records', 'cognition_carrier_heads') \
+            OR (resource_kind = 'kb_key_blocks' AND resource_id = ? AND change_kind = 'update') \
+            OR (resource_kind = 'memory_records' AND resource_id = ? AND change_kind = 'update')",
+    )
+    .bind(&carrier_id)
+    .bind(&cited_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        committed_changes, 4,
+        "commit persists the deliberate effects and citation"
+    );
 }
 
 #[tokio::test]
@@ -744,6 +1078,186 @@ async fn run_absorb(
             panic!("absorb failed: {error:?}");
         }
     }
+}
+
+#[tokio::test]
+async fn deliberate_appends_and_rehydrates_cognition() {
+    let env = setup().await;
+    let binding = env.core.workflow_binding();
+    let carrier_id = seed_carrier(&env).await;
+    let holder = cognition_holder(&carrier_id);
+    let (memory_id, _) = create_record(&env, "k-deliberate", "The north gate opens at dawn.").await;
+
+    // Snapshot reads the carrier revision, the empty cognition view and the
+    // subject's authorized memory page.
+    let tx = begin_immediate(&env.pool).await;
+    binding.lend_transaction(tx).await;
+    let snapshot = WorkflowBinding::deliberate_snapshot(
+        &binding,
+        &env.admin,
+        LOCAL_SPACE_ID,
+        Some(SUBJECT),
+        &holder,
+        10,
+    )
+    .await
+    .expect("deliberate snapshot");
+    let tx = binding
+        .take_transaction()
+        .await
+        .expect("caller transaction returned");
+    tx.rollback().await.unwrap();
+    assert_eq!(snapshot.carrier_revision, 1);
+    assert!(snapshot.cognition.is_empty());
+    assert!(snapshot.records.iter().any(|record| match record {
+        RetainedRecord::LiveRecord(live) => live.record_id.as_str() == memory_id,
+        RetainedRecord::TombstonedRecord(_) => false,
+    }));
+
+    // First append: history row at seq 1, head 1, carrier revision 2.
+    let record_one = cognition_record(&carrier_id, "rec_1", 1);
+    let (first, tx) = run_commit(&env, &binding, &holder, 1, record_one, &[]).await;
+    let first_revision = first.expect("first append");
+    tx.commit().await.expect("first append commit");
+    assert_eq!(first_revision, 2);
+
+    // Second append: history row at seq 2, head 2, carrier revision 3.
+    let record_two = cognition_record(&carrier_id, "rec_2", 1);
+    let (second, tx) = run_commit(&env, &binding, &holder, 2, record_two, &[]).await;
+    let second_revision = second.expect("second append");
+    tx.commit().await.expect("second append commit");
+    assert_eq!(second_revision, 3);
+
+    let rows: Vec<(i64, String, Option<i64>)> = sqlx::query_as(
+        "SELECT append_seq, record_id, append_prior_shape FROM cognition_records \
+         WHERE collection = ? AND entry_id = ? ORDER BY append_seq ASC",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            (1, "rec_1".to_owned(), Some(0)),
+            (2, "rec_2".to_owned(), Some(0)),
+        ],
+        "both cognition rows are retained in append order"
+    );
+    let head: i64 = sqlx::query_scalar(
+        "SELECT head_seq FROM cognition_carrier_heads WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(head, 2);
+
+    // Stale carrier CAS: retryable REVISION_CONFLICT and no writes even when
+    // the caller's transaction commits.
+    let stale_record = cognition_record(&carrier_id, "rec_stale", 1);
+    let (stale, tx) = run_commit(&env, &binding, &holder, 1, stale_record, &[]).await;
+    let error = stale.expect_err("stale carrier revision must conflict");
+    let SpiError::Settlement(reject) = &error else {
+        panic!("expected a settlement refusal, got {error:?}");
+    };
+    assert_eq!(reject.code, SpokeRejectCode::RevisionConflict);
+    assert_eq!(
+        reject
+            .details
+            .as_ref()
+            .and_then(|details| details.get("retry_class"))
+            .and_then(Value::as_str),
+        Some("retryable")
+    );
+    tx.commit().await.expect("stale attempt commits no writes");
+
+    let after_stale: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT append_seq, record_id FROM cognition_records \
+         WHERE collection = ? AND entry_id = ? ORDER BY append_seq ASC",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        after_stale,
+        vec![(1, "rec_1".to_owned()), (2, "rec_2".to_owned())],
+        "a stale carrier CAS leaves cognition_records unchanged"
+    );
+    let head_after: i64 = sqlx::query_scalar(
+        "SELECT head_seq FROM cognition_carrier_heads WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(LOCAL_SPACE_ID)
+    .bind(&carrier_id)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(head_after, 2, "a stale carrier CAS leaves the head unchanged");
+    let carrier_revision: i64 =
+        sqlx::query_scalar("SELECT revision FROM kb_key_blocks WHERE key_block_id = ?")
+            .bind(&carrier_id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        carrier_revision, 3,
+        "a stale carrier CAS leaves the carrier revision unchanged"
+    );
+
+    // Rehydrating through the conversion seam preserves record order.
+    let mut tx = begin_immediate(&env.pool).await;
+    let stored = get_knowledge_entry_in_tx(&mut tx, &carrier_id)
+        .await
+        .expect("stored carrier");
+    let spoke = knowledge_record_to_spoke(&stored);
+    let rehydrated: Vec<String> = carrier_records(&spoke)
+        .iter()
+        .filter_map(|record| {
+            record
+                .get("record_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    tx.rollback().await.unwrap();
+    assert_eq!(rehydrated, vec!["rec_1".to_owned(), "rec_2".to_owned()]);
+    assert_eq!(stored.revision, Some(3));
+
+    // Deliberate snapshot serves the rehydrated cognition in carrier order.
+    let tx = begin_immediate(&env.pool).await;
+    binding.lend_transaction(tx).await;
+    let snapshot = WorkflowBinding::deliberate_snapshot(
+        &binding,
+        &env.admin,
+        LOCAL_SPACE_ID,
+        None,
+        &holder,
+        10,
+    )
+    .await
+    .expect("subjectless snapshot");
+    let tx = binding
+        .take_transaction()
+        .await
+        .expect("caller transaction returned");
+    tx.rollback().await.unwrap();
+    assert!(snapshot.records.is_empty());
+    assert_eq!(snapshot.carrier_revision, 3);
+    let snapshot_ids: Vec<String> = snapshot
+        .cognition
+        .iter()
+        .filter_map(|record| {
+            record
+                .get("record_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(snapshot_ids, vec!["rec_1".to_owned(), "rec_2".to_owned()]);
 }
 
 #[tokio::test]

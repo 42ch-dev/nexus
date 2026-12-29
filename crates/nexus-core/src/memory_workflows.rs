@@ -13,16 +13,23 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nexus_creator_memory::journal::{EffectPublisher, RECOVERY_BOUND};
 use nexus_creator_memory::workflows::{
-    page_fact, vectors, AbsorbSnapshot, CallerId, CandidateLifecycle, CandidateState,
-    CaptureOutcome, CapturedCandidate, CitedRecord, EmbeddingIdentity, KnowledgePack,
-    KnowledgePin, KnowledgeReadPlan, MemoryAdapter, MemoryCandidate,
-    MemoryCandidatesDismissRequest, MemoryCandidatesReviewRequest, MemoryCaptureRequest,
-    MemoryJournalRow, MemoryRecallRequest, MemoryRecordsUpdateRequest, MemoryRepository,
-    MemoryStage, PageFact, PageVector, PageVectors, PlacementScope, Principal, ReceiptKey,
-    ReceiptRead, ReceiptState, RecallSnapshot, RecordFill, RetainedRecord, ReviewReceiptIr,
-    SettledRecord, SettledRevision, SnapshotFact, SpaceId, SpiError, SqliteMemoryRepository,
-    WorkflowBinding,
+    append_cognition_record, carrier_record_violation, carrier_records, page_fact, vectors,
+    AbsorbSnapshot, CallerId, CandidateLifecycle, CandidateState, CaptureOutcome,
+    CapturedCandidate, CitedRecord, CognitionReference, CognitionReferenceKind,
+    DeliberateSnapshot, EmbeddingIdentity, KnowledgePack, KnowledgePin, KnowledgeReadPlan,
+    MemoryAdapter, MemoryCandidate, MemoryCandidatesDismissRequest,
+    MemoryCandidatesReviewRequest, MemoryCaptureRequest, MemoryJournalRow, MemoryRecallRequest,
+    MemoryRecordsUpdateRequest, MemoryRepository, MemoryStage, PageFact, PageVector, PageVectors,
+    PlacementScope, Principal, ReceiptKey, ReceiptRead, ReceiptState, RecallSnapshot, RecordFill,
+    RetainedRecord, ReviewReceiptIr, SettledRecord, SettledRevision, SnapshotFact, SpaceId,
+    SpiError, SqliteMemoryRepository, WorkflowBinding, CARRIER_NAMESPACE,
 };
+use nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord;
+use nexus_local_db::kb_store::{
+    cas_update_key_block_fields, get_knowledge_entry_in_tx, CasKeyBlockFieldUpdate,
+};
+use nexus_local_db::LocalDbError;
+use nexus_spoke_adapter::conversion::{knowledge_record_to_spoke, spoke_to_knowledge_record};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use spoke_operations::{SpokeReject, SpokeRejectCode, SpokeResult};
@@ -853,6 +860,246 @@ impl NexusWorkflowBinding {
         }
         Ok(())
     }
+
+    /// Read one deliberation snapshot: the subject's authorized memory page
+    /// and the holder carrier's current-view cognition records, on the caller's
+    /// transaction.
+    ///
+    /// # Errors
+    /// Propagates the adapter's admission/withholding refusal, refuses a
+    /// malformed holder or missing carrier, and surfaces a decode failure.
+    pub async fn deliberate_snapshot(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        space_id: &str,
+        subject_id: Option<&str>,
+        holder: &CognitionReference,
+        max_items: u64,
+    ) -> Result<DeliberateSnapshot, SpiError> {
+        validate_carrier_holder(holder)?;
+        let records = if let Some(subject_id) = subject_id {
+            let body = ready(
+                self.inner
+                    .adapter
+                    .recall(
+                        tx,
+                        principal,
+                        serde_json::json!({
+                            "space_id": space_id,
+                            "subject_id": subject_id,
+                            "selection": { "mode": "subject_all" },
+                            "budget": { "max_items": max_items },
+                        }),
+                    )
+                    .await,
+                "memory.recall",
+            )?;
+            decode_records(body)?
+        } else {
+            self.inner
+                .adapter
+                .require_space_grants(tx, principal, space_id, &["recall"])
+                .await?;
+            Vec::new()
+        };
+        let record = read_carrier(tx, holder.id.as_str()).await?;
+        let carrier = knowledge_record_to_spoke(&record);
+        if carrier.entry_id != holder.id.as_str() {
+            return Err(internal(format!(
+                "carrier {} does not match holder {}",
+                carrier.entry_id,
+                holder.id.as_str()
+            )));
+        }
+        Ok(DeliberateSnapshot {
+            records,
+            cognition: carrier_records(&carrier),
+            carrier_revision: record.revision.unwrap_or(0),
+        })
+    }
+
+    /// Append one validated cognition record to the holder carrier and persist
+    /// its history row, carrier head, modules current view and revision CAS on
+    /// the caller's transaction.
+    ///
+    /// # Errors
+    /// Propagates the citation conflict, validation refusal, carrier conflict or
+    /// storage failure; a stale carrier revision is a retryable
+    /// `REVISION_CONFLICT` raised before any write.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn commit_cognition(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &Principal,
+        space_id: &str,
+        _subject_id: Option<&str>,
+        holder: &CognitionReference,
+        expected_carrier_revision: u64,
+        record: Value,
+        cited: &[CitedRecord],
+        deadline: std::time::Instant,
+    ) -> Result<u64, SpiError> {
+        validate_carrier_holder(holder)?;
+        if std::time::Instant::now() >= deadline {
+            return Err(SpiError::DeadlineExceeded);
+        }
+        match spoke_operations::validate_cognition_record(&record) {
+            SpokeResult::Ok(()) => {}
+            SpokeResult::Reject(reject) if reject.code == SpokeRejectCode::InvalidInput => {
+                return Err(SpiError::InvalidInput(format!(
+                    "cognition record could not be appended: {}",
+                    reject.message
+                )))
+            }
+            SpokeResult::Reject(reject) => return Err(SpiError::Settlement(reject)),
+        }
+        if let Some(violation) = carrier_record_violation(&record, holder.id.as_str()) {
+            return Err(SpiError::InvalidInput(violation));
+        }
+        self.revalidate_cited(tx, principal, space_id, cited).await?;
+        let carrier_id = holder.id.as_str();
+        let stored = read_carrier(tx, carrier_id).await?;
+        let current = stored.revision.unwrap_or(0);
+        if current != expected_carrier_revision {
+            return Err(revision_conflict(&format!(
+                "carrier {carrier_id} moved to revision {current}, the verdict was derived \
+                 from {expected_carrier_revision}; retry the deliberation"
+            )));
+        }
+        let world_id = stored.owner.world_id().ok_or_else(|| {
+            internal(format!(
+                "carrier {carrier_id} is not a world-owned knowledge entry"
+            ))
+        })?;
+        let prior_shape = append_prior_shape(stored.modules.as_ref());
+        let carrier = knowledge_record_to_spoke(&stored);
+        let updated = append_cognition_record(&carrier, record.clone()).map_err(|error| {
+            SpiError::InvalidInput(format!("cognition record could not be appended: {error}"))
+        })?;
+        let updated_record = spoke_to_knowledge_record(updated).map_err(|error| {
+            internal(format!(
+                "updated carrier {carrier_id} could not be converted back: {error}"
+            ))
+        })?;
+        let modules_json = serde_json::to_string(
+            updated_record.modules.as_ref().ok_or_else(|| {
+                internal(format!("updated carrier {carrier_id} carries no modules"))
+            })?,
+        )
+        .map_err(|error| internal(format!("carrier modules could not be serialized: {error}")))?;
+        let record_id = record
+            .get("record_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| internal("cognition record carries no record_id".to_owned()))?;
+        let payload = serde_json::to_string(&record).map_err(|error| {
+            internal(format!(
+                "cognition record could not be serialized: {error}"
+            ))
+        })?;
+        persist_cognition_append(
+            tx,
+            space_id,
+            carrier_id,
+            world_id,
+            expected_carrier_revision,
+            record_id,
+            &payload,
+            prior_shape,
+            &modules_json,
+        )
+        .await
+    }
+}
+
+/// Write one cognition history row, advance its carrier head and CAS the
+/// carrier's current-view modules and revision on the caller's transaction.
+#[allow(clippy::too_many_arguments)]
+async fn persist_cognition_append(
+    tx: &mut Transaction<'_, Sqlite>,
+    collection: &str,
+    carrier_id: &str,
+    world_id: &str,
+    expected_carrier_revision: u64,
+    record_id: &str,
+    payload: &str,
+    prior_shape: i64,
+    modules_json: &str,
+) -> Result<u64, SpiError> {
+    let head: Option<i64> = sqlx::query_scalar(
+        "SELECT head_seq FROM cognition_carrier_heads WHERE collection = ? AND entry_id = ?",
+    )
+    .bind(collection)
+    .bind(carrier_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|error| {
+        internal(format!(
+            "carrier head {carrier_id} could not be read: {error}"
+        ))
+    })?;
+    let append_seq = head.map_or(1, |head| head + 1);
+    let written = sqlx::query(
+        "INSERT INTO cognition_records \
+         (collection, entry_id, append_seq, record_id, payload, append_prior_shape) \
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(collection)
+    .bind(carrier_id)
+    .bind(append_seq)
+    .bind(record_id)
+    .bind(payload)
+    .bind(prior_shape)
+    .execute(&mut **tx)
+    .await;
+    match written {
+        Ok(_) => {}
+        Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => {
+            return Err(SpiError::InvalidInput(format!(
+                "record_id {record_id} already exists in the carrier"
+            )))
+        }
+        Err(error) => {
+            return Err(internal(format!(
+                "cognition record could not be written: {error}"
+            )))
+        }
+    }
+    sqlx::query(
+        "INSERT INTO cognition_carrier_heads (collection, entry_id, head_seq) \
+         VALUES (?, ?, ?) \
+         ON CONFLICT(collection, entry_id) DO UPDATE SET head_seq = excluded.head_seq",
+    )
+    .bind(collection)
+    .bind(carrier_id)
+    .bind(append_seq)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| {
+        internal(format!(
+            "carrier head {carrier_id} could not be written: {error}"
+        ))
+    })?;
+    let expected_revision = i64::try_from(expected_carrier_revision).map_err(|_| {
+        internal(format!(
+            "carrier revision {expected_carrier_revision} is out of range"
+        ))
+    })?;
+    let fields = CasKeyBlockFieldUpdate {
+        modules_json: Some(Some(modules_json)),
+        ..CasKeyBlockFieldUpdate::default()
+    };
+    cas_update_key_block_fields(tx, carrier_id, expected_revision, world_id, &fields)
+        .await
+        .map_err(|error| match error {
+            LocalDbError::VersionMismatch { .. } => revision_conflict(&format!(
+                "carrier {carrier_id} moved while the cognition append was settling; \
+                 retry the deliberation"
+            )),
+            other => internal(format!(
+                "carrier {carrier_id} could not be updated: {other}"
+            )),
+        })
 }
 
 #[async_trait]
@@ -1007,6 +1254,48 @@ impl WorkflowBinding for NexusWorkflowBinding {
         let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
         Self::fill_record_vectors(self, tx, principal, space_id, identity, fills).await
     }
+
+    async fn deliberate_snapshot(
+        &self,
+        principal: &Principal,
+        space_id: &str,
+        subject_id: Option<&str>,
+        holder: &CognitionReference,
+        max_items: u64,
+    ) -> Result<DeliberateSnapshot, SpiError> {
+        let mut lent = self.inner.lent.lock().await;
+        let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
+        Self::deliberate_snapshot(self, tx, principal, space_id, subject_id, holder, max_items)
+            .await
+    }
+
+    async fn commit_cognition(
+        &self,
+        principal: &Principal,
+        space_id: &str,
+        subject_id: Option<&str>,
+        holder: &CognitionReference,
+        expected_carrier_revision: u64,
+        record: Value,
+        cited: &[CitedRecord],
+        deadline: std::time::Instant,
+    ) -> Result<u64, SpiError> {
+        let mut lent = self.inner.lent.lock().await;
+        let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
+        Self::commit_cognition(
+            self,
+            tx,
+            principal,
+            space_id,
+            subject_id,
+            holder,
+            expected_carrier_revision,
+            record,
+            cited,
+            deadline,
+        )
+        .await
+    }
 }
 
 /// The Knowledge pin for a binding with no `MindCore` knowledge collection: the
@@ -1113,6 +1402,51 @@ const fn not_authorized(message: String) -> SpiError {
 
 fn no_lent_transaction() -> SpiError {
     internal("no caller transaction is lent to this workflow binding".to_owned())
+}
+
+fn validate_carrier_holder(holder: &CognitionReference) -> Result<(), SpiError> {
+    if holder.kind == CognitionReferenceKind::KnowledgeEntry
+        && holder.namespace.as_str() == CARRIER_NAMESPACE
+    {
+        return Ok(());
+    }
+    Err(SpiError::InvalidInput(format!(
+        "holder {}:{}:{} is not a carrier knowledge_entry:{CARRIER_NAMESPACE}",
+        holder.kind,
+        holder.namespace.as_str(),
+        holder.id.as_str()
+    )))
+}
+
+async fn read_carrier(
+    tx: &mut Transaction<'_, Sqlite>,
+    entry_id: &str,
+) -> Result<KnowledgeEntryRecord, SpiError> {
+    get_knowledge_entry_in_tx(tx, entry_id)
+        .await
+        .map_err(|error| match error {
+            nexus_knowledge::world_kb::store::KbStoreError::NotFound(_) => {
+                SpiError::Settlement(SpokeReject {
+                    code: SpokeRejectCode::KnowledgeEntryNotFound,
+                    message: format!("no carrier knowledge entry {entry_id}"),
+                    details: None,
+                })
+            }
+            other => internal(format!(
+                "carrier knowledge entry {entry_id} could not be read: {other}"
+            )),
+        })
+}
+
+fn append_prior_shape(modules: Option<&Value>) -> i64 {
+    let Some(modules) = modules.and_then(Value::as_object) else {
+        return 1;
+    };
+    match modules.get("cognition") {
+        None => 3,
+        Some(Value::Object(module)) if module.contains_key("records") => 0,
+        Some(_) => 2,
+    }
 }
 
 fn principal_id(principal: &Principal) -> &str {

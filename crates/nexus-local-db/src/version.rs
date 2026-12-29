@@ -40,7 +40,8 @@
 // 40 → 41 — the ten retired memory tables DROP (ADR 2026-12-14-memory-retirement-before-mindcore S5b; migration 20261208000001_drop_memory_tables.sql); the ten MindCore shared tables stay.
 // 41 → 42 — memory_embedding_vectors vector cache (ADR 2026-11-21 criterion 4a; migration 20261210000001_memory_embedding_vectors.sql).
 // 42 → 43 — memory_absorb_decisions absorb decision marker (ADR 2026-11-21 criterion 4b; migration 20261210000002_memory_absorb_decisions.sql).
-pub const DB_SCHEMA_VERSION: u32 = 43;
+// 43 → 44 — cognition_records + cognition_carrier_heads per-record cognition history (ADR 2026-11-21 criteria 4c + 6; migration 20261210000003_cognition_and_carrier_head.sql).
+pub const DB_SCHEMA_VERSION: u32 = 44;
 
 /// Contract schema version from generated wire types
 ///

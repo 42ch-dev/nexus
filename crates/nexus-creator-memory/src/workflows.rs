@@ -5,6 +5,9 @@
 //! helpers the Nexus binding drives on the caller's guarded transaction.
 
 pub use mindcore_base::boundary::CallerId;
+pub use mindcore_base::cognition::{
+    append_cognition_record, carrier_record_violation, carrier_records, CARRIER_NAMESPACE,
+};
 pub use mindcore_base::ids::SpaceId;
 pub use mindcore_base::ir::{
     CandidateState, MemoryJournalRow, MemoryRepository, ReceiptKey, ReceiptRead, ReceiptState,
@@ -20,6 +23,8 @@ pub use mindcore_spi::{
     StructuredReasonRequest, WorkflowBinding,
 };
 pub use mindcore_sqlite::{vectors, SqliteMemoryRepository};
+pub use mindcore_spi::DeliberateSnapshot;
+pub use spoke_schemas::data::cognition::{CognitionReference, CognitionReferenceKind};
 pub use spoke_schemas::data::memory_candidate::PlacementScope;
 pub use spoke_schemas::{
     MemoryCandidate, MemoryCandidatesDismissRequest, MemoryCandidatesReviewRequest,
