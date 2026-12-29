@@ -26,19 +26,74 @@ use super::types::{
 };
 use super::{host_error_to_core_error, HostRuntimeSlot, ProviderEventReader};
 
+/// One registered operation stream, bound to its owning session for cleanup.
+struct OperationEntry {
+    session_id: HostSessionId,
+    reader: Arc<ProviderEventReader>,
+}
+
+/// Registered operations for the slot generation they were opened on.
+struct OperationTable {
+    generation: u64,
+    entries: HashMap<String, OperationEntry>,
+}
+
 /// Pull-based provider port backed by the current Host runtime slot.
 pub struct HostProviderPort {
     runtime: HostRuntimeSlot,
-    operations: Mutex<HashMap<String, Arc<ProviderEventReader>>>,
+    operations: Mutex<OperationTable>,
 }
 
 impl HostProviderPort {
     /// Creates a port that follows `runtime` across reloads.
     #[must_use]
     pub fn new(runtime: HostRuntimeSlot) -> Self {
+        let generation = runtime.generation();
         Self {
             runtime,
-            operations: Mutex::new(HashMap::new()),
+            operations: Mutex::new(OperationTable {
+                generation,
+                entries: HashMap::new(),
+            }),
+        }
+    }
+
+    /// Drop every registered operation when the slot's runtime was replaced.
+    fn sync_generation(&self) {
+        let generation = self.runtime.generation();
+        let mut table = self
+            .operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if table.generation != generation {
+            table.entries.clear();
+            table.generation = generation;
+        }
+    }
+
+    /// Remove every operation registered for one session.
+    fn forget_session(&self, session_id: &HostSessionId) {
+        let mut table = self
+            .operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        table
+            .entries
+            .retain(|_, entry| &entry.session_id != session_id);
+    }
+
+    /// Remove one completed operation entry when it still owns the slot.
+    fn forget_operation(&self, operation_id: &str, reader: &Arc<ProviderEventReader>) {
+        let mut table = self
+            .operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if table
+            .entries
+            .get(operation_id)
+            .is_some_and(|entry| Arc::ptr_eq(&entry.reader, reader))
+        {
+            table.entries.remove(operation_id);
         }
     }
 
@@ -174,9 +229,13 @@ impl HostProviderPort {
         self.operations
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .entries
             .insert(
                 op_id.to_string(),
-                Arc::new(ProviderEventReader::new(stream)),
+                OperationEntry {
+                    session_id: session_id.clone(),
+                    reader: Arc::new(ProviderEventReader::new(stream)),
+                },
             );
         Ok(ProviderReply {
             request_id: request.request_id,
@@ -238,6 +297,7 @@ impl HostProviderPort {
             .shutdown_session(session_id.clone())
             .await
             .map_err(|err| host_error_to_core_error(&err))?;
+        self.forget_session(&session_id);
         Ok(ProviderReply {
             request_id: request.request_id,
             ok: true,
@@ -291,6 +351,7 @@ fn internal_error(message: impl Into<String>) -> CoreError {
 #[async_trait]
 impl ProviderPort for HostProviderPort {
     async fn call(&self, request: ProviderCall) -> ProviderResult<ProviderReply> {
+        self.sync_generation();
         match request.method {
             ProviderCallMethod::Probe => self.call_probe(request).await,
             ProviderCallMethod::Launch => self.call_launch(request).await,
@@ -306,12 +367,16 @@ impl ProviderPort for HostProviderPort {
         max_events: u32,
         max_bytes: u32,
     ) -> ProviderResult<ProviderEventBatch> {
+        self.sync_generation();
         let reader = {
-            let operations = self
+            let table = self
                 .operations
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            operations.get(&operation_id).map(Arc::clone)
+            table
+                .entries
+                .get(&operation_id)
+                .map(|entry| Arc::clone(&entry.reader))
         };
         let reader = reader.ok_or_else(|| CoreError {
             code: CoreErrorCode::NotFound,
@@ -319,7 +384,13 @@ impl ProviderPort for HostProviderPort {
             details: serde_json::Map::default(),
             http_status: Some(404),
         })?;
-        reader.next(operation_id, max_events, max_bytes).await
+        let batch = reader
+            .next(operation_id.clone(), max_events, max_bytes)
+            .await?;
+        if reader.terminal_seen() {
+            self.forget_operation(&operation_id, &reader);
+        }
+        Ok(batch)
     }
 }
 
@@ -656,6 +727,91 @@ mod tests {
             "exactly one terminal event: {:?}",
             batch.events
         );
+
+        let pruned = port
+            .next(op_str, 16, 4096)
+            .await
+            .expect_err("a completed operation is pruned after terminal delivery");
+        assert_eq!(pruned.code, CoreErrorCode::NotFound);
+    }
+
+    async fn launch_and_execute(port: &HostProviderPort) -> (String, String) {
+        let launch = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Launch,
+                operation_id: None,
+                payload: launch_payload(PROVIDER),
+                request_id: "r-launch".to_string(),
+                session_id: None,
+            })
+            .await
+            .expect("launch succeeds");
+        let session_id = launch.session_id.expect("launch returns session id");
+        let op_id = HostOperationId::new();
+        let op_str = op_id.to_string();
+        let payload = serde_json::to_value(HostOperation::Prompt {
+            op_id,
+            content: vec![HostContentBlock::Text {
+                text: "probe".to_string(),
+            }],
+            permission_scope: None,
+        })
+        .expect("prompt payload")
+        .as_object()
+        .expect("payload object")
+        .clone();
+        let execute = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Execute,
+                operation_id: None,
+                payload,
+                request_id: "r-exec".to_string(),
+                session_id: Some(session_id.clone()),
+            })
+            .await
+            .expect("execute succeeds");
+        assert_eq!(execute.operation_id.as_deref(), Some(op_str.as_str()));
+        (session_id, op_str)
+    }
+
+    #[tokio::test]
+    async fn shutdown_clears_session_operations() {
+        let runtime = Arc::new(FakeRuntime::new());
+        let port = port(runtime);
+        let (session_id, op_id) = launch_and_execute(&port).await;
+        let reply = port
+            .call(ProviderCall {
+                deadline_ms: 1_000,
+                method: ProviderCallMethod::Shutdown,
+                operation_id: None,
+                payload: serde_json::Map::new(),
+                request_id: "r-shutdown".to_string(),
+                session_id: Some(session_id),
+            })
+            .await
+            .expect("shutdown succeeds");
+        assert!(reply.ok);
+        let err = port
+            .next(op_id, 16, 4096)
+            .await
+            .expect_err("shutdown clears the session's registered operations");
+        assert_eq!(err.code, CoreErrorCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn runtime_reload_clears_registered_operations() {
+        let runtime = Arc::new(FakeRuntime::new());
+        let slot = HostRuntimeSlot::new(runtime);
+        let port = HostProviderPort::new(slot.clone());
+        let (_session_id, op_id) = launch_and_execute(&port).await;
+        slot.replace(Arc::new(FakeRuntime::new()));
+        let err = port
+            .next(op_id, 16, 4096)
+            .await
+            .expect_err("a runtime reload clears registered operations");
+        assert_eq!(err.code, CoreErrorCode::NotFound);
     }
 
     #[tokio::test]

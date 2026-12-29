@@ -21,7 +21,7 @@ pub use provider_port::HostProviderPort;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
@@ -605,33 +605,47 @@ const fn scan_protocol_key(kind: Option<&NexusAgentScanEntryProtocolKind>) -> &'
 /// Shared current-runtime slot: a reload replaces the runtime in place so
 /// holders (the Host authority and its provider port) observe the swap.
 #[derive(Clone)]
-pub struct HostRuntimeSlot(Arc<RwLock<Arc<dyn HostRuntime>>>);
+pub struct HostRuntimeSlot {
+    runtime: Arc<RwLock<Arc<dyn HostRuntime>>>,
+    generation: Arc<AtomicU64>,
+}
 
 impl HostRuntimeSlot {
     /// Creates a slot holding `runtime`.
     #[must_use]
     pub fn new(runtime: Arc<dyn HostRuntime>) -> Self {
-        Self(Arc::new(RwLock::new(runtime)))
+        Self {
+            runtime: Arc::new(RwLock::new(runtime)),
+            generation: Arc::new(AtomicU64::new(0)),
+        }
     }
 
     /// Returns the runtime currently published in this slot.
     #[must_use]
     pub fn current(&self) -> Arc<dyn HostRuntime> {
-        self.0
+        self.runtime
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
+    /// Monotonic generation of the published runtime, bumped on every
+    /// [`Self::replace`] so holders can drop runtime-scoped state.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
     /// Replaces the slot's runtime and returns the previous one.
     pub fn replace(&self, runtime: Arc<dyn HostRuntime>) -> Arc<dyn HostRuntime> {
-        std::mem::replace(
-            &mut *self
-                .0
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            runtime,
-        )
+        let mut guard = self
+            .runtime
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let previous = std::mem::replace(&mut *guard, runtime);
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        drop(guard);
+        previous
     }
 }
 
@@ -2896,6 +2910,12 @@ impl ProviderEventReader {
     #[must_use]
     pub fn observe(stream: HostEventStream) -> Self {
         Self::with_source(stream, true)
+    }
+
+    /// Whether this reader has delivered the operation's terminal event.
+    #[must_use]
+    pub fn terminal_seen(&self) -> bool {
+        self.terminal_seen.load(Ordering::Acquire)
     }
 
     fn with_source(stream: HostEventStream, observation: bool) -> Self {
