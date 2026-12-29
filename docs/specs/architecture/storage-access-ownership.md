@@ -45,9 +45,10 @@ Sites outside the owner crate that still contain `sqlx::query*` today are snapsh
 `nexus-creator-memory`, `nexus-execution`, `nexus-orchestration`,
 `nexus-session-storage`, `nexus-spoke-adapter` and `apps/nexus42`. Test-support sources
 that live under `src/` without a `#[cfg(test)]` gate — such as
-`crates/nexus-core-node/src/wire_fixture.rs` and the test helpers in
-`apps/nexus42/src/commands/connect/interop.rs` — count as production SQL under the
-path-based scope and are snapshotted rather than migrated in a later batch. The guard
+`crates/nexus-core-node/src/wire_fixture.rs` — count as production SQL under the
+path-based scope and are snapshotted rather than migrated in a later batch; out-of-line
+`#[cfg(test)] mod` files such as `apps/nexus42/src/commands/connect/interop.rs` are
+excluded by the guard. The guard
 `bash tooling/check-sqlx-ownership.sh` prints the current per-crate counts; a number the
 command does not print is stale.
 
