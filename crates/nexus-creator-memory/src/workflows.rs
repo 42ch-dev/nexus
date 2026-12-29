@@ -14,6 +14,7 @@ pub use mindcore_base::ir::{
     ReviewReceiptIr,
 };
 pub use mindcore_runtime::spoke::{MemoryAdapter, MemoryStage};
+pub use mindcore_spi::DeliberateSnapshot;
 pub use mindcore_spi::{
     page_fact, snapshot_fact, AbsorbCandidateOutcome, AbsorbSnapshot, CandidateLifecycle,
     CaptureOutcome, CapturedCandidate, CitedRecord, ContextPack, Embedder, EmbeddingIdentity,
@@ -23,7 +24,6 @@ pub use mindcore_spi::{
     StructuredReasonRequest, WorkflowBinding,
 };
 pub use mindcore_sqlite::{vectors, SqliteMemoryRepository};
-pub use mindcore_spi::DeliberateSnapshot;
 pub use spoke_schemas::data::cognition::{CognitionReference, CognitionReferenceKind};
 pub use spoke_schemas::data::memory_candidate::PlacementScope;
 pub use spoke_schemas::{

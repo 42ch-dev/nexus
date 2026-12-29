@@ -104,7 +104,7 @@ impl Embedder for FixedEmbedder {
 }
 
 struct Env {
-    _tmp: TempDir,
+    tmp: TempDir,
     db_path: PathBuf,
     core: CoreService,
     pool: SqlitePool,
@@ -128,7 +128,7 @@ async fn setup() -> Env {
     }));
     ok(port.ensure_subject(&admin, ensure).await);
     Env {
-        _tmp: tmp,
+        tmp,
         db_path,
         core,
         pool,
@@ -676,7 +676,10 @@ async fn cognition_settlement_uses_guarded_writer() {
     .fetch_one(&env.pool)
     .await
     .unwrap();
-    assert_eq!(after_rollback_rows, 0, "rollback removes the cognition append");
+    assert_eq!(
+        after_rollback_rows, 0,
+        "rollback removes the cognition append"
+    );
     let after_rollback_head: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM cognition_carrier_heads WHERE collection = ? AND entry_id = ?",
     )
@@ -783,10 +786,7 @@ async fn cognition_settlement_uses_guarded_writer() {
             .fetch_one(&env.pool)
             .await
             .unwrap();
-    assert_eq!(
-        u64::try_from(committed_cited).unwrap(),
-        cited_revision + 1
-    );
+    assert_eq!(u64::try_from(committed_cited).unwrap(), cited_revision + 1);
     let committed_changes: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM core_changes \
          WHERE resource_kind IN ('cognition_records', 'cognition_carrier_heads') \
@@ -989,7 +989,7 @@ struct RecordingPublisher {
 }
 
 impl RecordingPublisher {
-    fn new(root: PathBuf, fail: bool) -> Self {
+    const fn new(root: PathBuf, fail: bool) -> Self {
         Self {
             inner: StagedFilePublisher::new(root),
             calls: StdMutex::new(Vec::new()),
@@ -1023,9 +1023,7 @@ impl EffectPublisher for RecordingPublisher {
             .unwrap()
             .push((receipt_id.to_owned(), effects.to_vec()));
         if self.fail {
-            return Err(MemoryError::Journal(
-                "injected recovery failure".to_owned(),
-            ));
+            return Err(MemoryError::Journal("injected recovery failure".to_owned()));
         }
         self.inner.recover(receipt_id, effects).await
     }
@@ -1066,7 +1064,9 @@ async fn run_absorb(
     };
     let tx = begin_immediate(&env.pool).await;
     binding.lend_transaction(tx).await;
-    let result = engine.absorb(&env.admin, request, None, &capabilities).await;
+    let result = engine
+        .absorb(&env.admin, request, None, &capabilities)
+        .await;
     let tx = binding
         .take_transaction()
         .await
@@ -1196,7 +1196,10 @@ async fn deliberate_appends_and_rehydrates_cognition() {
     .fetch_one(&env.pool)
     .await
     .unwrap();
-    assert_eq!(head_after, 2, "a stale carrier CAS leaves the head unchanged");
+    assert_eq!(
+        head_after, 2,
+        "a stale carrier CAS leaves the head unchanged"
+    );
     let carrier_revision: i64 =
         sqlx::query_scalar("SELECT revision FROM kb_key_blocks WHERE key_block_id = ?")
             .bind(&carrier_id)
@@ -1382,7 +1385,7 @@ async fn absorb_replays_and_recovers_journal() {
     assert_eq!(pending_receipt, "pending");
 
     // An injected publisher fails on publication; the intent stays pending.
-    let root = env._tmp.path().join("memory-store");
+    let root = env.tmp.path().join("memory-store");
     let failing = RecordingPublisher::new(root.clone(), true);
     let error = binding
         .publish_staged(&failing, &intent)

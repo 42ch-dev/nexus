@@ -15,14 +15,14 @@ use nexus_creator_memory::journal::{EffectPublisher, RECOVERY_BOUND};
 use nexus_creator_memory::workflows::{
     append_cognition_record, carrier_record_violation, carrier_records, page_fact, vectors,
     AbsorbSnapshot, CallerId, CandidateLifecycle, CandidateState, CaptureOutcome,
-    CapturedCandidate, CitedRecord, CognitionReference, CognitionReferenceKind,
-    DeliberateSnapshot, EmbeddingIdentity, KnowledgePack, KnowledgePin, KnowledgeReadPlan,
-    MemoryAdapter, MemoryCandidate, MemoryCandidatesDismissRequest,
-    MemoryCandidatesReviewRequest, MemoryCaptureRequest, MemoryJournalRow, MemoryRecallRequest,
-    MemoryRecordsUpdateRequest, MemoryRepository, MemoryStage, PageFact, PageVector, PageVectors,
-    PlacementScope, Principal, ReceiptKey, ReceiptRead, ReceiptState, RecallSnapshot, RecordFill,
-    RetainedRecord, ReviewReceiptIr, SettledRecord, SettledRevision, SnapshotFact, SpaceId,
-    SpiError, SqliteMemoryRepository, WorkflowBinding, CARRIER_NAMESPACE,
+    CapturedCandidate, CitedRecord, CognitionReference, CognitionReferenceKind, DeliberateSnapshot,
+    EmbeddingIdentity, KnowledgePack, KnowledgePin, KnowledgeReadPlan, MemoryAdapter,
+    MemoryCandidate, MemoryCandidatesDismissRequest, MemoryCandidatesReviewRequest,
+    MemoryCaptureRequest, MemoryJournalRow, MemoryRecallRequest, MemoryRecordsUpdateRequest,
+    MemoryRepository, MemoryStage, PageFact, PageVector, PageVectors, PlacementScope, Principal,
+    RecallSnapshot, ReceiptKey, ReceiptRead, ReceiptState, RecordFill, RetainedRecord,
+    ReviewReceiptIr, SettledRecord, SettledRevision, SnapshotFact, SpaceId, SpiError,
+    SqliteMemoryRepository, WorkflowBinding, CARRIER_NAMESPACE,
 };
 use nexus_knowledge::world_kb::knowledge_entry::KnowledgeEntryRecord;
 use nexus_local_db::kb_store::{
@@ -321,6 +321,7 @@ impl NexusWorkflowBinding {
     /// # Errors
     /// Propagates the capture refusal, refuses a pending set the receipt does
     /// not hold, or reports an inconsistent existing marker as a storage error.
+    #[allow(clippy::too_many_lines)]
     pub async fn record_absorb_pending(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
@@ -395,45 +396,39 @@ impl NexusWorkflowBinding {
                 receipt.receipt_id
             ))
         })?;
-        match existing {
-            Some((space, subject, stored_requester, key, ids)) => {
-                if space != space_id
-                    || subject != subject_id
-                    || stored_requester != requester
-                    || key != idempotency_key
-                    || ids != pending_json
-                {
-                    return Err(internal(format!(
-                        "capture receipt {} holds an inconsistent absorb decision",
-                        receipt.receipt_id
-                    )));
-                }
-                Ok(())
+        if let Some((space, subject, stored_requester, key, ids)) = existing {
+            if space != space_id
+                || subject != subject_id
+                || stored_requester != requester
+                || key != idempotency_key
+                || ids != pending_json
+            {
+                return Err(internal(format!(
+                    "capture receipt {} holds an inconsistent absorb decision",
+                    receipt.receipt_id
+                )));
             }
-            None => {
-                let now = timestamp();
-                sqlx::query(
-                    "INSERT INTO memory_absorb_decisions \
-                     (receipt_id, space_id, subject_id, requester_principal_id, \
-                      idempotency_key, pending_candidate_ids_json, created_at, updated_at) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                )
-                .bind(&receipt.receipt_id)
-                .bind(&space_id)
-                .bind(&subject_id)
-                .bind(&requester)
-                .bind(&idempotency_key)
-                .bind(&pending_json)
-                .bind(&now)
-                .bind(&now)
-                .execute(&mut **tx)
-                .await
-                .map_err(|error| {
-                    internal(format!("absorb decision could not be written: {error}"))
-                })?;
-                Ok(())
-            }
+        } else {
+            let now = timestamp();
+            sqlx::query(
+                "INSERT INTO memory_absorb_decisions \
+                 (receipt_id, space_id, subject_id, requester_principal_id, \
+                  idempotency_key, pending_candidate_ids_json, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&receipt.receipt_id)
+            .bind(&space_id)
+            .bind(&subject_id)
+            .bind(&requester)
+            .bind(&idempotency_key)
+            .bind(&pending_json)
+            .bind(&now)
+            .bind(&now)
+            .execute(&mut **tx)
+            .await
+            .map_err(|error| internal(format!("absorb decision could not be written: {error}")))?;
         }
+        Ok(())
     }
 
     /// Read one candidate and a bounded authorized recall page over the same
@@ -461,16 +456,15 @@ impl NexusWorkflowBinding {
                 .await,
             "memory.candidates.get",
         )?;
-        let candidate: MemoryCandidate = serde_json::from_value(
-            body.get("candidate").cloned().ok_or_else(|| {
+        let candidate: MemoryCandidate =
+            serde_json::from_value(body.get("candidate").cloned().ok_or_else(|| {
                 internal("memory.candidates.get carries no candidate".to_owned())
-            })?,
-        )
-        .map_err(|error| {
-            internal(format!(
-                "memory.candidates.get candidate does not decode: {error}"
-            ))
-        })?;
+            })?)
+            .map_err(|error| {
+                internal(format!(
+                    "memory.candidates.get candidate does not decode: {error}"
+                ))
+            })?;
         let MemoryCandidate::PendingCandidate(pending) = &candidate else {
             return Ok(AbsorbSnapshot {
                 candidate,
@@ -508,7 +502,8 @@ impl NexusWorkflowBinding {
         cited: &[CitedRecord],
     ) -> Result<Vec<SettledRevision>, SpiError> {
         let space_id = request.space_id.to_string();
-        self.revalidate_cited(tx, principal, &space_id, cited).await?;
+        self.revalidate_cited(tx, principal, &space_id, cited)
+            .await?;
         let receipt_id = journal_pending(
             self.inner
                 .adapter
@@ -539,7 +534,8 @@ impl NexusWorkflowBinding {
         dismiss: &MemoryCandidatesDismissRequest,
         cited: &[CitedRecord],
     ) -> Result<Vec<SettledRevision>, SpiError> {
-        self.revalidate_cited(tx, principal, space_id, cited).await?;
+        self.revalidate_cited(tx, principal, space_id, cited)
+            .await?;
         let update_receipt = journal_pending(
             self.inner
                 .adapter
@@ -727,7 +723,7 @@ impl NexusWorkflowBinding {
             };
             if intent.state != "pending" {
                 let mut row = intent.clone();
-                row.state = "pending".to_owned();
+                "pending".clone_into(&mut row.state);
                 row.updated_at = timestamp();
                 let observed = intent.state.clone();
                 let moved = SqliteMemoryRepository
@@ -750,8 +746,7 @@ impl NexusWorkflowBinding {
                         "memory journal intent {receipt_id} could not be published: {error}"
                     ))
                 })?;
-            self.settle_staged(tx, space_id, &intent.receipt_id)
-                .await?;
+            self.settle_staged(tx, space_id, &intent.receipt_id).await?;
             recovered += 1;
         }
         Ok(recovered)
@@ -957,7 +952,8 @@ impl NexusWorkflowBinding {
         if let Some(violation) = carrier_record_violation(&record, holder.id.as_str()) {
             return Err(SpiError::InvalidInput(violation));
         }
-        self.revalidate_cited(tx, principal, space_id, cited).await?;
+        self.revalidate_cited(tx, principal, space_id, cited)
+            .await?;
         let carrier_id = holder.id.as_str();
         let stored = read_carrier(tx, carrier_id).await?;
         let current = stored.revision.unwrap_or(0);
@@ -982,20 +978,19 @@ impl NexusWorkflowBinding {
                 "updated carrier {carrier_id} could not be converted back: {error}"
             ))
         })?;
-        let modules_json = serde_json::to_string(
-            updated_record.modules.as_ref().ok_or_else(|| {
+        let modules_json =
+            serde_json::to_string(updated_record.modules.as_ref().ok_or_else(|| {
                 internal(format!("updated carrier {carrier_id} carries no modules"))
-            })?,
-        )
-        .map_err(|error| internal(format!("carrier modules could not be serialized: {error}")))?;
+            })?)
+            .map_err(|error| {
+                internal(format!("carrier modules could not be serialized: {error}"))
+            })?;
         let record_id = record
             .get("record_id")
             .and_then(Value::as_str)
             .ok_or_else(|| internal("cognition record carries no record_id".to_owned()))?;
         let payload = serde_json::to_string(&record).map_err(|error| {
-            internal(format!(
-                "cognition record could not be serialized: {error}"
-            ))
+            internal(format!("cognition record could not be serialized: {error}"))
         })?;
         persist_cognition_append(
             tx,
@@ -1148,15 +1143,7 @@ impl WorkflowBinding for NexusWorkflowBinding {
     ) -> Result<(), SpiError> {
         let mut lent = self.inner.lent.lock().await;
         let tx = lent.as_mut().ok_or_else(no_lent_transaction)?;
-        Self::record_absorb_pending(
-            self,
-            tx,
-            principal,
-            request,
-            body,
-            pending_candidate_ids,
-        )
-        .await
+        Self::record_absorb_pending(self, tx, principal, request, body, pending_candidate_ids).await
     }
 
     async fn absorb_snapshot(
@@ -1458,8 +1445,11 @@ fn timestamp() -> String {
 }
 
 fn render<T: Serialize>(request: &T, operation: &str) -> Result<Value, SpiError> {
-    serde_json::to_value(request)
-        .map_err(|error| internal(format!("{operation} request could not be rendered: {error}")))
+    serde_json::to_value(request).map_err(|error| {
+        internal(format!(
+            "{operation} request could not be rendered: {error}"
+        ))
+    })
 }
 
 fn capture_candidate_ids(body: &Value) -> Result<Vec<String>, SpiError> {
@@ -1605,14 +1595,19 @@ fn result_record_ids(result: Option<&Value>) -> Vec<&str> {
     let Some(result) = result else {
         return Vec::new();
     };
-    match result.get("record_ids").and_then(Value::as_array) {
-        Some(ids) => ids.iter().filter_map(Value::as_str).collect(),
-        None => result
-            .get("record_id")
-            .and_then(Value::as_str)
-            .into_iter()
-            .collect(),
-    }
+    result
+        .get("record_ids")
+        .and_then(Value::as_array)
+        .map_or_else(
+            || {
+                result
+                    .get("record_id")
+                    .and_then(Value::as_str)
+                    .into_iter()
+                    .collect()
+            },
+            |ids| ids.iter().filter_map(Value::as_str).collect(),
+        )
 }
 
 async fn staged_revisions(
