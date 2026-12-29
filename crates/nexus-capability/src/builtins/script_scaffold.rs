@@ -258,8 +258,13 @@ impl Capability for ScriptProjectScaffold {
 
             // One flush for the whole scaffold: the port resolves the Work and
             // takes its runtime lock once, before the identity is published.
-            tx.flush(executor, &workspace_root, &work_ref, trusted_holder.as_deref())
-                .await?;
+            tx.flush(
+                executor,
+                &workspace_root,
+                &work_ref,
+                trusted_holder.as_deref(),
+            )
+            .await?;
 
             publish_work_identity_with_recording(
                 self.pool.as_ref(),

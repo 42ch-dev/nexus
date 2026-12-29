@@ -2382,7 +2382,12 @@ mod tests {
             .clone_pool();
         world_with(
             &pool,
-            WorldSeed::new("wld_anchor_test", "ctr_test", "Anchor World", "anchor-world"),
+            WorldSeed::new(
+                "wld_anchor_test",
+                "ctr_test",
+                "Anchor World",
+                "anchor-world",
+            ),
         )
         .await;
         for (id, name) in [("kb_anchor_b", "Beta"), ("kb_anchor_a", "Alpha")] {

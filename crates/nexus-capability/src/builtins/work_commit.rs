@@ -2251,7 +2251,8 @@ mod tests {
             "_creator_id": "ctr_run",
             "_session_id": "novel-project-init:sess",
         });
-        let holder = resolve_schedule_holder(TrustedRunIdentity::from_input(&input), &executor).await;
+        let holder =
+            resolve_schedule_holder(TrustedRunIdentity::from_input(&input), &executor).await;
         assert_eq!(holder.as_deref(), Some("daemon:schedule:SCH_CAP"));
 
         let workspace = Path::new("/unused");

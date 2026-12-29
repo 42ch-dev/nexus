@@ -1209,14 +1209,17 @@ mod tests {
                 "iteration {iteration}: no temp remains after settlement: {leftovers:?}"
             );
 
-            let holder =
-                nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, &cancel_work_id)
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while nexus_local_db::runtime_lock::current_holder(&pool, CREATOR, &cancel_work_id)
                     .await
                     .expect("holder read")
-                    .expect("the cancelled batch leaves its lock to the TTL");
-            nexus_local_db::release_runtime_lock(&pool, CREATOR, &cancel_work_id, &holder)
-                .await
-                .expect("release the cancelled batch's lock");
+                    .is_some()
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the cancelled batch releases its lock before TTL");
         }
     }
 

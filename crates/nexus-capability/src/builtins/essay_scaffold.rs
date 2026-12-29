@@ -471,9 +471,14 @@ mod tests {
             scaffold_content,
         )
         .expect("stage scaffold README");
-        tx.flush(executor.as_ref(), tmp.path(), "essay-user-data-survival", None)
-            .await
-            .expect("flush the staged README over the user file");
+        tx.flush(
+            executor.as_ref(),
+            tmp.path(),
+            "essay-user-data-survival",
+            None,
+        )
+        .await
+        .expect("flush the staged README over the user file");
         assert_eq!(
             std::fs::read_to_string(&readme_path).expect("read flushed README"),
             scaffold_content,
