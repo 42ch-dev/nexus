@@ -85,7 +85,7 @@ jobs:
 
       # rust-cache's post save step hangs on the self-hosted macOS runner;
       # only the hosted rows cache.
-      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f  # v2
+      - uses: Swatinem/rust-cache@40880b8e0c0c94957362ab1608d2c2b424e2f026  # v2
         if: runner.os != 'macOS'
         with:
           shared-key: nexus-runtime
