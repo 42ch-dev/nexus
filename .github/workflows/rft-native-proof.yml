@@ -5,7 +5,8 @@ name: RFT Native Package Proof
 # Architecture-contracts §9 pins are asserted per row and recorded per run:
 #   Node   22.22.0 (service floor) and 24.20.0 (test cohort)
 #   Rust   1.98.1
-#   macOS  Xcode 27.3, MACOSX_DEPLOYMENT_TARGET=11.0 (native addon ABI floor)
+#   macOS  self-hosted arm64 runner Xcode 27.3 (Build 27C47); hosted x64
+#          image Xcode 16.4; MACOSX_DEPLOYMENT_TARGET=11.0 (native addon ABI floor)
 #   Win    VS 2022 17.14 / MSVC v143 / Windows SDK 10.0.26100
 #   Linux  glibc 2.28 sysroot + GCC >= 10.1 (manylinux_2_28 image)
 #
@@ -243,16 +244,28 @@ jobs:
           # nexus-wasm-host, whose build.rs compiles the embedded modules.
           rust-targets: ${{ matrix.target }},wasm32-unknown-unknown
 
-      - name: Assert macOS toolchain contract (Xcode 27.3, deployment target 11.0)
+      - name: Assert macOS toolchain contract (per row — self-hosted Xcode 27.3 Build 27C47 / hosted Xcode 16.4 / deployment target 11.0)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          xcode_version="$(xcodebuild -version)"
-          printf '%s\n' "${xcode_version}"
-          if [[ "${xcode_version}" != *"Xcode 27.3"* || "${xcode_version}" != *"27C47"* ]]; then
-            echo "::error::expected Xcode 27.3 (Build 27C47) (architecture-contracts §9); runner provides the version above"
-            exit 1
+          if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+            xcode_version="$(xcodebuild -version)"
+            printf '%s\n' "${xcode_version}"
+            if [[ "${xcode_version}" != *"Xcode 27.3"* || "${xcode_version}" != *"27C47"* ]]; then
+              echo "::error::expected Xcode 27.3 (Build 27C47) on the self-hosted arm64 runner (architecture-contracts §9); runner provides the version above"
+              exit 1
+            fi
+          else
+            if [ -d /Applications/Xcode_16.4.app ]; then
+              sudo xcode-select -s /Applications/Xcode_16.4.app
+            fi
+            xcode_version="$(xcodebuild -version)"
+            printf '%s\n' "${xcode_version}"
+            if [[ "${xcode_version}" != *"Xcode 16.4"* ]]; then
+              echo "::error::expected Xcode 16.4 on the hosted x64 image (architecture-contracts §9); runner image provides the version above"
+              exit 1
+            fi
           fi
           echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
           echo "MACOSX_DEPLOYMENT_TARGET=11.0 (native addon ABI floor)"
@@ -357,12 +370,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "${EVIDENCE}"
+          self_hosted=false
+          if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+            self_hosted=true
+          fi
           cat > "${EVIDENCE}/proof-build-inputs-linux-x64-gnu.json" <<JSON
           {
             "schema": "rft-p3-t1-build-inputs/v1",
             "row": "linux-x64-gnu",
             "source_sha": "${GITHUB_SHA}",
             "runner_label": "ubuntu-24.04",
+            "runner_name": "${RUNNER_NAME:-}",
+            "runner_environment": "${RUNNER_ENVIRONMENT:-}",
+            "runner_arch": "${RUNNER_ARCH:-}",
+            "self_hosted": ${self_hosted},
             "rust": {
               "toolchain": "${RUST_TOOLCHAIN}",
               "target": "${TARGET}",
