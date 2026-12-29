@@ -27,6 +27,7 @@ async fn fresh_pool() -> (SqlitePool, tempfile::TempDir) {
         .connect(&url)
         .await
         .unwrap();
+    // SAFETY: test-only — enables FK enforcement on the fresh fixture pool.
     sqlx::query("PRAGMA foreign_keys = ON")
         .execute(&pool)
         .await
@@ -93,12 +94,14 @@ async fn open_writer_pool(
 
 async fn activate_writer_epoch(path: &std::path::Path) {
     let bootstrap = open_writer_pool(path, "test-bootstrap", 0).await;
+    // SAFETY: test-only — registers the bootstrap writer row in the fixed migration table.
     sqlx::query(
         "INSERT INTO core_writer_registration (writer_id, migration_epoch, engine_epoch, mode, creator_id, workspace_identity) VALUES ('test-bootstrap', 0, NULL, 'migration', 'bootstrap', 'test')",
     )
     .execute(&bootstrap)
     .await
     .unwrap();
+    // SAFETY: test-only — advances the fixed workspace gate epoch to 1 for seeding.
     sqlx::query(
         "UPDATE core_workspace_gate SET migration_epoch = 1 WHERE pk = 1 AND migration_epoch = 0",
     )
@@ -111,6 +114,7 @@ async fn activate_writer_epoch(path: &std::path::Path) {
 async fn seed_schema_39_store(path: &std::path::Path) {
     activate_writer_epoch(path).await;
     let writer = open_writer_pool(path, "test-seed", 1).await;
+    // SAFETY: test-only — registers the seed writer row in the fixed migration table.
     sqlx::query(
         "INSERT INTO core_writer_registration (writer_id, migration_epoch, engine_epoch, mode, creator_id, workspace_identity) VALUES ('test-seed', 1, NULL, 'migration', 'bootstrap', 'test')",
     )
@@ -123,6 +127,7 @@ async fn seed_schema_39_store(path: &std::path::Path) {
         WorldSeed::new(WORLD, CREATOR, "MindCore Upgrade", "mindcore-upgrade"),
     )
     .await;
+    // SAFETY: test-only — seeds a schema-39 carrier row for upgrade preservation.
     sqlx::query(
         "INSERT INTO kb_key_blocks \
          (key_block_id, owner_kind, world_id, block_type, canonical_name, status, revision, \
@@ -137,6 +142,7 @@ async fn seed_schema_39_store(path: &std::path::Path) {
     .await
     .unwrap();
 
+    // SAFETY: test-only — seeds a schema-39 memory space row for upgrade preservation.
     sqlx::query(
         "INSERT INTO memory_spaces \
          (space_id, display_name, authority_host_id, authority_generation, status, revision, created_at) \
@@ -147,6 +153,7 @@ async fn seed_schema_39_store(path: &std::path::Path) {
     .await
     .unwrap();
     // Schema 39 predates `extensions_json` on the two content tables.
+    // SAFETY: test-only — seeds a schema-39 candidate row for upgrade preservation.
     sqlx::query(
         "INSERT INTO memory_candidates \
          (candidate_id, space_id, subject_id, capture_visibility, capture_context_id, kind, \
@@ -161,6 +168,7 @@ async fn seed_schema_39_store(path: &std::path::Path) {
     .execute(&writer)
     .await
     .unwrap();
+    // SAFETY: test-only — seeds a schema-39 memory record row for upgrade preservation.
     sqlx::query(
         "INSERT INTO memory_records \
          (record_id, space_id, subject_id, kind, content_json, scope_visibility, scope_context_id, \
@@ -174,6 +182,7 @@ async fn seed_schema_39_store(path: &std::path::Path) {
     .execute(&writer)
     .await
     .unwrap();
+    // SAFETY: test-only — stamps the seeded fixture as schema 39.
     sqlx::query("UPDATE workspace_meta SET value = '39' WHERE key = 'db_schema_version'")
         .execute(&writer)
         .await
@@ -183,6 +192,7 @@ async fn seed_schema_39_store(path: &std::path::Path) {
 
 async fn table_exists(pool: &SqlitePool, name: &str) -> bool {
     let count: i64 =
+        // SAFETY: test-only — sqlite_master existence check for a migrated table.
         sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?")
             .bind(name)
             .fetch_one(pool)
@@ -192,6 +202,7 @@ async fn table_exists(pool: &SqlitePool, name: &str) -> bool {
 }
 
 async fn applied_migrations_below(pool: &SqlitePool) -> Vec<(i64, Vec<u8>)> {
+    // SAFETY: test-only — reads pre-upgrade migration rows from the fixed sqlx table.
     sqlx::query_as(
         "SELECT version, checksum FROM _sqlx_migrations WHERE version < ? ORDER BY version",
     )
@@ -203,6 +214,7 @@ async fn applied_migrations_below(pool: &SqlitePool) -> Vec<(i64, Vec<u8>)> {
 
 async fn assert_seeded_rows_preserved(pool: &SqlitePool) {
     let space: (String,) =
+        // SAFETY: test-only — row assertion against the migrated memory_spaces table.
         sqlx::query_as("SELECT display_name FROM memory_spaces WHERE space_id = ?")
             .bind(SPACE)
             .fetch_one(pool)
@@ -210,7 +222,9 @@ async fn assert_seeded_rows_preserved(pool: &SqlitePool) {
             .unwrap();
     assert_eq!(space.0, "Upgrade Space");
 
-    let candidate: (String, String) = sqlx::query_as(
+    let candidate: (String, String) =
+        // SAFETY: test-only — row assertion against the migrated memory_candidates table.
+        sqlx::query_as(
         "SELECT content_json, extensions_json FROM memory_candidates WHERE candidate_id = ?",
     )
     .bind(CANDIDATE)
@@ -222,7 +236,9 @@ async fn assert_seeded_rows_preserved(pool: &SqlitePool) {
         ("{\"text\":\"pending upgrade\"}".to_owned(), "{}".to_owned())
     );
 
-    let record: (String, String) = sqlx::query_as(
+    let record: (String, String) =
+        // SAFETY: test-only — row assertion against the migrated memory_records table.
+        sqlx::query_as(
         "SELECT content_json, extensions_json FROM memory_records WHERE record_id = ?",
     )
     .bind(RECORD)
@@ -237,7 +253,9 @@ async fn assert_seeded_rows_preserved(pool: &SqlitePool) {
         )
     );
 
-    let carrier: (String, String, String, i64) = sqlx::query_as(
+    let carrier: (String, String, String, i64) =
+        // SAFETY: test-only — row assertion against the migrated kb_key_blocks table.
+        sqlx::query_as(
         "SELECT owner_kind, world_id, body_json, revision FROM kb_key_blocks WHERE key_block_id = ?",
     )
     .bind(CARRIER)
@@ -266,6 +284,7 @@ async fn adopted_store_upgrades_without_recreation() {
 
     let pool = nexus_local_db::open_pool(&db_path).await.unwrap();
     let schema_version: (String,) =
+        // SAFETY: test-only — reads the seeded schema version from workspace_meta.
         sqlx::query_as("SELECT value FROM workspace_meta WHERE key = 'db_schema_version'")
             .fetch_one(&pool)
             .await

@@ -216,6 +216,7 @@ impl NexusWorkflowBinding {
     /// # Errors
     /// Propagates the adapter's refusal and refuses a moved page or knowledge
     /// pin with `REVISION_CONFLICT` before writing anything.
+    // Inherent leg signature mirrors the `WorkflowBinding::settle_recall` trait method.
     #[allow(clippy::too_many_arguments)]
     pub async fn settle_recall(
         &self,
@@ -344,6 +345,7 @@ impl NexusWorkflowBinding {
     /// # Errors
     /// Propagates the capture refusal, refuses a pending set the receipt does
     /// not hold, or reports an inconsistent existing marker as a storage error.
+    // Single audited path persists the decision marker and its receipt state together.
     #[allow(clippy::too_many_lines)]
     pub async fn record_absorb_pending(
         &self,
@@ -923,6 +925,7 @@ impl NexusWorkflowBinding {
     /// validation refusal, carrier conflict or storage failure; a stale carrier
     /// revision is a retryable `REVISION_CONFLICT` raised by the carrier CAS
     /// before any history or head write.
+    // Inherent leg signature mirrors the `WorkflowBinding::commit_cognition` trait method.
     #[allow(clippy::too_many_arguments)]
     pub async fn commit_cognition(
         &self,
@@ -1004,6 +1007,7 @@ impl NexusWorkflowBinding {
 
 /// Write one cognition history row, advance its carrier head and CAS the
 /// carrier's current-view modules and revision on the caller's transaction.
+// Persistence helper covers the carrier CAS, history row and head advance in one audited path.
 #[allow(clippy::too_many_arguments)]
 async fn persist_cognition_append(
     tx: &mut Transaction<'_, Sqlite>,
@@ -1112,6 +1116,7 @@ async fn persist_cognition_append(
 }
 
 #[async_trait]
+// The trait impl holds the lent-transaction guard across the awaited legs by design.
 #[allow(clippy::significant_drop_tightening)]
 impl WorkflowBinding for NexusWorkflowBinding {
     async fn recall_snapshot(
