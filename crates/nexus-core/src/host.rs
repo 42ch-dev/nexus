@@ -3013,10 +3013,12 @@ impl ProviderEventReader {
     ) -> PullStage {
         let mut state = self.pull_state.lock().await;
         if let Some(reason) = state.gap {
+            let has_more =
+                reason == ProviderEventBatchGapReason::Oversized && !state.terminal_delivered;
             return PullStage::Batch(nexus_contracts::ProviderEventBatch {
                 operation_id: operation_id.to_string(),
                 events: std::mem::take(events),
-                has_more: false,
+                has_more,
                 gap: Some(gap(operation_id, reason)),
             });
         }
@@ -3024,7 +3026,17 @@ impl ProviderEventReader {
             let Some(front) = state.pending.front() else {
                 break;
             };
-            if !events.is_empty() && *used_bytes + front.bytes > cap_bytes as usize {
+            if front.bytes > cap_bytes as usize {
+                state.gap = Some(ProviderEventBatchGapReason::Oversized);
+                let has_more = !state.terminal_delivered;
+                return PullStage::Batch(nexus_contracts::ProviderEventBatch {
+                    operation_id: operation_id.to_string(),
+                    events: std::mem::take(events),
+                    has_more,
+                    gap: Some(oversized_gap(operation_id)),
+                });
+            }
+            if *used_bytes + front.bytes > cap_bytes as usize {
                 break;
             }
             let item = state.pending.pop_front().expect("pending front");
@@ -3075,7 +3087,9 @@ impl ProviderEventReader {
                     let wire = wire_to_batch_event(&event)?;
                     let size = serde_json::to_vec(&wire).map_or(0, |bytes| bytes.len());
                     let terminal = is_terminal(&event);
-                    if size > MAX_EVENT_BYTES {
+                    if size > MAX_EVENT_BYTES || size > cap_bytes as usize {
+                        self.pull_state.lock().await.gap =
+                            Some(ProviderEventBatchGapReason::Oversized);
                         return Ok(PullStage::Batch(nexus_contracts::ProviderEventBatch {
                             operation_id: operation_id.to_string(),
                             events: std::mem::take(events),
@@ -3083,7 +3097,7 @@ impl ProviderEventReader {
                             gap: Some(oversized_gap(operation_id)),
                         }));
                     }
-                    if *used_bytes + size <= cap_bytes as usize || events.is_empty() {
+                    if *used_bytes + size <= cap_bytes as usize {
                         {
                             let mut state = self.pull_state.lock().await;
                             state.emitted_bytes += size;
@@ -3099,7 +3113,14 @@ impl ProviderEventReader {
                         }
                         continue;
                     }
-                    let deferred = self.pull_state.lock().await.defer(wire, size, terminal);
+                    let deferred = {
+                        let mut state = self.pull_state.lock().await;
+                        let deferred = state.defer(wire, size, terminal);
+                        if !deferred {
+                            state.gap = Some(ProviderEventBatchGapReason::Oversized);
+                        }
+                        deferred
+                    };
                     if !deferred {
                         return Ok(PullStage::Batch(nexus_contracts::ProviderEventBatch {
                             operation_id: operation_id.to_string(),
@@ -3112,13 +3133,17 @@ impl ProviderEventReader {
                 }
                 Some(Err(err)) => {
                     if self.observation {
-                        return Ok(PullStage::Batch(Self::lost_source(operation_id, events)));
+                        return Ok(PullStage::Batch(
+                            self.lost_source(operation_id, events).await,
+                        ));
                     }
                     return Err(host_error_to_core_error(&err));
                 }
                 None => {
                     if self.observation {
-                        return Ok(PullStage::Batch(Self::lost_source(operation_id, events)));
+                        return Ok(PullStage::Batch(
+                            self.lost_source(operation_id, events).await,
+                        ));
                     }
                     let mut state = self.pull_state.lock().await;
                     if !state.pending.is_empty() {
@@ -3147,10 +3172,12 @@ impl ProviderEventReader {
         Ok(PullStage::Continue)
     }
 
-    fn lost_source(
+    async fn lost_source(
+        &self,
         operation_id: &str,
         events: &mut Vec<NexusProviderHostEvent>,
     ) -> nexus_contracts::ProviderEventBatch {
+        self.pull_state.lock().await.gap = Some(ProviderEventBatchGapReason::Lagging);
         nexus_contracts::ProviderEventBatch {
             operation_id: operation_id.to_string(),
             events: std::mem::take(events),
@@ -3593,7 +3620,7 @@ mod reader_tests {
     }
 
     #[tokio::test]
-    async fn oversized_gap_is_one_shot_and_reaches_the_terminal() {
+    async fn oversized_gap_is_sticky_and_never_reports_completion() {
         let huge = message(&"x".repeat(MAX_EVENT_BYTES + 1024));
         let reader = ProviderEventReader::new(stream_of(vec![huge, terminal()]));
 
@@ -3601,27 +3628,30 @@ mod reader_tests {
             .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
             .await
             .expect("oversized pull");
+        assert!(first.events.is_empty());
         assert_eq!(
             first.gap.as_ref().map(|gap| gap.reason),
             Some(ProviderEventBatchGapReason::Oversized)
         );
         assert!(first.has_more);
 
-        let second = reader
-            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
-            .await
-            .expect("pull after gap");
-        assert!(second.gap.is_none(), "the gap must not repeat forever");
-        assert_eq!(second.events.len(), 1);
-        assert!(matches!(
-            second.events[0],
-            NexusProviderHostEvent::OpFinished { .. }
-        ));
-        assert!(!second.has_more);
+        for _ in 0..2 {
+            let again = reader
+                .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+                .await
+                .expect("pull after gap");
+            assert!(again.events.is_empty());
+            assert_eq!(
+                again.gap.as_ref().map(|gap| gap.reason),
+                Some(ProviderEventBatchGapReason::Oversized),
+                "the oversized gap is sticky"
+            );
+            assert!(again.has_more, "no clean completion after loss");
+        }
     }
 
     #[tokio::test]
-    async fn event_larger_than_caller_budget_is_emitted_alone_not_a_gap() {
+    async fn event_larger_than_caller_budget_is_an_oversized_gap() {
         let big = message(&"y".repeat(8 * 1024));
         let reader = ProviderEventReader::new(stream_of(vec![big, terminal()]));
 
@@ -3629,27 +3659,57 @@ mod reader_tests {
             .next("op".to_string(), 16, 1024)
             .await
             .expect("bounded pull");
-        assert!(first.gap.is_none(), "an admissible event is not a gap");
-        assert_eq!(first.events.len(), 1);
-        match &first.events[0] {
-            NexusProviderHostEvent::MessageDelta { text, .. } => {
-                assert_eq!(text.len(), 8 * 1024);
-            }
-            other => panic!("expected MessageDelta, got {other:?}"),
-        }
+        assert!(
+            first.events.is_empty(),
+            "an over-budget event is not delivered within the caller budget"
+        );
+        let gap = first
+            .gap
+            .expect("an over-budget event must report an oversized gap");
+        assert_eq!(gap.reason, ProviderEventBatchGapReason::Oversized);
         assert!(first.has_more);
 
         let second = reader
             .next("op".to_string(), 16, 1024)
             .await
-            .expect("terminal pull");
-        assert!(second.gap.is_none());
-        assert_eq!(second.events.len(), 1);
-        assert!(matches!(
-            second.events[0],
-            NexusProviderHostEvent::OpFinished { .. }
-        ));
+            .expect("repeated pull");
+        assert!(second.events.is_empty());
+        assert_eq!(
+            second.gap.map(|gap| gap.reason),
+            Some(ProviderEventBatchGapReason::Oversized)
+        );
+        assert!(second.has_more);
+    }
+
+    #[tokio::test]
+    async fn lagging_gap_is_sticky_across_pulls() {
+        let stream: HostEventStream = Box::pin(futures_util::stream::iter(vec![
+            Ok(message("before-loss")),
+            Err(HostError::internal("host event observation lagged")),
+        ]));
+        let reader = ProviderEventReader::observe(stream);
+        let first = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("pull");
+        assert_eq!(first.events.len(), 1);
+        assert!(!first.has_more);
+        assert_eq!(
+            first.gap.as_ref().map(|gap| gap.reason),
+            Some(ProviderEventBatchGapReason::Lagging)
+        );
+
+        let second = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("repeated pull");
+        assert!(second.events.is_empty());
         assert!(!second.has_more);
+        assert_eq!(
+            second.gap.map(|gap| gap.reason),
+            Some(ProviderEventBatchGapReason::Lagging),
+            "the lagging gap repeats on every later pull"
+        );
     }
 
     #[tokio::test]

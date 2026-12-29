@@ -3098,10 +3098,10 @@ async fn actor_control_observation_settles_without_a_subscriber() {
     );
 }
 
-/// An admissible event larger than the caller's page budget is delivered alone
-/// (never dropped as a resync gap); the operation still reaches settlement.
+/// An event larger than the caller's page budget is not delivered within that
+/// budget: it reports the typed oversized gap, repeated on later pulls.
 #[tokio::test]
-async fn actor_control_observation_over_budget_event_is_delivered_alone() {
+async fn actor_control_observation_over_budget_event_is_an_oversized_gap() {
     let env = seed_env().await;
     let provider = control_provider(true, 0, false);
     let (_core, principal, _manager, handle, session_id) =
@@ -3128,17 +3128,33 @@ async fn actor_control_observation_over_budget_event_is_delivered_alone() {
             64,
         )
         .await
-        .expect("an over-budget observation returns the event alone");
-    assert_eq!(
-        overflow.events.len(),
-        1,
-        "the single admissible event is delivered even above the page budget"
-    );
+        .expect("an over-budget observation returns a typed gap");
     assert!(
-        overflow.gap.is_none(),
-        "an event within MAX_EVENT_BYTES is not a gap"
+        overflow.events.is_empty(),
+        "the over-budget event is not delivered within the caller budget"
     );
-    assert!(overflow.has_more, "the operation stream is still open");
+    let gap = overflow
+        .gap
+        .expect("an over-budget observation must report a gap");
+    assert_eq!(gap.reason, ProviderEventBatchGapReason::Oversized);
+    assert!(overflow.has_more, "no clean completion after loss");
+
+    let repeated = handle
+        .next_events(
+            &principal,
+            session_id.to_string(),
+            operation_id.to_string(),
+            16,
+            64,
+        )
+        .await
+        .expect("a repeated pull keeps the typed gap");
+    assert!(repeated.events.is_empty());
+    assert_eq!(
+        repeated.gap.map(|gap| gap.reason),
+        Some(ProviderEventBatchGapReason::Oversized)
+    );
+    assert!(repeated.has_more);
 
     provider.close_stream();
     wait_until(
@@ -3180,6 +3196,22 @@ async fn actor_control_observation_lag_is_a_resync_gap() {
         .expect("a lagged observation must report a gap, never an EOF");
     assert_eq!(gap.reason, ProviderEventBatchGapReason::Lagging);
     assert!(gap.resync_required);
+    let repeated = handle
+        .next_events(
+            &principal,
+            session_id.to_string(),
+            operation_id.to_string(),
+            16,
+            256 * 1024,
+        )
+        .await
+        .expect("a repeated pull keeps the typed gap");
+    assert!(repeated.events.is_empty());
+    assert!(!repeated.has_more);
+    assert_eq!(
+        repeated.gap.map(|gap| gap.reason),
+        Some(ProviderEventBatchGapReason::Lagging)
+    );
     let outcome = control_status(&handle, &principal, &operation_id).await;
     assert_eq!(
         outcome.run_status,
