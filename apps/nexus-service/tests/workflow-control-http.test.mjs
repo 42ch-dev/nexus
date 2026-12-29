@@ -776,7 +776,7 @@ states:
 /**
  * `env` carries the fixture's own documented knobs: `REQ_LOG` (its request
  * log), `DSH_HOME`, and `SHUTDOWN_DELAY_MS` — the fixture's
- * unconfirmed-close arm. Under agents-hub 0.5.4 the DSH session close
+ * unconfirmed-close arm. Under agents-hub 0.5.5 the DSH session close
  * reclaims the process tree directly (SIGTERM, a 500 ms term grace, then
  * SIGKILL) instead of the old SDK cooperative close ladder, so the arm
  * ignores SIGTERM and `shutdown_ms` stays below that term grace: the close is
@@ -1612,7 +1612,7 @@ describe('workflow-control-http (v1.195 P0-T6 native/HTTP control closure)', () 
   /**
    * The run's owned Host session is made genuinely unconfirmable INSIDE the
    * close budget: with `SHUTDOWN_DELAY_MS` set the mock runtime ignores SIGTERM,
-   * so agents-hub 0.5.4's direct tree reclaim must wait out its 500 ms term
+   * so agents-hub 0.5.5's direct tree reclaim must wait out its 500 ms term
    * grace before escalating to SIGKILL while `shutdown_ms` (250 ms) expires
    * first — the fixture's documented unconfirmed-close arm. The prompt boundary
    * still runs for real and really owns a Host session whose cleanup stays
