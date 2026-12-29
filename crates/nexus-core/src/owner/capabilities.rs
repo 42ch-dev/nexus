@@ -1162,6 +1162,34 @@ async fn execute_read_file(
     }))
 }
 
+/// Derive the trusted runtime-lock holder of a tool request.
+///
+/// A request whose `caller_kind` is `schedule` and whose `session_id` matches
+/// a running `creator_schedules` row for the active creator resolves to
+/// `daemon:schedule:<schedule_id>`; every other request yields `None`.
+async fn trusted_holder_for_request(
+    req: &ToolsApi,
+    context: &ToolContext,
+) -> Result<Option<String>, NexusApiError> {
+    match (req.caller_kind, req.session_id.as_deref()) {
+        (Some(nexus_contracts::ToolsApiCallerKind::Schedule), Some(session_id)) => {
+            match read_active_creator_id(&context.nexus_home) {
+                Some(creator_id) => nexus_local_db::runtime_lock::schedule_holder_for_run(
+                    context.pool(),
+                    &creator_id,
+                    session_id,
+                )
+                .await
+                .map_err(|e| NexusApiError::Internal {
+                    category: format!("DATABASE_ERROR: schedule run holder lookup failed: {e}"),
+                }),
+                None => Ok(None),
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Execute `fs/write_text_file` tool.
 ///
 /// V1.86 T5 (R-V156P0-M004): all blocking `std::fs` operations run on the
@@ -1219,23 +1247,7 @@ async fn execute_write_file(
         rel_child,
     } = work_path
     {
-        let trusted_holder = match (req.caller_kind, req.session_id.as_deref()) {
-            (Some(nexus_contracts::ToolsApiCallerKind::Schedule), Some(session_id)) => {
-                match read_active_creator_id(&context.nexus_home) {
-                    Some(creator_id) => nexus_local_db::runtime_lock::schedule_holder_for_run(
-                        context.pool(),
-                        &creator_id,
-                        session_id,
-                    )
-                    .await
-                    .map_err(|e| NexusApiError::Internal {
-                        category: format!("DATABASE_ERROR: schedule run holder lookup failed: {e}"),
-                    })?,
-                    None => None,
-                }
-            }
-            _ => None,
-        };
+        let trusted_holder = trusted_holder_for_request(req, context).await?;
         context
             .commit_work_artifact(WorkArtifactWrite {
                 workspace_root: Path::new(&workspace_path_str),
@@ -2062,13 +2074,14 @@ async fn execute_manuscript_chapter_update(
         // update transaction below; a later DB failure rolls back the row
         // while the bytes stay landed, as before.
         let (body_work_ref, body_rel_child) = work_artifact_parts(&canonical_path)?;
+        let trusted_holder = trusted_holder_for_request(req, context).await?;
         context
             .commit_work_artifact(WorkArtifactWrite {
                 workspace_root: Path::new(&workspace_root),
                 work_ref: body_work_ref,
                 rel_child: body_rel_child,
                 content: content.to_string(),
-                trusted_holder: None,
+                trusted_holder: trusted_holder.as_deref(),
             })
             .await?;
         Some(canonical_path)
@@ -2759,13 +2772,14 @@ async fn execute_manuscript_write(
     // restores the count — and it is why the byte commit comes first: the
     // reverse order would leave a row describing bytes that never landed.
     let (body_work_ref, body_rel_child) = work_artifact_parts(&body_path)?;
+    let trusted_holder = trusted_holder_for_request(req, context).await?;
     context
         .commit_work_artifact(WorkArtifactWrite {
             workspace_root: workspace_root_path,
             work_ref: body_work_ref,
             rel_child: body_rel_child,
             content: content.to_string(),
-            trusted_holder: None,
+            trusted_holder: trusted_holder.as_deref(),
         })
         .await?;
 
@@ -4717,6 +4731,163 @@ mod tests {
             Some(i32::try_from(content.split_whitespace().count()).expect("fits i32"))
         );
         assert_eq!(holder(&fixture.pool).await, None, "the lock is released");
+    }
+
+    #[tokio::test]
+    async fn manuscript_write_reuses_the_owning_schedule_run_holder() {
+        let fixture = fixture(true).await;
+        nexus_local_db::work_chapters::seed_chapters(
+            &fixture.pool,
+            WORK_ID,
+            WORK_REF,
+            1,
+            "2026-06-04T10:00:00Z",
+        )
+        .await
+        .expect("seed chapters");
+        let schedule_holder =
+            seed_schedule_run(&fixture.pool, "SCH20260611120000", "sess_run").await;
+        record_schedule_holder(&fixture.pool, &schedule_holder).await;
+
+        let mut request = manuscript_write_request("Owning run body.", 1);
+        request.caller_kind = Some(nexus_contracts::ToolsApiCallerKind::Schedule);
+        request.session_id = Some("sess_run".to_string());
+        execute_manuscript_write(&request, &fixture.context, CREATOR)
+            .await
+            .expect("the owning schedule run writes its manuscript");
+
+        assert_eq!(
+            holder(&fixture.pool).await.as_deref(),
+            Some(schedule_holder.as_str()),
+            "the schedule holder is preserved"
+        );
+        let chapter = nexus_local_db::work_chapters::get_chapter(&fixture.pool, WORK_ID, 1, 1)
+            .await
+            .expect("read chapter")
+            .expect("chapter row");
+        let body_path = chapter.body_path.expect("body_path recorded");
+        assert_eq!(
+            std::fs::read_to_string(fixture.workspace.path().join(&body_path)).expect("read"),
+            "Owning run body."
+        );
+    }
+
+    #[tokio::test]
+    async fn manuscript_write_refuses_a_recorded_schedule_holder_for_other_callers() {
+        let fixture = fixture(true).await;
+        nexus_local_db::work_chapters::seed_chapters(
+            &fixture.pool,
+            WORK_ID,
+            WORK_REF,
+            1,
+            "2026-06-04T10:00:00Z",
+        )
+        .await
+        .expect("seed chapters");
+        let recorded = seed_schedule_run(&fixture.pool, "SCH20260611120000", "sess_run").await;
+        record_schedule_holder(&fixture.pool, &recorded).await;
+
+        let error = execute_manuscript_write(
+            &manuscript_write_request("Other body.", 1),
+            &fixture.context,
+            CREATOR,
+        )
+        .await
+        .expect_err("a recorded schedule holder is foreign to another caller");
+        match error {
+            NexusApiError::Forbidden { resource } => {
+                assert!(resource.contains("work_locked"), "{resource}");
+                assert!(resource.contains(&recorded), "{resource}");
+            }
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        assert!(
+            !fixture.workspace.path().join("Works").exists(),
+            "the refused write lands no file"
+        );
+        assert_eq!(
+            holder(&fixture.pool).await.as_deref(),
+            Some(recorded.as_str()),
+            "the recorded holder is untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn chapter_update_reuses_the_owning_schedule_run_holder() {
+        let fixture = fixture(true).await;
+        nexus_local_db::work_chapters::seed_chapters(
+            &fixture.pool,
+            WORK_ID,
+            WORK_REF,
+            1,
+            "2026-06-04T10:00:00Z",
+        )
+        .await
+        .expect("seed chapters");
+        let schedule_holder =
+            seed_schedule_run(&fixture.pool, "SCH20260611120000", "sess_run").await;
+        record_schedule_holder(&fixture.pool, &schedule_holder).await;
+
+        let mut request = manuscript_write_request("Owning run chapter.", 1);
+        request.tool_name = "nexus.manuscript.chapter.update".to_string();
+        request.caller_kind = Some(nexus_contracts::ToolsApiCallerKind::Schedule);
+        request.session_id = Some("sess_run".to_string());
+        execute_manuscript_chapter_update(&request, &fixture.context, CREATOR)
+            .await
+            .expect("the owning schedule run updates its chapter");
+
+        assert_eq!(
+            holder(&fixture.pool).await.as_deref(),
+            Some(schedule_holder.as_str()),
+            "the schedule holder is preserved"
+        );
+        let chapter = nexus_local_db::work_chapters::get_chapter(&fixture.pool, WORK_ID, 1, 1)
+            .await
+            .expect("read chapter")
+            .expect("chapter row");
+        let body_path = chapter.body_path.expect("body_path recorded");
+        assert_eq!(
+            std::fs::read_to_string(fixture.workspace.path().join(&body_path)).expect("read"),
+            "Owning run chapter."
+        );
+    }
+
+    #[tokio::test]
+    async fn chapter_update_refuses_a_recorded_schedule_holder_for_other_callers() {
+        let fixture = fixture(true).await;
+        nexus_local_db::work_chapters::seed_chapters(
+            &fixture.pool,
+            WORK_ID,
+            WORK_REF,
+            1,
+            "2026-06-04T10:00:00Z",
+        )
+        .await
+        .expect("seed chapters");
+        let recorded = seed_schedule_run(&fixture.pool, "SCH20260611120000", "sess_run").await;
+        record_schedule_holder(&fixture.pool, &recorded).await;
+
+        let mut request = manuscript_write_request("Other chapter.", 1);
+        request.tool_name = "nexus.manuscript.chapter.update".to_string();
+        let error = execute_manuscript_chapter_update(&request, &fixture.context, CREATOR)
+            .await
+            .expect_err("a recorded schedule holder is foreign to another caller");
+        match error {
+            NexusApiError::Forbidden { resource } => {
+                assert!(resource.contains("work_locked"), "{resource}");
+                assert!(resource.contains(&recorded), "{resource}");
+            }
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        assert!(
+            !fixture.workspace.path().join("Works").exists(),
+            "the refused write lands no file"
+        );
+        assert_eq!(
+            holder(&fixture.pool).await.as_deref(),
+            Some(recorded.as_str()),
+            "the recorded holder is untouched"
+        );
     }
 
     #[tokio::test]

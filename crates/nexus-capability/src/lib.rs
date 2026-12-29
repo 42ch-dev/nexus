@@ -634,6 +634,10 @@ pub struct WorkArtifactBatchInput {
     pub artifacts: Vec<WorkArtifactBatchEntry>,
     /// Shared landed progress, updated as each artifact is known to be in place.
     pub progress: WorkArtifactBatchProgress,
+    /// The trusted runtime-lock holder of the calling critical section, when it
+    /// has one; `None` otherwise. The port reuses a recorded holder only when
+    /// it equals this value and otherwise acquires its own lock.
+    pub trusted_holder: Option<String>,
 }
 
 /// A refused single artifact write and whether it had already landed.
@@ -708,7 +712,9 @@ pub trait WorkspaceExecutor: Send + Sync {
     ///
     /// The single production implementation delegates to the core byte-write
     /// port, so an orchestration caller writes Work bytes under the port's
-    /// Work lock and durability path instead of opening its own writer.
+    /// Work lock and durability path instead of opening its own writer. This
+    /// input carries no trusted holder, so the port always acquires its own
+    /// lock; a foreign recorded holder (including a schedule holder) blocks.
     ///
     /// Default refuses: every impl that does not write Work bytes stays
     /// untouched and cannot silently acquire a second writer.
@@ -774,8 +780,11 @@ pub trait WorkspaceExecutor: Send + Sync {
     /// Commit several artifacts of ONE Work under a single lock cycle.
     ///
     /// The production executor resolves the Work and acquires its runtime lock
-    /// once for the whole batch instead of once per artifact; an existing
-    /// `daemon:schedule:<id>` holder is written under, never re-acquired.
+    /// once for the whole batch instead of once per artifact. It reuses a
+    /// recorded holder only when the batch's
+    /// [`WorkArtifactBatchInput::trusted_holder`] is
+    /// propagated and equals that holder; otherwise it acquires its own lock,
+    /// and any foreign recorded holder blocks the batch.
     ///
     /// Returns how many artifacts landed: the whole batch on success, and on a
     /// refusal the prefix already written before it. The input's
@@ -800,6 +809,7 @@ pub trait WorkspaceExecutor: Send + Sync {
             work_ref,
             artifacts,
             progress,
+            trusted_holder: _,
         } = batch;
         let mut landed = 0;
         for artifact in artifacts {

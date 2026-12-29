@@ -36,8 +36,8 @@ pub fn schedule_holder(schedule_id: &str) -> String {
 /// Resolve the schedule-run holder bound to `session_id`.
 ///
 /// Returns `Some(daemon:schedule:<schedule_id>)` only when a `creator_schedules`
-/// row for `creator_id` currently runs `session_id`; any other session or
-/// creator yields `None`.
+/// row for `creator_id` is `running` with `session_id` as its current session;
+/// a non-running schedule, any other session or another creator yields `None`.
 ///
 /// # Errors
 ///
@@ -49,7 +49,7 @@ pub async fn schedule_holder_for_run(
 ) -> Result<Option<String>, LocalDbError> {
     let schedule_id: Option<String> = sqlx::query_scalar::<_, String>(
         "SELECT schedule_id FROM creator_schedules \
-         WHERE creator_id = ? AND current_session_id = ? LIMIT 1",
+         WHERE creator_id = ? AND current_session_id = ? AND status = 'running' LIMIT 1",
     )
     .bind(creator_id)
     .bind(session_id)
@@ -560,6 +560,36 @@ mod tests {
                 .unwrap(),
             None,
             "another creator cannot claim the schedule holder"
+        );
+
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, created_at, updated_at) \
+             VALUES ('sess_done_1', 'ctr_test', 'test', 1, 'completed', '{}', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES ('SCH20260611120001', 'ctr_test', 'test', 1, 'completed', 'serial', 0, \
+                     'sess_done_1', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_test", "sess_done_1")
+                .await
+                .unwrap(),
+            None,
+            "a non-running schedule yields no holder"
         );
     }
 
