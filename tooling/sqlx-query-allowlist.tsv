@@ -112,7 +112,6 @@ crates/nexus-core/src/world_kb.rs	promote_reject	1	snapshot batch 1: existing SQ
 crates/nexus-core/src/world_kb.rs	require_entities_in_world	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_kb.rs	require_valid_source_anchors	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_pack.rs	CoreService::import_legacy_world_pack	3	snapshot batch 1: existing SQL outside the owner, migrates in later batches
-crates/nexus-core/src/world_pack.rs	load_pack_anchors	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_pack.rs	resolve_creator_string	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/world_pack.rs	resolve_world_title	1	snapshot batch 1: existing SQL outside the owner, migrates in later batches
 crates/nexus-core/src/worlds.rs	delete_world_hard	3	snapshot batch 1: existing SQL outside the owner, migrates in later batches

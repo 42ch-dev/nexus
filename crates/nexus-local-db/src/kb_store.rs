@@ -2032,6 +2032,32 @@ impl SqliteKbStore {
     }
 }
 
+/// Load the raw `source_anchor_json` rows for the given key blocks, ordered
+/// by `key_block_id` then `anchor_ordinal`.
+///
+/// # Errors
+///
+/// Returns [`LocalDbError`] on database failure.
+pub async fn list_source_anchor_jsons(
+    pool: &SqlitePool,
+    key_block_ids: &[&str],
+) -> Result<Vec<String>, LocalDbError> {
+    if key_block_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids_json = serde_json::to_string(key_block_ids).unwrap_or_default();
+    let rows = sqlx::query_scalar::<_, String>(
+        "SELECT source_anchor_json FROM kb_source_anchors \
+         WHERE key_block_id IN (SELECT value FROM json_each(?)) \
+         ORDER BY key_block_id, anchor_ordinal",
+    )
+    .bind(ids_json)
+    .fetch_all(pool)
+    .await
+    .map_err(LocalDbError::from)?;
+    Ok(rows)
+}
+
 //
 // `knowledge_import_quarantine` is T3's table; this is its single storage API.
 // A quarantined atom is a foreign-governed pack entry the import boundary

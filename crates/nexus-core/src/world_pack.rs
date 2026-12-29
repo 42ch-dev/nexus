@@ -24,7 +24,7 @@
 //! admitted selection of the exporting Creator, so no row outside that
 //! authority is ever emitted.
 
-use crate::error::db_err;
+use crate::error::{db_err, local_db_err};
 use crate::world_kb::guards;
 use crate::{CoreAccess, CoreError, CoreResult, CoreService, Principal};
 use nexus_contracts::daemon_api::kb::{
@@ -36,6 +36,7 @@ use nexus_contracts::daemon_api::kb::{
     PackImportResponseReviewAtomsItemReason,
 };
 use nexus_local_db::kb_relationships::list_relationships_for_world;
+use nexus_local_db::kb_store::list_source_anchor_jsons;
 use nexus_spoke_adapter::conversion::{kb_relationship_row_to_spoke, knowledge_record_to_spoke};
 use nexus_spoke_adapter::pack::{build_pack, parse_pack};
 
@@ -2264,22 +2265,14 @@ async fn load_pack_anchors(
     pool: &sqlx::SqlitePool,
     entry_ids: &HashSet<String>,
 ) -> CoreResult<Vec<nexus_spoke_adapter::SourceAnchor>> {
-    let mut anchors = Vec::new();
-    for entry_id in entry_ids {
-        let rows = sqlx::query_scalar::<_, String>(
-            "SELECT source_anchor_json FROM kb_source_anchors WHERE key_block_id = ? ORDER BY anchor_ordinal ASC",
-        )
-        .bind(entry_id)
-        .fetch_all(pool)
+    let ids: Vec<&str> = entry_ids.iter().map(String::as_str).collect();
+    let rows = list_source_anchor_jsons(pool, &ids)
         .await
-        .map_err(|e| db_err(&e))?;
-        for json in rows {
-            if let Ok(anchor) = serde_json::from_str::<nexus_spoke_adapter::SourceAnchor>(&json) {
-                anchors.push(anchor);
-            }
-        }
-    }
-    Ok(anchors)
+        .map_err(local_db_err)?;
+    Ok(rows
+        .iter()
+        .filter_map(|json| serde_json::from_str(json).ok())
+        .collect())
 }
 
 /// Export one owned World's lore through the exporting Creator's admitted
@@ -2374,4 +2367,71 @@ async fn export_pack(
         })?;
 
     Ok(resp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nexus_local_db::kb_store::seed::{knowledge_entry, world_with, WorldSeed};
+
+    async fn anchor_pool() -> (tempfile::TempDir, sqlx::SqlitePool) {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = nexus_local_db::init_engine_pool(&dir.path().join("state.db"))
+            .await
+            .unwrap()
+            .clone_pool();
+        world_with(
+            &pool,
+            WorldSeed::new("wld_anchor_test", "ctr_test", "Anchor World", "anchor-world"),
+        )
+        .await;
+        for (id, name) in [("kb_anchor_b", "Beta"), ("kb_anchor_a", "Alpha")] {
+            knowledge_entry(&pool, id, "wld_anchor_test", "character", name, "confirmed").await;
+        }
+        for (key_block_id, ordinal, source_id) in [
+            ("kb_anchor_b", 1, "src_b2"),
+            ("kb_anchor_a", 0, "src_a1"),
+            ("kb_anchor_b", 0, "src_b1"),
+            ("kb_anchor_a", 1, "src_a2"),
+        ] {
+            let json = serde_json::json!({
+                "schema_version": 1,
+                "source_id": source_id,
+                "extensions": {}
+            })
+            .to_string();
+            sqlx::query(
+                "INSERT INTO kb_source_anchors (key_block_id, anchor_ordinal, source_anchor_json) VALUES (?, ?, ?)",
+            )
+            .bind(key_block_id)
+            .bind(ordinal)
+            .bind(json)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        (dir, pool)
+    }
+
+    #[tokio::test]
+    async fn load_pack_anchors_orders_multiple_entries_and_handles_empty() {
+        let (_dir, pool) = anchor_pool().await;
+        let entry_ids: HashSet<String> = ["kb_anchor_b", "kb_anchor_a"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+
+        let anchors = load_pack_anchors(&pool, &entry_ids).await.unwrap();
+        let source_ids: Vec<&str> = anchors.iter().map(|a| a.source_id.as_str()).collect();
+        assert_eq!(source_ids, vec!["src_a1", "src_a2", "src_b1", "src_b2"]);
+
+        let empty: HashSet<String> = HashSet::new();
+        assert!(load_pack_anchors(&pool, &empty).await.unwrap().is_empty());
+
+        let no_rows: HashSet<String> = ["kb_anchor_missing"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert!(load_pack_anchors(&pool, &no_rows).await.unwrap().is_empty());
+    }
 }
