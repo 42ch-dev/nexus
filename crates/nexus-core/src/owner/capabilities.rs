@@ -195,6 +195,14 @@ pub struct ToolContext {
     /// second Host client the engine does not know about, and cannot invent a
     /// heuristic substitute when the transport supplied none.
     pub(crate) prompt_executor: Option<Arc<dyn nexus_capability::PromptExecutor>>,
+    /// The server-resolved runtime-lock holder of the active running schedule
+    /// run, when this dispatch is the internal schedule entry.
+    ///
+    /// Set only by [`crate::owner::handle_ops::ExecutionHandle::execute_schedule_tool`]
+    /// from the server-recorded active running schedule run. Request
+    /// `caller_kind`/`session_id` are audit-only and never read for trust, so
+    /// no wire ingress can populate this.
+    trusted_schedule_holder: Option<String>,
 }
 
 impl ToolContext {
@@ -224,7 +232,24 @@ impl ToolContext {
             recording_work_artifact: None,
             recording_knowledge_entry: None,
             prompt_executor: None,
+            trusted_schedule_holder: None,
         }
+    }
+
+    /// The same context with the server-resolved schedule holder attached.
+    ///
+    /// Only the internal schedule dispatch entry sets this; every wire ingress
+    /// leaves it `None`.
+    #[must_use]
+    pub(crate) fn with_trusted_schedule_holder(mut self, holder: Option<String>) -> Self {
+        self.trusted_schedule_holder = holder;
+        self
+    }
+
+    /// The server-resolved runtime-lock holder for this dispatch, if any.
+    #[must_use]
+    pub(crate) fn trusted_schedule_holder(&self) -> Option<&str> {
+        self.trusted_schedule_holder.as_deref()
     }
 
     /// The same context with the transport's prompt executor attached.
@@ -1162,39 +1187,6 @@ async fn execute_read_file(
     }))
 }
 
-/// Derive the trusted runtime-lock holder of a tool request.
-///
-/// The trust root is server-side only: `ExecutionHandle::execute_tool` (the
-/// untrusted HTTP/NAPI/agent-host ingress) strips any caller-supplied
-/// `caller_kind` and `session_id`, and only the internal
-/// `ExecutionHandle::execute_schedule_tool` injects the server-resolved
-/// in-flight host session id of the active running schedule run. This lookup
-/// then verifies that session id against the running `creator_schedules` row:
-/// `req.session_id` resolves to `daemon:schedule:<schedule_id>` only when a
-/// running `creator_schedules` row for the active creator has a joined
-/// `orchestration_sessions` row whose `run_state_json` records that host
-/// session id. `caller_kind` is ignored; every other request yields `None`.
-async fn trusted_holder_for_request(
-    req: &ToolsApi,
-    context: &ToolContext,
-) -> Result<Option<String>, NexusApiError> {
-    let Some(session_id) = req.session_id.as_deref() else {
-        return Ok(None);
-    };
-    match read_active_creator_id(&context.nexus_home) {
-        Some(creator_id) => nexus_local_db::runtime_lock::schedule_holder_for_run(
-            context.pool(),
-            &creator_id,
-            session_id,
-        )
-        .await
-        .map_err(|e| NexusApiError::Internal {
-            category: format!("DATABASE_ERROR: schedule run holder lookup failed: {e}"),
-        }),
-        None => Ok(None),
-    }
-}
-
 /// Execute `fs/write_text_file` tool.
 ///
 /// V1.86 T5 (R-V156P0-M004): all blocking `std::fs` operations run on the
@@ -1252,14 +1244,13 @@ async fn execute_write_file(
         rel_child,
     } = work_path
     {
-        let trusted_holder = trusted_holder_for_request(req, context).await?;
         context
             .commit_work_artifact(WorkArtifactWrite {
                 workspace_root: Path::new(&workspace_path_str),
                 work_ref,
                 rel_child,
                 content,
-                trusted_holder: trusted_holder.as_deref(),
+                trusted_holder: context.trusted_schedule_holder(),
             })
             .await?;
     } else if context.recording_work_artifact.is_some() {
@@ -2079,14 +2070,13 @@ async fn execute_manuscript_chapter_update(
         // update transaction below; a later DB failure rolls back the row
         // while the bytes stay landed, as before.
         let (body_work_ref, body_rel_child) = work_artifact_parts(&canonical_path)?;
-        let trusted_holder = trusted_holder_for_request(req, context).await?;
         context
             .commit_work_artifact(WorkArtifactWrite {
                 workspace_root: Path::new(&workspace_root),
                 work_ref: body_work_ref,
                 rel_child: body_rel_child,
                 content: content.to_string(),
-                trusted_holder: trusted_holder.as_deref(),
+                trusted_holder: context.trusted_schedule_holder(),
             })
             .await?;
         Some(canonical_path)
@@ -2777,14 +2767,13 @@ async fn execute_manuscript_write(
     // restores the count — and it is why the byte commit comes first: the
     // reverse order would leave a row describing bytes that never landed.
     let (body_work_ref, body_rel_child) = work_artifact_parts(&body_path)?;
-    let trusted_holder = trusted_holder_for_request(req, context).await?;
     context
         .commit_work_artifact(WorkArtifactWrite {
             workspace_root: workspace_root_path,
             work_ref: body_work_ref,
             rel_child: body_rel_child,
             content: content.to_string(),
-            trusted_holder: trusted_holder.as_deref(),
+            trusted_holder: context.trusted_schedule_holder(),
         })
         .await?;
 
@@ -3887,10 +3876,13 @@ mod tests {
         )
         .await;
         record_schedule_holder(&fixture.pool, &schedule_holder).await;
-        let mut request = write_request(&format!("Works/{WORK_REF}/Stories/ch1.md"), "body");
-        request.session_id = Some("host-sess-1".to_string());
+        let request = write_request(&format!("Works/{WORK_REF}/Stories/ch1.md"), "body");
+        let context = fixture
+            .context
+            .clone()
+            .with_trusted_schedule_holder(Some(schedule_holder.clone()));
 
-        execute_write_file(&request, &fixture.context)
+        execute_write_file(&request, &context)
             .await
             .expect("the owning schedule run writes under its holder");
 
@@ -4823,11 +4815,13 @@ mod tests {
         )
         .await;
         record_schedule_holder(&fixture.pool, &schedule_holder).await;
+        let context = fixture
+            .context
+            .clone()
+            .with_trusted_schedule_holder(Some(schedule_holder.clone()));
 
-        let mut request = manuscript_write_request("Owning run body.", 1);
-        request.caller_kind = Some(nexus_contracts::ToolsApiCallerKind::Schedule);
-        request.session_id = Some("host-sess-1".to_string());
-        execute_manuscript_write(&request, &fixture.context, CREATOR)
+        let request = manuscript_write_request("Owning run body.", 1);
+        execute_manuscript_write(&request, &context, CREATOR)
             .await
             .expect("the owning schedule run writes its manuscript");
 
@@ -4913,11 +4907,14 @@ mod tests {
         )
         .await;
         record_schedule_holder(&fixture.pool, &schedule_holder).await;
+        let context = fixture
+            .context
+            .clone()
+            .with_trusted_schedule_holder(Some(schedule_holder.clone()));
 
         let mut request = manuscript_write_request("Owning run chapter.", 1);
         request.tool_name = "nexus.manuscript.chapter.update".to_string();
-        request.session_id = Some("host-sess-1".to_string());
-        execute_manuscript_chapter_update(&request, &fixture.context, CREATOR)
+        execute_manuscript_chapter_update(&request, &context, CREATOR)
             .await
             .expect("the owning schedule run updates its chapter");
 
