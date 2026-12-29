@@ -122,7 +122,7 @@
 //! and they are the artifact N4 transfer tooling stages.
 //!
 //! The digest is `jcs_sha256_hex` over `{"content": <rendered markdown>}`, the
-//! same computation mindcore 0.4.0 `FileEffect::new` uses. Pending intents
+//! same computation mindcore 0.5.0 `FileEffect::new` uses. Pending intents
 //! written by the retired provider carry the earlier digest over the bare JSON
 //! string `Value::String(content)`, so `matches_digest` accepts both formulas;
 //! journal, publish and recovery still compare one computation for new intents.

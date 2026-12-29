@@ -385,7 +385,7 @@ async fn c3_reopen_settles_an_interrupted_intent() {
     );
 }
 
-/// C4: the ten shared memory tables carry exactly the mindcore 0.4.0 column
+/// C4: the ten shared memory tables carry exactly the mindcore 0.5.0 column
 /// list (including `extensions_json`) on a Nexus-migrated database.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]

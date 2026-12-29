@@ -4114,9 +4114,9 @@ checksum = "6877bb514081ee2a7ff5ef9de3281f14a4dd4bceac4c09388074a6b5df8a139a"
 
 [[package]]
 name = "mindcore-base"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9391cb5c1408d4ff7783933662aca416de70b468233ff94856b5de74ec4e1162"
+checksum = "2bbe2518c57a48024555f4c8de8631a5740c5542240fb86f06d22e08d8046a87"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4129,9 +4129,9 @@ dependencies = [
 
 [[package]]
 name = "mindcore-runtime"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e20a7ae723de5549463dc487b32cd2e52360f6c116238e8636d18d9543ee449e"
+checksum = "a646936aa1ff5d76ec7932762e36be9798ac89b53795f06fa611b5e730311985"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4155,9 +4155,9 @@ dependencies = [
 
 [[package]]
 name = "mindcore-spi"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "203081dde53d5a84e36f042d2e6c1d81ac7e30165da9687464dab408f7bd34f0"
+checksum = "7e3d1699459713cc0fc764b5a08942fe889e928a5839fff0a6aa55c33ad42f41"
 dependencies = [
  "async-trait",
  "blake3",
@@ -4173,9 +4173,9 @@ dependencies = [
 
 [[package]]
 name = "mindcore-sqlite"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9785947202c94fa3c626965cbecfccd9ec76fb3178c95fe5516e5b7e57e2edf9"
+checksum = "fb9e7a9e9be13d4f2745022d97bf2d0a81453f0abdf0e1fdceacad804e23827f"
 dependencies = [
  "async-trait",
  "blake3",
