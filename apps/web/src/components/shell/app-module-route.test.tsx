@@ -166,6 +166,26 @@ describe('AppModuleRoute — progressive activation lazy boundary', () => {
     expect(memoryLoadSpy).not.toHaveBeenCalled();
   });
 
+  it('locks /memory on fresh empty or failing worlds despite a persisted unlock', async () => {
+    window.localStorage.setItem(
+      'nexus-activation:creator-a',
+      JSON.stringify({ memory: true }),
+    );
+    const empty = renderMemoryOrSession('memory', '/memory');
+    expect(await screen.findByTestId('world-page')).toBeInTheDocument();
+    expect(memoryLoadSpy).not.toHaveBeenCalled();
+    empty.unmount();
+
+    useHandlers(
+      http.get('/v1/daemon/narrative/worlds', () =>
+        HttpResponse.json({ error: 'boom' }, { status: 500 }),
+      ),
+    );
+    renderMemoryOrSession('memory', '/memory');
+    expect(await screen.findByTestId('world-page')).toBeInTheDocument();
+    expect(memoryLoadSpy).not.toHaveBeenCalled();
+  });
+
   it('reuses one lazy boundary per app id across mounts while its chunk is pending', async () => {
     const mount = () =>
       renderInApp(<AppModuleRoute appId="harness" />, {

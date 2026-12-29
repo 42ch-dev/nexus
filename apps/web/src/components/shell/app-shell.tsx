@@ -26,7 +26,7 @@ import { LoadingState } from '@/components/ui/states';
 import { useNarrativeWorlds } from '@/api/queries';
 import { queryKeys } from '@/lib/nexus/query-keys';
 import { appsForEntrance, isAppLocked, type AppDef, type AppId } from '@/lib/app-registry';
-import { unlock, useActivation } from '@/lib/activation-store';
+import { revoke, unlock, useActivation } from '@/lib/activation-store';
 import { useActiveCreatorId } from '@/lib/active-creator-context';
 import { useEntrance } from '@/lib/entrance-context';
 import { useHotkey } from '@/lib/use-hotkey';
@@ -79,12 +79,16 @@ export function AppShell() {
   const activeCreatorId = useActiveCreatorId();
   const isCreator = entrance === 'content-creator';
   const { worldsQuery, worldsFresh } = useCreatorWorlds(isCreator);
-  const hasWorlds = worldsFresh && (worldsQuery.data?.length ?? 0) > 0;
+  const hasWorlds = !worldsQuery.isError && worldsFresh && (worldsQuery.data?.length ?? 0) > 0;
+  const worldsPending = worldsQuery.isPending || (!worldsFresh && !worldsQuery.isError);
 
-  // R4: Memory unlocks once the active creator has at least one World.
+  // R4: Memory unlocks while the active creator has a fresh world and is
+  // revoked once the worlds list settles empty/errored (never while pending).
   useEffect(() => {
-    if (isCreator && activeCreatorId && hasWorlds) unlock(activeCreatorId, 'memory');
-  }, [isCreator, activeCreatorId, hasWorlds]);
+    if (!isCreator || !activeCreatorId || worldsPending) return;
+    if (hasWorlds) unlock(activeCreatorId, 'memory');
+    else revoke(activeCreatorId, 'memory');
+  }, [isCreator, activeCreatorId, worldsPending, hasWorlds]);
 
   // ⌘K/Ctrl+K opens the command palette (V1.111 P0 T3 behaviour, unchanged).
   useHotkey('mod+k', () => openPalette());
@@ -192,7 +196,7 @@ export function AppModuleRoute({ appId }: { appId: AppId }) {
   const worldGated = app?.lockedUntil === 'world-exists';
   const { worldsQuery, worldsFresh } = useCreatorWorlds(worldGated);
   const worldsPending = worldGated && (worldsQuery.isPending || (!worldsFresh && !worldsQuery.isError));
-  const worldsNonEmpty = worldsFresh && (worldsQuery.data?.length ?? 0) > 0;
+  const worldsNonEmpty = !worldsQuery.isError && worldsFresh && (worldsQuery.data?.length ?? 0) > 0;
   const locked =
     app !== null &&
     !worldsPending &&

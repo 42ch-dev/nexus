@@ -68,6 +68,27 @@ export function unlock(creatorId: string, appId: AppId): void {
   bumpVersion();
 }
 
+/**
+ * Revoke a writable unlock (`memory` when the creator's worlds list settles
+ * empty/errored). Keeps any other unlocked app and is a no-op for non-writable
+ * app ids or apps that are not currently unlocked.
+ */
+export function revoke(creatorId: string, appId: AppId): void {
+  if (!WRITABLE_APP_IDS[appId]) return;
+  const map = readMap(creatorId);
+  if (map[appId] !== true) return;
+  delete map[appId];
+  try {
+    if (Object.keys(map).length === 0) {
+      window.localStorage.removeItem(storageKey(creatorId));
+    } else {
+      window.localStorage.setItem(storageKey(creatorId), JSON.stringify(map));
+    }
+  } catch {
+  }
+  bumpVersion();
+}
+
 function subscribe(onStoreChange: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
     if (event.key?.startsWith(STORAGE_PREFIX)) bumpVersion();
