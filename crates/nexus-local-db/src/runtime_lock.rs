@@ -35,9 +35,14 @@ pub fn schedule_holder(schedule_id: &str) -> String {
 
 /// Resolve the schedule-run holder bound to `session_id`.
 ///
-/// Returns `Some(daemon:schedule:<schedule_id>)` only when a `creator_schedules`
-/// row for `creator_id` is `running` with `session_id` as its current session;
-/// a non-running schedule, any other session or another creator yields `None`.
+/// `session_id` is the server-recorded in-flight host session id of a running
+/// schedule run, read from the joined `orchestration_sessions` row's
+/// `run_state_json` (`in_flight.host_session_id`) — never the public
+/// `creator_schedules.current_session_id`. Returns
+/// `Some(daemon:schedule:<schedule_id>)` only when a `creator_schedules` row
+/// for `creator_id` is `running` and its joined session's in-flight host
+/// session id equals `session_id`; a non-running schedule, any other session
+/// or another creator yields `None`.
 ///
 /// # Errors
 ///
@@ -47,16 +52,25 @@ pub async fn schedule_holder_for_run(
     creator_id: &str,
     session_id: &str,
 ) -> Result<Option<String>, LocalDbError> {
-    let schedule_id: Option<String> = sqlx::query_scalar::<_, String>(
-        "SELECT schedule_id FROM creator_schedules \
-         WHERE creator_id = ? AND current_session_id = ? AND status = 'running' LIMIT 1",
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT s.schedule_id, CAST(o.run_state_json AS TEXT) \
+         FROM creator_schedules s \
+         JOIN orchestration_sessions o ON o.session_id = s.current_session_id \
+         WHERE s.creator_id = ? AND s.status = 'running' \
+           AND s.current_session_id IS NOT NULL",
     )
     .bind(creator_id)
-    .bind(session_id)
-    .fetch_optional(pool)
+    .fetch_all(pool)
     .await
     .map_err(LocalDbError::from)?;
-    Ok(schedule_id.as_deref().map(schedule_holder))
+    Ok(rows.into_iter().find_map(|(schedule_id, run_state)| {
+        let state: serde_json::Value = serde_json::from_str(run_state.as_deref()?).ok()?;
+        (state
+            .pointer("/in_flight/host_session_id")
+            .and_then(serde_json::Value::as_str)
+            == Some(session_id))
+        .then(|| schedule_holder(&schedule_id))
+    }))
 }
 
 /// Read the Work's current runtime-lock holder, if any.
@@ -514,13 +528,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn schedule_holder_for_run_matches_creator_and_session() {
+    async fn schedule_holder_for_run_matches_in_flight_host_session() {
         let (_dir, pool) = fresh_engine_pool().await;
         let now = chrono::Utc::now().timestamp();
         sqlx::query(
             "INSERT INTO orchestration_sessions \
-             (session_id, creator_id, preset_id, preset_version, status, context_json, created_at, updated_at) \
-             VALUES ('sess_run_1', 'ctr_test', 'test', 1, 'running', '{}', ?, ?)",
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_run_1', 'ctr_test', 'test', 1, 'running', '{}', \
+                     '{\"in_flight\":{\"host_session_id\":\"host-sess-1\"}}', ?, ?)",
         )
         .bind(now)
         .bind(now)
@@ -541,11 +557,18 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            schedule_holder_for_run(&pool, "ctr_test", "sess_run_1")
+            schedule_holder_for_run(&pool, "ctr_test", "host-sess-1")
                 .await
                 .unwrap(),
             Some(schedule_holder("SCH20260611120000")),
-            "the owning run resolves its schedule holder"
+            "the run's in-flight host session resolves its schedule holder"
+        );
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_test", "sess_run_1")
+                .await
+                .unwrap(),
+            None,
+            "the public current_session_id yields no holder"
         );
         assert_eq!(
             schedule_holder_for_run(&pool, "ctr_test", "sess_other")
@@ -555,7 +578,7 @@ mod tests {
             "a session that is not the schedule's run yields no holder"
         );
         assert_eq!(
-            schedule_holder_for_run(&pool, "ctr_other", "sess_run_1")
+            schedule_holder_for_run(&pool, "ctr_other", "host-sess-1")
                 .await
                 .unwrap(),
             None,
@@ -564,8 +587,42 @@ mod tests {
 
         sqlx::query(
             "INSERT INTO orchestration_sessions \
-             (session_id, creator_id, preset_id, preset_version, status, context_json, created_at, updated_at) \
-             VALUES ('sess_done_1', 'ctr_test', 'test', 1, 'completed', '{}', ?, ?)",
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_blob_1', 'ctr_test', 'test', 1, 'running', '{}', ?, ?, ?)",
+        )
+        .bind(br#"{"in_flight":{"host_session_id":"host-sess-blob"}}"#.to_vec())
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO creator_schedules \
+             (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+              current_core_context_version, current_session_id, created_at, updated_at) \
+             VALUES ('SCH20260611120002', 'ctr_test', 'test', 1, 'running', 'serial', 0, \
+                     'sess_blob_1', ?, ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            schedule_holder_for_run(&pool, "ctr_test", "host-sess-blob")
+                .await
+                .unwrap(),
+            Some(schedule_holder("SCH20260611120002")),
+            "a BLOB-stored run_state_json resolves its schedule holder"
+        );
+
+        sqlx::query(
+            "INSERT INTO orchestration_sessions \
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES ('sess_done_1', 'ctr_test', 'test', 1, 'completed', '{}', \
+                     '{\"in_flight\":{\"host_session_id\":\"host-sess-done\"}}', ?, ?)",
         )
         .bind(now)
         .bind(now)
@@ -585,7 +642,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            schedule_holder_for_run(&pool, "ctr_test", "sess_done_1")
+            schedule_holder_for_run(&pool, "ctr_test", "host-sess-done")
                 .await
                 .unwrap(),
             None,

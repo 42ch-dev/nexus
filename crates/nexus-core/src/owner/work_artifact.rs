@@ -127,16 +127,16 @@ pub(crate) struct WorkArtifactWrite<'a> {
     pub(crate) content: String,
     /// The calling critical section's own runtime-lock holder, when it has
     /// one; `None` for every other caller. It is derived from the request's
-    /// `caller_kind: schedule` plus a `session_id` matching a running
-    /// `creator_schedules` row for the active creator, so it is only as
-    /// trustworthy as the tool-bridge surface that populates those request
-    /// fields: the internal schedule dispatch must not forward untrusted
-    /// external values. The port reuses the recorded holder only when it
-    /// equals this trusted value, and otherwise treats any recorded holder as
-    /// foreign. Reuse assumes the owning run's critical section holds the
-    /// recorded holder; a concurrent release or TTL takeover between the
-    /// holder read and the write is the same accepted single-writer
-    /// assumption as `reconcile`.
+    /// `session_id` only when that value is the server-recorded in-flight host
+    /// session id of a running schedule run (`orchestration_sessions`
+    /// `run_state_json` `in_flight.host_session_id`), never from the
+    /// self-reported `caller_kind` or the public
+    /// `creator_schedules.current_session_id`. The port reuses the recorded
+    /// holder only when it equals this trusted value, and otherwise treats
+    /// any recorded holder as foreign. Reuse assumes the owning run's
+    /// critical section holds the recorded holder; a concurrent release or
+    /// TTL takeover between the holder read and the write is the same
+    /// accepted single-writer assumption as `reconcile`.
     pub(crate) trusted_holder: Option<&'a str>,
 }
 

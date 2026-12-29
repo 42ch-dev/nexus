@@ -1164,29 +1164,30 @@ async fn execute_read_file(
 
 /// Derive the trusted runtime-lock holder of a tool request.
 ///
-/// A request whose `caller_kind` is `schedule` and whose `session_id` matches
-/// a running `creator_schedules` row for the active creator resolves to
-/// `daemon:schedule:<schedule_id>`; every other request yields `None`.
+/// The trust root is the server-recorded in-flight host session id of a
+/// running schedule run: `req.session_id` resolves to
+/// `daemon:schedule:<schedule_id>` only when a running `creator_schedules`
+/// row for the active creator has a joined `orchestration_sessions` row whose
+/// `run_state_json` records that host session id. `caller_kind` is
+/// self-reported and ignored; every other request yields `None`.
 async fn trusted_holder_for_request(
     req: &ToolsApi,
     context: &ToolContext,
 ) -> Result<Option<String>, NexusApiError> {
-    match (req.caller_kind, req.session_id.as_deref()) {
-        (Some(nexus_contracts::ToolsApiCallerKind::Schedule), Some(session_id)) => {
-            match read_active_creator_id(&context.nexus_home) {
-                Some(creator_id) => nexus_local_db::runtime_lock::schedule_holder_for_run(
-                    context.pool(),
-                    &creator_id,
-                    session_id,
-                )
-                .await
-                .map_err(|e| NexusApiError::Internal {
-                    category: format!("DATABASE_ERROR: schedule run holder lookup failed: {e}"),
-                }),
-                None => Ok(None),
-            }
-        }
-        _ => Ok(None),
+    let Some(session_id) = req.session_id.as_deref() else {
+        return Ok(None);
+    };
+    match read_active_creator_id(&context.nexus_home) {
+        Some(creator_id) => nexus_local_db::runtime_lock::schedule_holder_for_run(
+            context.pool(),
+            &creator_id,
+            session_id,
+        )
+        .await
+        .map_err(|e| NexusApiError::Internal {
+            category: format!("DATABASE_ERROR: schedule run holder lookup failed: {e}"),
+        }),
+        None => Ok(None),
     }
 }
 
@@ -3818,15 +3819,24 @@ mod tests {
         assert_eq!(holder(&fixture.pool).await, None, "the lock is released");
     }
 
-    async fn seed_schedule_run(pool: &SqlitePool, schedule_id: &str, session_id: &str) -> String {
+    async fn seed_schedule_run(
+        pool: &SqlitePool,
+        schedule_id: &str,
+        session_id: &str,
+        host_session_id: &str,
+    ) -> String {
         let now = chrono::Utc::now().timestamp();
         sqlx::query(
             "INSERT INTO orchestration_sessions \
-             (session_id, creator_id, preset_id, preset_version, status, context_json, created_at, updated_at) \
-             VALUES (?, ?, 'test', 1, 'running', '{}', ?, ?)",
+             (session_id, creator_id, preset_id, preset_version, status, context_json, \
+              run_state_json, created_at, updated_at) \
+             VALUES (?, ?, 'test', 1, 'running', '{}', ?, ?, ?)",
         )
         .bind(session_id)
         .bind(CREATOR)
+        .bind(
+            serde_json::json!({ "in_flight": { "host_session_id": host_session_id } }).to_string(),
+        )
         .bind(now)
         .bind(now)
         .execute(pool)
@@ -3865,12 +3875,16 @@ mod tests {
     #[tokio::test]
     async fn execute_write_file_writes_under_the_owning_schedule_run_holder() {
         let fixture = fixture(true).await;
-        let schedule_holder =
-            seed_schedule_run(&fixture.pool, "SCH20260611120000", "sess_run").await;
+        let schedule_holder = seed_schedule_run(
+            &fixture.pool,
+            "SCH20260611120000",
+            "sess_run",
+            "host-sess-1",
+        )
+        .await;
         record_schedule_holder(&fixture.pool, &schedule_holder).await;
         let mut request = write_request(&format!("Works/{WORK_REF}/Stories/ch1.md"), "body");
-        request.caller_kind = Some(nexus_contracts::ToolsApiCallerKind::Schedule);
-        request.session_id = Some("sess_run".to_string());
+        request.session_id = Some("host-sess-1".to_string());
 
         execute_write_file(&request, &fixture.context)
             .await
@@ -3891,7 +3905,13 @@ mod tests {
     #[tokio::test]
     async fn execute_write_file_refuses_a_recorded_schedule_holder_for_other_callers() {
         let fixture = fixture(true).await;
-        let recorded = seed_schedule_run(&fixture.pool, "SCH20260611120000", "sess_run").await;
+        let recorded = seed_schedule_run(
+            &fixture.pool,
+            "SCH20260611120000",
+            "sess_run",
+            "host-sess-1",
+        )
+        .await;
         record_schedule_holder(&fixture.pool, &recorded).await;
 
         let mut untrusted = write_request(&format!("Works/{WORK_REF}/Stories/ch1.md"), "body");
@@ -3904,6 +3924,52 @@ mod tests {
             let error = execute_write_file(&request, &fixture.context)
                 .await
                 .expect_err("a recorded schedule holder is foreign to any other caller");
+            match error {
+                NexusApiError::Forbidden { resource } => {
+                    assert!(resource.contains("work_locked"), "{resource}");
+                    assert!(resource.contains(&recorded), "{resource}");
+                }
+                other => panic!("expected Forbidden, got {other:?}"),
+            }
+            assert!(
+                !fixture
+                    .workspace
+                    .path()
+                    .join(format!("Works/{WORK_REF}/Stories/ch1.md"))
+                    .exists(),
+                "the refused write lands no file"
+            );
+            assert_eq!(
+                holder(&fixture.pool).await.as_deref(),
+                Some(recorded.as_str()),
+                "the recorded holder is untouched"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn execute_write_file_refuses_a_self_reported_schedule_identity() {
+        let fixture = fixture(true).await;
+        let recorded = seed_schedule_run(
+            &fixture.pool,
+            "SCH20260611120000",
+            "sess_run",
+            "host-sess-1",
+        )
+        .await;
+        record_schedule_holder(&fixture.pool, &recorded).await;
+
+        let mut public_session = write_request(&format!("Works/{WORK_REF}/Stories/ch1.md"), "body");
+        public_session.caller_kind = Some(nexus_contracts::ToolsApiCallerKind::Schedule);
+        public_session.session_id = Some("sess_run".to_string());
+        let mut wrong_host = write_request(&format!("Works/{WORK_REF}/Stories/ch1.md"), "body");
+        wrong_host.caller_kind = Some(nexus_contracts::ToolsApiCallerKind::Schedule);
+        wrong_host.session_id = Some("host-sess-wrong".to_string());
+
+        for request in [public_session, wrong_host] {
+            let error = execute_write_file(&request, &fixture.context)
+                .await
+                .expect_err("a self-reported schedule identity is not the run identity");
             match error {
                 NexusApiError::Forbidden { resource } => {
                     assert!(resource.contains("work_locked"), "{resource}");
@@ -4745,13 +4811,18 @@ mod tests {
         )
         .await
         .expect("seed chapters");
-        let schedule_holder =
-            seed_schedule_run(&fixture.pool, "SCH20260611120000", "sess_run").await;
+        let schedule_holder = seed_schedule_run(
+            &fixture.pool,
+            "SCH20260611120000",
+            "sess_run",
+            "host-sess-1",
+        )
+        .await;
         record_schedule_holder(&fixture.pool, &schedule_holder).await;
 
         let mut request = manuscript_write_request("Owning run body.", 1);
         request.caller_kind = Some(nexus_contracts::ToolsApiCallerKind::Schedule);
-        request.session_id = Some("sess_run".to_string());
+        request.session_id = Some("host-sess-1".to_string());
         execute_manuscript_write(&request, &fixture.context, CREATOR)
             .await
             .expect("the owning schedule run writes its manuscript");
@@ -4784,7 +4855,13 @@ mod tests {
         )
         .await
         .expect("seed chapters");
-        let recorded = seed_schedule_run(&fixture.pool, "SCH20260611120000", "sess_run").await;
+        let recorded = seed_schedule_run(
+            &fixture.pool,
+            "SCH20260611120000",
+            "sess_run",
+            "host-sess-1",
+        )
+        .await;
         record_schedule_holder(&fixture.pool, &recorded).await;
 
         let error = execute_manuscript_write(
@@ -4824,14 +4901,18 @@ mod tests {
         )
         .await
         .expect("seed chapters");
-        let schedule_holder =
-            seed_schedule_run(&fixture.pool, "SCH20260611120000", "sess_run").await;
+        let schedule_holder = seed_schedule_run(
+            &fixture.pool,
+            "SCH20260611120000",
+            "sess_run",
+            "host-sess-1",
+        )
+        .await;
         record_schedule_holder(&fixture.pool, &schedule_holder).await;
 
         let mut request = manuscript_write_request("Owning run chapter.", 1);
         request.tool_name = "nexus.manuscript.chapter.update".to_string();
-        request.caller_kind = Some(nexus_contracts::ToolsApiCallerKind::Schedule);
-        request.session_id = Some("sess_run".to_string());
+        request.session_id = Some("host-sess-1".to_string());
         execute_manuscript_chapter_update(&request, &fixture.context, CREATOR)
             .await
             .expect("the owning schedule run updates its chapter");
@@ -4864,7 +4945,13 @@ mod tests {
         )
         .await
         .expect("seed chapters");
-        let recorded = seed_schedule_run(&fixture.pool, "SCH20260611120000", "sess_run").await;
+        let recorded = seed_schedule_run(
+            &fixture.pool,
+            "SCH20260611120000",
+            "sess_run",
+            "host-sess-1",
+        )
+        .await;
         record_schedule_holder(&fixture.pool, &recorded).await;
 
         let mut request = manuscript_write_request("Other chapter.", 1);
