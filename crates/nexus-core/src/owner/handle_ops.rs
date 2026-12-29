@@ -64,6 +64,7 @@ use nexus_contracts::local::schedule::{
     ScheduleStatus,
 };
 use nexus_contracts::CoreRunEventsRequest;
+use nexus_contracts::ToolsApiCallerKind;
 use nexus_home_layout::active_context::read_active_creator_id;
 use nexus_orchestration::preset_gates::{
     evaluate_gates, GateEvalError, PresetInput, PreviousPresetLookup, PreviousPresetResult,
@@ -768,10 +769,12 @@ impl ExecutionHandle {
     /// so a non-HTTP caller gets identical refusals, including the audit row.
     ///
     /// This is the untrusted wire ingress (NAPI/HTTP/agent-host): request
-    /// `caller_kind` and `session_id` are preserved for audit attribution but
-    /// are audit-only metadata — never trusted for runtime-lock reuse. The
-    /// built tool context carries no trusted schedule holder; only
-    /// [`Self::execute_schedule_tool`] sets that server-side.
+    /// `caller_kind` and `session_id` are audit metadata only — never trusted
+    /// for runtime-lock reuse. A wire-supplied `caller_kind` of `schedule` is
+    /// normalized to `None`, because schedule attribution is server-stamped
+    /// only by [`Self::execute_schedule_tool`]; `session_id` is retained for
+    /// audit correlation. The built tool context carries no trusted schedule
+    /// holder; only [`Self::execute_schedule_tool`] sets that server-side.
     ///
     /// # Errors
     /// `Closing` when the owner is shutting down; otherwise the dispatch
@@ -779,23 +782,27 @@ impl ExecutionHandle {
     pub async fn execute_tool(
         &self,
         principal: &Principal,
-        request: ToolsApi,
+        mut request: ToolsApi,
     ) -> CoreResult<CoreToolExecuteResponse> {
+        if request.caller_kind == Some(ToolsApiCallerKind::Schedule) {
+            request.caller_kind = None;
+        }
         self.dispatch_tool_request(principal, &request).await
     }
 
     /// Dispatch one host tool on behalf of the internal schedule runner.
     ///
     /// Internal schedule dispatch only, never wire-exposed: resolves the
-    /// active running schedule run for the creator and attaches its
-    /// server-recorded `daemon:schedule:<schedule_id>` runtime-lock holder to
-    /// the tool context, never to the request. The creator is the active
-    /// creator on disk when configured, falling back to the admitted
-    /// principal's creator. With no running schedule run carrying an
-    /// in-flight host session, or more than one such run (ambiguous, fail
-    /// closed), the context has no trusted holder and the request dispatches
-    /// as an ordinary caller. Request `caller_kind`/`session_id` stay
-    /// audit-only metadata.
+    /// active running schedule run for the creator and, when one resolves,
+    /// stamps its server-recorded `caller_kind = Schedule` and in-flight
+    /// `host_session_id` on the request copy for audit attribution while
+    /// attaching its `daemon:schedule:<schedule_id>` runtime-lock holder to
+    /// the tool context. The creator is the active creator on disk when
+    /// configured, falling back to the admitted principal's creator. With no
+    /// running schedule run carrying an in-flight host session, or more than
+    /// one such run (ambiguous, fail closed), the context has no trusted
+    /// holder and both request identity fields are cleared so caller-supplied
+    /// schedule labels are never forwarded.
     ///
     /// # Errors
     /// `Closing` when the owner is shutting down; otherwise the dispatch
@@ -803,7 +810,7 @@ impl ExecutionHandle {
     pub async fn execute_schedule_tool(
         &self,
         principal: &Principal,
-        request: ToolsApi,
+        mut request: ToolsApi,
     ) -> CoreResult<CoreToolExecuteResponse> {
         let context = self.admit_tool_dispatch(principal)?;
         let creator_id = read_active_creator_id(&context.nexus_home)
@@ -813,7 +820,15 @@ impl ExecutionHandle {
             .map_err(|e| CoreError::Internal {
                 category: format!("DATABASE_ERROR: active schedule run lookup failed: {e}"),
             })?;
-        let context = context.with_trusted_schedule_holder(active.map(|(holder, _host)| holder));
+        let context = if let Some((holder, host_session_id)) = active {
+            request.caller_kind = Some(ToolsApiCallerKind::Schedule);
+            request.session_id = Some(host_session_id);
+            context.with_trusted_schedule_holder(Some(holder))
+        } else {
+            request.caller_kind = None;
+            request.session_id = None;
+            context.with_trusted_schedule_holder(None)
+        };
         let value = crate::owner::capabilities::execute_tool(&context, &request).await?;
         Ok(CoreToolExecuteResponse {
             success: true,
@@ -2674,11 +2689,12 @@ mod tests {
             .expect("holder read")
     }
 
-    /// I-000760: the public wire ingress keeps the caller-supplied schedule
-    /// identity for audit attribution only, so a spoofed
-    /// `caller_kind: schedule` + host/public session id cannot reuse the
-    /// recorded schedule holder — the write is refused `work_locked`, lands no
-    /// file, and the audit row still records the request identity.
+    /// I-000760: the public wire ingress normalizes a caller-supplied
+    /// `caller_kind: schedule` to `None` (only server schedule dispatch may
+    /// label a row as schedule), so a spoofed schedule identity cannot reuse
+    /// the recorded holder — the write is refused `work_locked`, lands no
+    /// file, and the audit row records `http` attribution while retaining the
+    /// caller `session_id` for correlation.
     #[tokio::test]
     async fn execute_tool_refuses_spoofed_schedule_identity_and_keeps_audit_attribution() {
         let f = fixture().await;
@@ -2731,10 +2747,10 @@ mod tests {
         assert_eq!(
             audit_rows,
             vec![
-                ("schedule".to_string(), "host-sess-1".to_string()),
-                ("schedule".to_string(), "sess_run".to_string()),
+                ("http".to_string(), "host-sess-1".to_string()),
+                ("http".to_string(), "sess_run".to_string()),
             ],
-            "the request identity survives for audit attribution"
+            "schedule caller_kind is normalized while session_id survives for correlation"
         );
     }
 
@@ -2803,6 +2819,21 @@ mod tests {
             Some(recorded.as_str()),
             "the recorded holder is untouched"
         );
+
+        let audit_rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT agent_id, session_id FROM acp_tool_audit_log ORDER BY rowid")
+                .fetch_all(f.core.pool())
+                .await
+                .expect("audit rows");
+        assert_eq!(
+            audit_rows,
+            vec![
+                ("schedule".to_string(), "host-sess-1".to_string()),
+                ("http".to_string(), String::new()),
+            ],
+            "the owning dispatch is stamped schedule with the active host session; \
+             no active run forwards no schedule label"
+        );
     }
 
     /// The production daemon tool dispatch routes through
@@ -2839,6 +2870,16 @@ mod tests {
             holder(f.core.pool()).await.as_deref(),
             Some(recorded.as_str()),
             "the dispatch reuses and preserves the recorded schedule holder"
+        );
+        let audit_row: (String, String) =
+            sqlx::query_as("SELECT agent_id, session_id FROM acp_tool_audit_log")
+                .fetch_one(f.core.pool())
+                .await
+                .expect("audit row");
+        assert_eq!(
+            audit_row,
+            ("schedule".to_string(), "host-sess-1".to_string()),
+            "the schedule tick is audited as schedule with the active host session"
         );
     }
 }
