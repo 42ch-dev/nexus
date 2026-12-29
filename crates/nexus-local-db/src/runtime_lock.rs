@@ -33,6 +33,22 @@ pub fn schedule_holder(schedule_id: &str) -> String {
     format!("{SCHEDULE_HOLDER_PREFIX}{schedule_id}")
 }
 
+/// One running schedule run's `(schedule_id, run_state_json)` row.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct ScheduleRunRow {
+    schedule_id: String,
+    run_state_json: Option<String>,
+}
+
+/// Read `in_flight.host_session_id` from a stored `run_state_json`.
+fn in_flight_host_session_id(run_state_json: Option<&str>) -> Option<String> {
+    let state: serde_json::Value = serde_json::from_str(run_state_json?).ok()?;
+    state
+        .pointer("/in_flight/host_session_id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+}
+
 /// Every running schedule run for `creator_id` that records an in-flight host
 /// session id, newest-updated first with `schedule_id` as a deterministic
 /// tie-break.
@@ -40,27 +56,19 @@ async fn running_schedule_runs(
     pool: &SqlitePool,
     creator_id: &str,
 ) -> Result<Vec<(String, String)>, LocalDbError> {
-    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT s.schedule_id, CAST(o.run_state_json AS TEXT) \
-         FROM creator_schedules s \
-         JOIN orchestration_sessions o ON o.session_id = s.current_session_id \
-         WHERE s.creator_id = ? AND s.status = 'running' \
-           AND s.current_session_id IS NOT NULL \
-         ORDER BY s.updated_at DESC, s.schedule_id",
+    let rows = sqlx::query_as!(
+        ScheduleRunRow,
+        "SELECT s.schedule_id AS \"schedule_id!\", CAST(o.run_state_json AS TEXT) AS run_state_json FROM creator_schedules s JOIN orchestration_sessions o ON o.session_id = s.current_session_id WHERE s.creator_id = ? AND s.status = 'running' AND s.current_session_id IS NOT NULL ORDER BY s.updated_at DESC, s.schedule_id",
+        creator_id,
     )
-    .bind(creator_id)
     .fetch_all(pool)
     .await
     .map_err(LocalDbError::from)?;
     Ok(rows
         .into_iter()
-        .filter_map(|(schedule_id, run_state)| {
-            let state: serde_json::Value = serde_json::from_str(run_state.as_deref()?).ok()?;
-            let host_session_id = state
-                .pointer("/in_flight/host_session_id")
-                .and_then(serde_json::Value::as_str)?
-                .to_string();
-            Some((schedule_id, host_session_id))
+        .filter_map(|row| {
+            let host_session_id = in_flight_host_session_id(row.run_state_json.as_deref())?;
+            Some((row.schedule_id, host_session_id))
         })
         .collect())
 }
@@ -116,6 +124,40 @@ pub async fn schedule_holder_for_run(
         .find_map(|(schedule_id, host_session_id)| {
             (host_session_id == session_id).then(|| schedule_holder(&schedule_id))
         }))
+}
+
+/// Resolve the schedule-run holder bound to the engine session id `session_id`.
+///
+/// `session_id` is the server-owned `creator_schedules.current_session_id` of a
+/// running schedule run, so it resolves between prompts when no prompt's
+/// `in_flight.host_session_id` is recorded. Returns
+/// `Some((daemon:schedule:<schedule_id>, in_flight.host_session_id))` when the
+/// running schedule for `creator_id` owns `session_id`; the host session id is
+/// read from the joined `orchestration_sessions.run_state_json` when present
+/// and is `None` between prompts. An unknown session, a non-running schedule,
+/// another creator or a missing `current_session_id` yields `None`.
+///
+/// # Errors
+///
+/// Returns `LocalDbError` if the database query fails.
+pub async fn schedule_run_for_session(
+    pool: &SqlitePool,
+    creator_id: &str,
+    session_id: &str,
+) -> Result<Option<(String, Option<String>)>, LocalDbError> {
+    let row = sqlx::query_as!(
+        ScheduleRunRow,
+        "SELECT s.schedule_id AS \"schedule_id!\", CAST(o.run_state_json AS TEXT) AS run_state_json FROM creator_schedules s JOIN orchestration_sessions o ON o.session_id = s.current_session_id WHERE s.creator_id = ? AND s.status = 'running' AND s.current_session_id = ?",
+        creator_id,
+        session_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(LocalDbError::from)?;
+    Ok(row.map(|row| {
+        let host_session_id = in_flight_host_session_id(row.run_state_json.as_deref());
+        (schedule_holder(&row.schedule_id), host_session_id)
+    }))
 }
 
 /// Read the Work's current runtime-lock holder, if any.
@@ -693,6 +735,100 @@ mod tests {
                 .unwrap(),
             None,
             "a non-running schedule yields no holder"
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_run_for_session_resolves_by_engine_session_id() {
+        let (_dir, pool) = fresh_engine_pool().await;
+        let now = chrono::Utc::now().timestamp();
+        for (session_id, run_state, status) in [
+            (
+                "sess_engine_1",
+                "{\"in_flight\":{\"host_session_id\":\"host-sess-1\"}}",
+                "running",
+            ),
+            ("sess_between_prompts", "{}", "running"),
+            ("sess_null_state", "", "running"),
+            (
+                "sess_completed",
+                "{\"in_flight\":{\"host_session_id\":\"host-sess-done\"}}",
+                "completed",
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO orchestration_sessions \
+                 (session_id, creator_id, preset_id, preset_version, status, context_json, \
+                  run_state_json, created_at, updated_at) \
+                 VALUES (?, 'ctr_test', 'test', 1, 'running', '{}', ?, ?, ?)",
+            )
+            .bind(session_id)
+            .bind((!run_state.is_empty()).then(|| run_state.to_string()))
+            .bind(now)
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO creator_schedules \
+                 (schedule_id, creator_id, preset_id, preset_version, status, concurrency_kind, \
+                  current_core_context_version, current_session_id, created_at, updated_at) \
+                 VALUES (?, 'ctr_test', 'test', 1, ?, 'serial', 0, ?, ?, ?)",
+            )
+            .bind(format!("SCH_{session_id}"))
+            .bind(status)
+            .bind(session_id)
+            .bind(now)
+            .bind(now)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_engine_1")
+                .await
+                .unwrap(),
+            Some((
+                schedule_holder("SCH_sess_engine_1"),
+                Some("host-sess-1".to_string())
+            )),
+            "the running schedule's current_session_id resolves holder and in-flight host session"
+        );
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_between_prompts")
+                .await
+                .unwrap(),
+            Some((schedule_holder("SCH_sess_between_prompts"), None)),
+            "a running schedule with in_flight absent still resolves its holder"
+        );
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_null_state")
+                .await
+                .unwrap(),
+            Some((schedule_holder("SCH_sess_null_state"), None)),
+            "a running schedule with NULL run_state_json still resolves its holder"
+        );
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_completed")
+                .await
+                .unwrap(),
+            None,
+            "a non-running schedule yields no holder"
+        );
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_other", "sess_engine_1")
+                .await
+                .unwrap(),
+            None,
+            "another creator cannot claim the schedule holder"
+        );
+        assert_eq!(
+            schedule_run_for_session(&pool, "ctr_test", "sess_unknown")
+                .await
+                .unwrap(),
+            None,
+            "an unknown session yields no holder"
         );
     }
 
