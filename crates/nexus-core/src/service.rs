@@ -428,6 +428,16 @@ impl CoreService {
         &self.inner.pool
     }
 
+    /// The Nexus `WorkflowBinding` for `MindCore`'s settlement workflows.
+    ///
+    /// The binding holds no connection pool: the caller opens its own write
+    /// transaction on the guarded workspace pool, lends it for the workflow
+    /// call, and keeps its completion boundary.
+    #[must_use]
+    pub fn workflow_binding(&self) -> crate::NexusWorkflowBinding {
+        crate::NexusWorkflowBinding::new()
+    }
+
     /// The `MemoryPort` this open pinned, for crate-external integration tests
     /// only (NXM-5 Task 2 fix round 3, finding F5: a regression arms the
     /// dismissal-side disposition step-point on the very instance the E4
