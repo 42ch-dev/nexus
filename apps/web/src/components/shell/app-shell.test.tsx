@@ -5,6 +5,7 @@
  *    toast (same sentence) and never navigate — the chunk stays unrequested.
  *  - Theme toggle switches light/dark through the existing token mechanism.
  */
+import { type ComponentType } from 'react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
@@ -13,11 +14,11 @@ import { Route, Routes } from 'react-router';
 import { Globe } from 'lucide-react';
 
 import { AppRail } from '@/components/shell/app-rail';
-import { AppShell } from '@/components/shell/app-shell';
+import { AppModuleRoute, AppShell } from '@/components/shell/app-shell';
 import { SettingsModalProvider } from '@/components/layout/settings-modal-context';
 import { ThemeProvider } from '@/components/theme-provider';
 import { i18n } from '@/lib/i18n/config';
-import { RAIL_LOCK_REASON, type AppDef } from '@/lib/app-registry';
+import { appsForEntrance, RAIL_LOCK_REASON, type AppDef } from '@/lib/app-registry';
 import { renderInApp } from '@/test/test-providers';
 import { useHandlers } from '@/test/msw-server';
 import { BrowserClient } from '@/lib/nexus';
@@ -162,20 +163,51 @@ describe('AppShell', () => {
   });
 
   it('creator without a world: memory rail item stays locked with the reason copy', async () => {
-    let worldsServed = false;
     useShellHandlers();
-    useHandlers(
-      http.get('/v1/daemon/narrative/worlds', () => {
-        worldsServed = true;
-        return HttpResponse.json({ worlds: [] });
-      }),
-    );
     renderShell('content-creator');
-    await waitFor(() => expect(worldsServed).toBe(true));
+    await waitFor(() =>
+      expect(screen.getByTestId('rail-item-memory')).toHaveAttribute('aria-disabled', 'true'),
+    );
     const memory = screen.getByTestId('rail-item-memory');
-    expect(memory).toHaveAttribute('aria-disabled', 'true');
     expect(memory).toHaveAttribute('title', '世界开始运转后解锁「记忆」');
     expect(screen.getByTestId('rail-item-session')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('navigates from /worlds to /memory via the Memory rail link without hanging on Suspense', async () => {
+    useShellHandlers([{ world_id: 'world-1', title: 'World One' }]);
+    window.localStorage.setItem('nexus-entrance', 'content-creator');
+    const memoryDef = appsForEntrance('content-creator').find((a) => a.id === 'memory')!;
+    const originalLoad = memoryDef.load;
+    // Delayed chunk load exposes the lazy-identity loop: recreating lazy() on each
+    // suspended retry restarts the timer and never commits.
+    memoryDef.load = () =>
+      new Promise<{ default: ComponentType }>((resolve) =>
+        setTimeout(() => resolve({ default: () => <div data-testid="memory-lazy-page">memory</div> }), 30),
+      );
+    try {
+      renderInApp(
+        <ThemeProvider>
+          <SettingsModalProvider>
+            <Routes>
+              <Route element={<AppShell />}>
+                <Route path="/worlds" element={<AppModuleRoute appId="world" />} />
+                <Route path="/memory" element={<AppModuleRoute appId="memory" />} />
+              </Route>
+            </Routes>
+          </SettingsModalProvider>
+        </ThemeProvider>,
+        { activeCreatorId: 'creator-a', client: new BrowserClient(), initialRouterEntries: ['/worlds'] },
+      );
+      const memoryLink = await waitFor(() => {
+        const item = screen.getByTestId('rail-item-memory');
+        expect(item.tagName).toBe('A');
+        return item;
+      });
+      await userEvent.setup().click(memoryLink);
+      expect(await screen.findByTestId('memory-lazy-page', undefined, { timeout: 3000 })).toBeInTheDocument();
+    } finally {
+      memoryDef.load = originalLoad;
+    }
   });
 });
 

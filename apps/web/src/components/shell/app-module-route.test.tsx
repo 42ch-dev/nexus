@@ -7,7 +7,7 @@
  */
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { Globe } from 'lucide-react';
 
@@ -33,6 +33,9 @@ const memoryLoadSpy: Mock<AppDef['load']> = vi.fn(() =>
 );
 const sessionLoadSpy: Mock<AppDef['load']> = vi.fn(() =>
   Promise.resolve({ default: () => <div data-testid="session-module">session module</div> }),
+);
+const harnessLoadSpy: Mock<AppDef['load']> = vi.fn(
+  () => new Promise<{ default: () => React.JSX.Element }>(() => {}),
 );
 
 const registryApps: readonly AppDef[] = [
@@ -63,6 +66,13 @@ const registryApps: readonly AppDef[] = [
     load: sessionLoadSpy,
     lockReason: RAIL_LOCK_REASON.session,
   },
+  {
+    id: 'harness',
+    label: 'rail.harness',
+    icon: Globe,
+    route: '/strategies',
+    load: harnessLoadSpy,
+  },
 ];
 
 vi.mock('@/lib/app-registry', async (importOriginal) => {
@@ -90,6 +100,7 @@ describe('AppModuleRoute — progressive activation lazy boundary', () => {
     loadSpy.mockClear();
     memoryLoadSpy.mockClear();
     sessionLoadSpy.mockClear();
+    harnessLoadSpy.mockClear();
     await i18n.changeLanguage('zh-CN');
     useHandlers(
       http.get('/v1/daemon/creators', () =>
@@ -153,6 +164,20 @@ describe('AppModuleRoute — progressive activation lazy boundary', () => {
     expect(await screen.findByTestId('world-page')).toBeInTheDocument();
     expect(await screen.findByText('世界开始运转后解锁「记忆」')).toBeInTheDocument();
     expect(memoryLoadSpy).not.toHaveBeenCalled();
+  });
+
+  it('reuses one lazy boundary per app id across mounts while its chunk is pending', async () => {
+    const mount = () =>
+      renderInApp(<AppModuleRoute appId="harness" />, {
+        activeCreatorId: 'creator-a',
+        client: new BrowserClient(),
+      });
+    const first = mount();
+    await waitFor(() => expect(harnessLoadSpy).toHaveBeenCalledTimes(1));
+    first.unmount();
+    const second = mount();
+    await waitFor(() => expect(harnessLoadSpy).toHaveBeenCalledTimes(1));
+    second.unmount();
   });
 
   it('session stays literal locked even for a creator with a world', async () => {

@@ -8,7 +8,7 @@
  * a locked app redirects to the entrance land route (with the § Copy reason as
  * toast) BEFORE the lazy factory is created, so its chunk is never requested.
  */
-import { Suspense, lazy, useEffect, useMemo } from 'react';
+import { Suspense, lazy, useEffect, type ComponentType, type LazyExoticComponent } from 'react';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 
@@ -23,7 +23,7 @@ import { Topnav } from '@/components/shell/topnav';
 import { AppRail } from '@/components/shell/app-rail';
 import { LoadingState } from '@/components/ui/states';
 import { useNarrativeWorlds } from '@/api/queries';
-import { appsForEntrance, isAppLocked, type AppId } from '@/lib/app-registry';
+import { appsForEntrance, isAppLocked, type AppDef, type AppId } from '@/lib/app-registry';
 import { unlock, useActivation } from '@/lib/activation-store';
 import { useActiveCreatorId } from '@/lib/active-creator-context';
 import { useEntrance } from '@/lib/entrance-context';
@@ -137,6 +137,18 @@ export function AppShell() {
  * reason as toast and NEVER create the lazy factory — the route chunk stays
  * unrequested. Unlocked apps render through `React.lazy(app.load)`.
  */
+// Module-scoped lazy cache: a stable component identity per app keeps React
+// Router's transition from suspending forever on a freshly created lazy type.
+const lazyByAppId = new Map<AppId, LazyExoticComponent<ComponentType>>();
+function getLazyAppComponent(app: AppDef) {
+  let component = lazyByAppId.get(app.id);
+  if (!component) {
+    component = lazy(app.load);
+    lazyByAppId.set(app.id, component);
+  }
+  return component;
+}
+
 export function AppModuleRoute({ appId }: { appId: AppId }) {
   const { entrance } = useEntrance();
   const activeCreatorId = useActiveCreatorId();
@@ -153,14 +165,11 @@ export function AppModuleRoute({ appId }: { appId: AppId }) {
     (worldGated ? !worldsNonEmpty : isAppLocked(app, isUnlocked));
 
   useEffect(() => {
-    if (worldGated && activeCreatorId && worldsNonEmpty) unlock(activeCreatorId, 'memory');
-  }, [worldGated, activeCreatorId, worldsNonEmpty]);
+    if (app && worldGated && activeCreatorId && worldsNonEmpty) unlock(activeCreatorId, app.id);
+  }, [app, worldGated, activeCreatorId, worldsNonEmpty]);
 
   // Created only for unlocked apps: a locked app's `load` is never referenced.
-  const LazyComponent = useMemo(
-    () => (app !== null && !locked ? lazy(app.load) : null),
-    [app, locked],
-  );
+  const LazyComponent = app !== null && !locked ? getLazyAppComponent(app) : null;
 
   useEffect(() => {
     if (locked && app?.lockReason) {
