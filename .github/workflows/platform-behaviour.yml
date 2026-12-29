@@ -24,6 +24,7 @@ jobs:
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       desktop: ${{ steps.filter.outputs.desktop }}
+      platform_matrix: ${{ steps.platform-matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,21 +57,28 @@ jobs:
               - 'package.json'
               - 'pnpm-lock.yaml'
               - '.github/workflows/platform-behaviour.yml'
+      # The hosted Windows leg also runs on pull_request so platform
+      # regressions fail before merge; the self-hosted macOS leg stays off
+      # pull_request (push and workflow_dispatch only) to preserve local
+      # runner capacity.
+      - name: Select platform subset matrix
+        id: platform-matrix
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            printf 'matrix=%s\n' '{"include":[{"os":"windows-latest","label":"windows-latest"}]}' >> "$GITHUB_OUTPUT"
+          else
+            printf 'matrix=%s\n' '{"include":[{"os":"windows-latest","label":"windows-latest"},{"os":["self-hosted","macOS","ARM64"],"label":"macos-arm64"}]}' >> "$GITHUB_OUTPUT"
+          fi
 
   platform-subset:
     name: Platform subset (${{ matrix.label }})
     needs: changes
-    if: github.event_name != 'pull_request' && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true')
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            label: windows-latest
-          - os: [self-hosted, macOS, ARM64]
-            label: macos-arm64
+      matrix: ${{ fromJSON(needs.changes.outputs.platform_matrix) }}
     env:
       SQLX_OFFLINE: "true"
       CARGO_INCREMENTAL: "0"
@@ -95,6 +103,7 @@ jobs:
           workspaces: .
           cache-all-crates: false
           cache-on-failure: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check explicit-home regression tests
         if: runner.os == 'Windows'
