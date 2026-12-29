@@ -319,6 +319,7 @@ impl DaemonToolDispatch for ScheduleToolDispatch {
         tool_name: &str,
         args: &serde_json::Value,
         request_id: &str,
+        session_id: Option<&str>,
     ) -> Result<serde_json::Value, CapabilityError> {
         let principal = self
             .core
@@ -336,7 +337,7 @@ impl DaemonToolDispatch for ScheduleToolDispatch {
             caller_kind: None,
         };
         let response = handle
-            .execute_schedule_tool(&principal, request)
+            .execute_schedule_tool(&principal, request, session_id)
             .await
             .map_err(|error| CapabilityError::Internal(error.to_string()))?;
         Ok(response.result)

@@ -3202,9 +3202,11 @@ impl Task for HostToolCallTask {
         // failed post-effect commit persists an interrupted disposition
         // rather than blindly rewinding (Important 3).
         context.set(crate::engine::EXTERNAL_EFFECT_MARKER, true)?;
+        let engine_session_id: String = context.get("_session_id").unwrap_or_default();
+        let session_id = (!engine_session_id.is_empty()).then_some(engine_session_id.as_str());
         let result_value = self
             .direct_dispatch
-            .dispatch_tool(&self.tool_name, &rendered_args, &request_id)
+            .dispatch_tool(&self.tool_name, &rendered_args, &request_id, session_id)
             .await
             .map_err(|e| {
                 graph_flow::GraphError::TaskExecutionFailed(format!(

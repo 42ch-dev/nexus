@@ -2911,18 +2911,20 @@ states:
             "provenance": {"source": "compose"}
         }"#;
 
+        type HostToolCalls = Vec<(String, Option<String>)>;
+
         #[derive(Default, Clone)]
         struct Recorder {
             capabilities: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
             prompts: Arc<Mutex<Vec<(String, String)>>>,
-            host_tools: Arc<Mutex<Vec<String>>>,
+            host_tools: Arc<Mutex<HostToolCalls>>,
         }
 
         #[derive(Debug, PartialEq)]
         struct Recorded {
             capabilities: Vec<(String, serde_json::Value)>,
             prompts: Vec<(String, String)>,
-            host_tools: Vec<String>,
+            host_tools: HostToolCalls,
         }
 
         impl Recorder {
@@ -2993,7 +2995,7 @@ states:
             )
         }
 
-        /// Records each dispatched host-tool call by name.
+        /// Records each dispatched host-tool call by name and engine session id.
         struct ScriptedDispatch {
             recorder: Recorder,
         }
@@ -3005,12 +3007,13 @@ states:
                 tool_name: &str,
                 _: &serde_json::Value,
                 _: &str,
+                session_id: Option<&str>,
             ) -> Result<serde_json::Value, CapabilityError> {
                 self.recorder
                     .host_tools
                     .lock()
                     .expect("host tool log lock")
-                    .push(tool_name.to_string());
+                    .push((tool_name.to_string(), session_id.map(str::to_string)));
                 Ok(serde_json::json!({"status": "ok"}))
             }
         }
@@ -3487,12 +3490,22 @@ states:
         #[tokio::test]
         async fn parity_host_tool_enter_action_dispatches_in_process() {
             let parity = Parity::with_host_tool(&[]);
-            let (yaml, ir) = parity.compare(YAML_HOST_TOOL, IR_HOST_TOOL, &[], &[]).await;
+            let (yaml, ir) = parity
+                .compare(
+                    YAML_HOST_TOOL,
+                    IR_HOST_TOOL,
+                    &[("_session_id", serde_json::json!("run:1"))],
+                    &[],
+                )
+                .await;
 
             assert_eq!(
                 ir.recorded.host_tools,
-                ["nexus.orchestration.schedule_status"],
-                "the host tool is dispatched once through the daemon seam"
+                [(
+                    "nexus.orchestration.schedule_status".to_string(),
+                    Some("run:1".to_string())
+                )],
+                "the host tool is dispatched once with the graph's server-owned session id"
             );
             assert_eq!(ir.recorded.host_tools, yaml.recorded.host_tools);
             assert_eq!(

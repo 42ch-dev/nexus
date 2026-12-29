@@ -231,12 +231,15 @@ pub trait PromptExecutor: Send + Sync {
 pub trait DaemonToolDispatch: Send + Sync {
     /// Dispatch a `nexus.*` tool call through the daemon's unified registry.
     ///
+    /// `session_id` is the server-owned engine session id of the invoking run
+    /// (read from the graph context `_session_id`), never a wire request field.
     /// Returns the tool result JSON on success, or a `CapabilityError` on failure.
     async fn dispatch_tool(
         &self,
         tool_name: &str,
         args: &serde_json::Value,
         request_id: &str,
+        session_id: Option<&str>,
     ) -> Result<serde_json::Value, CapabilityError>;
 }
 

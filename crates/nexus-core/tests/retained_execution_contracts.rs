@@ -1099,6 +1099,7 @@ impl DaemonToolDispatch for CountingDispatch {
         _tool_name: &str,
         _args: &Value,
         _request_id: &str,
+        _session_id: Option<&str>,
     ) -> Result<Value, CapabilityError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(json!({ "ok": true }))
