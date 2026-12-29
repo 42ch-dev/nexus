@@ -1,15 +1,14 @@
 //! nexus-provider-conformance — neutral provider stream conformance runner.
 //!
-//! A developer-visible CI gate (v1.180 P0, RN-OGA-1): a PR that drifts
-//! native-provider stream lifecycle (`claude-codes` / `codex-codes` /
-//! `dsh-native`) fails in CI without credentials. This crate consumes the
-//! normalized-stream contract types
-//! `nexus_agent_host::capability::model::{HostEvent, HostEventStream}` and
-//! asserts adapter-normalized invariants over one operation stream.
+//! A developer-visible CI gate: a PR that drifts the retained wire provider
+//! stream lifecycle fails in CI without credentials. This crate consumes the
+//! retained wire contract type
+//! `nexus_contracts::generated::core::ProviderHostEvent` and asserts
+//! stream-level invariants over one operation stream.
 //!
-//! The runner is provider-neutral: it is a pure function of the normalized
-//! stream plus the [`ConformanceConfig`] bounds. Vendor wire bytes live only
-//! in fixtures (Task 2); this crate never parses vendor frames.
+//! The runner is provider-neutral: it is a pure function of the wire event
+//! stream plus the [`ConformanceConfig`] bounds. It never parses vendor
+//! frames or spawns provider processes.
 //!
 //! # Invariants
 //!
@@ -19,12 +18,12 @@
 //!   ([`invariants::ordering`])
 //! - single terminal: exactly one `OpFinished` | `OpFailed`, then the stream
 //!   ends ([`invariants::terminal`])
-//! - stop-reason consistency: `FinishReason` / `SessionStopReason` closed sets
+//! - stop-reason consistency: closed wire stop-reason enums
 //!   ([`invariants::stop_reason`])
 //! - forbidden-value exclusion: closed `error_category`, 512-byte
 //!   `error_message` cap, closed enum fields ([`invariants::values`])
 //!
-//! see docs/specs/architecture/rust-core-service-boundary.md.
+//! see docs/specs/agents/agent-host.md.
 
 #![deny(clippy::unwrap_used)]
 #![cfg_attr(
@@ -39,7 +38,12 @@ pub use model::{ConformanceConfig, ConformanceFinding, ConformanceReport, Invari
 
 use std::time::Instant;
 
-use nexus_agent_host::capability::model::HostEventStream;
+use futures_util::stream::BoxStream;
+use nexus_contracts::generated::core::ProviderHostEvent;
+
+/// One wire provider stream. Stream-level failures are carried as `Err` items
+/// and must be followed by no further items.
+pub type ProviderHostEventStream = BoxStream<'static, Result<ProviderHostEvent, String>>;
 
 /// Run the conformance checks over one operation stream.
 ///
@@ -48,7 +52,7 @@ use nexus_agent_host::capability::model::HostEventStream;
 /// [`ConformanceFinding`] per violation with event-index evidence.
 #[must_use]
 pub async fn run_conformance(
-    stream: HostEventStream,
+    stream: ProviderHostEventStream,
     config: ConformanceConfig,
 ) -> ConformanceReport {
     let started_at = Instant::now();
@@ -74,100 +78,104 @@ pub async fn run_conformance(
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    //! Helpers that build real `HostEvent` values for invariant tests.
+    //! Helpers that build retained wire `ProviderHostEvent` values for tests.
 
-    use nexus_agent_host::capability::model::{
-        FinishReason, HostEvent, OperationFailedEvent, OperationFinishedEvent,
-        OperationStartedEvent, PlanUpdateEvent, SessionCreatedEvent, SessionStopReason,
-        SessionStoppedEvent, StatusEvent, StatusLevel, TextDeltaEvent, ToolCallEvent,
-        ToolCallUpdateEvent,
+    use nexus_contracts::generated::core::provider_host_event::{
+        ProviderHostEventFinishReason, ProviderHostEventOpFailed, ProviderHostEventOpFinished,
+        ProviderHostEventOpStarted, ProviderHostEventPlanUpdate, ProviderHostEventSessionCreated,
+        ProviderHostEventSessionStopReason, ProviderHostEventSessionStopped,
+        ProviderHostEventStatus, ProviderHostEventStatusLevel, ProviderHostEventTextDelta,
+        ProviderHostEventToolCall, ProviderHostEventToolCallUpdate,
     };
-    use nexus_agent_host::{HostOperationId, HostSessionId};
+    use nexus_contracts::generated::core::ProviderHostEvent;
 
-    pub fn op_started() -> HostEvent {
-        HostEvent::OpStarted(OperationStartedEvent {
-            op_id: HostOperationId::new(),
-            session_id: HostSessionId::new(),
+    const SESSION: &str = "session-1";
+    const OP: &str = "op-1";
+
+    pub fn op_started() -> ProviderHostEvent {
+        ProviderHostEvent::OpStarted(ProviderHostEventOpStarted {
+            session_id: SESSION.to_string(),
+            op_id: OP.to_string(),
         })
     }
 
-    pub fn thought_delta() -> HostEvent {
-        HostEvent::ThoughtDelta(TextDeltaEvent {
-            session_id: HostSessionId::new(),
-            op_id: HostOperationId::new(),
+    pub fn thought_delta() -> ProviderHostEvent {
+        ProviderHostEvent::ThoughtDelta(ProviderHostEventTextDelta {
+            session_id: SESSION.to_string(),
+            op_id: OP.to_string(),
             text: "thinking".to_string(),
         })
     }
 
-    pub fn message_delta() -> HostEvent {
-        HostEvent::MessageDelta(TextDeltaEvent {
-            session_id: HostSessionId::new(),
-            op_id: HostOperationId::new(),
+    pub fn message_delta() -> ProviderHostEvent {
+        ProviderHostEvent::MessageDelta(ProviderHostEventTextDelta {
+            session_id: SESSION.to_string(),
+            op_id: OP.to_string(),
             text: "hello".to_string(),
         })
     }
 
-    pub fn tool_call() -> HostEvent {
-        HostEvent::ToolCall(ToolCallEvent {
-            session_id: HostSessionId::new(),
-            op_id: HostOperationId::new(),
+    pub fn tool_call() -> ProviderHostEvent {
+        ProviderHostEvent::ToolCall(ProviderHostEventToolCall {
+            session_id: SESSION.to_string(),
+            op_id: OP.to_string(),
             tool_call_id: "call_1".to_string(),
             tool_name: "bash".to_string(),
         })
     }
 
-    pub fn tool_call_update() -> HostEvent {
-        HostEvent::ToolCallUpdate(ToolCallUpdateEvent {
-            session_id: HostSessionId::new(),
-            op_id: HostOperationId::new(),
+    pub fn tool_call_update() -> ProviderHostEvent {
+        ProviderHostEvent::ToolCallUpdate(ProviderHostEventToolCallUpdate {
+            session_id: SESSION.to_string(),
+            op_id: OP.to_string(),
             tool_call_id: "call_1".to_string(),
             content: "done".to_string(),
         })
     }
 
-    pub fn plan_update() -> HostEvent {
-        HostEvent::PlanUpdate(PlanUpdateEvent {
-            session_id: HostSessionId::new(),
-            op_id: HostOperationId::new(),
+    pub fn plan_update() -> ProviderHostEvent {
+        ProviderHostEvent::PlanUpdate(ProviderHostEventPlanUpdate {
+            session_id: SESSION.to_string(),
+            op_id: OP.to_string(),
             content: "plan".to_string(),
         })
     }
 
-    pub fn status(level: StatusLevel) -> HostEvent {
-        HostEvent::Status(StatusEvent {
-            session_id: Some(HostSessionId::new()),
+    pub fn status(level: ProviderHostEventStatusLevel) -> ProviderHostEvent {
+        ProviderHostEvent::Status(ProviderHostEventStatus {
+            session_id: Some(SESSION.to_string()),
             level,
             message: "status".to_string(),
         })
     }
 
-    pub fn op_finished(reason: FinishReason) -> HostEvent {
-        HostEvent::OpFinished(OperationFinishedEvent {
-            session_id: HostSessionId::new(),
-            op_id: HostOperationId::new(),
+    pub fn op_finished(reason: ProviderHostEventFinishReason) -> ProviderHostEvent {
+        ProviderHostEvent::OpFinished(ProviderHostEventOpFinished {
+            session_id: SESSION.to_string(),
+            op_id: OP.to_string(),
             reason,
         })
     }
 
-    pub fn op_failed(category: &str, message: &str) -> HostEvent {
-        HostEvent::OpFailed(OperationFailedEvent {
-            session_id: HostSessionId::new(),
-            op_id: HostOperationId::new(),
+    pub fn op_failed(category: &str, message: &str) -> ProviderHostEvent {
+        ProviderHostEvent::OpFailed(ProviderHostEventOpFailed {
+            session_id: SESSION.to_string(),
+            op_id: OP.to_string(),
             error_category: category.to_string(),
             error_message: message.to_string(),
         })
     }
 
-    pub fn session_created() -> HostEvent {
-        HostEvent::SessionCreated(SessionCreatedEvent {
-            session_id: HostSessionId::new(),
-            provider_id: "mock".to_string().into(),
+    pub fn session_created() -> ProviderHostEvent {
+        ProviderHostEvent::SessionCreated(ProviderHostEventSessionCreated {
+            session_id: SESSION.to_string(),
+            provider_id: "mock".to_string(),
         })
     }
 
-    pub fn session_stopped(reason: SessionStopReason) -> HostEvent {
-        HostEvent::SessionStopped(SessionStoppedEvent {
-            session_id: HostSessionId::new(),
+    pub fn session_stopped(reason: ProviderHostEventSessionStopReason) -> ProviderHostEvent {
+        ProviderHostEvent::SessionStopped(ProviderHostEventSessionStopped {
+            session_id: SESSION.to_string(),
             reason,
         })
     }
@@ -180,11 +188,10 @@ mod tests {
         message_delta, op_failed, op_finished, op_started, tool_call, tool_call_update,
     };
     use futures_util::StreamExt;
-    use nexus_agent_host::capability::model::{FinishReason, HostEvent};
-    use nexus_agent_host::HostError;
+    use nexus_contracts::generated::core::provider_host_event::ProviderHostEventFinishReason;
     use std::time::Duration;
 
-    fn stream_of(events: Vec<HostEvent>) -> HostEventStream {
+    fn stream_of(events: Vec<ProviderHostEvent>) -> ProviderHostEventStream {
         futures_util::stream::iter(events.into_iter().map(Ok)).boxed()
     }
 
@@ -195,7 +202,7 @@ mod tests {
             message_delta(),
             tool_call(),
             tool_call_update(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
         ];
         let report = run_conformance(stream_of(events), ConformanceConfig::default()).await;
         assert!(report.passed(), "expected clean report: {report}");
@@ -205,7 +212,10 @@ mod tests {
 
     #[tokio::test]
     async fn missing_started_is_reported() {
-        let events = vec![message_delta(), op_finished(FinishReason::EndTurn)];
+        let events = vec![
+            message_delta(),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
+        ];
         let report = run_conformance(stream_of(events), ConformanceConfig::default()).await;
         assert!(!report.passed());
         assert!(
@@ -221,7 +231,7 @@ mod tests {
     async fn duplicate_terminal_is_reported() {
         let events = vec![
             op_started(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
             op_failed("provider_error", "boom"),
         ];
         let report = run_conformance(stream_of(events), ConformanceConfig::default()).await;
@@ -293,14 +303,9 @@ mod tests {
 
     #[tokio::test]
     async fn stream_error_is_reported() {
-        let stream = futures_util::stream::iter(vec![
-            Ok(op_started()),
-            Err(HostError::ProviderUnavailable {
-                provider_id: "mock".to_string().into(),
-                message: "bad frame".to_string(),
-            }),
-        ])
-        .boxed();
+        let stream =
+            futures_util::stream::iter(vec![Ok(op_started()), Err("bad frame".to_string())])
+                .boxed();
         let report = run_conformance(stream, ConformanceConfig::default()).await;
         assert!(!report.passed());
         assert!(

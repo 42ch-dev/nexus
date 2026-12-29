@@ -1,55 +1,54 @@
 //! Invariant: stop-reason consistency.
 //!
-//! `OpFinished` must carry a `FinishReason` from the closed contract set
-//! (`EndTurn` | `MaxTokens` | `MaxTurnRequests` | `Refusal`) and
-//! `SessionStopped` must carry a `SessionStopReason` from the closed contract
-//! set (`GracefulShutdown` | `ProviderExit` | `Error` | `Cancelled`).
+//! `OpFinished` must carry a wire `ProviderHostEventFinishReason`
+//! (`EndTurn` | `MaxTokens` | `MaxTurnRequests` | `Refusal` | `Cancelled`) and
+//! `SessionStopped` must carry a wire `ProviderHostEventSessionStopReason`
+//! (`GracefulShutdown` | `ProviderExit` | `Error` | `Cancelled`).
 //!
-//! The wildcard arm of each match is the drift gate: because the enums are
-//! closed Rust types, a value outside the set can only appear if the model
-//! gains a new variant (vendor drift). The runner then fails conformance with
-//! a typed finding instead of passing silently. The current closed sets are
-//! asserted by the tests; the drift arm is not directly constructible from
-//! today's enums.
+//! The wildcard arm of each match is the drift gate: a new wire variant must
+//! trip conformance instead of passing silently.
 
-use nexus_agent_host::capability::model::{FinishReason, HostEvent, SessionStopReason};
+use nexus_contracts::generated::core::provider_host_event::{
+    ProviderHostEventFinishReason, ProviderHostEventSessionStopReason,
+};
+use nexus_contracts::generated::core::ProviderHostEvent;
 
 use crate::model::{ConformanceFinding, InvariantId};
 
 /// Check stop-reason consistency over the collected events.
 #[must_use]
-pub fn check(events: &[HostEvent]) -> Vec<ConformanceFinding> {
+pub fn check(events: &[ProviderHostEvent]) -> Vec<ConformanceFinding> {
     let mut findings = Vec::new();
     for (index, event) in events.iter().enumerate() {
         match event {
-            HostEvent::OpFinished(finished) => {
+            ProviderHostEvent::OpFinished(finished) => {
                 #[allow(unreachable_patterns)] // drift gate: new variant must trip conformance
-                match finished.reason {
-                    FinishReason::EndTurn
-                    | FinishReason::MaxTokens
-                    | FinishReason::MaxTurnRequests
-                    | FinishReason::Refusal
-                    | FinishReason::Cancelled => {}
+                match &finished.reason {
+                    ProviderHostEventFinishReason::EndTurn
+                    | ProviderHostEventFinishReason::MaxTokens
+                    | ProviderHostEventFinishReason::MaxTurnRequests
+                    | ProviderHostEventFinishReason::Refusal
+                    | ProviderHostEventFinishReason::Cancelled => {}
                     _ => findings.push(ConformanceFinding {
                         invariant: InvariantId::StopReasonConsistency,
                         message: format!(
-                            "OpFinished at index {index} carries a FinishReason outside the closed contract set"
+                            "OpFinished at index {index} carries a finish reason outside the closed contract set"
                         ),
                         evidence: vec![index],
                     }),
                 }
             }
-            HostEvent::SessionStopped(stopped) => {
+            ProviderHostEvent::SessionStopped(stopped) => {
                 #[allow(unreachable_patterns)] // drift gate: new variant must trip conformance
-                match stopped.reason {
-                    SessionStopReason::GracefulShutdown
-                    | SessionStopReason::ProviderExit
-                    | SessionStopReason::Error
-                    | SessionStopReason::Cancelled => {}
+                match &stopped.reason {
+                    ProviderHostEventSessionStopReason::GracefulShutdown
+                    | ProviderHostEventSessionStopReason::ProviderExit
+                    | ProviderHostEventSessionStopReason::Error
+                    | ProviderHostEventSessionStopReason::Cancelled => {}
                     _ => findings.push(ConformanceFinding {
                         invariant: InvariantId::StopReasonConsistency,
                         message: format!(
-                            "SessionStopped at index {index} carries a SessionStopReason outside the closed contract set"
+                            "SessionStopped at index {index} carries a session stop reason outside the closed contract set"
                         ),
                         evidence: vec![index],
                     }),
@@ -65,17 +64,16 @@ pub fn check(events: &[HostEvent]) -> Vec<ConformanceFinding> {
 mod tests {
     use super::*;
     use crate::test_support::{op_finished, op_started, session_stopped};
-    use nexus_agent_host::capability::model::{FinishReason, SessionStopReason};
 
     #[test]
     fn contract_finish_reasons_pass() {
         let events = vec![
             op_started(),
-            op_finished(FinishReason::EndTurn),
-            op_finished(FinishReason::MaxTokens),
-            op_finished(FinishReason::MaxTurnRequests),
-            op_finished(FinishReason::Refusal),
-            op_finished(FinishReason::Cancelled),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::MaxTokens),
+            op_finished(ProviderHostEventFinishReason::MaxTurnRequests),
+            op_finished(ProviderHostEventFinishReason::Refusal),
+            op_finished(ProviderHostEventFinishReason::Cancelled),
         ];
         let findings = check(&events);
         assert!(findings.is_empty(), "expected no findings: {findings:?}");
@@ -84,10 +82,10 @@ mod tests {
     #[test]
     fn contract_session_stop_reasons_pass() {
         let events = vec![
-            session_stopped(SessionStopReason::GracefulShutdown),
-            session_stopped(SessionStopReason::ProviderExit),
-            session_stopped(SessionStopReason::Error),
-            session_stopped(SessionStopReason::Cancelled),
+            session_stopped(ProviderHostEventSessionStopReason::GracefulShutdown),
+            session_stopped(ProviderHostEventSessionStopReason::ProviderExit),
+            session_stopped(ProviderHostEventSessionStopReason::Error),
+            session_stopped(ProviderHostEventSessionStopReason::Cancelled),
         ];
         let findings = check(&events);
         assert!(findings.is_empty(), "expected no findings: {findings:?}");

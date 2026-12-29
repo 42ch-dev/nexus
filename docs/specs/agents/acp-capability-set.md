@@ -17,7 +17,7 @@ The same logical `nexus.*` IDs may appear in **platform REST** contracts for **n
 
 - **Nexus runtime** participates on the ACP wire only as ACP Client.
 - **User-side agent** is the ACP Agent.
-- **Local hosting** is not an ACP Agent/Server: Electron owns the local TS service lifecycle; `nexus-agent-host` owns provider/session policy; the Rust ACP adapter or `packages/nexus-provider-acp` owns the selected agent connection. These hosts must not be advertised via ACP Registry as agents.
+- **Local hosting** is not an ACP Agent/Server: Electron owns the local TS service lifecycle; the `nexus-core` host (`crates/nexus-core/src/host/`) owns provider/session policy over `agents-hub`; the Rust ACP adapter or `packages/nexus-provider-acp` owns the selected agent connection. These hosts must not be advertised via ACP Registry as agents.
 
 Related docs: nexus-platform `v1-spec/architecture.md`, [`cli-spec.md`](../cli/cli-spec.md).
 

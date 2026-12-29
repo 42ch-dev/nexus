@@ -657,7 +657,7 @@ state.phase = 'seed-home';
 const home = join(projDir, 'home');
 const agentHostConfigPath = join(home, '.nexus42', 'agent-host', 'config.toml');
 mkdirSync(dirname(agentHostConfigPath), { recursive: true });
-const fixture = resolve(args.fixture ?? join(ROOT, 'crates', 'nexus-agent-host', 'tests', 'fixtures', 'mock_acp_workflow.py'));
+const fixture = resolve(args.fixture ?? join(ROOT, 'crates', 'nexus-core', 'tests', 'fixtures', 'mock_acp_workflow.py'));
 if (!existsSync(fixture)) fail('ACP fixture missing', { fixture });
 const python = resolvePython(args.python);
 const fixtureWorkspace = mkdtempSync(join(tmpdir(), 'nexus-install-fixture-'));

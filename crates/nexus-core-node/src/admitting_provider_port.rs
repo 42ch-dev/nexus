@@ -1,13 +1,17 @@
 //! Wraps a JS [`ProviderPort`] and injects Rust-admitted recipes for probe/launch.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use nexus_agent_host::providers::recipe_admission::reject_caller_recipe_payload;
-use nexus_agent_host::HostManager;
 use nexus_contracts::provider_call::ProviderCallMethod;
 use nexus_contracts::{CoreError, CoreErrorCode, ProviderCall, ProviderEventBatch, ProviderReply};
+use nexus_core::host::types::{HostError, ProviderId};
+use nexus_core::host::{
+    admit_validated_provider_recipe, host_error_to_core_error, reject_caller_recipe_payload,
+    HostRuntimeSlot,
+};
 use nexus_provider_ports::{ProviderPort, ProviderResult};
 
 use crate::env_state::{JsOperationStatus, JS_PROVIDER_MAX_ACTIVE_SESSIONS};
@@ -16,8 +20,8 @@ use crate::env_state::{JsOperationStatus, JS_PROVIDER_MAX_ACTIVE_SESSIONS};
 /// condition at both the admission boundary and the effect path. Mapping every
 /// host error to `invalid_input` reported policy denials and busy providers as
 /// malformed input.
-fn map_host_error(err: nexus_agent_host::error::HostError) -> CoreError {
-    nexus_agent_host::providers::port::host_error_to_core_error(&err)
+fn map_host_error(err: HostError) -> CoreError {
+    host_error_to_core_error(&err)
 }
 
 /// A durable-journal failure is a typed internal error at the provider
@@ -91,7 +95,8 @@ struct PendingTerminalBatch {
 }
 
 pub struct AdmittingProviderPort {
-    host: Arc<HostManager>,
+    runtime: HostRuntimeSlot,
+    workspace_root: PathBuf,
     inner: Arc<dyn ProviderPort>,
     state: Arc<super::env_state::EnvState>,
     /// Consumed-but-unjournaled terminal batches, keyed by operation id.
@@ -103,12 +108,14 @@ pub struct AdmittingProviderPort {
 
 impl AdmittingProviderPort {
     pub fn new(
-        host: Arc<HostManager>,
+        runtime: HostRuntimeSlot,
+        workspace_root: PathBuf,
         inner: Arc<dyn ProviderPort>,
         state: Arc<super::env_state::EnvState>,
     ) -> Self {
         Self {
-            host,
+            runtime,
+            workspace_root,
             inner,
             state,
             pending_terminal_batches: Mutex::new(HashMap::new()),
@@ -120,12 +127,12 @@ impl AdmittingProviderPort {
     async fn admit_probe_or_launch(&self, request: &mut ProviderCall) -> ProviderResult<String> {
         reject_caller_recipe_payload(&request.payload).map_err(map_host_error)?;
         let provider_id_raw = provider_id_from_payload(&request.payload)?;
-        let provider_id = nexus_agent_host::ids::ProviderId::new(provider_id_raw.clone());
-        let admitted = self
-            .host
-            .admit_validated_provider_recipe(&provider_id)
-            .await
-            .map_err(map_host_error)?;
+        let provider_id = ProviderId::new(provider_id_raw.clone());
+        let runtime = self.runtime.current();
+        let admitted =
+            admit_validated_provider_recipe(runtime.as_ref(), &provider_id, &self.workspace_root)
+                .await
+                .map_err(map_host_error)?;
         let recipe_value = serde_json::to_value(&admitted).map_err(|e| CoreError {
             code: CoreErrorCode::Internal,
             message: format!("recipe_admission_serialize: {e}"),
@@ -365,6 +372,7 @@ mod tests {
     use async_trait::async_trait;
     use nexus_contracts::provider_call::ProviderCallMethod;
     use nexus_contracts::{CoreError, CoreErrorCode, ProviderReply};
+    use nexus_core::host::HostRuntime;
     use nexus_provider_ports::{ProviderPort, ProviderResult};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -403,7 +411,14 @@ mod tests {
         }
     }
 
-    use nexus_agent_host::HostManager;
+    fn test_port(inner: Arc<dyn ProviderPort>, state: Arc<EnvState>) -> AdmittingProviderPort {
+        let root = std::env::temp_dir();
+        let runtime = nexus_core::host::host_runtime(
+            &root,
+            nexus_core::host::types::AgentHostConfig::default(),
+        );
+        AdmittingProviderPort::new(HostRuntimeSlot::new(runtime), root, inner, state)
+    }
 
     fn launch_request(provider_id: &str, request_id: &str) -> ProviderCall {
         let mut payload = serde_json::Map::new();
@@ -429,8 +444,7 @@ mod tests {
         let inner = Arc::new(EchoPort {
             calls: AtomicUsize::new(0),
         });
-        let host = Arc::new(HostManager::new());
-        let port = AdmittingProviderPort::new(host, inner.clone(), state.clone());
+        let port = test_port(inner.clone(), state.clone());
         for _ in 0..crate::env_state::JS_PROVIDER_MAX_ACTIVE_SESSIONS {
             assert!(state.try_reserve_js_session());
         }
@@ -454,8 +468,7 @@ mod tests {
         let inner = Arc::new(EchoPort {
             calls: AtomicUsize::new(0),
         });
-        let host = Arc::new(HostManager::new());
-        let port = Arc::new(AdmittingProviderPort::new(host, inner, state.clone()));
+        let port = Arc::new(test_port(inner, state.clone()));
         state.record_js_session("s-a".to_string(), "provider-a".to_string());
         state.record_js_session("s-b".to_string(), "provider-b".to_string());
         let a = state
@@ -557,11 +570,7 @@ mod tests {
         let state = Arc::new(EnvState::new());
         let (_dir, _core) = install_journal_core(&state, nexus_core::CoreAccess::ReadOnly).await;
         state.record_js_session("sess-j".to_string(), "mock-acp".to_string());
-        let port = AdmittingProviderPort::new(
-            Arc::new(HostManager::new()),
-            Arc::new(ExecuteOkPort),
-            state.clone(),
-        );
+        let port = test_port(Arc::new(ExecuteOkPort), state.clone());
         let err = port
             .call(execute_request())
             .await
@@ -605,11 +614,7 @@ mod tests {
         state.record_js_session("sess-j".to_string(), "mock-acp".to_string());
         state.record_js_session_operation("sess-j", "op-j".to_string());
         let (_dir, _core) = install_journal_core(&state, nexus_core::CoreAccess::ReadOnly).await;
-        let port = AdmittingProviderPort::new(
-            Arc::new(HostManager::new()),
-            Arc::new(ExecuteOkPort),
-            state.clone(),
-        );
+        let port = test_port(Arc::new(ExecuteOkPort), state.clone());
         let err = port
             .next("op-j".to_string(), 10, 64_000)
             .await
@@ -704,8 +709,7 @@ mod tests {
         let inner = Arc::new(ConsumingTerminalPort {
             pulls: AtomicUsize::new(0),
         });
-        let port =
-            AdmittingProviderPort::new(Arc::new(HostManager::new()), inner.clone(), state.clone());
+        let port = test_port(inner.clone(), state.clone());
 
         let err = port
             .next("op-j".to_string(), 10, 64_000)
@@ -812,8 +816,7 @@ mod tests {
         state.record_js_session("sess-j".to_string(), "mock-acp".to_string());
         state.record_js_session_operation("sess-j", "op-j".to_string());
         let (_dir, _core) = install_journal_core(&state, nexus_core::CoreAccess::ReadOnly).await;
-        let port = AdmittingProviderPort::new(
-            Arc::new(HostManager::new()),
+        let port = test_port(
             Arc::new(EchoPort {
                 calls: AtomicUsize::new(0),
             }),
@@ -867,8 +870,7 @@ mod tests {
         state.record_js_session("sess-j".to_string(), "mock-acp".to_string());
         state.record_js_session_operation("sess-j", "op-y".to_string());
         let (_dir, core) = install_journal_core(&state, nexus_core::CoreAccess::EngineOwner).await;
-        let port = AdmittingProviderPort::new(
-            Arc::new(HostManager::new()),
+        let port = test_port(
             Arc::new(EchoPort {
                 calls: AtomicUsize::new(0),
             }),
@@ -933,8 +935,7 @@ mod tests {
         state.record_js_session("sess-j".to_string(), "mock-acp".to_string());
         state.record_js_session_operation("sess-j", "op-y".to_string());
         let (_dir, _core) = install_journal_core(&state, nexus_core::CoreAccess::ReadOnly).await;
-        let port = AdmittingProviderPort::new(
-            Arc::new(HostManager::new()),
+        let port = test_port(
             Arc::new(EchoPort {
                 calls: AtomicUsize::new(0),
             }),
@@ -981,5 +982,185 @@ mod tests {
             Some("op-y".to_string()),
             "the session keeps its active op when the cancel targets a different operation"
         );
+    }
+
+    struct CatalogRuntime {
+        catalog: nexus_core::host::discovery::ProviderCatalog,
+    }
+
+    #[async_trait]
+    impl nexus_core::host::HostRuntime for CatalogRuntime {
+        async fn create_session(
+            &self,
+            _request: nexus_core::host::types::CreateSessionRequest,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostSession> {
+            Err(HostError::internal("unused"))
+        }
+
+        async fn exec(
+            &self,
+            _session_id: nexus_core::host::types::HostSessionId,
+            _op: nexus_core::host::types::HostOperation,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostEventStream> {
+            Err(HostError::internal("unused"))
+        }
+
+        async fn cancel(
+            &self,
+            _op_id: nexus_core::host::types::HostOperationId,
+        ) -> nexus_core::host::types::HostResult<()> {
+            Ok(())
+        }
+
+        async fn health(
+            &self,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::HostHealth> {
+            Ok(nexus_core::host::types::HostHealth {
+                running: true,
+                active_sessions: 0,
+                active_operations: 0,
+            })
+        }
+
+        async fn shutdown(&self) -> nexus_core::host::types::HostResult<()> {
+            Ok(())
+        }
+
+        async fn shutdown_session(
+            &self,
+            _session_id: nexus_core::host::types::HostSessionId,
+        ) -> nexus_core::host::types::HostResult<()> {
+            Ok(())
+        }
+
+        async fn list_sessions(
+            &self,
+        ) -> nexus_core::host::types::HostResult<Vec<nexus_core::host::types::HostSession>>
+        {
+            Ok(Vec::new())
+        }
+
+        async fn provider_catalog(
+            &self,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::discovery::ProviderCatalog>
+        {
+            Ok(self.catalog.clone())
+        }
+
+        async fn probe_provider(
+            &self,
+            provider_id: nexus_core::host::types::ProviderId,
+            _request: nexus_core::host::types::ProbeRequest,
+        ) -> nexus_core::host::types::HostResult<nexus_core::host::types::ProviderHealth> {
+            self.catalog
+                .find(&provider_id)
+                .map(|entry| entry.health.clone())
+                .ok_or_else(|| {
+                    HostError::provider_unavailable(provider_id, "provider not registered")
+                })
+        }
+
+        fn subscribe_events(
+            &self,
+            _session_id: nexus_core::host::types::HostSessionId,
+        ) -> tokio::sync::broadcast::Receiver<nexus_contracts::ProviderHostEvent> {
+            tokio::sync::broadcast::channel(1).0.subscribe()
+        }
+
+        fn agent_config(&self) -> nexus_core::host::types::AgentHostConfig {
+            nexus_core::host::types::AgentHostConfig::default()
+        }
+    }
+
+    fn catalog_with(provider_id: &str) -> nexus_core::host::discovery::ProviderCatalog {
+        use nexus_core::host::discovery::ProviderCatalog;
+        use nexus_core::host::types::{
+            CapabilityDescriptor, DiscoverySource, LaunchStrategy, ProtocolKind,
+            ProviderCatalogEntry, ProviderHealth, ProviderId, TrustLevel,
+        };
+        let command = std::env::current_exe()
+            .expect("current exe")
+            .to_string_lossy()
+            .into_owned();
+        let pid = ProviderId::new(provider_id);
+        ProviderCatalog {
+            entries: vec![ProviderCatalogEntry {
+                provider_id: pid.clone(),
+                display_name: provider_id.to_string(),
+                protocol_kind: ProtocolKind::Acp,
+                launch: LaunchStrategy::Acp {
+                    command,
+                    args: Vec::new(),
+                    env: HashMap::new(),
+                },
+                source: DiscoverySource::Config,
+                trust: TrustLevel::Explicit,
+                capabilities: CapabilityDescriptor::acp_full(),
+                health: ProviderHealth {
+                    provider_id: pid,
+                    available: false,
+                    latency_ms: None,
+                    message: None,
+                },
+            }],
+        }
+    }
+
+    fn probe_request(provider_id: &str, request_id: &str) -> ProviderCall {
+        let mut payload = serde_json::Map::new();
+        payload.insert(
+            "provider_id".into(),
+            serde_json::Value::String(provider_id.into()),
+        );
+        ProviderCall {
+            method: ProviderCallMethod::Probe,
+            request_id: request_id.into(),
+            session_id: None,
+            operation_id: None,
+            deadline_ms: 5_000,
+            payload,
+        }
+    }
+
+    /// A reload replaces the slot's runtime, so recipe admission for JS probes
+    /// must observe the new provider catalog instead of the open-time snapshot.
+    #[tokio::test]
+    async fn reload_slot_makes_new_provider_visible_to_probe_admission() {
+        let state = Arc::new(EnvState::new());
+        let inner = Arc::new(EchoPort {
+            calls: AtomicUsize::new(0),
+        });
+        let old_runtime: Arc<dyn HostRuntime> = Arc::new(CatalogRuntime {
+            catalog: catalog_with("old-provider"),
+        });
+        let slot = HostRuntimeSlot::new(old_runtime);
+        let port =
+            AdmittingProviderPort::new(slot.clone(), std::env::temp_dir(), inner.clone(), state);
+
+        port.call(probe_request("old-provider", "p1"))
+            .await
+            .expect("the old provider is admitted before reload");
+        assert_eq!(inner.calls.load(Ordering::SeqCst), 1);
+
+        let new_runtime: Arc<dyn HostRuntime> = Arc::new(CatalogRuntime {
+            catalog: catalog_with("new-provider"),
+        });
+        let _ = slot.replace(new_runtime);
+
+        let err = port
+            .call(probe_request("old-provider", "p2"))
+            .await
+            .expect_err("the old provider is gone after reload");
+        assert_eq!(err.code, CoreErrorCode::NotFound);
+        assert_eq!(
+            inner.calls.load(Ordering::SeqCst),
+            1,
+            "a refused probe never reaches the JS adapter"
+        );
+
+        port.call(probe_request("new-provider", "p3"))
+            .await
+            .expect("the new provider is admitted after reload");
+        assert_eq!(inner.calls.load(Ordering::SeqCst), 2);
     }
 }

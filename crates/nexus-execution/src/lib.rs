@@ -19,8 +19,6 @@ pub mod admission;
 pub mod authority;
 pub mod bounds;
 pub mod commit_fs;
-#[cfg(feature = "provider-host")]
-pub mod prompt_executor;
 pub mod run_events;
 pub mod schedules;
 pub mod scope;

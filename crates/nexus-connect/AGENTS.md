@@ -30,7 +30,7 @@ module (v1.244 packaging ladder). It owns:
   are public for exactly that boundary.
 
 `cargo tree -p nexus-connect --no-default-features` must stay free of
-`nexus-core`, `nexus-orchestration`, `nexus-local-db` and `nexus-agent-host`;
+`nexus-core`, `nexus-orchestration`, `nexus-local-db` and `agents-hub`;
 `tooling/check-graph-pins.sh` pins the first two for exactly that graph. Feature
 cohorts are a different matter: `peer-tools` pulls `nexus-spoke-adapter`, which
 reaches `nexus-local-db` (see Features).

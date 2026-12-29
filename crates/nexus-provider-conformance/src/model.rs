@@ -14,7 +14,7 @@ pub enum InvariantId {
     LifecycleOrdering,
     /// Exactly one terminal event (`OpFinished` | `OpFailed`), then the stream ends.
     SingleTerminal,
-    /// `FinishReason` / `SessionStopReason` carry only closed-set values.
+    /// Wire finish-reason / session-stop-reason enums carry only closed-set values.
     StopReasonConsistency,
     /// Normalized fields carry only contract values (closed `error_category`,
     /// 512-byte `error_message` cap, closed enum fields).

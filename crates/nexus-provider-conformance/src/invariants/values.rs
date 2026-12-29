@@ -2,37 +2,41 @@
 //!
 //! Normalized fields carry only contract values:
 //!
-//! - `OpFailed::error_category` is a closed five-token set: `decode_error` /
-//!   `stream_closed` / `timeout` / `io_error` / `provider_error` (PD-3, AR-7).
-//! - `OpFailed::error_message` is capped at 512 bytes by
-//!   `truncate_error_message` (N-2) — the runner flags any longer message.
+//! - `OpFailed::error_category` is a closed token set: `decode_error` /
+//!   `stream_closed` / `timeout` / `io_error` / `protocol_error` /
+//!   `cleanup_unconfirmed` / `provider_error`.
+//! - `OpFailed::error_message` is capped at 512 bytes by the wire mapping —
+//!   the runner flags any longer message.
 //! - Enum fields never leak vendor raw strings: `StatusLevel` is a closed
 //!   three-token set (`Info` | `Warning` | `Error`); the wildcard arm is the
 //!   drift gate for a new variant.
 
-use nexus_agent_host::capability::model::{HostEvent, StatusLevel};
+use nexus_contracts::generated::core::provider_host_event::ProviderHostEventStatusLevel;
+use nexus_contracts::generated::core::ProviderHostEvent;
 
 use crate::model::{ConformanceFinding, InvariantId};
 
-/// The closed `error_category` token set (PD-3, AR-7).
-const ERROR_CATEGORIES: [&str; 5] = [
+/// The closed `error_category` token set.
+const ERROR_CATEGORIES: [&str; 7] = [
     "decode_error",
     "stream_closed",
     "timeout",
     "io_error",
+    "protocol_error",
+    "cleanup_unconfirmed",
     "provider_error",
 ];
 
-/// The `error_message` byte cap applied by `truncate_error_message` (N-2).
+/// The `error_message` byte cap applied by the wire mapping.
 const MAX_ERROR_MESSAGE_BYTES: usize = 512;
 
 /// Check forbidden-value exclusion over the collected events.
 #[must_use]
-pub fn check(events: &[HostEvent]) -> Vec<ConformanceFinding> {
+pub fn check(events: &[ProviderHostEvent]) -> Vec<ConformanceFinding> {
     let mut findings = Vec::new();
     for (index, event) in events.iter().enumerate() {
         match event {
-            HostEvent::OpFailed(failed) => {
+            ProviderHostEvent::OpFailed(failed) => {
                 if !ERROR_CATEGORIES.contains(&failed.error_category.as_str()) {
                     findings.push(ConformanceFinding {
                         invariant: InvariantId::ForbiddenValueExclusion,
@@ -54,10 +58,12 @@ pub fn check(events: &[HostEvent]) -> Vec<ConformanceFinding> {
                     });
                 }
             }
-            HostEvent::Status(status) => {
+            ProviderHostEvent::Status(status) => {
                 #[allow(unreachable_patterns)] // drift gate: new variant must trip conformance
-                match status.level {
-                    StatusLevel::Info | StatusLevel::Warning | StatusLevel::Error => {}
+                match &status.level {
+                    ProviderHostEventStatusLevel::Info
+                    | ProviderHostEventStatusLevel::Warning
+                    | ProviderHostEventStatusLevel::Error => {}
                     _ => findings.push(ConformanceFinding {
                         invariant: InvariantId::ForbiddenValueExclusion,
                         message: format!(
@@ -77,7 +83,7 @@ pub fn check(events: &[HostEvent]) -> Vec<ConformanceFinding> {
 mod tests {
     use super::*;
     use crate::test_support::{op_failed, status};
-    use nexus_agent_host::capability::model::StatusLevel;
+    use nexus_contracts::generated::core::provider_host_event::ProviderHostEventStatusLevel;
 
     #[test]
     fn contract_error_categories_pass() {
@@ -86,6 +92,8 @@ mod tests {
             op_failed("stream_closed", "eof"),
             op_failed("timeout", "slow"),
             op_failed("io_error", "spawn"),
+            op_failed("protocol_error", "bad handshake"),
+            op_failed("cleanup_unconfirmed", "reclaim unverified"),
             op_failed("provider_error", "nope"),
         ];
         let findings = check(&events);
@@ -126,9 +134,9 @@ mod tests {
     #[test]
     fn contract_status_levels_pass() {
         let events = vec![
-            status(StatusLevel::Info),
-            status(StatusLevel::Warning),
-            status(StatusLevel::Error),
+            status(ProviderHostEventStatusLevel::Info),
+            status(ProviderHostEventStatusLevel::Warning),
+            status(ProviderHostEventStatusLevel::Error),
         ];
         let findings = check(&events);
         assert!(findings.is_empty(), "expected no findings: {findings:?}");

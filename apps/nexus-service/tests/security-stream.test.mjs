@@ -17,7 +17,7 @@ after(() => cleanupTempDirs(async () => {}));
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
-const fixture = resolve(root, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
+const fixture = resolve(root, 'crates/nexus-core/tests/fixtures/mock_acp_workflow.py');
 /** The Creator/workspace the seed binary materializes (`wire_fixture.rs`). */
 const SEEDED_CREATOR = 'ctr_testcreator';
 
@@ -1436,15 +1436,18 @@ describe('security-stream (P4-T2)', () => {
       const characterId = created.payload.character.character_id;
       const bindingId = created.payload.binding.binding_id;
 
-      // only row allowed to keep a successful transcript; `mirror: null` marks
-      // the row whose terminal may not reach the transport lane at all (the
-      // JSON-RPC prompt failure tears the transport down), where only "never a
-      // success" is asserted.
+      // `successful` marks the only row allowed to keep a successful transcript;
+      // `mirror: null` marks the row whose terminal may not reach the transport
+      // lane at all (the JSON-RPC prompt failure tears the transport down);
+      // `nonSuccessOnly` marks a row whose exact terminal is not pinned because
+      // agents-hub 0.5.2 maps ACP `max_tokens` and `refusal` to the identical
+      // post-dispatch `Refused(Unsupported)`. That row asserts only that
+      // refusal is never reported as a success.
       const rows = [
         { provider: 'mock-acp-end-turn', terminal: 'OpFinished', reason: 'end_turn', run: 'succeeded', finish: 'end_turn', mirror: 'finished', successful: true },
         { provider: 'mock-acp-max-tokens', terminal: 'OpFinished', reason: 'max_tokens', run: 'incomplete', finish: 'max_tokens', mirror: 'incomplete', successful: false },
         { provider: 'mock-acp-max-turn-requests', terminal: 'OpFinished', reason: 'max_turn_requests', run: 'incomplete', finish: 'max_turn_requests', mirror: 'incomplete', successful: false },
-        { provider: 'mock-acp-refusal', terminal: 'OpFailed', run: 'failed', finish: null, mirror: 'failed', successful: false },
+        { provider: 'mock-acp-refusal', nonSuccessOnly: true, successful: false },
         { provider: 'mock-acp-prompt-error', terminal: 'OpFailed', run: 'failed', finish: null, mirror: null, successful: false },
         { provider: 'mock-acp-cancelled', terminal: 'OpFinished', reason: 'cancelled', run: 'cancelled', finish: 'cancelled', mirror: 'cancelled', successful: false },
       ];
@@ -1475,22 +1478,32 @@ describe('security-stream (P4-T2)', () => {
         const outcome = await waitForCharacterOutcome(local.url, operationId);
         const frames = parseSseChunks((await sse).raw);
 
-        assert.equal(outcome.run_status, row.run, `${row.provider} run_status`);
-        assert.equal(outcome.finish_reason ?? null, row.finish, `${row.provider} finish_reason`);
         assert.equal(outcome.operation_id, operationId, `${row.provider} operation echo`);
         assert.equal(outcome.session_id, sessionId, `${row.provider} session echo`);
         assert.equal(outcome.capture.status, 'disabled', `${row.provider} must not capture`);
         assert.equal(outcome.capture.pending_id, null, `${row.provider} must reserve no capture`);
-        results.push({ row, sessionId, operationId, run: outcome.run_status, finish: outcome.finish_reason ?? null });
-
         const finishedFrames = frames.filter((frame) => frame.data?.OpFinished);
         const failedFrames = frames.filter((frame) => frame.data?.OpFailed);
-        assert.equal(finishedFrames.length, row.terminal === 'OpFinished' ? 1 : 0, `${row.provider} OpFinished frames`);
-        if (row.terminal === 'OpFinished') {
-          assert.equal(finishedFrames[0].data.OpFinished.reason, row.reason, `${row.provider} must reach SSE with its own reason`);
-        } else {
+        if (row.nonSuccessOnly) {
+          assert.notEqual(outcome.run_status, 'succeeded', `${row.provider} must not report success`);
+          assert.ok(finishedFrames.length <= 1, `${row.provider} at most one OpFinished frame`);
           assert.ok(failedFrames.length <= 1, `${row.provider} at most one OpFailed frame`);
-          assert.ok(failedFrames.length === 1 || frames.some((frame) => frame.event === 'gap'), `${row.provider} must end in the failure row or its resync gap`);
+          assert.ok(finishedFrames.length + failedFrames.length <= 1, `${row.provider} at most one terminal frame`);
+          assert.ok(
+            finishedFrames.every((frame) => frame.data.OpFinished.reason !== 'end_turn'),
+            `${row.provider} must not emit a successful end_turn terminal`,
+          );
+        } else {
+          assert.equal(outcome.run_status, row.run, `${row.provider} run_status`);
+          assert.equal(outcome.finish_reason ?? null, row.finish, `${row.provider} finish_reason`);
+          results.push({ row, sessionId, operationId, run: outcome.run_status, finish: outcome.finish_reason ?? null });
+          assert.equal(finishedFrames.length, row.terminal === 'OpFinished' ? 1 : 0, `${row.provider} OpFinished frames`);
+          if (row.terminal === 'OpFinished') {
+            assert.equal(finishedFrames[0].data.OpFinished.reason, row.reason, `${row.provider} must reach SSE with its own reason`);
+          } else {
+            assert.ok(failedFrames.length <= 1, `${row.provider} at most one OpFailed frame`);
+            assert.ok(failedFrames.length === 1 || frames.some((frame) => frame.event === 'gap'), `${row.provider} must end in the failure row or its resync gap`);
+          }
         }
 
         const record = local.service.providerRegistry.operationRecord(operationId);
@@ -1500,7 +1513,7 @@ describe('security-stream (P4-T2)', () => {
           row.successful ? JSON.stringify(record.terminalEvent.OpFinished) : null,
           `${row.provider} mirror transcript`,
         );
-        if (row.mirror === null) assert.notEqual(record.status, 'finished', `${row.provider} mirror status`);
+        if (row.mirror === null || row.nonSuccessOnly) assert.notEqual(record.status, 'finished', `${row.provider} mirror status`);
         else assert.equal(record.status, row.mirror, `${row.provider} mirror status`);
       }
 

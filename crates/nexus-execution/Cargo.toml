@@ -16,9 +16,6 @@ path = "src/lib.rs"
 
 [features]
 default = []
-# The production `PromptExecutor` over the Host facade. Mirrors core's
-# `provider-host`: nothing else in this crate links the agent runtime.
-provider-host = ["dep:nexus-agent-host", "dep:futures-util"]
 # The crash/rendezvous seams the workspace-commit recovery proofs drive. Off in
 # a production build; enabled by a consumer's own test self-reference.
 test-hooks = ["nexus-local-db/test-hooks"]
@@ -32,7 +29,6 @@ nexus-session-storage = { path = "../nexus-session-storage" }
 nexus-home-layout = { path = "../nexus-home-layout" }
 nexus-preset = { path = "../nexus-preset" }
 nexus-creator-memory = { path = "../nexus-creator-memory" }
-nexus-agent-host = { path = "../nexus-agent-host", optional = true }
 # The engine's session backend: the run driver names `SessionStorage` directly.
 graph-flow = { workspace = true }
 tokio.workspace = true
@@ -50,7 +46,6 @@ base64 = { workspace = true }
 chrono.workspace = true
 uuid.workspace = true
 thiserror.workspace = true
-futures-util = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 # Descriptor-relative atomic mutation (openat/renameat/linkat/unlinkat) and the
@@ -61,5 +56,5 @@ nix = { version = "0.32.0", features = ["fs"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 parking_lot = "0.13"
-# Enable the gated seams and the provider-host lane for this crate's own tests.
-nexus-execution = { path = ".", features = ["provider-host", "test-hooks"] }
+# Enable the gated seams for this crate's own tests.
+nexus-execution = { path = ".", features = ["test-hooks"] }

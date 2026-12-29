@@ -1,10 +1,9 @@
 //! Invariant: exactly one `OpStarted` event per operation stream.
 //!
-//! The normalized operation lifecycle begins with `OpStarted`
-//! (`OperationStartedEvent`). A stream with zero or multiple `OpStarted`
-//! events violates the contract.
+//! The operation lifecycle begins with `OpStarted`. A stream with zero or
+//! multiple `OpStarted` events violates the contract.
 
-use nexus_agent_host::capability::model::HostEvent;
+use nexus_contracts::generated::core::ProviderHostEvent;
 
 use crate::model::{ConformanceFinding, InvariantId};
 
@@ -13,11 +12,11 @@ use crate::model::{ConformanceFinding, InvariantId};
 /// Evidence: the indices of every `OpStarted` event (empty when none were
 /// emitted — a missing event has no index to point at).
 #[must_use]
-pub fn check(events: &[HostEvent]) -> Vec<ConformanceFinding> {
+pub fn check(events: &[ProviderHostEvent]) -> Vec<ConformanceFinding> {
     let indices: Vec<usize> = events
         .iter()
         .enumerate()
-        .filter(|(_, event)| matches!(event, HostEvent::OpStarted(_)))
+        .filter(|(_, event)| matches!(event, ProviderHostEvent::OpStarted(_)))
         .map(|(index, _)| index)
         .collect();
 
@@ -42,14 +41,14 @@ pub fn check(events: &[HostEvent]) -> Vec<ConformanceFinding> {
 mod tests {
     use super::*;
     use crate::test_support::{message_delta, op_finished, op_started};
-    use nexus_agent_host::capability::model::FinishReason;
+    use nexus_contracts::generated::core::provider_host_event::ProviderHostEventFinishReason;
 
     #[test]
     fn exactly_one_started_passes() {
         let events = vec![
             op_started(),
             message_delta(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
         ];
         let findings = check(&events);
         assert!(findings.is_empty(), "expected no findings: {findings:?}");
@@ -57,7 +56,10 @@ mod tests {
 
     #[test]
     fn missing_started_is_a_finding() {
-        let events = vec![message_delta(), op_finished(FinishReason::EndTurn)];
+        let events = vec![
+            message_delta(),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
+        ];
         let findings = check(&events);
         assert_eq!(findings.len(), 1, "expected one finding: {findings:?}");
         assert_eq!(findings[0].invariant, InvariantId::ExactlyOneStarted);
@@ -73,7 +75,7 @@ mod tests {
         let events = vec![
             op_started(),
             op_started(),
-            op_finished(FinishReason::EndTurn),
+            op_finished(ProviderHostEventFinishReason::EndTurn),
         ];
         let findings = check(&events);
         assert_eq!(findings.len(), 1, "expected one finding: {findings:?}");

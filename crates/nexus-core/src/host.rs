@@ -11,24 +11,41 @@
 //! Actor/viewpoint creates and `set_model`/`set_mode` operations route into
 //! the real Host authority here — there is no `not_migrated` fallback.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+pub mod agents_hub;
+pub mod discovery;
+pub mod provider_port;
+pub mod types;
+pub mod wire;
+
+pub use provider_port::HostProviderPort;
+
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
-use nexus_agent_host::capability::model::HostOperation;
-use nexus_agent_host::capability::model::{
-    HostEvent, HostEventStream, HostStartConfig, ProtocolKind, SessionOwner,
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use nexus_contracts::generated::core::provider_event_batch::NexusProviderHostEvent;
+use nexus_contracts::generated::core::ProviderHostEvent;
+use nexus_contracts::{
+    CoreError as WireCoreError, CoreErrorCode, ProviderEventBatchGap, ProviderEventBatchGapReason,
 };
-use nexus_agent_host::capability::CreateSessionRequest as HostCreateRequest;
-use nexus_agent_host::config::{load_config_from_path, validate_workspace_path, AgentHostConfig};
-use nexus_agent_host::core::readiness::discover_provider_catalog;
-use nexus_agent_host::core::session::HostSession as RegistryHostSession;
-use nexus_agent_host::discovery::path_scan;
-use nexus_agent_host::providers::port::{
-    operation_status_wire, protocol_kind_wire, ProviderEventReader,
+use nexus_provider_ports::ProviderResult;
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::host::agents_hub::HubRuntime;
+use crate::host::discovery::{
+    discover_provider_catalog, load_config_from_path, validate_agent_host_config_providers,
+    validate_workspace_path, ProviderCatalog,
 };
-use nexus_agent_host::{HostFacade, HostManager, HostOperationId, HostSessionId, LaunchStrategy};
+use crate::host::types::{
+    AgentHostConfig, CreateSessionRequest as HostCreateRequest, HostContentBlock, HostError,
+    HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
+    HostSession as RegistryHostSession, HostSessionId, HostStartConfig, LaunchStrategy,
+    ProbeRequest, ProtocolKind, ProviderHealth, ProviderId, SessionOwner, SessionState,
+};
 use nexus_contracts::core_host_query::{CoreHostQuery, CoreHostQueryFormat, CoreHostQueryQuery};
 use nexus_contracts::core_host_query_response::{
     CoreHostQueryResponse, CoreHostQueryResponseCatalog, CoreHostQueryResponseCatalogProvidersItem,
@@ -41,11 +58,14 @@ use nexus_contracts::generated::daemon_api::agent_host::character_operation_resu
 use nexus_contracts::generated::daemon_api::agent_host::character_operation_result::{
     CharacterOperationResultFinishReason, CharacterOperationResultRunStatus,
 };
+use nexus_contracts::generated::daemon_api::agent_host::create_session_request::NexusActorRef;
 use nexus_contracts::generated::daemon_api::agent_host::{
     CancelOperationResponse, CreateSessionRequest, ExecuteOperationRequest, OperationResponse,
     SessionResponse, ShutdownSessionResponse,
 };
-use nexus_contracts::{CoreCloseReport, CoreCloseReportState, ProviderEventBatch};
+use nexus_contracts::{
+    CoreCloseReport, CoreCloseReportState, ProviderEventBatch, ValidatedProviderRecipe,
+};
 use nexus_local_db::narrative_gateway::SqliteNarrativeGateway;
 use nexus_moment_context_assembly::{
     assemble_moment, CharacterViewInput, MomentActorContext, MomentRequest, Stage0Assembly,
@@ -74,15 +94,67 @@ impl std::fmt::Debug for HostHandle {
     }
 }
 
+/// Retained host runtime boundary consumed by [`HostHandle`].
+///
+/// Production is [`HubRuntime`] over `agents-hub`; tests supply deterministic
+/// doubles over the same retained DTOs and wire `ProviderHostEvent` stream.
+#[async_trait]
+pub trait HostRuntime: Send + Sync {
+    /// Create a managed session for the requested provider/owner.
+    async fn create_session(&self, request: HostCreateRequest) -> HostResult<RegistryHostSession>;
+
+    /// Execute one normalized host operation on a session.
+    async fn exec(
+        &self,
+        session_id: HostSessionId,
+        op: HostOperation,
+    ) -> HostResult<HostEventStream>;
+
+    /// Cancel an in-flight operation by id.
+    async fn cancel(&self, op_id: HostOperationId) -> HostResult<()>;
+
+    /// Host health snapshot.
+    async fn health(&self) -> HostResult<HostHealth>;
+
+    /// Shut down the host and all managed sessions.
+    async fn shutdown(&self) -> HostResult<()>;
+
+    /// Shut down one managed session by id.
+    async fn shutdown_session(&self, session_id: HostSessionId) -> HostResult<()>;
+
+    /// List active managed sessions.
+    async fn list_sessions(&self) -> HostResult<Vec<RegistryHostSession>>;
+
+    /// Provider catalog snapshot.
+    async fn provider_catalog(&self) -> HostResult<ProviderCatalog>;
+
+    /// Run a bounded readiness probe for `provider_id` and record its result in
+    /// the provider catalog.
+    async fn probe_provider(
+        &self,
+        provider_id: ProviderId,
+        request: ProbeRequest,
+    ) -> HostResult<ProviderHealth>;
+
+    /// Subscribe to retained wire host events.
+    fn subscribe_events(
+        &self,
+        session_id: HostSessionId,
+    ) -> tokio::sync::broadcast::Receiver<ProviderHostEvent>;
+
+    /// Retained product config snapshot.
+    fn agent_config(&self) -> AgentHostConfig;
+}
+
 #[allow(clippy::needless_pass_by_value)] // callers move the owned payload in
-fn host_err(err: nexus_agent_host::HostError) -> CoreError {
+fn host_err(err: HostError) -> CoreError {
     CoreError::Internal {
         category: format!("agent_host: {err}"),
     }
 }
 
 #[allow(clippy::needless_pass_by_value)] // callers move the owned payload in
-fn config_err(err: nexus_agent_host::HostError) -> CoreError {
+fn config_err(err: HostError) -> CoreError {
     CoreError::Internal {
         category: format!("agent_host_config: {err}"),
     }
@@ -303,13 +375,16 @@ impl AuthorityState {
 /// saved-but-broken entry (its command removed from disk) must not filter out
 /// the working binary that shares its id. The provider id is the scan's
 /// `provider_id`, which the repair form saves as the replacement entry.
-fn native_scan_entries(
+async fn native_scan_entries(
     config: &AgentHostConfig,
     probe_dirs: &[PathBuf],
-) -> nexus_agent_host::error::HostResult<Vec<NexusAgentScanEntry>> {
+) -> HostResult<Vec<NexusAgentScanEntry>> {
     let mut repair_config = config.clone();
     repair_config.providers.clear();
-    let native_entries = path_scan::scan_path_in(&repair_config, &[], probe_dirs)?;
+    let env = ::agents_hub::ProbeEnv::current();
+    let options = ::agents_hub::DiscoveryOptions::new().with_extra_dirs(probe_dirs.to_vec());
+    let native_entries =
+        discovery::discover_path_entries(&repair_config, &[], &env, &options).await?;
     Ok(native_entries
         .into_iter()
         .map(|entry| {
@@ -319,8 +394,7 @@ fn native_scan_entries(
                     (command.clone(), args.clone())
                 }
             };
-            let installed = path_scan::command_on_path(probe_dirs, &launch_command)
-                || path_scan::is_executable_file(std::path::Path::new(&launch_command));
+            let installed = command_on_path(probe_dirs, &launch_command);
             NexusAgentScanEntry {
                 name: entry.display_name,
                 installed,
@@ -341,6 +415,139 @@ const fn wire_scan_protocol(kind: ProtocolKind) -> NexusAgentScanEntryProtocolKi
     match kind {
         ProtocolKind::Acp => NexusAgentScanEntryProtocolKind::Acp,
         ProtocolKind::NativeCli => NexusAgentScanEntryProtocolKind::NativeCli,
+    }
+}
+
+/// Discoverable ACP Registry agents whose launch binary resolves on this PATH.
+///
+/// The repair form stores a bare command (no argv), so only binary
+/// distributions qualify; a registry that cannot be read yields no rows.
+async fn registry_scan_entries(probe_dirs: &[PathBuf]) -> Vec<NexusAgentScanEntry> {
+    let env = ::agents_hub::ProbeEnv::current();
+    discovery::discover_registry_entries(&env)
+        .await
+        .into_iter()
+        .filter_map(|entry| {
+            let LaunchStrategy::Acp { command, args, .. } = &entry.launch else {
+                return None;
+            };
+            if !args.is_empty() || !command_on_path(probe_dirs, command) {
+                return None;
+            }
+            Some(NexusAgentScanEntry {
+                name: entry.display_name,
+                registry_agent_id: Some(entry.provider_id.to_string()),
+                launch_command: Some(command.clone()),
+                launch_args: Vec::new(),
+                protocol_kind: Some(NexusAgentScanEntryProtocolKind::Acp),
+                installed: true,
+                version: None,
+                description: None,
+                icon_url: None,
+            })
+        })
+        .collect()
+}
+
+fn command_on_path(probe_dirs: &[PathBuf], command: &str) -> bool {
+    let path = Path::new(command);
+    if path.is_absolute() || path.components().count() > 1 {
+        return is_executable_file(path);
+    }
+    let extensions = path_extensions();
+    probe_dirs.iter().any(|dir| {
+        is_executable_file(&dir.join(command))
+            || extensions
+                .iter()
+                .any(|ext| is_executable_file(&dir.join(format!("{command}{ext}"))))
+    })
+}
+
+#[cfg(not(windows))]
+pub(crate) const fn path_extensions() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+pub(crate) fn path_extensions() -> Vec<String> {
+    std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
+        .split(';')
+        .filter(|ext| !ext.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Resolve a bare or absolute command to a canonical executable.
+///
+/// Bare commands search `dirs` and then the platform `PATHEXT` suffixes
+/// (Windows); relative paths with separators are not resolved here.
+pub(crate) fn resolve_executable_in_dirs(
+    command: &str,
+    dirs: &[PathBuf],
+    extensions: &[String],
+) -> Option<PathBuf> {
+    let path = Path::new(command);
+    if path.is_absolute() {
+        return canonicalize_executable(path);
+    }
+    if command.contains('/') || command.contains('\\') {
+        return None;
+    }
+    let suffix_candidates = suffix_candidates(command, extensions);
+    for dir in dirs {
+        if let Some(resolved) = canonicalize_executable(&dir.join(command)) {
+            return Some(resolved);
+        }
+        for candidate in &suffix_candidates {
+            if let Some(resolved) = canonicalize_executable(&dir.join(candidate)) {
+                return Some(resolved);
+            }
+        }
+    }
+    None
+}
+
+/// PATHEXT matching is case-insensitive on Windows; on a case-sensitive
+/// filesystem try the as-given, lower-case and upper-case forms of both the
+/// command and each suffix (e.g. `tool.cmd` for `tool` + `.CMD`).
+fn suffix_candidates(command: &str, extensions: &[String]) -> Vec<String> {
+    let bases = [
+        command.to_string(),
+        command.to_lowercase(),
+        command.to_uppercase(),
+    ];
+    let mut candidates = Vec::new();
+    for base in &bases {
+        for extension in extensions {
+            for suffix in [
+                extension.clone(),
+                extension.to_lowercase(),
+                extension.to_uppercase(),
+            ] {
+                let name = format!("{base}{suffix}");
+                if !candidates.contains(&name) {
+                    candidates.push(name);
+                }
+            }
+        }
+    }
+    candidates
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        true
     }
 }
 
@@ -395,61 +602,67 @@ const fn scan_protocol_key(kind: Option<&NexusAgentScanEntryProtocolKind>) -> &'
     }
 }
 
-/// Discoverable ACP registry agents whose launch binary resolves on this PATH.
-///
-/// The repair form stores a bare command (no argv), so only binary
-/// distributions qualify: an `npx` recipe without its package argument would be
-/// an unusable command string. A registry that cannot be read yields no
-/// registry rows — never a fabricated candidate; native PATH rows stand on
-/// their own.
-async fn registry_scan_entries(probe_dirs: &[PathBuf]) -> Vec<NexusAgentScanEntry> {
-    let Ok(client) = nexus_acp_host::registry::RegistryClient::new() else {
-        return Vec::new();
-    };
-    let Ok(Ok(registry)) =
-        tokio::time::timeout(std::time::Duration::from_secs(10), client.get_registry()).await
-    else {
-        return Vec::new();
-    };
-    let Ok(registry_entries) =
-        nexus_agent_host::discovery::acp_registry::entries_from_registry(&registry.agents)
-    else {
-        return Vec::new();
-    };
-    registry_entries
-        .into_iter()
-        .filter_map(|entry| {
-            let LaunchStrategy::Acp { command, args, .. } = &entry.launch else {
-                return None;
-            };
-            if !args.is_empty() || !path_scan::command_on_path(probe_dirs, command) {
-                return None;
-            }
-            Some(NexusAgentScanEntry {
-                name: entry.display_name,
-                registry_agent_id: Some(entry.provider_id.to_string()),
-                launch_command: Some(command.clone()),
-                launch_args: Vec::new(),
-                protocol_kind: Some(NexusAgentScanEntryProtocolKind::Acp),
-                installed: true,
-                version: None,
-                description: None,
-                icon_url: None,
-            })
-        })
-        .collect()
+/// Shared current-runtime slot: a reload replaces the runtime in place so
+/// holders (the Host authority and its provider port) observe the swap.
+#[derive(Clone)]
+pub struct HostRuntimeSlot {
+    runtime: Arc<RwLock<Arc<dyn HostRuntime>>>,
+    generation: Arc<AtomicU64>,
 }
 
-/// One open Host authority: the started [`HostManager`], its composed
+impl HostRuntimeSlot {
+    /// Creates a slot holding `runtime`.
+    #[must_use]
+    pub fn new(runtime: Arc<dyn HostRuntime>) -> Self {
+        Self {
+            runtime: Arc::new(RwLock::new(runtime)),
+            generation: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// Returns the runtime currently published in this slot.
+    #[must_use]
+    pub fn current(&self) -> Arc<dyn HostRuntime> {
+        self.runtime
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Monotonic generation of the published runtime, bumped on every
+    /// [`Self::replace`] so holders can drop runtime-scoped state.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    /// Replaces the slot's runtime and returns the previous one.
+    pub fn replace(&self, runtime: Arc<dyn HostRuntime>) -> Arc<dyn HostRuntime> {
+        let mut guard = self
+            .runtime
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let previous = std::mem::replace(&mut *guard, runtime);
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        drop(guard);
+        previous
+    }
+}
+
+/// One open Host authority: the started [`HubRuntime`], its composed
 /// provider port, and the process-lifetime Actor session registry. Cloning
 /// shares the same authority.
 #[derive(Clone)]
 pub struct HostHandle {
     core: CoreService,
-    host: Arc<HostManager>,
+    host: HostRuntimeSlot,
     port: Arc<dyn ProviderPort>,
     registry: ActorSessionRegistry,
     authority: Arc<AuthorityState>,
+    /// Serializes `reload_host` swaps across every clone of this authority so
+    /// two overlapping reloads cannot both shut down the same incumbent and
+    /// drop a fresh runtime without reclaiming it.
+    reload: Arc<AsyncMutex<()>>,
 }
 
 impl CoreService {
@@ -473,13 +686,12 @@ impl CoreService {
         }
     }
 
-    /// Adopt an **already started** [`HostManager`] as this service's Host
-    /// authority. The exact supplied manager and provider port are retained:
+    /// Adopt an **already started** [`HostRuntime`] as this service's Host
+    /// authority. The exact supplied runtime and provider port are retained:
     /// attach never loads a config, discovers a catalog, starts a Host or
-    /// probes readiness, so the native open keeps its single manager, its
-    /// pinned-root readiness and its provider-only lane.
+    /// probes readiness.
     ///
-    /// The supplied manager is the authority's effect boundary once this
+    /// The supplied runtime is the authority's effect boundary once this
     /// returns; the standalone [`Self::open_host`] constructor stays the
     /// library-only entry.
     ///
@@ -490,7 +702,20 @@ impl CoreService {
     /// this open — the identical typed rejection [`Self::open_host`] gives.
     pub fn attach_host(
         &self,
-        host: Arc<HostManager>,
+        host: Arc<dyn HostRuntime>,
+        port: Arc<dyn ProviderPort>,
+    ) -> CoreResult<HostHandle> {
+        self.attach_host_slot(HostRuntimeSlot::new(host), port)
+    }
+
+    /// Adopt an already-started runtime through a shared [`HostRuntimeSlot`],
+    /// so holders of the slot (the composed provider port) follow reloads.
+    ///
+    /// # Errors
+    /// Returns the same rejections as [`Self::attach_host`].
+    pub fn attach_host_slot(
+        &self,
+        host: HostRuntimeSlot,
         port: Arc<dyn ProviderPort>,
     ) -> CoreResult<HostHandle> {
         self.ensure_open()?;
@@ -501,6 +726,7 @@ impl CoreService {
             port,
             registry: ActorSessionRegistry::new(),
             authority: Arc::new(AuthorityState::new()),
+            reload: Arc::new(AsyncMutex::new(())),
         })
     }
 
@@ -537,28 +763,238 @@ impl CoreService {
         let config_path = nexus_root.join("agent-host").join("config.toml");
         let host_config: AgentHostConfig =
             load_config_from_path(&config_path).map_err(config_err)?;
-        let admitted_catalog = discover_provider_catalog(&host_config).map_err(config_err)?;
-        let host = Arc::new(HostManager::new());
-        host.start(HostStartConfig {
-            config_path,
-            workspace_root: nexus_root,
-            max_sessions: host_config.max_sessions,
-            max_ops_per_session: host_config.max_ops_per_session,
-            timeouts: host_config.timeouts.clone(),
-            host_config: Some(host_config),
-            admitted_catalog: Some(admitted_catalog),
-            probe_owner: None,
-        })
-        .await
-        .map_err(host_err)?;
+        let admitted_catalog = discover_provider_catalog(&host_config)
+            .await
+            .map_err(config_err)?;
+        #[cfg(feature = "execution")]
+        let hub_root = self
+            .admission_creative_root()
+            .map_or_else(|| nexus_root.clone(), Path::to_path_buf);
+        #[cfg(not(feature = "execution"))]
+        let hub_root = nexus_root.clone();
+        let hub = ::agents_hub::AgentsHub::new().with_cwd(&hub_root);
+        let runtime = Arc::new(HubRuntime::new(hub, host_config));
+        runtime.start_discovery().await.map_err(host_err)?;
+        runtime.set_catalog(admitted_catalog);
+        runtime
+            .apply_readiness_probe(None)
+            .await
+            .map_err(host_err)?;
         Ok(HostHandle {
             core: self.clone(),
-            host,
+            host: HostRuntimeSlot::new(runtime),
             port,
             registry: ActorSessionRegistry::new(),
             authority: Arc::new(AuthorityState::new()),
+            reload: Arc::new(AsyncMutex::new(())),
         })
     }
+}
+
+/// Build an agents-hub-backed Host runtime over a workspace boundary and
+/// retained config without running discovery (fixture composition).
+#[must_use]
+pub fn host_runtime(workspace_root: &Path, config: AgentHostConfig) -> Arc<dyn HostRuntime> {
+    Arc::new(HubRuntime::new(
+        ::agents_hub::AgentsHub::new().with_cwd(workspace_root),
+        config,
+    ))
+}
+
+/// Start an agents-hub-backed Host runtime from an admitted start config.
+///
+/// Validates the config path and workspace boundary, resolves the retained
+/// config and provider catalog, runs agents-hub discovery and returns the
+/// runtime ready to attach. A failed start never publishes a runtime.
+///
+/// # Errors
+///
+/// Returns [`HostError::PolicyDenied`] when the config path or workspace
+/// boundary is invalid, and any config load, discovery or runtime error as a
+/// mapped [`HostError`].
+pub async fn start_host_runtime(config: HostStartConfig) -> HostResult<Arc<dyn HostRuntime>> {
+    if !config.config_path.is_absolute() {
+        return Err(HostError::policy_denied(format!(
+            "config path must be an absolute, non-empty path: {}",
+            config.config_path.display()
+        )));
+    }
+    if config
+        .config_path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(HostError::policy_denied(format!(
+            "config path must not contain '..': {}",
+            config.config_path.display()
+        )));
+    }
+    let mut resolved_config_path = config.config_path.clone();
+    if let Some(expected_dir) = config.config_path.parent() {
+        match std::path::Path::canonicalize(&config.config_path) {
+            Ok(canonical_config) => {
+                let canonical_dir = std::path::Path::canonicalize(expected_dir).map_err(|e| {
+                    HostError::policy_denied(format!(
+                        "config directory cannot be resolved: {} ({e})",
+                        expected_dir.display()
+                    ))
+                })?;
+                if !canonical_config.starts_with(&canonical_dir) {
+                    return Err(HostError::policy_denied(format!(
+                        "config path '{}' escapes config directory '{}'",
+                        config.config_path.display(),
+                        expected_dir.display()
+                    )));
+                }
+                resolved_config_path = canonical_config;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(HostError::policy_denied(format!(
+                    "config path cannot be resolved: {} ({e})",
+                    config.config_path.display()
+                )));
+            }
+        }
+    }
+    let workspace_root = validate_workspace_path(&config.workspace_root)?;
+    let host_config = if let Some(host_config) = config.host_config {
+        validate_agent_host_config_providers(&host_config)?;
+        host_config
+    } else {
+        load_config_from_path(&resolved_config_path)?
+    };
+    let admitted_catalog = match config.admitted_catalog {
+        Some(catalog) => catalog,
+        None => discover_provider_catalog(&host_config).await?,
+    };
+    let hub = ::agents_hub::AgentsHub::new().with_cwd(&workspace_root);
+    let runtime = HubRuntime::new(hub, host_config);
+    runtime.start_discovery().await?;
+    runtime.set_catalog(admitted_catalog);
+    runtime
+        .apply_readiness_probe(config.probe_owner.as_ref())
+        .await?;
+    Ok(Arc::new(runtime))
+}
+
+/// Reject caller-supplied recipe keys before Rust admission injection.
+///
+/// # Errors
+///
+/// Returns a policy-denied [`HostError`] when `payload` carries a
+/// caller-supplied `recipe` key; Rust-side admission exclusively owns recipe
+/// injection.
+pub fn reject_caller_recipe_payload(
+    payload: &serde_json::Map<String, serde_json::Value>,
+) -> HostResult<()> {
+    if payload.contains_key("recipe") {
+        return Err(HostError::policy_denied(
+            "caller-supplied recipe rejected; Rust admission is required",
+        ));
+    }
+    Ok(())
+}
+
+fn launch_fingerprint(launch: &LaunchStrategy) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    match launch {
+        LaunchStrategy::Acp { command, args, env } => {
+            "acp".hash(&mut hasher);
+            command.hash(&mut hasher);
+            args.hash(&mut hasher);
+            for (k, v) in env {
+                k.hash(&mut hasher);
+                v.hash(&mut hasher);
+            }
+        }
+        LaunchStrategy::NativeCli { command, args, env } => {
+            "native".hash(&mut hasher);
+            command.hash(&mut hasher);
+            args.hash(&mut hasher);
+            for (k, v) in env {
+                k.hash(&mut hasher);
+                v.hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+fn canonicalize_executable(path: &Path) -> Option<PathBuf> {
+    let canonical = std::fs::canonicalize(path).ok()?;
+    if !canonical.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if canonical.metadata().ok()?.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+    }
+    Some(canonical)
+}
+
+fn resolve_recipe_executable(command: &str) -> HostResult<String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err(HostError::policy_denied("provider launch command is empty"));
+    }
+    let path = Path::new(trimmed);
+    let resolved = if path.is_absolute() {
+        canonicalize_executable(path)
+    } else if trimmed.contains('/') || trimmed.contains('\\') {
+        return Err(HostError::policy_denied(
+            "relative executable paths with separators are rejected",
+        ));
+    } else {
+        std::env::var_os("PATH").and_then(|paths| {
+            let dirs: Vec<PathBuf> = std::env::split_paths(&paths).collect();
+            resolve_executable_in_dirs(trimmed, &dirs, &path_extensions())
+        })
+    };
+    resolved
+        .map(|p| p.display().to_string())
+        .ok_or_else(|| HostError::policy_denied("executable is not an absolute canonical path"))
+}
+
+/// Admit the catalog-owned launch recipe for a JS provider callback.
+///
+/// # Errors
+///
+/// Returns [`HostError::ProviderUnavailable`] when the provider is not in the
+/// runtime catalog, and the policy-denied refusals of workspace-boundary or
+/// executable resolution.
+pub async fn admit_validated_provider_recipe(
+    runtime: &dyn HostRuntime,
+    provider_id: &ProviderId,
+    workspace_root: &Path,
+) -> HostResult<ValidatedProviderRecipe> {
+    let catalog = runtime.provider_catalog().await?;
+    let entry = catalog.find(provider_id).ok_or_else(|| {
+        HostError::provider_unavailable(provider_id.clone(), "provider not registered")
+    })?;
+    let (command, args, env) = match &entry.launch {
+        LaunchStrategy::Acp { command, args, env }
+        | LaunchStrategy::NativeCli { command, args, env } => {
+            (command.as_str(), args.as_slice(), env)
+        }
+    };
+    let canonical_cwd = validate_workspace_path(workspace_root)?;
+    let executable = resolve_recipe_executable(command)?;
+    Ok(ValidatedProviderRecipe {
+        provider_id: provider_id.0.clone(),
+        recipe_generation: launch_fingerprint(&entry.launch).to_string(),
+        executable,
+        args: args.to_vec(),
+        env: env.clone(),
+        cwd: canonical_cwd.display().to_string(),
+        permissions_ref: None,
+        config_ref: None,
+        process_identity: None,
+    })
 }
 
 fn invalid(field: &str, reason: impl Into<String>) -> CoreError {
@@ -576,13 +1012,59 @@ impl HostHandle {
         self.port.clone()
     }
 
-    /// The exact [`HostManager`] this authority was opened or attached over.
+    /// The exact [`HostRuntime`] this authority was opened or attached over.
     ///
     /// Internal Rust composition access for the single lifetime owner — never
     /// a transport/napi handle, and never a second Host.
     #[must_use]
-    pub fn manager(&self) -> Arc<HostManager> {
-        self.host.clone()
+    pub fn runtime(&self) -> Arc<dyn HostRuntime> {
+        self.host.current()
+    }
+
+    /// Rebuild the Host runtime from a freshly admitted start config and swap
+    /// it in, settling the previous runtime's sessions first.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same rejections [`start_host_runtime`] produces; a failed
+    /// reload leaves the incumbent runtime in place.
+    pub async fn reload_host(&self, config: HostStartConfig) -> HostResult<()> {
+        let _reload = self.reload.lock().await;
+        let runtime = start_host_runtime(config).await?;
+        self.publish_reload(runtime).await
+    }
+
+    /// Swap an already-started replacement runtime in after the incumbent's
+    /// shutdown is confirmed. Callers hold the reload mutex.
+    async fn publish_reload(&self, runtime: Arc<dyn HostRuntime>) -> HostResult<()> {
+        let previous = self.host.current();
+        if let Err(err) = previous.shutdown().await {
+            // The incumbent stays published until its reclaim is confirmed;
+            // the fresh, never-published runtime is reclaimed before it is
+            // dropped so no session process escapes the reclaim proof.
+            if let Err(fresh_err) = runtime.shutdown().await {
+                return Err(HostError::cleanup_unconfirmed(format!(
+                    "replacement runtime cleanup unconfirmed after incumbent shutdown failure: \
+                     {fresh_err} (incumbent: {err})"
+                )));
+            }
+            return Err(err);
+        }
+        self.host.replace(runtime);
+        Ok(())
+    }
+
+    /// Test-only: drive a reload with a caller-supplied runtime so a
+    /// concurrency test can observe the losing fresh runtime's shutdown.
+    ///
+    /// # Errors
+    ///
+    /// Returns the incumbent's shutdown refusal when its reclaim is not
+    /// confirmed (the incumbent stays published).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub async fn reload_host_with_runtime(&self, runtime: Arc<dyn HostRuntime>) -> HostResult<()> {
+        let _reload = self.reload.lock().await;
+        self.publish_reload(runtime).await
     }
 
     /// The owner-scoped authoritative outcome of one Character operation.
@@ -811,8 +1293,9 @@ impl HostHandle {
         if let Some(err) = refusal {
             return Err(err);
         }
+        let host = self.runtime();
         self.registry
-            .shutdown_session(sid.clone(), self.host.as_ref())
+            .shutdown_session(sid.clone(), host.as_ref())
             .await?;
         Ok(ShutdownSessionResponse {
             session_id: sid.to_string(),
@@ -852,7 +1335,7 @@ impl HostHandle {
         }
         self.registry
             .latch_provisional_operation_cancel(&owner, operation_id)?;
-        if let Err(err) = self.host.cancel(operation_id.clone()).await {
+        if let Err(err) = self.runtime().cancel(operation_id.clone()).await {
             self.registry.rollback_operation_cancel(operation_id);
             return Err(host_err(err));
         }
@@ -869,7 +1352,7 @@ impl HostHandle {
         &self,
         session_id: &HostSessionId,
     ) -> CoreResult<Option<bool>> {
-        let sessions = self.host.list_sessions().await.map_err(host_err)?;
+        let sessions = self.runtime().list_sessions().await.map_err(host_err)?;
         Ok(sessions
             .iter()
             .find(|session| &session.id == session_id)
@@ -992,20 +1475,12 @@ impl HostHandle {
                     "actor_ref and viewpoint must both be present or both absent",
                 ));
             };
-            let actor = match actor_ref {
-                nexus_contracts::generated::daemon_api::agent_host::create_session_request::NexusActorRef::CreatorActorRef { creator_id, .. } => {
-                    AdmittedActor::Creator {
-                        creator_id: creator_id.to_string(),
-                    }
+            let actor = Self::admitted_actor(actor_ref);
+            let (canonical_root, owner_workspace_root) = match &actor {
+                AdmittedActor::Character { .. } => {
+                    let pin = character_session_cwd(&request, &self.core)?;
+                    (pin.clone(), pin)
                 }
-                nexus_contracts::generated::daemon_api::agent_host::create_session_request::NexusActorRef::CharacterActorRef { character_id, .. } => {
-                    AdmittedActor::Character {
-                        character_id: character_id.to_string(),
-                    }
-                }
-            };
-            let canonical_root = match &actor {
-                AdmittedActor::Character { .. } => character_session_cwd(&request, &self.core)?,
                 AdmittedActor::Creator { .. } => session_cwd(&request, &self.core)?,
             };
             let admission = CoreActorAdmission::new(self.core.inner.pool.clone());
@@ -1028,12 +1503,17 @@ impl HostHandle {
                 &ctx,
                 knowledge.identity(),
             )?;
-            let host_req =
-                Self::host_create_request(&request, &canonical_root, &ctx.owner_creator_id);
-            let host_for_create = self.host.clone();
+            let host_req = Self::host_create_request(
+                &request,
+                &canonical_root,
+                &owner_workspace_root,
+                &ctx.owner_creator_id,
+            );
+            let host = self.runtime();
+            let host_for_create = host.clone();
             let session = self
                 .registry
-                .resolve_or_create(key, ctx.clone(), self.host.as_ref(), move || {
+                .resolve_or_create(key, ctx.clone(), host.as_ref(), move || {
                     let host_for_create = host_for_create;
                     let host_req = host_req;
                     async move {
@@ -1056,10 +1536,19 @@ impl HostHandle {
                 viewpoint,
             ));
         }
-        let canonical_root = session_cwd(&request, &self.core)?;
-        let host_req = Self::host_create_request(&request, &canonical_root, &creator_id);
+        let (canonical_root, owner_workspace_root) = session_cwd(&request, &self.core)?;
+        let host_req = Self::host_create_request(
+            &request,
+            &canonical_root,
+            &owner_workspace_root,
+            &creator_id,
+        );
         let model = request.model.clone();
-        let session = self.host.create_session(host_req).await.map_err(host_err)?;
+        let session = self
+            .runtime()
+            .create_session(host_req)
+            .await
+            .map_err(host_err)?;
         Ok(session_wire(
             session.id.to_string(),
             session.provider_id.to_string(),
@@ -1175,7 +1664,7 @@ impl HostHandle {
                         {
                             KnowledgeReuse::Reusable => {}
                             KnowledgeReuse::Retired(retired) => {
-                                let _ = self.host.shutdown_session(retired).await;
+                                let _ = self.runtime().shutdown_session(retired).await;
                                 return Err(actor_session_stale(&sid.to_string()));
                             }
                         }
@@ -1210,7 +1699,7 @@ impl HostHandle {
                     // a consumer that never pulls the observation (or lags it)
                     // blocks nothing. One bounded reader per reserved operation,
                     // dropped with its record.
-                    let observation = self.host.subscribe(&sid);
+                    let observation = self.runtime().subscribe_events(sid.clone());
                     if let Err(err) = self.registry.retain_observation(
                         &op_id,
                         ProviderEventReader::observe(observation_stream(
@@ -1229,14 +1718,10 @@ impl HostHandle {
                 };
                 let host_op = HostOperation::Prompt {
                     op_id: op_id.clone(),
-                    content: vec![
-                        nexus_agent_host::capability::model::HostContentBlock::Text {
-                            text: assembled,
-                        },
-                    ],
+                    content: vec![HostContentBlock::Text { text: assembled }],
                     permission_scope: None,
                 };
-                let stream = match self.host.exec(sid.clone(), host_op).await {
+                let stream = match self.runtime().exec(sid.clone(), host_op).await {
                     Ok(stream) => stream,
                     Err(err) => {
                         if snapshot.is_some() {
@@ -1264,8 +1749,15 @@ impl HostHandle {
                 })
             }
             ExecuteOperationRequest::SetModel { model } => {
-                self.exec_non_prompt(sid, HostOperation::SetModel { model }, op_id)
-                    .await
+                self.exec_non_prompt(
+                    sid,
+                    HostOperation::SetModel {
+                        op_id: op_id.clone(),
+                        model,
+                    },
+                    op_id,
+                )
+                .await
             }
             ExecuteOperationRequest::SetMode { mode } => {
                 self.exec_non_prompt(sid, HostOperation::SetMode { mode }, op_id)
@@ -1281,7 +1773,7 @@ impl HostHandle {
         op_id: HostOperationId,
     ) -> CoreResult<OperationResponse> {
         let stream = self
-            .host
+            .runtime()
             .exec(sid.clone(), host_op)
             .await
             .map_err(host_err)?;
@@ -1320,7 +1812,7 @@ impl HostHandle {
         self.core.verify_principal(principal)?;
         match request.query {
             CoreHostQueryQuery::Health => {
-                let health = self.host.health().await.map_err(host_err)?;
+                let health = self.runtime().health().await.map_err(host_err)?;
                 Ok(CoreHostQueryResponse {
                     health: Some(CoreHostQueryResponseHealth {
                         running: health.running,
@@ -1340,7 +1832,8 @@ impl HostHandle {
                 let format = request.format.unwrap_or(CoreHostQueryFormat::Catalog);
                 match format {
                     CoreHostQueryFormat::Catalog => {
-                        let mut catalog = self.host.provider_catalog().await.map_err(host_err)?;
+                        let mut catalog =
+                            self.runtime().provider_catalog().await.map_err(host_err)?;
                         catalog.entries.sort_by_key(|a| a.provider_id.to_string());
                         Ok(CoreHostQueryResponse {
                             catalog: Some(CoreHostQueryResponseCatalog {
@@ -1362,10 +1855,12 @@ impl HostHandle {
                         })
                     }
                     CoreHostQueryFormat::Scan => {
-                        let config = HostManager::agent_config(&self.host).await;
+                        let config = self.runtime().agent_config();
                         let probe_dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
                             .map_or_default(|path| std::env::split_paths(&path).collect());
-                        let native = native_scan_entries(&config, &probe_dirs).map_err(host_err)?;
+                        let native = native_scan_entries(&config, &probe_dirs)
+                            .await
+                            .map_err(host_err)?;
                         let registry = registry_scan_entries(&probe_dirs).await;
                         let entries = merge_scan_entries(native, registry);
                         Ok(CoreHostQueryResponse {
@@ -1463,7 +1958,7 @@ impl HostHandle {
                     let op_id = HostOperationId(uuid);
                     let native = self.sorted_sessions().await?;
                     if let Some(session) = native.iter().find(|s| {
-                        s.state.active_op_id() == Some(&op_id)
+                        s.has_active_op(&op_id)
                             && self
                                 .registry
                                 .stored_session_owner(&s.id)
@@ -1473,7 +1968,7 @@ impl HostHandle {
                             operation: Some(NexusAgentHostOperationResponse {
                                 operation_id: op_id.to_string(),
                                 session_id: session.id.to_string(),
-                                status: operation_status_wire(&session.state, &op_id).to_string(),
+                                status: operation_status_for_session(session, &op_id).to_string(),
                                 capture: None,
                             }),
                             health: None,
@@ -1583,7 +2078,8 @@ impl HostHandle {
             // re-attempts this report.
             pending.push(format!("actor-admissions: {in_flight} in flight"));
         }
-        if let Err(err) = self.registry.drain_host_sessions(self.host.as_ref()).await {
+        let host = self.runtime();
+        if let Err(err) = self.registry.drain_host_sessions(host.as_ref()).await {
             pending.push(format!("actor-session-drain: {err}"));
         }
         self.registry.close();
@@ -1719,25 +2215,15 @@ impl HostHandle {
     /// policies); `Some(deadline)` is the native close's outer deadline.
     async fn settle_shared_host(&self, deadline: Option<Instant>) -> Vec<String> {
         let mut pending: Vec<String> = Vec::new();
-        let bridge = self.host.localset_bridge();
-        bridge.begin_drain();
-        let evidence = match deadline {
-            Some(deadline) => bridge.shutdown_before(deadline).await,
-            None => bridge.shutdown().await,
-        };
-        if !evidence.is_settled() {
-            pending.extend(evidence.unsettled_pending());
-            return pending;
-        }
+        let host = self.runtime();
         let shutdown = match deadline {
             Some(deadline) if Instant::now() >= deadline => None,
-            Some(deadline) => tokio::time::timeout_at(
-                tokio::time::Instant::from_std(deadline),
-                self.host.shutdown(),
-            )
-            .await
-            .ok(),
-            None => Some(self.host.shutdown().await),
+            Some(deadline) => {
+                tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), host.shutdown())
+                    .await
+                    .ok()
+            }
+            None => Some(host.shutdown().await),
         };
         match shutdown {
             Some(Ok(())) => {}
@@ -1748,7 +2234,7 @@ impl HostHandle {
     }
 
     async fn sorted_sessions(&self) -> CoreResult<Vec<RegistryHostSession>> {
-        let mut sessions = self.host.list_sessions().await.map_err(host_err)?;
+        let mut sessions = self.runtime().list_sessions().await.map_err(host_err)?;
         sessions.sort_by_key(|a| a.id.to_string());
         Ok(sessions)
     }
@@ -1779,21 +2265,33 @@ impl HostHandle {
         })
     }
 
+    fn admitted_actor(actor_ref: &NexusActorRef) -> AdmittedActor {
+        match actor_ref {
+            NexusActorRef::CreatorActorRef { creator_id, .. } => AdmittedActor::Creator {
+                creator_id: creator_id.to_string(),
+            },
+            NexusActorRef::CharacterActorRef { character_id, .. } => AdmittedActor::Character {
+                character_id: character_id.to_string(),
+            },
+        }
+    }
+
     fn host_create_request(
         request: &CreateSessionRequest,
-        canonical_root: &std::path::Path,
+        canonical_cwd: &std::path::Path,
+        owner_workspace_root: &std::path::Path,
         owner_creator_id: &str,
     ) -> HostCreateRequest {
         HostCreateRequest {
-            provider_id: nexus_agent_host::ProviderId::new(&request.provider_id),
-            cwd: canonical_root.to_path_buf(),
+            provider_id: ProviderId::new(&request.provider_id),
+            cwd: canonical_cwd.to_path_buf(),
             model: request.model.clone(),
             mode: request.mode.clone(),
             mcp_servers: vec![],
             metadata: serde_json::Value::Null,
             owner: SessionOwner {
                 creator_id: owner_creator_id.to_string(),
-                workspace_root: canonical_root.to_path_buf(),
+                workspace_root: owner_workspace_root.to_path_buf(),
                 orchestration_run_id: None,
             },
         }
@@ -1936,17 +2434,58 @@ fn port_err(err: nexus_contracts::CoreError) -> CoreError {
     }
 }
 
-fn session_cwd(request: &CreateSessionRequest, core: &CoreService) -> CoreResult<PathBuf> {
-    request.cwd.as_ref().map_or_else(
-        || {
-            validate_workspace_path(&core.inner.nexus_home)
-                .map_err(|e| invalid("cwd", e.to_string()))
-        },
-        |cwd| {
-            validate_workspace_path(std::path::Path::new(cwd))
-                .map_err(|e| invalid("cwd", e.to_string()))
-        },
-    )
+/// The verified admitted workspace root every session must stay inside.
+///
+/// With the execution edge the engine-owner admission pins the Creator
+/// workspace ONCE at open; a session without that pin is refused instead of
+/// falling back to the Nexus root. Without the edge there is no admission pin,
+/// so the Host's own Nexus root is the boundary.
+#[cfg(feature = "execution")]
+fn admitted_workspace_root(core: &CoreService) -> CoreResult<PathBuf> {
+    let Some(pin) = core.admission_creative_root() else {
+        return Err(invalid(
+            "cwd",
+            "a session requires an admitted workspace root",
+        ));
+    };
+    let resolved = validate_workspace_path(pin)
+        .map_err(|_| invalid("cwd", "the admitted workspace root is no longer resolvable"))?;
+    if resolved.as_path() != pin {
+        return Err(invalid(
+            "cwd",
+            "the admitted workspace root no longer resolves to itself",
+        ));
+    }
+    Ok(resolved)
+}
+
+#[cfg(not(feature = "execution"))]
+fn admitted_workspace_root(core: &CoreService) -> CoreResult<PathBuf> {
+    validate_workspace_path(&core.inner.nexus_home).map_err(|e| invalid("cwd", e.to_string()))
+}
+
+/// Validate the session cwd against the admitted workspace root and return
+/// `(canonical_cwd, owner_workspace_root)`.
+fn session_cwd(
+    request: &CreateSessionRequest,
+    core: &CoreService,
+) -> CoreResult<(PathBuf, PathBuf)> {
+    let root = admitted_workspace_root(core)?;
+    let cwd = match request.cwd.as_ref() {
+        None => root.clone(),
+        Some(cwd) => {
+            let canonical = validate_workspace_path(std::path::Path::new(cwd))
+                .map_err(|e| invalid("cwd", e.to_string()))?;
+            if !canonical.starts_with(&root) {
+                return Err(invalid(
+                    "cwd",
+                    "a session cwd must be inside the admitted workspace root",
+                ));
+            }
+            canonical
+        }
+    };
+    Ok((cwd, root))
 }
 
 /// The session cwd for a Character Actor create: the admission's own
@@ -2056,17 +2595,17 @@ fn observation_matches(
     session_id: &HostSessionId,
     operation_id: &HostOperationId,
 ) -> bool {
+    let session_id = session_id.to_string();
+    let operation_id = operation_id.to_string();
     event_operation_id(event).map_or_else(
-        || event_session_id(event) == Some(session_id),
+        || event_session_id(event) == Some(session_id.as_str()),
         |event_operation| event_operation == operation_id,
     )
 }
 
 /// The operation an event belongs to, when it carries one.
-// The arms cannot be merged: each one binds its OWN payload type, so an
-// or-pattern would not type-check even though the bodies read alike.
 #[allow(clippy::match_same_arms)]
-const fn event_operation_id(event: &HostEvent) -> Option<&HostOperationId> {
+fn event_operation_id(event: &HostEvent) -> Option<&str> {
     match event {
         HostEvent::OpStarted(event) => Some(&event.op_id),
         HostEvent::ThoughtDelta(event) => Some(&event.op_id),
@@ -2081,12 +2620,12 @@ const fn event_operation_id(event: &HostEvent) -> Option<&HostOperationId> {
 }
 
 /// The session an event is scoped to, when it carries one.
-#[allow(clippy::match_same_arms)] // one distinct payload type per arm, as above
-const fn event_session_id(event: &HostEvent) -> Option<&HostSessionId> {
+#[allow(clippy::match_same_arms)]
+fn event_session_id(event: &HostEvent) -> Option<&str> {
     match event {
         HostEvent::SessionCreated(event) => Some(&event.session_id),
         HostEvent::SessionStopped(event) => Some(&event.session_id),
-        HostEvent::Status(event) => event.session_id.as_ref(),
+        HostEvent::Status(event) => event.session_id.as_deref(),
         HostEvent::OpStarted(_)
         | HostEvent::ThoughtDelta(_)
         | HostEvent::MessageDelta(_)
@@ -2124,9 +2663,7 @@ fn observation_stream(
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         return Some((
-                            Err(nexus_agent_host::HostError::internal(
-                                "host event observation lagged",
-                            )),
+                            Err(HostError::internal("host event observation lagged")),
                             (receiver, session_id, operation_id),
                         ));
                     }
@@ -2144,7 +2681,7 @@ fn observation_stream(
 /// trailing producer events.
 async fn drain_character_operation(
     registry: ActorSessionRegistry,
-    mut stream: impl futures_util::Stream<Item = Result<HostEvent, nexus_agent_host::HostError>> + Unpin,
+    mut stream: impl futures_util::Stream<Item = HostResult<HostEvent>> + Unpin,
     snapshot: CharacterOperationSnapshot,
     fenced: Option<crate::actor_knowledge::AdmittedKnowledgeContext>,
 ) {
@@ -2171,12 +2708,7 @@ async fn drain_character_operation(
 /// `HostManager`, draining drives the state machine. An indexed Actor session's
 /// admitted knowledge context stays held for the whole stream.
 async fn drain_plain(
-    mut stream: impl futures_util::Stream<
-            Item = Result<
-                nexus_agent_host::capability::model::HostEvent,
-                nexus_agent_host::HostError,
-            >,
-        > + Unpin,
+    mut stream: impl futures_util::Stream<Item = HostResult<HostEvent>> + Unpin,
     _fenced: Option<crate::actor_knowledge::AdmittedKnowledgeContext>,
 ) {
     use futures_util::StreamExt;
@@ -2201,6 +2733,513 @@ impl ActorSessionKey {
             knowledge,
         )
     }
+}
+
+/// Maximum events the port may hold undelivered for one operation.
+pub const MAX_PENDING_MESSAGES_PER_OP: usize = 64;
+/// Maximum wire bytes the port may hold undelivered for one operation.
+pub const MAX_PENDING_BYTES_PER_OP: usize = 1024 * 1024;
+/// Maximum wire bytes of a single event.
+pub const MAX_EVENT_BYTES: usize = 256 * 1024;
+/// Maximum wire bytes emitted for one operation before it is cut off.
+pub const MAX_EMITTED_BYTES_PER_OP: usize = 4 * 1024 * 1024;
+const MAX_EVENTS_PER_BATCH: u32 = 16;
+const MAX_BYTES_PER_BATCH: u32 = 256 * 1024;
+
+/// Map a retained host error onto the wire error taxonomy.
+#[must_use]
+pub fn host_error_to_core_error(err: &HostError) -> WireCoreError {
+    let (code, http_status) = match err {
+        HostError::ProviderUnavailable { .. } => (CoreErrorCode::NotFound, 404),
+        HostError::PolicyDenied { .. } | HostError::OwnerWorkspaceMismatch { .. } => {
+            (CoreErrorCode::Forbidden, 403)
+        }
+        HostError::OperationCancelled { .. } => (CoreErrorCode::Interrupted, 503),
+        HostError::OperationTimeout { .. } | HostError::CleanupUnconfirmed { .. } => {
+            (CoreErrorCode::Busy, 503)
+        }
+        HostError::CapabilityUnsupported { .. } => (CoreErrorCode::NotSupported, 400),
+        HostError::LaunchFailed { .. }
+        | HostError::ProviderProtocolError { .. }
+        | HostError::InternalHostError { .. } => (CoreErrorCode::Internal, 500),
+    };
+    WireCoreError {
+        code,
+        message: err.to_string(),
+        details: serde_json::Map::default(),
+        http_status: Some(http_status),
+    }
+}
+
+/// Wire spelling of a retained [`ProtocolKind`].
+#[must_use]
+pub fn protocol_kind_wire(kind: ProtocolKind) -> String {
+    serde_json::to_value(kind)
+        .ok()
+        .and_then(|value| value.as_str().map(ToString::to_string))
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Wire status of `op_id`, derived from its owning session's state.
+#[must_use]
+pub fn operation_status_wire(state: &SessionState, op_id: &HostOperationId) -> &'static str {
+    match state {
+        SessionState::Busy(current) if current == op_id => "running",
+        SessionState::Cancelling(current) if current == op_id => "cancelling",
+        SessionState::ErrorTerminal | SessionState::ErrorRecoverable => "failed",
+        SessionState::Stopped | SessionState::Ready => "completed",
+        SessionState::Created | SessionState::Starting | SessionState::Stopping => "pending",
+        SessionState::Busy(_) | SessionState::Cancelling(_) => "unknown",
+    }
+}
+
+/// Operation status for a session that may carry more than one live
+/// operation: any live id on a busy/cancelling session is `running` /
+/// `cancelling`, not only the single id carried by [`SessionState`].
+#[must_use]
+pub fn operation_status_for_session(
+    session: &RegistryHostSession,
+    op_id: &HostOperationId,
+) -> &'static str {
+    match &session.state {
+        SessionState::Busy(_) if session.has_active_op(op_id) => "running",
+        SessionState::Cancelling(_) if session.has_active_op(op_id) => "cancelling",
+        _ => operation_status_wire(&session.state, op_id),
+    }
+}
+
+struct PendingItem {
+    wire: NexusProviderHostEvent,
+    bytes: usize,
+    terminal: bool,
+}
+
+#[derive(Default)]
+struct PullState {
+    pending: VecDeque<PendingItem>,
+    pending_bytes: usize,
+    emitted_bytes: usize,
+    terminal_pending: bool,
+    terminal_delivered: bool,
+    /// A latched stream fault (for example own-stream EOF before terminal)
+    /// that keeps reporting the typed gap instead of clean completion.
+    gap: Option<ProviderEventBatchGapReason>,
+}
+
+impl PullState {
+    fn defer(&mut self, wire: NexusProviderHostEvent, bytes: usize, terminal: bool) -> bool {
+        if self.emitted_bytes + self.pending_bytes + bytes > MAX_EMITTED_BYTES_PER_OP
+            || self.pending.len() >= MAX_PENDING_MESSAGES_PER_OP
+            || self.pending_bytes + bytes > MAX_PENDING_BYTES_PER_OP
+        {
+            return false;
+        }
+        self.pending.push_back(PendingItem {
+            wire,
+            bytes,
+            terminal,
+        });
+        self.pending_bytes += bytes;
+        if terminal {
+            self.terminal_pending = true;
+        }
+        true
+    }
+}
+
+struct PullGuard<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl Drop for PullGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
+struct StreamRestore {
+    slot: Arc<AsyncMutex<Option<HostEventStream>>>,
+    stream: Option<HostEventStream>,
+}
+
+impl StreamRestore {
+    fn new(slot: Arc<AsyncMutex<Option<HostEventStream>>>) -> Self {
+        Self { slot, stream: None }
+    }
+
+    async fn acquire(&mut self) {
+        let mut guard = self.slot.lock().await;
+        self.stream = guard.take();
+    }
+}
+
+impl Drop for StreamRestore {
+    fn drop(&mut self) {
+        if let Some(stream) = self.stream.take() {
+            if let Ok(mut guard) = self.slot.try_lock() {
+                if guard.is_none() {
+                    *guard = Some(stream);
+                }
+            }
+        }
+    }
+}
+
+enum PullStage {
+    Batch(ProviderEventBatch),
+    Continue,
+}
+
+/// Bounded stream-only pull reader over retained wire host events.
+pub struct ProviderEventReader {
+    pull_in_flight: AtomicBool,
+    terminal_seen: AtomicBool,
+    stream_slot: Arc<AsyncMutex<Option<HostEventStream>>>,
+    pull_state: AsyncMutex<PullState>,
+    observation: bool,
+}
+
+impl ProviderEventReader {
+    /// Reader over an operation's own exec stream.
+    #[must_use]
+    pub fn new(stream: HostEventStream) -> Self {
+        Self::with_source(stream, false)
+    }
+
+    /// Reader over an observation source (broadcast selected to one operation).
+    #[must_use]
+    pub fn observe(stream: HostEventStream) -> Self {
+        Self::with_source(stream, true)
+    }
+
+    /// Whether this reader has delivered the operation's terminal event.
+    #[must_use]
+    pub fn terminal_seen(&self) -> bool {
+        self.terminal_seen.load(Ordering::Acquire)
+    }
+
+    fn with_source(stream: HostEventStream, observation: bool) -> Self {
+        Self {
+            pull_in_flight: AtomicBool::new(false),
+            terminal_seen: AtomicBool::new(false),
+            stream_slot: Arc::new(AsyncMutex::new(Some(stream))),
+            pull_state: AsyncMutex::new(PullState::default()),
+            observation,
+        }
+    }
+
+    /// Drain one bounded batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns `busy` on a concurrent pull, the mapped host error on an
+    /// own-stream source error, and `internal` when the stream slot is empty.
+    pub async fn next(
+        &self,
+        operation_id: String,
+        max_events: u32,
+        max_bytes: u32,
+    ) -> ProviderResult<nexus_contracts::ProviderEventBatch> {
+        let cap_events = max_events.min(MAX_EVENTS_PER_BATCH);
+        let cap_bytes = max_bytes.min(MAX_BYTES_PER_BATCH);
+        if self.terminal_seen.load(Ordering::Acquire) {
+            return Ok(nexus_contracts::ProviderEventBatch {
+                operation_id,
+                events: vec![],
+                has_more: false,
+                gap: None,
+            });
+        }
+        if self
+            .pull_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(WireCoreError {
+                code: CoreErrorCode::Busy,
+                message: format!("pull already in flight for operation {operation_id}"),
+                details: serde_json::Map::default(),
+                http_status: Some(503),
+            });
+        }
+        let _pull = PullGuard {
+            flag: &self.pull_in_flight,
+        };
+        let mut restore = StreamRestore::new(Arc::clone(&self.stream_slot));
+        restore.acquire().await;
+        if let Some(stream) = restore.stream.as_mut() {
+            self.pull_events(&operation_id, stream, cap_events, cap_bytes)
+                .await
+        } else {
+            Err(WireCoreError {
+                code: CoreErrorCode::Internal,
+                message: format!("operation {operation_id} stream unavailable"),
+                details: serde_json::Map::default(),
+                http_status: Some(500),
+            })
+        }
+    }
+
+    async fn pull_events(
+        &self,
+        operation_id: &str,
+        stream: &mut HostEventStream,
+        cap_events: u32,
+        cap_bytes: u32,
+    ) -> ProviderResult<nexus_contracts::ProviderEventBatch> {
+        let mut events: Vec<NexusProviderHostEvent> = Vec::new();
+        let mut used_bytes = 0usize;
+        if let PullStage::Batch(batch) = self
+            .drain_pending(
+                operation_id,
+                &mut events,
+                &mut used_bytes,
+                cap_events,
+                cap_bytes,
+            )
+            .await
+        {
+            return Ok(batch);
+        }
+        if let PullStage::Batch(batch) = self
+            .pull_stream_events(
+                operation_id,
+                stream,
+                &mut events,
+                &mut used_bytes,
+                cap_events,
+                cap_bytes,
+            )
+            .await?
+        {
+            return Ok(batch);
+        }
+        let has_more = !self.terminal_seen.load(Ordering::Acquire);
+        Ok(nexus_contracts::ProviderEventBatch {
+            operation_id: operation_id.to_string(),
+            events,
+            has_more,
+            gap: None,
+        })
+    }
+
+    async fn drain_pending(
+        &self,
+        operation_id: &str,
+        events: &mut Vec<NexusProviderHostEvent>,
+        used_bytes: &mut usize,
+        cap_events: u32,
+        cap_bytes: u32,
+    ) -> PullStage {
+        let mut state = self.pull_state.lock().await;
+        if let Some(reason) = state.gap {
+            let has_more =
+                reason == ProviderEventBatchGapReason::Oversized && !state.terminal_delivered;
+            return PullStage::Batch(nexus_contracts::ProviderEventBatch {
+                operation_id: operation_id.to_string(),
+                events: std::mem::take(events),
+                has_more,
+                gap: Some(gap(operation_id, reason)),
+            });
+        }
+        while events.len() < cap_events as usize {
+            let Some(front) = state.pending.front() else {
+                break;
+            };
+            if front.bytes > cap_bytes as usize {
+                state.gap = Some(ProviderEventBatchGapReason::Oversized);
+                let has_more = !state.terminal_delivered;
+                return PullStage::Batch(nexus_contracts::ProviderEventBatch {
+                    operation_id: operation_id.to_string(),
+                    events: std::mem::take(events),
+                    has_more,
+                    gap: Some(oversized_gap(operation_id)),
+                });
+            }
+            if *used_bytes + front.bytes > cap_bytes as usize {
+                break;
+            }
+            let item = state.pending.pop_front().expect("pending front");
+            state.pending_bytes -= item.bytes;
+            *used_bytes += item.bytes;
+            state.emitted_bytes += item.bytes;
+            if item.terminal {
+                state.terminal_delivered = true;
+            }
+            events.push(item.wire);
+            if item.terminal {
+                break;
+            }
+        }
+        if state.terminal_delivered {
+            self.terminal_seen.store(true, Ordering::Release);
+            return PullStage::Batch(nexus_contracts::ProviderEventBatch {
+                operation_id: operation_id.to_string(),
+                events: std::mem::take(events),
+                has_more: false,
+                gap: None,
+            });
+        }
+        if state.terminal_pending {
+            return PullStage::Batch(nexus_contracts::ProviderEventBatch {
+                operation_id: operation_id.to_string(),
+                events: std::mem::take(events),
+                has_more: true,
+                gap: None,
+            });
+        }
+        drop(state);
+        PullStage::Continue
+    }
+
+    async fn pull_stream_events(
+        &self,
+        operation_id: &str,
+        stream: &mut HostEventStream,
+        events: &mut Vec<NexusProviderHostEvent>,
+        used_bytes: &mut usize,
+        cap_events: u32,
+        cap_bytes: u32,
+    ) -> ProviderResult<PullStage> {
+        while events.len() < cap_events as usize && *used_bytes < cap_bytes as usize {
+            match stream.next().await {
+                Some(Ok(event)) => {
+                    let wire = wire_to_batch_event(&event)?;
+                    let size = serde_json::to_vec(&wire).map_or(0, |bytes| bytes.len());
+                    let terminal = is_terminal(&event);
+                    if size > MAX_EVENT_BYTES || size > cap_bytes as usize {
+                        self.pull_state.lock().await.gap =
+                            Some(ProviderEventBatchGapReason::Oversized);
+                        return Ok(PullStage::Batch(nexus_contracts::ProviderEventBatch {
+                            operation_id: operation_id.to_string(),
+                            events: std::mem::take(events),
+                            has_more: true,
+                            gap: Some(oversized_gap(operation_id)),
+                        }));
+                    }
+                    if *used_bytes + size <= cap_bytes as usize {
+                        {
+                            let mut state = self.pull_state.lock().await;
+                            state.emitted_bytes += size;
+                            if terminal {
+                                state.terminal_delivered = true;
+                            }
+                        }
+                        *used_bytes += size;
+                        events.push(wire);
+                        if terminal {
+                            self.terminal_seen.store(true, Ordering::Release);
+                            break;
+                        }
+                        continue;
+                    }
+                    let deferred = {
+                        let mut state = self.pull_state.lock().await;
+                        let deferred = state.defer(wire, size, terminal);
+                        if !deferred {
+                            state.gap = Some(ProviderEventBatchGapReason::Oversized);
+                        }
+                        deferred
+                    };
+                    if !deferred {
+                        return Ok(PullStage::Batch(nexus_contracts::ProviderEventBatch {
+                            operation_id: operation_id.to_string(),
+                            events: std::mem::take(events),
+                            has_more: true,
+                            gap: Some(oversized_gap(operation_id)),
+                        }));
+                    }
+                    break;
+                }
+                Some(Err(err)) => {
+                    if self.observation {
+                        return Ok(PullStage::Batch(
+                            self.lost_source(operation_id, events).await,
+                        ));
+                    }
+                    return Err(host_error_to_core_error(&err));
+                }
+                None => {
+                    if self.observation {
+                        return Ok(PullStage::Batch(
+                            self.lost_source(operation_id, events).await,
+                        ));
+                    }
+                    let mut state = self.pull_state.lock().await;
+                    if !state.pending.is_empty() {
+                        return Ok(PullStage::Batch(nexus_contracts::ProviderEventBatch {
+                            operation_id: operation_id.to_string(),
+                            events: std::mem::take(events),
+                            has_more: true,
+                            gap: None,
+                        }));
+                    }
+                    // An own stream that ends before its single terminal is
+                    // a stream fault, never a clean completion: latch the
+                    // typed `interrupted` gap so later pulls keep reporting
+                    // it instead of fabricating terminal delivery.
+                    state.gap = Some(ProviderEventBatchGapReason::Interrupted);
+                    drop(state);
+                    return Ok(PullStage::Batch(nexus_contracts::ProviderEventBatch {
+                        operation_id: operation_id.to_string(),
+                        events: std::mem::take(events),
+                        has_more: false,
+                        gap: Some(gap(operation_id, ProviderEventBatchGapReason::Interrupted)),
+                    }));
+                }
+            }
+        }
+        Ok(PullStage::Continue)
+    }
+
+    async fn lost_source(
+        &self,
+        operation_id: &str,
+        events: &mut Vec<NexusProviderHostEvent>,
+    ) -> nexus_contracts::ProviderEventBatch {
+        self.pull_state.lock().await.gap = Some(ProviderEventBatchGapReason::Lagging);
+        nexus_contracts::ProviderEventBatch {
+            operation_id: operation_id.to_string(),
+            events: std::mem::take(events),
+            has_more: false,
+            gap: Some(gap(operation_id, ProviderEventBatchGapReason::Lagging)),
+        }
+    }
+}
+
+fn oversized_gap(operation_id: &str) -> ProviderEventBatchGap {
+    gap(operation_id, ProviderEventBatchGapReason::Oversized)
+}
+
+fn gap(operation_id: &str, reason: ProviderEventBatchGapReason) -> ProviderEventBatchGap {
+    ProviderEventBatchGap {
+        reason,
+        operation_id: Some(operation_id.to_string()),
+        resync_required: true,
+        inspect_url: format!("native://provider/events/{operation_id}"),
+    }
+}
+
+fn wire_to_batch_event(event: &HostEvent) -> ProviderResult<NexusProviderHostEvent> {
+    let value = serde_json::to_value(event).map_err(|e| WireCoreError {
+        code: CoreErrorCode::Internal,
+        message: format!("host_event_batch_serialize: {e}"),
+        details: serde_json::Map::default(),
+        http_status: Some(500),
+    })?;
+    serde_json::from_value(value).map_err(|e| WireCoreError {
+        code: CoreErrorCode::SchemaMismatch,
+        message: format!("host_event_batch_wire: {e}"),
+        details: serde_json::Map::default(),
+        http_status: Some(409),
+    })
+}
+
+const fn is_terminal(event: &HostEvent) -> bool {
+    matches!(
+        event,
+        HostEvent::OpFinished(_) | HostEvent::OpFailed(_) | HostEvent::SessionStopped(_)
+    )
 }
 
 #[cfg(test)]
@@ -2310,27 +3349,27 @@ mod scan_tests {
     }
 
     #[cfg(unix)]
-    #[test]
+    #[tokio::test]
     #[serial_test::serial]
-    fn repair_scan_lists_a_working_candidate_over_a_stale_enabled_entry() {
+    async fn repair_scan_lists_a_working_candidate_over_a_stale_enabled_entry() {
         let dir = tempfile::tempdir().expect("tempdir");
         let binary = dir.path().join("claude");
         std::fs::copy("/bin/sh", &binary).expect("copy executable");
+        let binary = std::fs::canonicalize(&binary).expect("canonical binary");
 
         let mut config = AgentHostConfig::default();
-        config
-            .providers
-            .push(nexus_agent_host::config::ProviderConfig {
-                id: "claude-native".to_string(),
-                protocol: "native_cli".to_string(),
-                command: Some("/definitely/removed/claude".to_string()),
-                args: Vec::new(),
-                env: std::collections::HashMap::new(),
-                enabled: true,
-            });
+        config.providers.push(crate::host::types::ProviderConfig {
+            id: "claude-native".to_string(),
+            protocol: "native_cli".to_string(),
+            command: Some("/definitely/removed/claude".to_string()),
+            args: Vec::new(),
+            env: std::collections::HashMap::new(),
+            enabled: true,
+        });
 
-        let entries =
-            native_scan_entries(&config, &[dir.path().to_path_buf()]).expect("scan entries");
+        let entries = native_scan_entries(&config, &[dir.path().to_path_buf()])
+            .await
+            .expect("scan entries");
         let entry = entries
             .iter()
             .find(|entry| entry.registry_agent_id.as_deref() == Some("claude-native"))
@@ -2445,12 +3484,12 @@ mod scan_tests {
         );
     }
 
-    /// A resolved override only counts as installed when it is executable: a
+    /// A PATH candidate only counts as installed when it is executable: a
     /// bare existing file would save a provider the launcher cannot start.
     #[cfg(unix)]
-    #[test]
+    #[tokio::test]
     #[serial_test::serial]
-    fn dsh_env_override_is_installed_only_when_executable() {
+    async fn path_scan_marks_only_an_executable_dsh_installed() {
         use std::os::unix::fs::PermissionsExt;
 
         let _env = EnvRestore::capture();
@@ -2458,24 +3497,319 @@ mod scan_tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let empty_path = dir.path().join("empty-path");
         std::fs::create_dir(&empty_path).expect("empty path dir");
-        let plain = dir.path().join("plain-dsh");
-        std::fs::write(&plain, "not executable").expect("plain file");
-        let executable = dir.path().join("exec-dsh");
+        let plain_dir = dir.path().join("plain");
+        std::fs::create_dir(&plain_dir).expect("plain dir");
+        std::fs::write(plain_dir.join("dsh"), "not executable").expect("plain file");
+        let exec_dir = dir.path().join("exec");
+        std::fs::create_dir(&exec_dir).expect("exec dir");
+        let executable = exec_dir.join("dsh");
         std::fs::copy("/bin/sh", &executable).expect("executable file");
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755))
             .expect("chmod");
 
         std::env::set_var("PATH", &empty_path);
-        let scan = |value: &std::path::Path| {
-            std::env::set_var("DSH_RUNTIME_BIN", value);
-            native_scan_entries(&AgentHostConfig::default(), &[])
-                .expect("scan entries")
-                .into_iter()
-                .find(|entry| entry.registry_agent_id.as_deref() == Some("dsh-native"))
-                .expect("dsh row")
-        };
+        let plain = native_scan_entries(&AgentHostConfig::default(), &[plain_dir])
+            .await
+            .expect("scan entries")
+            .into_iter()
+            .find(|entry| entry.registry_agent_id.as_deref() == Some("dsh-native"))
+            .expect("dsh row");
+        assert!(!plain.installed, "non-executable candidate");
 
-        assert!(!scan(&plain).installed, "non-executable override");
-        assert!(scan(&executable).installed, "executable override");
+        let executable = native_scan_entries(&AgentHostConfig::default(), &[exec_dir])
+            .await
+            .expect("scan entries")
+            .into_iter()
+            .find(|entry| entry.registry_agent_id.as_deref() == Some("dsh-native"))
+            .expect("dsh row");
+        assert!(executable.installed, "executable candidate");
+    }
+
+    /// A non-executable file named like a manifest command in the process cwd
+    /// must never mark the row installed; an executable under `probe_dirs` does.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn repair_scan_ignores_non_executable_cwd_file_and_finds_probe_dir_executable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct CwdRestore {
+            previous: std::path::PathBuf,
+        }
+        impl Drop for CwdRestore {
+            fn drop(&mut self) {
+                let _ = std::env::set_current_dir(&self.previous);
+            }
+        }
+
+        let _env = EnvRestore::capture();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let empty_path = dir.path().join("empty-path");
+        std::fs::create_dir(&empty_path).expect("empty path dir");
+        let cwd = dir.path().join("cwd");
+        std::fs::create_dir(&cwd).expect("cwd dir");
+        std::fs::write(cwd.join("dsh"), "not executable").expect("plain file in cwd");
+        let exec_dir = dir.path().join("exec");
+        std::fs::create_dir(&exec_dir).expect("exec dir");
+        let executable = exec_dir.join("dsh");
+        std::fs::copy("/bin/sh", &executable).expect("executable file");
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        std::env::set_var("PATH", &empty_path);
+
+        let _cwd = CwdRestore {
+            previous: std::env::current_dir().expect("cwd"),
+        };
+        std::env::set_current_dir(&cwd).expect("chdir to fixture cwd");
+        let cwd_only = native_scan_entries(&AgentHostConfig::default(), &[])
+            .await
+            .expect("scan entries")
+            .into_iter()
+            .find(|entry| entry.registry_agent_id.as_deref() == Some("dsh-native"))
+            .expect("dsh row");
+        assert!(
+            !cwd_only.installed,
+            "a non-executable cwd file must not mark the provider installed"
+        );
+
+        let probe_dir = native_scan_entries(&AgentHostConfig::default(), &[exec_dir])
+            .await
+            .expect("scan entries")
+            .into_iter()
+            .find(|entry| entry.registry_agent_id.as_deref() == Some("dsh-native"))
+            .expect("dsh row");
+        assert!(
+            probe_dir.installed,
+            "an executable under probe_dirs must mark the provider installed"
+        );
+    }
+
+    #[test]
+    fn executable_resolution_applies_pathext_suffixes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let candidate = dir.path().join("tool.cmd");
+        let upper = dir.path().join("OTHER.CMD");
+        std::fs::write(&candidate, "stub executable").expect("write fixture");
+        std::fs::write(&upper, "stub executable").expect("write fixture");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for path in [&candidate, &upper] {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+                    .expect("chmod");
+            }
+        }
+        let dirs = vec![dir.path().to_path_buf()];
+        assert_eq!(
+            resolve_executable_in_dirs("tool", &dirs, &[".CMD".to_string()]),
+            Some(std::fs::canonicalize(&candidate).expect("canonical fixture"))
+        );
+        assert_eq!(
+            resolve_executable_in_dirs("other", &dirs, &[".cmd".to_string()]),
+            Some(std::fs::canonicalize(&upper).expect("canonical fixture"))
+        );
+        assert_eq!(resolve_executable_in_dirs("tool", &dirs, &[]), None);
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+    use crate::host::types::{
+        FinishReason, OperationFinishedEvent, StatusEvent, StatusLevel, TextDeltaEvent,
+    };
+
+    fn stream_of(events: Vec<HostEvent>) -> HostEventStream {
+        Box::pin(futures_util::stream::iter(events.into_iter().map(Ok)))
+    }
+
+    fn terminal() -> HostEvent {
+        HostEvent::OpFinished(OperationFinishedEvent {
+            session_id: "sess".to_string(),
+            op_id: "op".to_string(),
+            reason: FinishReason::EndTurn,
+        })
+    }
+
+    fn message(text: &str) -> HostEvent {
+        HostEvent::MessageDelta(TextDeltaEvent {
+            session_id: "sess".to_string(),
+            op_id: "op".to_string(),
+            text: text.to_string(),
+        })
+    }
+
+    #[tokio::test]
+    async fn oversized_gap_is_sticky_and_never_reports_completion() {
+        let huge = message(&"x".repeat(MAX_EVENT_BYTES + 1024));
+        let reader = ProviderEventReader::new(stream_of(vec![huge, terminal()]));
+
+        let first = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("oversized pull");
+        assert!(first.events.is_empty());
+        assert_eq!(
+            first.gap.as_ref().map(|gap| gap.reason),
+            Some(ProviderEventBatchGapReason::Oversized)
+        );
+        assert!(first.has_more);
+
+        for _ in 0..2 {
+            let again = reader
+                .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+                .await
+                .expect("pull after gap");
+            assert!(again.events.is_empty());
+            assert_eq!(
+                again.gap.as_ref().map(|gap| gap.reason),
+                Some(ProviderEventBatchGapReason::Oversized),
+                "the oversized gap is sticky"
+            );
+            assert!(again.has_more, "no clean completion after loss");
+        }
+    }
+
+    #[tokio::test]
+    async fn event_larger_than_caller_budget_is_an_oversized_gap() {
+        let big = message(&"y".repeat(8 * 1024));
+        let reader = ProviderEventReader::new(stream_of(vec![big, terminal()]));
+
+        let first = reader
+            .next("op".to_string(), 16, 1024)
+            .await
+            .expect("bounded pull");
+        assert!(
+            first.events.is_empty(),
+            "an over-budget event is not delivered within the caller budget"
+        );
+        let gap = first
+            .gap
+            .expect("an over-budget event must report an oversized gap");
+        assert_eq!(gap.reason, ProviderEventBatchGapReason::Oversized);
+        assert!(first.has_more);
+
+        let second = reader
+            .next("op".to_string(), 16, 1024)
+            .await
+            .expect("repeated pull");
+        assert!(second.events.is_empty());
+        assert_eq!(
+            second.gap.map(|gap| gap.reason),
+            Some(ProviderEventBatchGapReason::Oversized)
+        );
+        assert!(second.has_more);
+    }
+
+    #[tokio::test]
+    async fn lagging_gap_is_sticky_across_pulls() {
+        let stream: HostEventStream = Box::pin(futures_util::stream::iter(vec![
+            Ok(message("before-loss")),
+            Err(HostError::internal("host event observation lagged")),
+        ]));
+        let reader = ProviderEventReader::observe(stream);
+        let first = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("pull");
+        assert_eq!(first.events.len(), 1);
+        assert!(!first.has_more);
+        assert_eq!(
+            first.gap.as_ref().map(|gap| gap.reason),
+            Some(ProviderEventBatchGapReason::Lagging)
+        );
+
+        let second = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("repeated pull");
+        assert!(second.events.is_empty());
+        assert!(!second.has_more);
+        assert_eq!(
+            second.gap.map(|gap| gap.reason),
+            Some(ProviderEventBatchGapReason::Lagging),
+            "the lagging gap repeats on every later pull"
+        );
+    }
+
+    #[tokio::test]
+    async fn deferred_event_is_delivered_on_the_next_pull_with_the_terminal() {
+        let first = message(&"a".repeat(400));
+        let second = message(&"b".repeat(400));
+        let reader = ProviderEventReader::new(stream_of(vec![first, second, terminal()]));
+
+        let batch = reader
+            .next("op".to_string(), 16, 600)
+            .await
+            .expect("first pull");
+        assert!(batch.gap.is_none());
+        assert_eq!(batch.events.len(), 1);
+        assert!(batch.has_more);
+
+        let next = reader
+            .next("op".to_string(), 16, 600)
+            .await
+            .expect("second pull");
+        assert!(next.gap.is_none());
+        assert!(next
+            .events
+            .iter()
+            .any(|event| matches!(event, NexusProviderHostEvent::OpFinished { .. })));
+        assert!(next.events.iter().any(
+            |event| matches!(event, NexusProviderHostEvent::MessageDelta { text, .. } if text.len() == 400)
+        ));
+        assert!(!next.has_more);
+    }
+
+    #[tokio::test]
+    async fn own_stream_eof_without_terminal_is_an_interrupted_gap() {
+        let reader = ProviderEventReader::new(stream_of(vec![message("partial")]));
+        let first = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("pull");
+        assert_eq!(first.events.len(), 1);
+        assert!(!first.has_more, "EOF without terminal claims no more data");
+        let gap = first
+            .gap
+            .expect("EOF before terminal must surface a gap, never completion");
+        assert_eq!(gap.reason, ProviderEventBatchGapReason::Interrupted);
+        assert!(gap.resync_required);
+
+        let second = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("later pull keeps the latched gap");
+        assert!(second.events.is_empty());
+        assert!(!second.has_more);
+        assert_eq!(
+            second.gap.map(|gap| gap.reason),
+            Some(ProviderEventBatchGapReason::Interrupted)
+        );
+    }
+
+    #[tokio::test]
+    async fn status_events_are_delivered_before_terminal() {
+        let status = HostEvent::Status(StatusEvent {
+            session_id: Some("sess".to_string()),
+            level: StatusLevel::Info,
+            message: "ok".to_string(),
+        });
+        let reader = ProviderEventReader::new(stream_of(vec![status, terminal()]));
+        let batch = reader
+            .next("op".to_string(), 16, MAX_BYTES_PER_BATCH)
+            .await
+            .expect("pull");
+        assert!(batch.gap.is_none());
+        assert_eq!(batch.events.len(), 2);
+        assert!(matches!(
+            batch.events[0],
+            NexusProviderHostEvent::Status { .. }
+        ));
+        assert!(matches!(
+            batch.events[1],
+            NexusProviderHostEvent::OpFinished { .. }
+        ));
+        assert!(!batch.has_more);
     }
 }

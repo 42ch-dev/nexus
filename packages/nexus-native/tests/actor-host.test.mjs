@@ -14,7 +14,7 @@ import { captureTeardown, cleanupTempDirs, tempDir } from './helpers/temp-dirs.m
  * crate's own wire-fixture binary (an owned World plus its Creator) with the
  * selected-workspace registration the product's create path writes, and two
  * ACP provider families pointing at
- * `crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py` — a hermetic
+ * `crates/nexus-core/tests/fixtures/mock_acp_workflow.py` — a hermetic
  * python peer with no model and no network. Nothing is mocked: every prompt
  * below is executed by that peer process, and the observed message text is the
  * peer's own deterministic transformation of the prompt, so a facade echo
@@ -32,7 +32,7 @@ import { captureTeardown, cleanupTempDirs, tempDir } from './helpers/temp-dirs.m
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
-const fixture = resolve(root, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
+const fixture = resolve(root, 'crates/nexus-core/tests/fixtures/mock_acp_workflow.py');
 const CREATOR = 'ctr_testcreator';
 const WORLD = 'wld_owned';
 const MAIN_PROVIDER = 'mock-acp-main';

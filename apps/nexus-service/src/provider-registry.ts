@@ -393,9 +393,11 @@ export class ProviderRegistry {
 }
 
 /**
- * `refusal` is the failure row here (never `incomplete`): the ACP adapter
- * reports a post-start refusal as `OpFailed`, and only the core's own
- * `OpFinished(Refusal)` arm maps that reason to `incomplete`. A terminal the
+ * `OpFinished(max_tokens)` and `OpFinished(max_turn_requests)` are `incomplete`;
+ * `OpFinished(cancelled)` is `cancelled`; `OpFinished(refusal)` fails closed as
+ * `failed`. ACP post-dispatch `max_tokens` and `refusal` both arrive through
+ * `agents-hub 0.5.2` as the lossy `OpFinished(max_tokens)` wire outcome, so an
+ * ACP refusal lands as `incomplete` (never a success). A terminal the
  * enumeration does not carry — a reason outside the wire set, or an event that
  * is no terminal at all — fails closed as `failed` rather than reading as a
  * completed turn.

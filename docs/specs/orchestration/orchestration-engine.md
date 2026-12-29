@@ -2,7 +2,7 @@
 
 ## Scope
 
-Retained orchestration/preset contracts in `crates/nexus-orchestration` and `crates/nexus-preset`, their `crates/nexus-acp-host` boundary, and preset bundle format under the ordinary direct-core `cli` cohort. Current CLI entry authority: [cli-spec.md](../cli/cli-spec.md) §6.0B (`apps/nexus42/src/cli.rs`; retained crate/cohort edges in `apps/nexus42/Cargo.toml`). The retired daemon host restores no daemon group and no CLI preset runner.
+Retained orchestration/preset contracts in `crates/nexus-orchestration` and `crates/nexus-preset`, their `nexus-core` Host / `agents-hub` boundary, and preset bundle format under the ordinary direct-core `cli` cohort. Current CLI entry authority: [cli-spec.md](../cli/cli-spec.md) §6.0B (`apps/nexus42/src/cli.rs`; retained crate/cohort edges in `apps/nexus42/Cargo.toml`). The retired daemon host restores no daemon group and no CLI preset runner.
 
 ## Current state
 
@@ -10,12 +10,12 @@ Retained orchestration/preset contracts in `crates/nexus-orchestration` and `cra
 **Document class**: Master  
 **Pillar**: **Harness** — this spec is the control-strategy engine contract for the [Harness](../../../STRATEGY.md) pillar (orchestration engine + agent host + capability registry + presets). The user-visible pillar label is **Harness**; internal identifiers remain `strategy`/`preset` (architect LOCKED)
 **Date**: 2026-04-17; **Last updated**: 2026-11-16 — §8.2.1 IR → Task mapping rewritten (34-entry IR/task comparison; `ir_unmappable`/`ir_unprojected`/`ir_unresolved_template` refusal rows; applied-path narrowing)  
-**Scope**: Retained orchestration/preset contracts in `crates/nexus-orchestration` and `crates/nexus-preset`, their `crates/nexus-acp-host` boundary, and preset bundle format under the ordinary direct-core `cli` cohort. Current CLI entry authority: [cli-spec.md](../cli/cli-spec.md) §6.0B (`apps/nexus42/src/cli.rs`; retained crate/cohort edges in `apps/nexus42/Cargo.toml`). The retired daemon host restores no daemon group and no CLI preset runner.
+**Scope**: Retained orchestration/preset contracts in `crates/nexus-orchestration` and `crates/nexus-preset`, their `nexus-core` Host / `agents-hub` boundary, and preset bundle format under the ordinary direct-core `cli` cohort. Current CLI entry authority: [cli-spec.md](../cli/cli-spec.md) §6.0B (`apps/nexus42/src/cli.rs`; retained crate/cohort edges in `apps/nexus42/Cargo.toml`). The retired daemon host restores no daemon group and no CLI preset runner.
 **Supersedes**: — (new topic)
 **Coordinates with**:
 
 - [local-cloud-crate-architecture.md](../../../.agents/adr/archived/architecture/2026-09-21-local-cloud-crate-architecture.md) (historical record) — crate owners for sync/memory capabilities (§5.2 target names; legacy `nexus-sync` / `nexus-domain` until V1.21)
-- [acp-client-tech-spec.md](../agents/acp-client-tech-spec.md) — ACP transport/provider contract and `nexus-acp-host` crate spec
+- [acp-client-tech-spec.md](../agents/acp-client-tech-spec.md) — ACP transport/provider contract and the retained `nexus-core` Host / `agents-hub` ACP boundary
 - [creator-schedule-and-core-context.md](creator-schedule-and-core-context.md) — Schedule + `core_context` SSOT; answers this spec's former open questions (§11)
 
 **Non-goals** (explicit):
@@ -55,7 +55,7 @@ Creators express workflows as configurable, prompt-driven strategies — e.g. *"
 
 - **Engine + capability registry own orchestration**: sync, workspace ops, outbox flush, registry refresh and peers are first-class capabilities invokable as graph nodes; the HTTP API is a trigger/query surface over the same engine.
 - **Preset shape is hierarchical**: an outer **state machine** (long-lived, cross-session) containing inner **DAG graphs** (short, in-memory prompt/tool call chains) — *graph-of-graphs*.
-- **ACP remains external behind the Host plane**: orchestration prompts go through the Host plane's `HostFacade` via an injected `PromptExecutor`. `nexus-acp-host` owns transport and process lifecycle; orchestration never owns provider handles.
+- **ACP remains external behind the Host plane**: orchestration prompts go through the Host plane's `HostFacade` via an injected `PromptExecutor`. `agents-hub` (reached through the `nexus-core` Host runtime) owns transport and process lifecycle; orchestration never owns provider handles.
 - **Runtime is `graph-flow` (outer + inner, exact `=0.8.0`, default-features off) + custom SQLite `SessionStorage`**: adapted behind a thin trait layer so the upstream crate stays swappable. `Context` operations are synchronous (`set` is fallible and propagated), graph topology is immutable (`GraphBuilder`), stale-save conflicts surface as `SessionConflict`, and the durable checkpoint carries an explicit `graph_version`.
 - **Presets are filesystem bundles**: YAML manifest + companion Markdown prompt templates; loaded dynamically by name; decoupled from compiled Rust code.
 
@@ -68,7 +68,7 @@ The runtime/preset contracts remain authoritative for the retained crates above.
 #### 2.1 In scope (this document is authoritative for)
 
 - Runtime architecture of the orchestration engine and capability registry.
-- `nexus-acp-host` crate extraction (crate boundary and linkage matrix).
+- Host-plane ACP boundary (`crates/nexus-core/src/host` over `agents-hub 0.5.2`) and its linkage matrix.
 - Run-scoped Host session ownership and ACP transport boundary.
 - Preset bundle filesystem layout, YAML manifest schema, prompt reference semantics, loader mapping rules.
 - Adapter layer over `graph-flow`: trait boundary, SQLite `SessionStorage` impl contract, `Task` impls for the standard node kinds.
@@ -115,7 +115,7 @@ The runtime/preset contracts remain authoritative for the retained crates above.
 │                     └────────┬─────────┘                         │
 └──────────────────────────────┼───────────────────────────────────┘
                                ▼
-                    nexus-agent-host provider
+                    agents-hub provider (nexus-core host)
                                │
                                ▼
                     managed ACP agent process
@@ -125,7 +125,7 @@ The runtime/preset contracts remain authoritative for the retained crates above.
 
 | Crate                                             | New? | Links ACP SDK? | Purpose                                                                                    |
 | ------------------------------------------------- | ---- | -------------- | ------------------------------------------------------------------------------------------ |
-| `crates/nexus-acp-host`                           | New  | Yes            | ACP transport and owned-process lifecycle behind the Host ACP provider                       |
+| `agents-hub 0.5.2` (external)                     | Dep  | Yes (internal) | Sole ACP/native-CLI harness implementation: ACP transport, owned-process lifecycle and drivers behind the `nexus-core` Host runtime |
 | `crates/nexus-orchestration`                      | New  | No             | graph-flow adapter, SQLite `SessionStorage`; capability trait/registry in `crates/nexus-capability`, preset loader in `crates/nexus-preset` |
 | `crates/nexus-daemon-runtime`                     | —    | No             | **Deleted** — former orchestration engine host, lifecycle HSM, `HostFacade` prompt executor, HTTP trigger/query. Current owners: engine/supervisor in `crates/nexus-orchestration`, host composition in `crates/nexus-core`, HTTP family in `apps/nexus-service` |
 | `apps/nexus42`                                    | Ext. | Yes (via host) | Interactive `acp run`; no schedule command groups (retained scheduling CLI surface: `creator works cron` declaration editing) |
@@ -301,7 +301,7 @@ All capabilities below are registered at engine startup. Adding a new capability
 | `outbox.compact`            | Compact outbox table                                           | `nexus-orchestration`  | **Shipped** — retention-window compaction via `nexus-local-db` pool; see §5.7 |
 | `workspace.open`            | Ensure workspace dir is present and valid                      | `nexus-home-layout`    | Deferred wiring (DF-31) |
 | `workspace.commit`          | Commit manuscript diff into working copy                       | `nexus-home-layout`    | Deferred wiring (DF-31) |
-| `registry.refresh`          | Refresh ACP registry cache                                     | `nexus-acp-host`       | Deferred network/CDN wiring (DF-29) |
+| `registry.refresh`          | Refresh ACP registry cache                                     | `nexus-core` (agents-hub discovery) | Deferred network/CDN wiring (DF-29) |
 | `creator.read_memory`       | Query persisted creator memory fragments                       | `nexus-creator-memory` | **Real** — SQLite-backed query through `CreatorCapabilityStore` (DF-30) |
 | `creator.write_memory`      | Persist creator memory fragments and return real `fragment_id` | `nexus-creator-memory` | **Real** — SQLite-backed write through `CreatorCapabilityStore` (DF-30) |
 | `creator.inject_prompt`     | Queue a prompt to be sent on next `acp.prompt`                 | `nexus-orchestration`  | **Real** — persisted injection queue in `state.db` (DF-30) |
@@ -373,7 +373,7 @@ The unified outbox schema uses `outbox_entries` / `partial_apply_states` (migrat
 
 #### 6.2 Transport and ownership boundary
 
-ACP stdin/stdout transport and process-group control remain internal to `nexus-acp-host` and the Host ACP provider. Orchestration receives only the narrow `PromptExecutor` result and opaque process identity; provider handles and transport clients never enter graph context or checkpoints.
+ACP stdin/stdout transport and process-group control remain internal to `agents-hub` behind the `nexus-core` Host runtime. Orchestration receives only the narrow `PromptExecutor` result and opaque process identity; provider handles and transport clients never enter graph context or checkpoints.
 
 The retired secondary daemon subprocess/IPC prompt plane is not supported. CLI-only `nexus42 acp run` remains an independent interactive transport entry point.
 
@@ -1094,7 +1094,8 @@ The normative constraints for this surface are stated in §Current state; a chan
 
 - `crates/nexus-orchestration`
 - `crates/nexus-preset`
-- `crates/nexus-acp-host`
+- `crates/nexus-core/src/host`
+- `agents-hub 0.5.2` (external dependency)
 - `apps/nexus42/src/cli.rs`
 - `apps/nexus42/Cargo.toml`
 - `apps/nexus-service`

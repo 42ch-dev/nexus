@@ -28,6 +28,8 @@ pub mod handle_ops;
 pub mod lifecycle;
 #[cfg(all(feature = "execution", feature = "provider-host"))]
 pub mod production;
+#[cfg(all(feature = "execution", feature = "provider-host"))]
+pub mod prompt_executor;
 // v1.234 P0+P1 (ADR #485 §4.4): the single byte-write port for Work artifacts;
 // `fs/write_text_file` commits every `Works/<work_ref>/…` path through it.
 pub mod work_artifact;

@@ -10,9 +10,9 @@ use std::path::PathBuf;
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use nexus_agent_host::config::{load_config, save_config, AgentHostConfig};
-use nexus_agent_host::providers::validate_provider_config;
 use nexus_contracts::{CoreError, CoreErrorCode};
+use nexus_core::host::discovery::{load_config, save_config, validate_provider_config};
+use nexus_core::host::types::AgentHostConfig;
 
 use crate::NativeCore;
 
@@ -79,7 +79,7 @@ impl NativeCore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nexus_agent_host::config::ProviderConfig;
+    use nexus_core::host::types::ProviderConfig;
 
     fn provider(command: Option<&str>, enabled: bool) -> ProviderConfig {
         ProviderConfig {

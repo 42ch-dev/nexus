@@ -15,13 +15,13 @@ This document specifies **ACP agent discovery and selection**, registry caching 
 
 Related docs: nexus-platform `v1-spec/architecture.md` §6.4–6.5, [`cli-spec.md`](../cli/cli-spec.md) §6.8、§11。
 
-**Current owners:** [`nexus-acp-host`](../../../crates/nexus-acp-host/src/registry.rs) owns the Rust registry client/cache and ACP client/transport; [`nexus-agent-host::HostManager`](../../../crates/nexus-agent-host/src/core/manager.rs) owns provider/session admission; [`packages/nexus-provider-acp`](../../../packages/nexus-provider-acp/src/acp.ts) owns the TS service's ACP callback implementation and its agent subprocesses. [`apps/nexus-service/src/index.ts`](../../../apps/nexus-service/src/index.ts) supplies those callbacks to the native core except in domain-only mode. Electron owns the local service lifecycle, not the ACP Registry.
+**Current owners:** [`crates/nexus-core/src/host/discovery.rs`](../../../crates/nexus-core/src/host/discovery.rs) owns the Rust ACP Registry retrieval/cache and config → PATH → registry catalog merge; [`crates/nexus-core/src/host/agents_hub.rs`](../../../crates/nexus-core/src/host/agents_hub.rs) owns provider/session admission through `agents-hub`; [`apps/nexus42/src/commands/acp/mod.rs`](../../../apps/nexus42/src/commands/acp/mod.rs) owns the CLI registry client/cache and ACP agent subprocesses; [`packages/nexus-provider-acp`](../../../packages/nexus-provider-acp/src/acp.ts) owns the TS service's ACP callback implementation and its agent subprocesses. [`apps/nexus-service/src/index.ts`](../../../apps/nexus-service/src/index.ts) supplies those callbacks to the native core except in domain-only mode. Electron owns the local service lifecycle, not the ACP Registry.
 
 #### 0.1 Upstream registry (canonical source)
 
 The **Agent Client Protocol registry** is maintained upstream as open data and tooling: agent listings, distribution metadata, and JSON schemas live in the community project **`agentclientprotocol/registry`**, with a published **HTTPS index** for clients to fetch. Nexus does not host that authority.
 
-- **Shipped canonical endpoint:** `REGISTRY_URL` in [`registry.rs`](../../../crates/nexus-acp-host/src/registry.rs) is `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`. The client parses the response as `RegistryManifest`; it does not currently negotiate upstream schema revisions.
+- **Shipped canonical endpoint:** `ACP_REGISTRY_URL` in [`discovery.rs`](../../../crates/nexus-core/src/host/discovery.rs) and `REGISTRY_URL` in [`apps/nexus42/src/commands/acp/mod.rs`](../../../apps/nexus42/src/commands/acp/mod.rs) are `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`. The clients parse the response as `RegistryManifest`; they do not currently negotiate upstream schema revisions.
 - **Not implemented:** workspace overrides / enterprise mirrors, pinned index versions or ETags, and explicit upstream `FORMAT.md` / schema-revision compatibility are not current fetch guarantees.
 
 Authentication expectations for agents are negotiated on the ACP connection; registry metadata is not proof of provider readiness or permission to execute.
@@ -40,10 +40,10 @@ Authentication expectations for agents are negotiated on the ACP connection; reg
 
 #### 2.1 Current runtime responsibilities
 
-- `nexus-acp-host::RegistryClient` fetches the canonical index and reads/writes its local cache (§§3–4).
+- `nexus-core` host discovery (`crates/nexus-core/src/host/discovery.rs`) retrieves the canonical index through the local cache and a bounded, non-fatal fetch, and maps registry agents into `AcpRegistry` catalog candidates; discovery failure yields no registry rows.
 - The CLI resolves registry references and persists a workspace default agent; selection is the exact/prefix/substring match described in §5.
-- `HostManager` owns admitted provider recipes, session routing and readiness policy. Its normal boot catalog is built from explicit configuration and PATH discovery; [`core/readiness.rs`](../../../crates/nexus-agent-host/src/core/readiness.rs) passes an empty registry-source list to `ProviderCatalog::build_from_sources`. The registry-to-catalog mapper is not evidence of an automatic remote fetch at service boot.
-- Rust `AcpProvider` and the TS ACP provider own their agent connections/subprocesses; the core/native composition chooses the provider port. See [acp-client-tech-spec.md](acp-client-tech-spec.md) for that current composition.
+- `HubRuntime` owns admitted provider recipes, session routing and readiness policy. Its boot catalog is built from explicit configuration, PATH discovery and ACP Registry candidates (config → PATH → registry precedence, disabled suppression, never auto-ready). The registry-to-catalog mapper is not evidence of availability.
+- Rust Host sessions launch ACP agents through the `agents-hub` ACP driver; the TS ACP provider owns its callback subprocesses. See [acp-client-tech-spec.md](acp-client-tech-spec.md) for that current composition.
 
 
 #### 2.2 Explicit non-responsibilities
@@ -57,19 +57,19 @@ Authentication expectations for agents are negotiated on the ACP connection; reg
 
 #### 3.1 Shipped source behavior
 
-`RegistryClient::get_registry()` prefers a usable local cache. With no usable cache it fetches the fixed canonical HTTPS endpoint; it does not implement workspace override or mirror precedence.
+`crates/nexus-core/src/host/discovery.rs` (`discover_registry_entries`) serves a fresh local cache (<24h) without network; a stale cache is served immediately and triggers a bounded background refresh; with no usable cache it performs a bounded GET against the fixed canonical HTTPS endpoint. A failed fetch is non-fatal for discovery (no registry rows). The CLI `RegistryClient::get_registry()` prefers a usable local cache and otherwise fetches the fixed canonical endpoint; neither implements workspace override or mirror precedence.
 
 #### 3.2 Shipped fetch behavior
 
-`fetch_from_cdn` / `fetch_and_save` perform a GET, require a successful HTTP status and parse JSON. The client has a 30-second request timeout; the background helper additionally bounds the send with 60 seconds. Cache-write failure does not fail a successful foreground fetch. Conditional ETag/If-Modified-Since requests and manifest signature/checksum verification are **not implemented** by this client.
+Discovery `fetch_registry` performs a GET with a 5-second request/read budget, requires a successful HTTP status and parses JSON; cache writes are best-effort and failure does not fail the candidate list. The CLI client keeps a 30-second request timeout; the background helper bounds the send with 60 seconds. Conditional ETag/If-Modified-Since requests and manifest signature/checksum verification are **not implemented**.
 
 #### 3.3 Shipped offline behavior
 
-A stale cache is returned immediately even when background refresh fails; 24 hours is a freshness threshold, not an offline-use expiry. No usable cache plus a failed fetch returns an error. A usable cache without readable metadata is returned without scheduling a refresh. This is the `get_registry` implementation, not the original TTL-constrained fallback below.
+A stale cache is returned immediately even when background refresh fails; 24 hours is a freshness threshold, not an offline-use expiry. Discovery with no usable cache and a failed fetch yields no registry rows (non-fatal); the CLI with no usable cache plus a failed fetch returns an error. A usable cache without readable metadata is treated as stale. This is the `get_registry` / `discover_registry_entries` implementation, not the original TTL-constrained fallback below.
 
 ### 4. Cache policy
 
-**Shipped cache contract:** [`registry.rs`](../../../crates/nexus-acp-host/src/registry.rs) stores `cache.json` (full registry response) and `cache_meta.json` (`fetched_at`, `registry_version`) under **`$HOME/.nexus42/registry/`**. Fresh cache (<24h) skips the network; stale cache (≥24h with metadata) is served immediately and triggers background refresh. `RegistryClient::refresh()` bypasses freshness; CLI registry probing calls it. There is no separate icon/package/version-list cache or config/doctor invalidation mechanism in this client.
+**Shipped cache contract:** [`discovery.rs`](../../../crates/nexus-core/src/host/discovery.rs) and the CLI [`apps/nexus42/src/commands/acp/mod.rs`](../../../apps/nexus42/src/commands/acp/mod.rs) store `cache.json` (full registry response) and `cache_meta.json` (`fetched_at`, `registry_version`) under **`$HOME/.nexus42/registry/`**. Fresh cache (<24h) skips the network; stale cache (≥24h) or a cache with missing/unreadable metadata is served immediately and both discovery and the CLI trigger a bounded background refresh. `RegistryClient::refresh()` in the CLI bypasses freshness; CLI registry probing calls it. There is no separate icon/package/version-list cache or config/doctor invalidation mechanism.
 
 ### 5. Selection and filtering rules
 
@@ -77,7 +77,7 @@ A stale cache is returned immediately even when background refresh fails; 24 hou
 
 ### 6. Transports: stdio vs remote
 
-**Current local transport/ownership:** the CLI resolves NPX first, otherwise a binary recipe for the current platform, and errors if neither is usable (`resolve_launch_command`). [`nexus-acp-host/src/transport.rs`](../../../crates/nexus-acp-host/src/transport.rs) spawns the stdio agent and owns its process teardown; [`nexus-agent-host/src/providers/acp.rs`](../../../crates/nexus-agent-host/src/providers/acp.rs) binds an owned process to each Rust Host session. For the TS service path, [`process-owner.ts`](../../../packages/nexus-provider-acp/src/process-owner.ts) spawns the admitted recipe and connects `ClientSideConnection` over the child's pipes.
+**Current local transport/ownership:** the CLI resolves NPX first, otherwise a binary recipe for the current platform, and errors if neither is usable (`resolve_launch_command`). The `agents-hub` ACP driver spawns the stdio agent and owns its process teardown; [`crates/nexus-core/src/host/agents_hub.rs`](../../../crates/nexus-core/src/host/agents_hub.rs) binds an owned session to each Rust Host session. For the TS service path, [`process-owner.ts`](../../../packages/nexus-provider-acp/src/process-owner.ts) spawns the admitted recipe and connects `ClientSideConnection` over the child's pipes.
 
 #### 6.1 Default: JSON-RPC over stdio
 
@@ -129,6 +129,8 @@ The normative constraints for this surface are stated in §Current state; a chan
 
 ## Where it lives
 
+- `crates/nexus-core/src/host/discovery.rs`
+- `crates/nexus-core/src/host/agents_hub.rs`
 - `packages/nexus-provider-acp`
 - `apps/nexus-service/src/index.ts`
 - `apps/nexus42/src/commands/acp/mod.rs`

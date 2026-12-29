@@ -114,20 +114,10 @@ async fn run_combined_doctor() -> Result<()> {
     let mut issues = 0u32;
 
     print!("  [1/2] ACP registry reachability... ");
-    match nexus_acp_host::registry::RegistryClient::new() {
-        Ok(reg_client) => match reg_client.get_registry().await {
-            Ok(registry) => {
-                println!(
-                    "✓ Reachable (v{}, {} agents)",
-                    registry.version,
-                    registry.agents.len()
-                );
-            }
-            Err(e) => {
-                println!("✗ Error: {e}");
-                issues += 1;
-            }
-        },
+    match crate::commands::acp::registry_probe().await {
+        Ok((version, agent_count)) => {
+            println!("✓ Reachable (v{version}, {agent_count} agents)");
+        }
         Err(e) => {
             println!("✗ Error: {e}");
             issues += 1;

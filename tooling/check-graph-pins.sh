@@ -22,9 +22,13 @@
 #     rmcp            ABSENT   (the Model A rmcp/ACP bridge left with the
 #                               removed connect-client/embedded-mcp selectors)
 #     spoke-operations exactly one version   (via nexus-spoke-adapter, prior art)
-#     agent-client-protocol exactly one version  (via nexus-acp-host normal
-#                             edge), resolved feature set the EMPTY default
-#                             (`feats=[default]`). SDK opt-in contract: the
+#     agents-hub      exactly one version  (the sole harness implementation,
+#                             reached by the CLI's direct agents-hub edge)
+#     deepseek-harness-sdk exactly one version (transitive through agents-hub;
+#                             no direct Nexus manifest edge)
+#     agent-client-protocol exactly one version  (via agents-hub's `acp`
+#                             feature), resolved feature set EMPTY
+#                             (`feats=[]`). SDK opt-in contract: the
 #                             pin enables no opt-in capability feature, so its
 #                             native transports stay out of the graph —
 #                             async-process (SDK `process`) and blocking
@@ -36,16 +40,19 @@
 #     libp2p          exactly one version    (spoke-connect base dep)
 #     spoke-operations exactly one version
 #     rmcp            ABSENT
+#     agents-hub / claude-codes / codex-codes / deepseek-harness-sdk /
 #     agent-client-protocol ABSENT  (no ACP/agent-host edge in this cohort)
 #   -p nexus42 --features connect-host (optional CLI Connect):
 #     libp2p          exactly one version
 #     spoke-connect   exactly one version
 #     spoke-operations exactly one version
+#     agents-hub      exactly one version
 #     agent-client-protocol exactly one version
 #     rmcp            ABSENT
 #   -p nexus-core --no-default-features (core domain):
 #     spoke-connect / libp2p / rmcp / graph-flow / nexus-wasm-host /
-#     nexus-agent-host / nexus-acp-host / nexus-orchestration  ABSENT
+#     agents-hub / claude-codes / codex-codes / deepseek-harness-sdk /
+#     agent-client-protocol / nexus-orchestration  ABSENT
 #     spoke-operations exactly one version
 #   -p nexus-connect --no-default-features (the extracted Connect stack):
 #     nexus-core / nexus-orchestration  ABSENT  — the edge runs
@@ -69,7 +76,7 @@
 #     `execution`; v1.249 A3 adds `strategy-authoring` (the native host serves
 #     the authoring routes, and execution alone links none of them). The
 #     default/domain and Connect cohorts below keep
-#     nexus-agent-host and nexus-wasm-host absent.
+#     agents-hub and nexus-wasm-host absent.
 #
 # Feature evidence (resolved feature set on the inverted probe row):
 #   graph-flow MUST resolve with an EMPTY feature set everywhere.
@@ -427,8 +434,11 @@ CORE_PLANE_FORBIDDEN=(
   nexus-execution
   nexus-session-storage
   graph-flow
-  nexus-agent-host
-  nexus-acp-host
+  agents-hub
+  claude-codes
+  codex-codes
+  deepseek-harness-sdk
+  agent-client-protocol
   nexus-wasm-host
   nexus-connect
   spoke-connect
@@ -529,12 +539,10 @@ if [[ "$COHORT" == "policy" ]]; then
   # a platform that never ships the public package would still be counted.
   assert_no_dependencies nexus-compute-policy "--all-features --target all"
 
-  # The eleven former `assert_empty nexus-compute-policy …` back-edge probes
-  # (nexus-orchestration, nexus-execution, nexus-session-storage, graph-flow,
-  # nexus-agent-host, nexus-acp-host, nexus-wasm-host, nexus-connect,
-  # spoke-connect, libp2p, rmcp) are DELETED: under a zero-dependency root
+  # The former `assert_empty nexus-compute-policy …` back-edge probes are
+  # DELETED: under a zero-dependency root
   # each could only ever return absent, and the zero-dependency leaf pin
-  # above already refuses ANY dependency edge, including all eleven. The
+  # above already refuses ANY dependency edge, including all of them. The
   # separate public-to-policy inverse control below stays.
   for pkg in nexus-contracts nexus-workflow-ir nexus-pattern nexus-knowledge nexus-narrative; do
     assert_empty "$pkg" "--all-features --target all" nexus-compute-policy
@@ -630,7 +638,8 @@ if [[ "$COHORT" == "capability" ]]; then
 
   assert_exactly_one nexus-core-node "" nexus-capability
   assert_exactly_one nexus-core-node "" nexus-wasm-host
-  assert_exactly_one nexus-core-node "" nexus-agent-host
+  assert_exactly_one nexus-core-node "" agents-hub
+  assert_exactly_one nexus-core-node "" deepseek-harness-sdk
   assert_features nexus-core-node "" nexus-core "compute,default,execution,nexus-connect,operation-id,provider-host,strategy-authoring"
 
   echo "graph pins OK (cohort: capability)"
@@ -694,11 +703,11 @@ if [[ "$COHORT" == "authoring" ]]; then
   assert_graph_nonempty authoring-cohorts ""
   assert_features authoring-cohorts "" nexus-core "execution,nexus-connect,operation-id,test-hooks"
   assert_empty authoring-cohorts "" nexus-workflow-simulate
-  assert_empty authoring-cohorts "" nexus-agent-host
+  assert_empty authoring-cohorts "" agents-hub
   assert_empty authoring-cohorts "" nexus-wasm-host
   assert_exactly_one authoring-cohorts "--features authoring" nexus-workflow-simulate
   assert_features authoring-cohorts "--features authoring" nexus-core "execution,nexus-connect,operation-id,strategy-authoring,test-hooks"
-  assert_empty authoring-cohorts "--features authoring" nexus-agent-host
+  assert_empty authoring-cohorts "--features authoring" agents-hub
   assert_empty authoring-cohorts "--features authoring" nexus-wasm-host
 
   echo "graph pins OK (cohort: authoring)"
@@ -774,8 +783,9 @@ if [[ "$COHORT" == "connect" ]]; then
   assert_empty nexus42 "$CONNECT_PRODUCT" nexus-session-storage
   assert_empty nexus42 "$CONNECT_PRODUCT" graph-flow
   assert_empty nexus42 "$CONNECT_PRODUCT" nexus-workflow-simulate
-  assert_empty nexus42 "$CONNECT_PRODUCT" nexus-agent-host
-  assert_empty nexus42 "$CONNECT_PRODUCT" nexus-acp-host
+  for pkg in agents-hub claude-codes codex-codes deepseek-harness-sdk agent-client-protocol; do
+    assert_empty nexus42 "$CONNECT_PRODUCT" "$pkg"
+  done
   assert_empty nexus42 "$CONNECT_PRODUCT" rmcp
 
   echo "graph pins OK (cohort: connect)"
@@ -788,13 +798,16 @@ assert_empty nexus42 "" spoke-connect
 assert_empty nexus42 "" libp2p
 assert_empty nexus42 "" rmcp
 assert_exactly_one nexus42 "" spoke-operations
-# ACP rides the unconditional nexus-acp-host normal edge of the local
-# ACP spawning the ordinary CLI keeps. Exactly one stable-v1 core.
+# The ordinary CLI links agents-hub directly (cli feature); the SDKs ride
+# agents-hub only — one agents-hub, one deepseek-harness-sdk, one stable-v1
+# ACP core.
+assert_exactly_one nexus42 "" agents-hub
+assert_exactly_one nexus42 "" deepseek-harness-sdk
 assert_exactly_one nexus42 "" agent-client-protocol
-# Resolved set stays the empty default: the SDK declares `default = []` and
-# the probe prints that default feature's name; any opt-in capability appends
-# to the list and fails this probe — that is what the assertion is for.
-assert_features nexus42 "" agent-client-protocol "default"
+# Resolved set stays empty: agents-hub enables the SDK with
+# `default-features = false` (the SDK declares `default = []`); any opt-in
+# capability appends to the list and fails this probe.
+assert_features nexus42 "" agent-client-protocol ""
 # v3 opt-in contract: the pin enables no opt-in capability feature, so the
 # crates the SDK's `process` / `stdio` features would pull stay absent.
 assert_empty nexus42 "" async-process
@@ -809,13 +822,16 @@ assert_exactly_one nexus42 "--no-default-features --features connect-host" spoke
 assert_exactly_one nexus42 "--no-default-features --features connect-host" libp2p
 assert_exactly_one nexus42 "--no-default-features --features connect-host" spoke-operations
 assert_empty nexus42 "--no-default-features --features connect-host" rmcp
-assert_empty nexus42 "--no-default-features --features connect-host" agent-client-protocol
+for pkg in agents-hub claude-codes codex-codes deepseek-harness-sdk agent-client-protocol; do
+  assert_empty nexus42 "--no-default-features --features connect-host" "$pkg"
+done
 
 # --- optional CLI Connect (cli + connect-host) ------------------------------
 
 assert_exactly_one nexus42 "--features connect-host" spoke-connect
 assert_exactly_one nexus42 "--features connect-host" libp2p
 assert_exactly_one nexus42 "--features connect-host" spoke-operations
+assert_exactly_one nexus42 "--features connect-host" agents-hub
 assert_exactly_one nexus42 "--features connect-host" agent-client-protocol
 assert_empty nexus42 "--features connect-host" rmcp
 
@@ -826,8 +842,9 @@ assert_empty nexus-core "--no-default-features" libp2p
 assert_empty nexus-core "--no-default-features" rmcp
 assert_empty nexus-core "--no-default-features" graph-flow
 assert_empty nexus-core "--no-default-features" nexus-wasm-host
-assert_empty nexus-core "--no-default-features" nexus-agent-host
-assert_empty nexus-core "--no-default-features" nexus-acp-host
+for pkg in agents-hub claude-codes codex-codes deepseek-harness-sdk agent-client-protocol; do
+  assert_empty nexus-core "--no-default-features" "$pkg"
+done
 assert_empty nexus-core "--no-default-features" nexus-orchestration
 # v1.245: the run engine is an OPTIONAL edge enabled only by core's `execution`
 # feature. This pin is what makes "absent from the default dependency graph"
@@ -906,8 +923,10 @@ assert_empty nexus-execution "--no-default-features" nexus-core
 # The set stays EXACT, so any other selection change still fails this pin.
 assert_features nexus-core-node "" nexus-core "compute,default,execution,nexus-connect,operation-id,provider-host,strategy-authoring"
 # The cohort edge is real, not a feature-flag claim: the Host plane the hosted
-# factory composes resolves in the node cohort.
-assert_exactly_one nexus-core-node "" nexus-agent-host
+# factory composes resolves in the node cohort through agents-hub, which owns
+# the single transitive deepseek-harness-sdk edge.
+assert_exactly_one nexus-core-node "" agents-hub
+assert_exactly_one nexus-core-node "" deepseek-harness-sdk
 
 # --- selected-edge feature evidence -----------------------------------------
 

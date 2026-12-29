@@ -20,10 +20,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..', '..', '..');
 const serviceRoot = join(__dirname, '..');
 const require = createRequire(import.meta.url);
-const acpFixture = resolve(root, 'crates/nexus-agent-host/tests/fixtures/mock_acp_workflow.py');
+const acpFixture = resolve(root, 'crates/nexus-core/tests/fixtures/mock_acp_workflow.py');
 const dshFixture = resolve(
   root,
-  'crates/nexus-agent-host/tests/fixtures/native_protocol/mock_dsh_agent.py',
+  'crates/nexus-core/tests/fixtures/mock_dsh_agent.py',
 );
 
 const CREATOR = 'ctr_testcreator';
@@ -776,13 +776,14 @@ states:
 /**
  * `env` carries the fixture's own documented knobs: `REQ_LOG` (its request
  * log), `DSH_HOME`, and `SHUTDOWN_DELAY_MS` — the fixture's
- * unconfirmed-close arm, which delays the `shutdown` reply so the provider's
- * close-waiter deadline fires while the retained cleanup owner is still
- * running. `shutdown_ms` is the per-close waiter budget; keeping it below the
- * delay is what makes an owned-session close genuinely unconfirmable inside
- * the budget.
+ * unconfirmed-close arm. Under agents-hub 0.5.2 the DSH session close
+ * reclaims the process tree directly (SIGTERM, a 500 ms term grace, then
+ * SIGKILL) instead of the old SDK cooperative close ladder, so the arm
+ * ignores SIGTERM and `shutdown_ms` stays below that term grace: the close is
+ * genuinely unconfirmable inside the budget while the retained close owner
+ * still finishes after the escalation.
  */
-const DSH_SHUTDOWN_BUDGET_MS = 1000;
+const DSH_SHUTDOWN_BUDGET_MS = 250;
 const DSH_SHUTDOWN_DELAY_MS = 8000;
 
 function dshNativeProviderConfig(env) {
@@ -1610,14 +1611,12 @@ describe('workflow-control-http (v1.195 P0-T6 native/HTTP control closure)', () 
 
   /**
    * The run's owned Host session is made genuinely unconfirmable INSIDE the
-   * close budget: the mock runtime delays its `shutdown` reply past the
-   * configured per-close waiter deadline (`SHUTDOWN_DELAY_MS` above
-   * `shutdown_ms`), which is the fixture's documented unconfirmed-close arm.
-   * The prompt boundary still runs for real — the sealed deny-all recipe is the
-   * only narrowed scope the dsh native provider serves for an orchestration
-   * prompt, and its ordinary-harness close is the first close the budget
-   * cannot confirm, so the boundary really does own a Host session whose
-   * cleanup stays unconfirmable.
+   * close budget: with `SHUTDOWN_DELAY_MS` set the mock runtime ignores SIGTERM,
+   * so agents-hub 0.5.2's direct tree reclaim must wait out its 500 ms term
+   * grace before escalating to SIGKILL while `shutdown_ms` (250 ms) expires
+   * first — the fixture's documented unconfirmed-close arm. The prompt boundary
+   * still runs for real and really owns a Host session whose cleanup stays
+   * unconfirmable inside the budget.
    *
    * The case then drives the ACTUAL public cancel path and asserts the durable
    * winner and the wire disposition: the response must carry the truthful

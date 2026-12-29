@@ -49,17 +49,6 @@
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use nexus_agent_host::capability::model::{
-    CapabilityDescriptor, CreateSessionRequest, FinishReason, HostEvent, HostEventStream,
-    HostHealth, HostOperation, HostStartConfig, OperationFinishedEvent, OperationStartedEvent,
-    ProtocolKind, ProviderHealth, TextDeltaEvent,
-};
-use nexus_agent_host::config::TimeoutConfig;
-use nexus_agent_host::{
-    DiscoverySource, HostError, HostFacade, HostOperationId, HostResult, HostSession,
-    HostSessionId, LaunchStrategy, ProviderCatalog, ProviderCatalogEntry, ProviderId, SessionState,
-    TrustLevel,
-};
 use nexus_capability::{CapabilityError, DaemonToolDispatch};
 use nexus_capability::{CapabilityRegistry, CapabilityRegistryHolder};
 use nexus_contracts::generated::core::{
@@ -75,10 +64,19 @@ use nexus_contracts::{
     CoreWorkspaceCommitRequestChangesItem, CoreWorkspaceCommitRequestChangesItemOp, ProviderCall,
     ProviderEventBatch, ProviderReply,
 };
+use nexus_core::host::discovery::ProviderCatalog;
+use nexus_core::host::types::{
+    CapabilityDescriptor, CreateSessionRequest, DiscoverySource, FinishReason, HostError,
+    HostEvent, HostEventStream, HostHealth, HostOperation, HostOperationId, HostResult,
+    HostSession, HostSessionId, LaunchStrategy, OperationFinishedEvent, OperationStartedEvent,
+    ProbeRequest, ProtocolKind, ProviderCatalogEntry, ProviderHealth, ProviderId, SessionState,
+    TextDeltaEvent, TimeoutConfig, TrustLevel,
+};
+use nexus_core::host::HostRuntime;
+use nexus_core::owner::prompt_executor::HostPromptExecutor;
 use nexus_core::owner::{ExecutionHandle, RunnerDeps};
 use nexus_core::{CoreAccess, CoreOpenOptions, CoreService, Principal};
 use nexus_execution::authority::WorkspaceAuthorityLease;
-use nexus_execution::prompt_executor::HostPromptExecutor;
 use nexus_execution::run_events::{MAX_RECORDS_PER_RUN, MAX_SUBSCRIBERS_PER_RUN};
 use nexus_execution::schedules::chronology::{
     parse_interval_secs, run_one_tick as chronology_run_one_tick, AutoChronologyConfig,
@@ -257,11 +255,7 @@ impl ParkedHost {
 }
 
 #[async_trait]
-impl HostFacade for ParkedHost {
-    async fn start(&self, _config: HostStartConfig) -> HostResult<()> {
-        Ok(())
-    }
-
+impl HostRuntime for ParkedHost {
     async fn create_session(&self, request: CreateSessionRequest) -> HostResult<HostSession> {
         self.creates.fetch_add(1, Ordering::SeqCst);
         if self.launch_fails.load(Ordering::SeqCst) {
@@ -277,6 +271,7 @@ impl HostFacade for ParkedHost {
             state: SessionState::Ready,
             created_at: chrono::Utc::now(),
             active_op_id: None,
+            active_op_ids: Vec::new(),
             negotiated_capabilities: CapabilityDescriptor::native_cli_limited(),
             owner: request.owner,
             process_identity: None,
@@ -304,12 +299,12 @@ impl HostFacade for ParkedHost {
         self.prompts.fetch_add(1, Ordering::SeqCst);
 
         let started = HostEvent::OpStarted(OperationStartedEvent {
-            op_id: op_id.clone(),
-            session_id: session_id.clone(),
+            op_id: op_id.to_string(),
+            session_id: session_id.to_string(),
         });
         let delta = HostEvent::MessageDelta(TextDeltaEvent {
-            session_id: session_id.clone(),
-            op_id: op_id.clone(),
+            session_id: session_id.to_string(),
+            op_id: op_id.to_string(),
             text: "transformed:parked-output".to_string(),
         });
         if self.stream_eof.load(Ordering::SeqCst) {
@@ -324,8 +319,8 @@ impl HostFacade for ParkedHost {
             FinishReason::EndTurn
         };
         let finished = HostEvent::OpFinished(OperationFinishedEvent {
-            session_id,
-            op_id,
+            session_id: session_id.to_string(),
+            op_id: op_id.to_string(),
             reason,
         });
 
@@ -410,12 +405,35 @@ impl HostFacade for ParkedHost {
         })
     }
 
+    async fn probe_provider(
+        &self,
+        provider_id: ProviderId,
+        _request: ProbeRequest,
+    ) -> HostResult<ProviderHealth> {
+        if provider_id != ProviderId::new(PROVIDER) {
+            return Err(HostError::provider_unavailable(
+                provider_id,
+                "provider not registered",
+            ));
+        }
+        Ok(ProviderHealth {
+            provider_id,
+            available: true,
+            latency_ms: None,
+            message: None,
+        })
+    }
+
     fn subscribe_events(
         &self,
         _session_id: HostSessionId,
     ) -> tokio::sync::broadcast::Receiver<HostEvent> {
         let (tx, _) = tokio::sync::broadcast::channel(16);
         tx.subscribe()
+    }
+
+    fn agent_config(&self) -> nexus_core::host::types::AgentHostConfig {
+        nexus_core::host::types::AgentHostConfig::default()
     }
 }
 

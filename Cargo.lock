@@ -90,6 +90,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "agents-hub"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1e09567a915ea4f8f31febf14542276e61d98c1d5b46556329fabb16dfacf85"
+dependencies = [
+ "agent-client-protocol",
+ "async-trait",
+ "claude-codes",
+ "codex-codes",
+ "deepseek-harness-sdk",
+ "getrandom 0.3.4",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-util",
+ "win32job",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1381,9 +1403,9 @@ dependencies = [
 
 [[package]]
 name = "deepseek-harness-sdk"
-version = "0.2.4"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "095fd3629645136387b9834a41d9d47554326d198064b7377f68bbf5b6e910d6"
+checksum = "e71eef3788f4f90d0fffb5c967cf13f6734615d63cbf6b79879ca6762557aae5"
 dependencies = [
  "nix 0.29.0",
  "serde",
@@ -1392,6 +1414,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "win32job",
 ]
 
 [[package]]
@@ -4385,58 +4408,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nexus-acp-host"
-version = "0.1.0"
-dependencies = [
- "agent-client-protocol",
- "anyhow",
- "assert_cmd",
- "chrono",
- "dirs",
- "nexus-contracts",
- "nix 0.32.0",
- "predicates",
- "reqwest",
- "serde",
- "serde_json",
- "sysinfo",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "nexus-agent-host"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "claude-codes",
- "codex-codes",
- "dashmap",
- "deepseek-harness-sdk",
- "dirs",
- "futures-util",
- "nexus-acp-host",
- "nexus-contracts",
- "nexus-home-layout",
- "nexus-provider-ports",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "toml",
- "tracing",
- "uuid",
- "which",
-]
-
-[[package]]
 name = "nexus-capability"
 version = "0.1.0"
 dependencies = [
@@ -4550,6 +4521,7 @@ dependencies = [
 name = "nexus-core"
 version = "0.1.0"
 dependencies = [
+ "agents-hub",
  "allocation-counter",
  "async-trait",
  "base64 0.23.1",
@@ -4557,8 +4529,6 @@ dependencies = [
  "futures-util",
  "graph-flow",
  "hex",
- "nexus-acp-host",
- "nexus-agent-host",
  "nexus-capability",
  "nexus-cloud-sync",
  "nexus-compute-policy",
@@ -4576,6 +4546,7 @@ dependencies = [
  "nexus-orchestration",
  "nexus-pattern",
  "nexus-preset",
+ "nexus-provider-conformance",
  "nexus-provider-ports",
  "nexus-session-storage",
  "nexus-spoke-adapter",
@@ -4585,6 +4556,7 @@ dependencies = [
  "nexus-workflow-simulate",
  "nix 0.32.0",
  "parking_lot 0.13.0",
+ "reqwest",
  "rustix",
  "serde",
  "serde_json",
@@ -4613,7 +4585,6 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
- "nexus-agent-host",
  "nexus-capability",
  "nexus-contracts",
  "nexus-core",
@@ -4689,10 +4660,8 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "chrono",
- "futures-util",
  "graph-flow",
  "hex",
- "nexus-agent-host",
  "nexus-capability",
  "nexus-contracts",
  "nexus-creator-memory",
@@ -4893,7 +4862,7 @@ name = "nexus-provider-conformance"
 version = "0.1.0"
 dependencies = [
  "futures-util",
- "nexus-agent-host",
+ "nexus-contracts",
  "tokio",
 ]
 
@@ -4995,7 +4964,7 @@ dependencies = [
 name = "nexus42"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
+ "agents-hub",
  "anyhow",
  "assert_cmd",
  "async-trait",
@@ -5008,8 +4977,6 @@ dependencies = [
  "dialoguer",
  "dirs",
  "libp2p",
- "nexus-acp-host",
- "nexus-agent-host",
  "nexus-capability",
  "nexus-cloud-sync",
  "nexus-connect",
@@ -5118,15 +5085,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61807f77802ff30975e01f4f071c8ba10c022052f98b3294119f3e615d13e5be"
 
 [[package]]
-name = "ntapi"
-version = "0.4.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3b335231dfd352ffb0f8017f3b6027a4917f7df785ea2143d8af2adc66980ae"
-dependencies = [
- "winapi",
-]
-
-[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5201,16 +5159,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
  "bitflags 2.13.2",
-]
-
-[[package]]
-name = "objc2-io-kit"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33fafba39597d6dc1fb709123dfa8289d39406734be322956a69f0931c73bb15"
-dependencies = [
- "libc",
- "objc2-core-foundation",
 ]
 
 [[package]]
@@ -7012,20 +6960,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sysinfo"
-version = "0.40.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ebe31c61260d7bc4bfc204a2d096c428a4c9ef59ca48bfa693d17fec4f129ad"
-dependencies = [
- "libc",
- "memchr",
- "ntapi",
- "objc2-core-foundation",
- "objc2-io-kit",
- "windows",
-]
-
-[[package]]
 name = "system-configuration"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8108,6 +8042,16 @@ name = "widestring"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
+
+[[package]]
+name = "win32job"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "21b25acac91041257d64f5625690b626133e0ca9e4e17814552b5803b1a82f7c"
+dependencies = [
+ "thiserror 1.0.69",
+ "windows",
+]
 
 [[package]]
 name = "winapi"

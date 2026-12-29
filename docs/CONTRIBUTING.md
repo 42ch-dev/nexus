@@ -563,7 +563,6 @@ SQLX_OFFLINE=true cargo test -p nexus-capability --features nexus-capability/was
 SQLX_OFFLINE=true cargo test -p nexus-workflow-ir
 SQLX_OFFLINE=true cargo test -p nexus-execution
 SQLX_OFFLINE=true cargo test -p nexus42
-SQLX_OFFLINE=true cargo test -p nexus-acp-host -p nexus-agent-host
 ```
 
 ### rust-connect-host
@@ -630,7 +629,7 @@ cargo test -p nexus-core \
   --test content_services --test timeline_services --test memory_services \
   --test memory_review_port \
   --test local_memory_provider --test memory_receipts --test memory_reconcile \
-  --test memory_profile_admission --test memory_provider_config \
+  --test memory_profile_admission \
   --test memory_provider_binding --test readonly_config_open \
   --test legacy_content_migration \
   --test creator_capture \
