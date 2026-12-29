@@ -18,4 +18,4 @@ Before merging, run the same checks as CI (`.github/workflows/ci.yml`):
 ## Rust Formatting
 
 - Use `cargo +"$FMT_NIGHTLY" fmt --all` before commit. Stable `cargo fmt` cannot apply `.rustfmt.toml`'s `ignore` field and would incorrectly reformat generated code under `crates/nexus-contracts/src/generated/`.
-- CI runs `cargo test` in the `rust-tests` matrix (one row per crate group), `preset-content-checks`, `rust-connect-host`, `rust-memory-remote`, `rust-core-feature-cohorts`, `rust-core-domain-owners`, `rust-core-host-execution`, and `rust-core-host-state` jobs. Run `cargo test --all` locally before a PR to cover crates those rows do not select.
+- CI runs `cargo test` in the `rust-tests` matrix (one row per crate group), `preset-content-checks`, `rust-connect-host`, `rust-core-feature-cohorts`, `rust-core-domain-owners`, `rust-core-host-execution`, and `rust-core-host-state` jobs. Run `cargo test --all` locally before a PR to cover crates those rows do not select.

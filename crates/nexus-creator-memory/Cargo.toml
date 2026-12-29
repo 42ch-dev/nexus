@@ -14,6 +14,7 @@ workspace = true
 nexus-contracts = { path = "../nexus-contracts" }
 nexus-creator = { path = "../nexus-creator" }
 nexus-home-layout = { path = "../nexus-home-layout" }
+nexus-local-db = { path = "../nexus-local-db" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -22,6 +23,15 @@ uuid = { version = "1", features = ["v4"] }
 strum.workspace = true
 serde_yaml = { workspace = true }
 tracing.workspace = true
+async-trait.workspace = true
+sqlx.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+spoke-operations.workspace = true
+spoke-schemas.workspace = true
+mindcore-base.workspace = true
+mindcore-spi.workspace = true
+mindcore-sqlite.workspace = true
+mindcore-runtime.workspace = true
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tempfile.workspace = true

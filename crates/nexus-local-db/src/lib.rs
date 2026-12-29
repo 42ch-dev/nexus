@@ -14,10 +14,6 @@ pub mod actor_knowledge_store;
 pub mod actor_world_binding;
 pub mod cas;
 pub mod character;
-pub mod character_memory_fragment;
-pub mod character_pending_review;
-pub mod character_soul_meta;
-pub mod character_soul_narrative;
 pub mod compute_runs;
 pub mod compute_session;
 pub mod creators;
@@ -32,7 +28,6 @@ pub mod js_provider_journal;
 pub mod kb_extract_job;
 pub mod kb_relationships;
 pub mod kb_store;
-pub mod memory_fragment;
 pub mod mind_state_store;
 pub mod moment_directive;
 pub mod narrative_gateway;
@@ -40,12 +35,10 @@ pub mod narrative_write;
 pub mod novel_pool_entries;
 pub mod operation_receipts;
 pub mod peer_hosts;
-pub mod pending_review;
 pub mod prompt_injection;
 pub mod read_scope;
 pub mod reading;
 pub mod runtime_lock;
-pub mod soul_narrative;
 pub mod spoke_rules;
 pub mod work_chapters;
 pub mod work_stage;
@@ -90,11 +83,8 @@ pub use actor_knowledge_store::{
 };
 pub use actor_world_binding::{
     add_actor_world_binding, count_bindings_for_world_tx, get_actor_world_binding,
-    insert_remote_binding_admission_tx, list_bindings_for_character, mint_binding_id,
-    record_remote_binding_object_tx, remote_binding_dependency_counts_tx, remove_binding,
-    require_valid_provenance_tx, retire_remote_binding_admission_tx, update_actor_world_binding,
-    ActorWorldBindingRecord, CreateBindingParams, RemoteBindingDependencyCounts,
-    RemoteBindingNamespace, RemoteBindingObjectKind, RemoteBindingObjectState,
+    list_bindings_for_character, mint_binding_id, remove_binding, require_valid_provenance_tx,
+    update_actor_world_binding, ActorWorldBindingRecord, CreateBindingParams,
 };
 pub use character::{
     create_character_with_initial_binding, delete_character, get_character, list_characters,
@@ -121,52 +111,6 @@ pub use holders::{
     HolderSubject, KnowledgeHolder, HOLDER_ENTRY_ID_PREFIX, HOLDER_MIGRATION_VERSION,
     HOLDER_STATE_INVALID_CODE,
 };
-pub use pending_review::{
-    count_pending_reviews, create_pending_review, delete_pending_review,
-    delete_pending_review_in_tx, get_pending_review, list_pending_reviews, PendingReviewRecord,
-};
-
-pub use memory_fragment::{
-    count_fragments, create_fragment, delete_fragment, get_all_keywords, list_fragments,
-    list_fragments_by_session, list_fragments_filtered, list_fragments_limited,
-    MemoryFragmentRecord,
-};
-
-pub use soul_narrative::{
-    build_stats_fingerprint, get_soul_narrative, soul_narrative_fragment_stats,
-    soul_narrative_fragment_stats_readonly, upsert_soul_narrative, SoulNarrativeFragmentStats,
-    SoulNarrativeRecord,
-};
-
-pub use character_memory_fragment::{
-    create_character_fragment, create_character_fragment_in_tx, delete_character_fragment,
-    get_character_fragment, list_character_fragments, promote_character_fragment_to_shared,
-    CharacterMemoryFragmentRecord, NewCharacterMemoryFragment,
-};
-pub use character_pending_review::{
-    capture_character_run, count_character_pending_reviews, create_character_pending_review,
-    delete_character_pending_review, delete_character_pending_review_in_tx,
-    get_character_pending_review, list_character_pending_reviews, CharacterPendingReviewRecord,
-    RunCaptureInput, RunCaptureReceipt, RUN_PENDING_ID_PREFIX,
-};
-pub use character_soul_meta::{
-    delete_character_soul_meta, get_character_soul_meta, upsert_character_soul_meta,
-    CharacterSoulMeta,
-};
-pub use character_soul_narrative::{
-    character_soul_narrative_fragment_stats, character_soul_narrative_fragment_stats_readonly,
-    get_character_soul_narrative, upsert_character_soul_narrative, CharacterSoulNarrativeRecord,
-};
-
-/// Hard upper bound for Character memory list page sizes.
-///
-/// Every `list_*` read on the Character memory repositories clamps its `limit`
-/// to `1..=MAX_CHARACTER_MEMORY_LIST_LIMIT` before issuing SQL, so a caller
-/// cannot force unbounded materialization (SQLite treats `LIMIT -1` as
-/// "no limit"). Follows the local-db pagination convention (clamp, as in
-/// [`character_memory_fragment`](crate::character_memory_fragment)).
-pub const MAX_CHARACTER_MEMORY_LIST_LIMIT: i64 = 500;
-
 pub use mind_state_store::{
     delete_mind_state, get_mind_state, insert_mind_state, list_mind_states_by_holder, MindStateRow,
 };

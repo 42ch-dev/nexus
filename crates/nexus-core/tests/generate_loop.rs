@@ -38,7 +38,6 @@ async fn setup() -> Setup {
     let core = CoreService::open(CoreOpenOptions {
         user_home: tmp.path().to_path_buf(),
         access: CoreAccess::DirectWriter,
-        memory: None,
     })
     .await
     .unwrap();

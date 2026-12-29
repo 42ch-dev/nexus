@@ -77,7 +77,7 @@ pub struct TwoStageAssembly {
     pub experience: String,
     /// Local long-term memories: the contract `nexus.<MemoryKind>` records.
     pub long_term_memories: Vec<RetainedRecord>,
-    /// Local fragment keywords (union from `memory_fragments`).
+    /// Local fragment keywords (union from the fragment records).
     pub fragment_keywords: Vec<String>,
     /// User task prompt.
     pub user_prompt: String,

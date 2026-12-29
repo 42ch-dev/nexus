@@ -1331,7 +1331,7 @@ impl NativeCore {
         self.json_call(principal_handle, async move |core, principal| {
             if query.creator_id.as_str() != principal.creator_id() {
                 return Err(CoreError::Forbidden {
-                    resource: "memory_fragments".to_string(),
+                    resource: "memory fragments".to_string(),
                 });
             }
             if !is_valid_creator_id(query.creator_id.as_str()) {

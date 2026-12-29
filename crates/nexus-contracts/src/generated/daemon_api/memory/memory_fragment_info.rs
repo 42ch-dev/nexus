@@ -6,11 +6,11 @@
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryFragmentInfo {
-    ///Optional RFC 3339 creation timestamp copied from `memory_fragments.created_at`; used as the temporal-drift axis. Family convention keeps timestamps as plain strings.
+    ///Optional RFC 3339 creation timestamp copied from the fragment's `created_at`; used as the temporal-drift axis. Family convention keeps timestamps as plain strings.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub created_at: ::std::option::Option<::std::string::String>,
     pub fragment_id: ::std::string::String,
-    ///Optional keyword labels extracted for this fragment, decoded from the `memory_fragments.keywords` JSON array for read-only visualization.
+    ///Optional keyword labels extracted for this fragment, decoded from the fragment's `keywords` JSON array for read-only visualization.
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub keywords: ::std::vec::Vec<::std::string::String>,
     pub summary: ::std::string::String,

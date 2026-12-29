@@ -834,10 +834,6 @@ async fn character_reference_count(
              (SELECT COUNT(*) FROM actor_world_bindings r JOIN subject s ON r.character_id = s.character_id) \
            + (SELECT COUNT(*) FROM kb_key_blocks r JOIN subject s ON r.character_id = s.character_id) \
            + (SELECT COUNT(*) FROM kb_key_blocks r JOIN subject s ON r.holder_entry_id = s.holder_entry_id) \
-           + (SELECT COUNT(*) FROM character_soul_meta r JOIN subject s ON r.character_id = s.character_id) \
-           + (SELECT COUNT(*) FROM character_soul_narratives r JOIN subject s ON r.character_id = s.character_id) \
-           + (SELECT COUNT(*) FROM character_memory_pending_review r JOIN subject s ON r.character_id = s.character_id) \
-           + (SELECT COUNT(*) FROM character_memory_fragments r JOIN subject s ON r.character_id = s.character_id) \
            + (SELECT COUNT(*) FROM character_run_captures r JOIN subject s ON r.character_id = s.character_id) \
            + (SELECT COUNT(*) FROM knowledge_import_quarantine r JOIN subject s ON r.character_id = s.character_id)",
     )

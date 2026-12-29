@@ -1,8 +1,8 @@
 //! WebSocket `Transport` for the peer-tools Connect face (AR-57).
 //!
 //! `WsTransport` implements [`spoke_connect::remote::Transport`] over
-//! `tokio-tungstenite` (server + client ends) behind the `connect-client` /
-//! `memory-remote` features. Framing follows the frozen contract §2: **one
+//! `tokio-tungstenite` (server + client ends) behind the `transport` feature.
+//! Framing follows the frozen contract §2: **one
 //! connect envelope = one WebSocket message** — `send` emits exactly one Binary
 //! message carrying the full envelope bytes, `recv` returns the next complete
 //! inbound message. Envelope bytes are opaque; this transport MUST NOT parse or

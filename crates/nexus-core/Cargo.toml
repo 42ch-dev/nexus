@@ -56,10 +56,6 @@ strategy-authoring = ["execution", "dep:nexus-workflow-simulate"]
 test-hooks = [
     "nexus-local-db/test-hooks",
     "nexus-execution?/test-hooks",
-    # The provider's commit-boundary and publish-barrier seams: its own proofs
-    # live in its crate, but the integration targets here arm them on a pinned
-    # provider.
-    "nexus-memory-provider/test-hooks",
 ]
 compute = ["execution", "dep:nexus-wasm-host", "nexus-spoke-adapter/compute", "nexus-capability/wasm"]
 # Connect-host product cohort (v1.207 P2; v249 cutover): the WS accept loop,
@@ -85,18 +81,6 @@ connect-client = ["execution", "connect-host", "nexus-connect/connect-client"]
 # Model B's sink/stream session channels (futures_channel::mpsc) ride the
 # rmcp transport module, which now lives in `nexus-connect`.
 embedded-mcp = ["connect-client", "nexus-connect/embedded-mcp"]
-# v1.229 N3 Task 1: the remote memory client (n3-provider-binding.md §6). The
-# smallest cohort that can dial a provider — the signed Connect client and the
-# WS transport. It enables NO accept/session/peer-control/rmcp/execution edge:
-# `nexus_connect::ws_transport` is the only surface it reads, and
-# `memory_remote` is the only module that consumes it. Default/domain builds
-# keep zero Connect edges.
-memory-remote = [
-    "nexus-connect/transport",
-    "dep:spoke-connect",
-    "dep:tokio-tungstenite",
-    "dep:ed25519-dalek",
-]
 
 [dependencies]
 nexus-contracts = { path = "../nexus-contracts" }
@@ -123,11 +107,7 @@ nexus-execution = { path = "../nexus-execution", optional = true }
 nexus-narrative = { path = "../nexus-narrative" }
 nexus-creator = { path = "../nexus-creator" }
 nexus-creator-memory = { path = "../nexus-creator-memory" }
-# v1.245 extraction: the in-process memory provider. The edge runs
-# `nexus-core → nexus-memory-provider` only, and it is not optional — the
-# provider is opened on every core open (`service.rs` pins it), so the default
-# cohort resolves it permanently.
-nexus-memory-provider = { path = "../nexus-memory-provider" }
+
 nexus-moment-context-assembly = { path = "../nexus-moment-context-assembly" }
 nexus-orchestration = { path = "../nexus-orchestration", optional = true }
 nexus-session-storage = { path = "../nexus-session-storage", optional = true }
@@ -136,16 +116,7 @@ nexus-pattern = { path = "../nexus-pattern" }
 nexus-workflow-ir = { path = "../nexus-workflow-ir" }
 # The private pure walk the Simulate route and Approve/Import evidence bind to.
 nexus-workflow-simulate = { path = "../nexus-workflow-simulate", optional = true }
-# v1.229 N3 Task 1: the remote memory client's transport edges — the WS
-# transport speaks the spoke remote-adapter Transport, tungstenite is the
-# bounded WS wire. Nothing else in core links them.
-spoke-connect = { workspace = true, features = ["remote-adapter"], optional = true }
-tokio-tungstenite = { workspace = true, optional = true }
-# v1.229 N3 Task 1 (n3-provider-binding.md §5.1/D18): the remote client derives
-# the loaded credential's Ed25519 PUBLIC peer identity — the same keypair its
-# signed hello presents — from the seed both this accessor and the dial consume.
-# `memory-remote` only; the default/domain graph gains no crypto edge.
-ed25519-dalek = { version = "2", default-features = false, features = ["std"], optional = true }
+
 nexus-provider-ports = { path = "../nexus-provider-ports", optional = true }
 # graph-flow is the engine's session backend: the execution layer names
 # `SessionStorage` directly (the engine trait surface does not re-export it).
@@ -179,11 +150,7 @@ spoke-operations.workspace = true
 hex = { version = "0.4", optional = true }
 sha2 = { workspace = true, optional = true }
 serde.workspace = true
-# §3.2 endpoint discipline: the raw endpoint is validated with the same
-# `http::Uri` grammar `tokio_tungstenite::connect_async` consumes, instead of
-# a second parser with a different normalization. Already in the workspace
-# lock through the WS transport.
-http = "1"
+
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
@@ -194,21 +161,8 @@ toml.workspace = true
 uuid.workspace = true
 serde_yaml = { workspace = true }
 
-[target.'cfg(unix)'.dependencies]
-# §3.1 credential-file opening: `O_NOFOLLOW | O_NONBLOCK` flags make the
-# symlink/special-file refusal atomic with the open. Constants only; `libc`
-# is already resolved in the workspace lock through `nix`.
-libc = "0.2"
-
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
-
-[target.'cfg(windows)'.dependencies]
-# §3.1 credential-file privacy gate (I313/D43): the loader inspects the
-# already-open credential handle's DACL through the workspace's audited
-# native-access-policy bridge — the only crate whose `unsafe` exception covers
-# these OS calls — so this crate keeps its inherited `unsafe_code` forbid.
-nexus-config-metadata = { path = "../nexus-config-metadata" }
 
 [dev-dependencies]
 # Enable the gated execution test seams for this package's own tests without

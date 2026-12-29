@@ -30,7 +30,7 @@ impl NexusPaginationInfo {
         ::std::default::Default::default()
     }
 }
-///A single pending-review row in list/get responses. Mirrors the `memory_pending_review` table projection 1:1. `task_kind` and `created_at` are always present here (defaults are applied server-side on insert), unlike the create-request where they are optional. `world_id` is nullable.
+///A single pending-review row in list/get responses. Mirrors the retained pending-review row projection 1:1. `task_kind` and `created_at` are always present here (defaults are applied server-side on insert), unlike the create-request where they are optional. `world_id` is nullable.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NexusPendingReviewInfo {

@@ -18,9 +18,12 @@
 use std::sync::Arc;
 
 use crate::error::{CoreError, CoreResult};
-use crate::memory::{record_keywords, CharacterTomService, MemoryAdapter};
-use crate::memory_binding::MemoryProviderBinding;
-use crate::memory_pipeline::{internal_err, map_local_db_error, sqlx_internal, MemoryPipelineCtx};
+use crate::memory::{
+    character_subject_id, namespaced_record_kind, record_keywords, CharacterTomService,
+    MemoryAdapter, CHARACTER_KIND_NS, NEXUS_MEMORY_KINDS,
+};
+
+use crate::memory_pipeline::{internal_err, sqlx_internal, MemoryPipelineCtx};
 use crate::principal::Principal;
 use crate::service::CoreService;
 use nexus_contracts::generated::daemon_api::characters::soul::character_soul_narrative_request::CharacterSoulNarrativeRequest;
@@ -33,11 +36,8 @@ use nexus_contracts::generated::daemon_api::memory::soul_narrative_response::{
 use nexus_creator_memory::bearer::MemoryBearerRef;
 use nexus_creator_memory::errors::MemoryError;
 use nexus_creator_memory::long_term_memory::{LongTermMemory, LongTermMemoryFrontmatter};
+use nexus_creator_memory::mindcore::MindcoreMemoryPort;
 use nexus_creator_memory::soul_narrative::{SoulNarrativeSynthesisInput, SoulNarrativeSynthesizer};
-use nexus_local_db::SoulNarrativeFragmentStats;
-#[cfg(feature = "test-hooks")]
-use nexus_memory_provider::LocalMemoryProvider;
-use nexus_memory_provider::{created_at_cmp, legacy, policy};
 use nexus_moment_context_assembly::recall::{
     memory_display_id, memory_document, memory_slug, partition, FragmentMemory, FACT_KIND,
 };
@@ -45,6 +45,29 @@ use nexus_moment_context_assembly::CharacterMindInput;
 use nexus_spoke_adapter::spoke_schemas::RetainedRecord;
 use serde_json::json;
 use sqlx::SqlitePool;
+
+/// Time order for a merged read: RFC 3339 and the SQLite/bare-`T` forms parse
+/// to one instant order; unparseable text sorts after every parsed instant by
+/// its raw value.
+fn parse_timestamp(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return Some(parsed.with_timezone(&chrono::Utc));
+    }
+    ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"]
+        .into_iter()
+        .find_map(|format| chrono::NaiveDateTime::parse_from_str(raw, format).ok())
+        .map(|naive| naive.and_utc())
+}
+
+fn created_at_cmp(left: &str, right: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (parse_timestamp(left), parse_timestamp(right)) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => left.cmp(right),
+    }
+}
 
 /// Maximum Unicode scalar chars persisted for a synthesized narrative.
 pub const SOUL_NARRATIVE_MAX_CHARS: usize = 16 * 1024;
@@ -90,6 +113,23 @@ pub struct ReflectOutcome {
     pub current_distinct_keyword_count: u64,
 }
 
+/// Fragment statistics used by the insufficient-data gate and stale detection.
+#[derive(Debug, Clone, Default)]
+struct SoulNarrativeFragmentStats {
+    fragment_count: i64,
+    distinct_keyword_count: usize,
+    max_created_at: Option<String>,
+}
+
+/// One cached SOUL narrative in the bearer's narrative profile document.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct NarrativeCacheEntry {
+    narrative: Option<String>,
+    generated_at: Option<String>,
+    fragment_count_at_generation: i64,
+    max_fragment_created_at_at_generation: Option<String>,
+}
+
 /// Normalized fragment signal used to build the synthesis input (arm-agnostic).
 struct FragmentSignal {
     keywords: String,
@@ -122,7 +162,6 @@ fn map_soul_narrative_memory_error(err: MemoryError) -> CoreError {
 ///    calling the synthesizer;
 /// 5. force=true synthesizes (on-demand only), validates/caps, persists.
 pub async fn reflect_bearer_soul<S: SoulNarrativeSynthesizer>(
-    pool: &SqlitePool,
     memory: &MemoryAdapter,
     ctx: &MemoryPipelineCtx,
     force: bool,
@@ -131,7 +170,7 @@ pub async fn reflect_bearer_soul<S: SoulNarrativeSynthesizer>(
     if force {
         ctx.bearer_for_write()?;
     }
-    let (fragment_stats, cached) = bearer_fragment_stats(pool, memory, ctx).await?;
+    let (fragment_stats, cached) = bearer_fragment_stats(memory, ctx).await?;
 
     let min_distinct = usize::try_from(MIN_SOUL_NARRATIVE_DISTINCT_KEYWORDS).unwrap_or(usize::MAX);
     let insufficient = fragment_stats.fragment_count < MIN_SOUL_NARRATIVE_FRAGMENTS
@@ -190,7 +229,7 @@ pub async fn reflect_bearer_soul<S: SoulNarrativeSynthesizer>(
     validate_soul_narrative_draft(&narrative, &top_keywords)
         .map_err(map_soul_narrative_memory_error)?;
 
-    bearer_persist_narrative(pool, ctx, &narrative, &fragment_stats).await?;
+    bearer_persist_narrative(memory, ctx, &narrative, &fragment_stats).await?;
 
     Ok(ReflectOutcome {
         state: ReflectState::Current,
@@ -220,10 +259,7 @@ fn outcome_ungenerated(stats: &SoulNarrativeFragmentStats) -> ReflectOutcome {
     }
 }
 
-fn outcome_stale(
-    c: &nexus_local_db::SoulNarrativeRecord,
-    stats: &SoulNarrativeFragmentStats,
-) -> ReflectOutcome {
+fn outcome_stale(c: &NarrativeCacheEntry, stats: &SoulNarrativeFragmentStats) -> ReflectOutcome {
     ReflectOutcome {
         state: ReflectState::Stale,
         narrative: c.narrative.clone(),
@@ -238,10 +274,7 @@ fn outcome_stale(
     }
 }
 
-fn outcome_current(
-    c: &nexus_local_db::SoulNarrativeRecord,
-    stats: &SoulNarrativeFragmentStats,
-) -> ReflectOutcome {
+fn outcome_current(c: &NarrativeCacheEntry, stats: &SoulNarrativeFragmentStats) -> ReflectOutcome {
     ReflectOutcome {
         state: ReflectState::Current,
         narrative: c.narrative.clone(),
@@ -310,8 +343,8 @@ fn fragment_stats(records: &[serde_json::Value]) -> SoulNarrativeFragmentStats {
     }
 }
 
-/// Dispatch the fragment stats (served fragments) and the cache-row lookup (the
-/// retained narrative table) to the bearer's scope.
+/// Dispatch the fragment stats (served fragments) and the cached narrative
+/// lookup to the bearer's scope.
 ///
 /// Read-only by contract: the cache read never persists a stats-only row, so a
 /// non-forced reflect performs zero DB writes (rows, cache rows and files) even
@@ -319,45 +352,17 @@ fn fragment_stats(records: &[serde_json::Value]) -> SoulNarrativeFragmentStats {
 /// cache is only ever persisted by the explicit write path
 /// (`bearer_persist_narrative` after a successful synthesis).
 async fn bearer_fragment_stats(
-    pool: &SqlitePool,
     memory: &MemoryAdapter,
     ctx: &MemoryPipelineCtx,
-) -> CoreResult<(
-    SoulNarrativeFragmentStats,
-    Option<nexus_local_db::SoulNarrativeRecord>,
-)> {
+) -> CoreResult<(SoulNarrativeFragmentStats, Option<NarrativeCacheEntry>)> {
     let records = bearer_fragment_records(memory, ctx).await?;
-    let cached = match ctx.bearer_ref() {
-        MemoryBearerRef::Creator(creator_id) => {
-            nexus_local_db::get_soul_narrative(pool, creator_id, ctx.scope())
-                .await
-                .map_err(map_local_db_error)?
-        }
-        MemoryBearerRef::Character {
-            owner_creator_id,
-            character_id,
-        } => {
-            let cached = nexus_local_db::get_character_soul_narrative(
-                pool,
-                owner_creator_id,
-                character_id,
-                ctx.scope(),
-            )
-            .await
-            .map_err(map_local_db_error)?;
-            cached.map(|c| nexus_local_db::SoulNarrativeRecord {
-                creator_id: character_id.to_string(),
-                world_id: c.actor_world_binding_id,
-                narrative: c.narrative,
-                generated_at: c.generated_at,
-                fragment_count_at_generation: c.fragment_count_at_generation,
-                max_fragment_created_at_at_generation: c.max_fragment_created_at_at_generation,
-                distinct_keyword_count_cache: c.distinct_keyword_count_cache,
-                stats_fingerprint: c.stats_fingerprint,
-                created_at: c.created_at,
-                updated_at: c.updated_at,
-            })
-        }
+    let key = MemoryAdapter::soul_narrative_scope_key(ctx.scope());
+    let cached = match memory.soul_narrative_document().await? {
+        Some((document, _)) => document
+            .get(&key)
+            .cloned()
+            .and_then(|entry| serde_json::from_value::<NarrativeCacheEntry>(entry).ok()),
+        None => None,
     };
     Ok((fragment_stats(&records), cached))
 }
@@ -394,60 +399,27 @@ async fn bearer_recent_fragment_signals(
         .collect())
 }
 
-/// Persist a synthesized narrative (with its stats cache) to the bearer's
-/// narrative cache table.
+/// Persist a synthesized narrative into the bearer's narrative profile
+/// document, keyed by the current scope.
 async fn bearer_persist_narrative(
-    pool: &SqlitePool,
+    memory: &MemoryAdapter,
     ctx: &MemoryPipelineCtx,
     narrative: &str,
     stats: &SoulNarrativeFragmentStats,
 ) -> CoreResult<()> {
-    let now = chrono::Utc::now().to_rfc3339();
-    let stats_fingerprint = nexus_local_db::build_stats_fingerprint(
-        stats.fragment_count,
-        stats.max_created_at.as_deref(),
-    );
-    match ctx.bearer_ref() {
-        MemoryBearerRef::Creator(creator_id) => {
-            let record = nexus_local_db::SoulNarrativeRecord {
-                creator_id: creator_id.to_string(),
-                world_id: ctx.scope().map(str::to_string),
-                narrative: Some(narrative.to_string()),
-                generated_at: Some(now.clone()),
-                fragment_count_at_generation: stats.fragment_count,
-                max_fragment_created_at_at_generation: stats.max_created_at.clone(),
-                distinct_keyword_count_cache: i64::try_from(stats.distinct_keyword_count)
-                    .unwrap_or(0),
-                stats_fingerprint: Some(stats_fingerprint),
-                created_at: now.clone(),
-                updated_at: now,
-            };
-            nexus_local_db::upsert_soul_narrative(pool, &record)
-                .await
-                .map_err(map_local_db_error)
-        }
-        MemoryBearerRef::Character {
-            owner_creator_id,
-            character_id,
-        } => {
-            let record = nexus_local_db::CharacterSoulNarrativeRecord {
-                character_id: character_id.to_string(),
-                actor_world_binding_id: ctx.scope().map(str::to_string),
-                narrative: Some(narrative.to_string()),
-                generated_at: Some(now.clone()),
-                fragment_count_at_generation: stats.fragment_count,
-                max_fragment_created_at_at_generation: stats.max_created_at.clone(),
-                distinct_keyword_count_cache: i64::try_from(stats.distinct_keyword_count)
-                    .unwrap_or(0),
-                stats_fingerprint: Some(stats_fingerprint),
-                created_at: now.clone(),
-                updated_at: now,
-            };
-            nexus_local_db::upsert_character_soul_narrative(pool, owner_creator_id, &record)
-                .await
-                .map_err(map_local_db_error)
-        }
-    }
+    let entry = NarrativeCacheEntry {
+        narrative: Some(narrative.to_string()),
+        generated_at: Some(chrono::Utc::now().to_rfc3339()),
+        fragment_count_at_generation: stats.fragment_count,
+        max_fragment_created_at_at_generation: stats.max_created_at.clone(),
+    };
+    let value = serde_json::to_value(&entry).map_err(wire_err)?;
+    let key = MemoryAdapter::soul_narrative_scope_key(ctx.scope());
+    memory
+        .update_soul_narrative_document(|document| {
+            document.insert(key.clone(), value.clone());
+        })
+        .await
 }
 
 fn build_soul_narrative_synthesis_input(
@@ -673,8 +645,8 @@ fn format_tom_belief_line(row: &crate::memory::CharacterTomBeliefRow) -> String 
 /// Returns an internal/`DATABASE_ERROR`/validation [`CoreError`] on any
 /// projection read failure other than a recognised absent-data condition.
 pub async fn load_character_mind_projection(
-    pool: &SqlitePool,
-    memory: Arc<MemoryProviderBinding>,
+    _pool: &SqlitePool,
+    memory: Arc<MindcoreMemoryPort>,
     principal: &Principal,
     owner_creator_id: &str,
     character_id: &str,
@@ -690,11 +662,10 @@ pub async fn load_character_mind_projection(
     })?;
 
     let read = MemoryAdapter::open(
-        pool.clone(),
         memory,
         principal,
-        legacy::character_subject_id(character_id),
-        legacy::CHARACTER_KIND_NS,
+        character_subject_id(character_id),
+        CHARACTER_KIND_NS,
         character_id,
     )
     .await?;
@@ -750,9 +721,9 @@ pub async fn load_character_mind_projection(
         )
         .collect();
 
-    let authored_kinds: Vec<String> = policy::NEXUS_MEMORY_KINDS
+    let authored_kinds: Vec<String> = NEXUS_MEMORY_KINDS
         .iter()
-        .map(|kind| policy::namespaced_record_kind(kind))
+        .map(|kind| namespaced_record_kind(kind))
         .collect();
     let authored_kind_refs: Vec<&str> = authored_kinds.iter().map(String::as_str).collect();
     let mut long_term_memories = read.family(selection, &authored_kind_refs).await?;
@@ -814,7 +785,7 @@ fn memory_document_line(record: &RetainedRecord) -> CoreResult<String> {
 /// Load bounded SOUL/Memory plus L1-then-L2 `ToM` for an admitted Character run.
 pub async fn load_character_mind_projection_with_tom(
     pool: &SqlitePool,
-    memory: Arc<MemoryProviderBinding>,
+    memory: Arc<MindcoreMemoryPort>,
     principal: &Principal,
     owner_creator_id: &str,
     character_id: &str,
@@ -861,13 +832,13 @@ pub async fn load_character_mind_projection_with_tom(
 /// principal-verified families around it. No admission is performed here —
 /// callers guarantee stored ownership exactly as before the migration.
 ///
-/// The reader holds the open's pinned [`MemoryProviderBinding`] (NXM-7, N3
-/// §5), so E6 reads the same `MemoryPort` and space the E4 memory family does;
-/// the pool remains only for the `ToM` family, which N2 does not reroute.
+/// The reader holds the open's pinned [`MindcoreMemoryPort`] (NXM-7, N3 §5),
+/// so E6 reads the same `MemoryPort` and space the E4 memory family does; the
+/// pool remains only for the `ToM` family, which N2 does not reroute.
 #[derive(Clone)]
 pub struct CoreCharacterMind {
     pool: SqlitePool,
-    memory: Arc<MemoryProviderBinding>,
+    memory: Arc<MindcoreMemoryPort>,
 }
 
 impl CoreCharacterMind {
@@ -875,7 +846,7 @@ impl CoreCharacterMind {
     /// provider binding (the provider-host composition and the test seam).
     #[cfg(any(feature = "provider-host", feature = "test-hooks"))]
     #[must_use]
-    pub(crate) const fn new(pool: SqlitePool, memory: Arc<MemoryProviderBinding>) -> Self {
+    pub(crate) const fn new(pool: SqlitePool, memory: Arc<MindcoreMemoryPort>) -> Self {
         Self { pool, memory }
     }
 
@@ -886,8 +857,8 @@ impl CoreCharacterMind {
     #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
     #[must_use]
-    pub fn local_for_test(pool: SqlitePool, memory: Arc<LocalMemoryProvider>) -> Self {
-        Self::new(pool, Arc::new(MemoryProviderBinding::pin_local(memory)))
+    pub const fn local_for_test(pool: SqlitePool, memory: Arc<MindcoreMemoryPort>) -> Self {
+        Self::new(pool, memory)
     }
 
     /// Bounded SOUL/Memory projection for one Character scope.
@@ -1060,7 +1031,7 @@ impl CoreService {
         };
         let memory = self.character_memory(principal, &character_id).await?;
         let outcome =
-            reflect_bearer_soul(pool, &memory, &ctx, request.force_regenerate, synthesizer).await?;
+            reflect_bearer_soul(&memory, &ctx, request.force_regenerate, synthesizer).await?;
         drop(ctx);
         character_reflect_wire(&character_id, &outcome)
     }
@@ -1102,14 +1073,8 @@ impl CoreService {
 
         let ctx = MemoryPipelineCtx::creator(principal.creator_id(), world_id);
         let memory = self.creator_memory(principal).await?;
-        let outcome = reflect_bearer_soul(
-            &self.inner.pool,
-            &memory,
-            &ctx,
-            request.force_regenerate,
-            synthesizer,
-        )
-        .await?;
+        let outcome =
+            reflect_bearer_soul(&memory, &ctx, request.force_regenerate, synthesizer).await?;
         drop(ctx);
         Ok(creator_reflect_wire(
             principal.creator_id().to_string(),

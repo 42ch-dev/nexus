@@ -14,7 +14,6 @@ members = [
     "crates/nexus-execution",
     "crates/nexus-home-layout",
     "crates/nexus-knowledge",
-    "crates/nexus-memory-provider",
     "crates/nexus-moment-context-assembly",
     "crates/nexus-narrative",
     "crates/nexus-orchestration",
@@ -323,6 +322,12 @@ spoke-operations = "0.20"
 # serde_jcs); uniffi now optional (nexus enables neither ffi nor bindgen-cli);
 # remote_adapter public API and CapabilityTokenProof/Claims byte-identical.
 spoke-connect = "0.20"
+# memory-mindcore-0.4 (D9): the four mindcore crates pinned to one release;
+# consumed only by `nexus-creator-memory`.
+mindcore-base = "0.4.0"
+mindcore-spi = "0.4.0"
+mindcore-sqlite = "0.4.0"
+mindcore-runtime = { version = "0.4.0", default-features = false, features = ["spoke"] }
 # V1.148 P3 N-C0: libp2p — identity/PeerId/Multiaddr types for the
 # `nexus42 connect` CLI (ed25519 keypair + protobuf key serialization only).
 # V1.195 P4: 0.56.0 → 0.57.0 — lockstep with spoke-connect 0.14.1 (see the

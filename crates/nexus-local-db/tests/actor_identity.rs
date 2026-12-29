@@ -1870,23 +1870,6 @@ async fn v1191_holder_lifecycle_referenced_character_delete_refuses_without_muta
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO character_soul_meta \
-         (character_id, file_path, schema_version, created_at, updated_at) \
-         VALUES (?, 'SOUL.md', 1, datetime('now'), datetime('now'))",
-    )
-    .bind(&character_id)
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert!(matches!(
-        delete_character(&pool, OWNER, &character_id)
-            .await
-            .unwrap_err(),
-        LocalDbError::ActorContractConflict {
-            code: ActorContractConflict::ActorInUse
-        }
-    ));
 
     assert!(matches!(
         delete_character(&pool, OTHER, &character_id)

@@ -46,7 +46,6 @@ pub async fn open_direct_core(config: &CliConfig) -> Result<CoreService> {
     CoreService::open(CoreOpenOptions {
         user_home,
         access: CoreAccess::DirectWriter,
-        memory: None,
     })
     .await
     .map_err(map_core_error)
@@ -75,7 +74,6 @@ pub async fn open_engine_owned_core(config: &CliConfig) -> Result<CoreService> {
     CoreService::open(CoreOpenOptions {
         user_home,
         access: CoreAccess::EngineOwner,
-        memory: None,
     })
     .await
     .map_err(map_core_error)
@@ -97,7 +95,6 @@ pub async fn open_read_only_core(config: &CliConfig) -> Result<CoreService> {
     CoreService::open(CoreOpenOptions {
         user_home,
         access: CoreAccess::ReadOnly,
-        memory: None,
     })
     .await
     .map_err(map_core_error)
@@ -314,62 +311,9 @@ pub fn map_core_error(err: CoreError) -> CliError {
             status: coded_status("invalid_input"),
             message,
         },
-        CoreError::MemoryProviderRefused {
-            code,
-            wire_code,
-            retry_class,
-            family,
-            conflict_code,
-        } => map_memory_provider_refusal(
-            &code,
-            wire_code.as_deref(),
-            &retry_class,
-            family,
-            conflict_code.as_deref(),
-        ),
         CoreError::Closing | CoreError::Interrupted => CliError::Other(err.to_string()),
         CoreError::Internal { category } => CliError::Other(category),
     }
-}
-
-/// Map a remote memory-provider refusal to the retained consumer envelope.
-///
-/// A proven definite conflict keeps the retained `version_mismatch` contract
-/// (409) with static text; every other refusal keeps its family status. The
-/// effective code, retry class and allowlisted peer wire code always come from
-/// the typed fields.
-fn map_memory_provider_refusal(
-    code: &str,
-    wire_code: Option<&str>,
-    retry_class: &str,
-    family: nexus_core::MemoryProviderRefusal,
-    conflict_code: Option<&str>,
-) -> CliError {
-    let wire = wire_code.map_or_default(|wire_code| format!(", wire code: {wire_code}"));
-    conflict_code.map_or_else(
-        || {
-            let status = match family {
-                nexus_core::MemoryProviderRefusal::NotFound => 404,
-                nexus_core::MemoryProviderRefusal::Forbidden => 403,
-                nexus_core::MemoryProviderRefusal::InvalidInput => 400,
-                nexus_core::MemoryProviderRefusal::Conflict => 409,
-                nexus_core::MemoryProviderRefusal::Unavailable => 503,
-            };
-            CliError::Api {
-                status,
-                message: format!(
-                    "[{code}] memory provider refused (retry_class: {retry_class}{wire})"
-                ),
-            }
-        },
-        |conflict_code| CliError::Api {
-            status: 409,
-            message: format!(
-                "[{conflict_code}] memory revision mismatch \
-                 (retry_class: {retry_class}{wire})"
-            ),
-        },
-    )
 }
 
 /// Map a coded refusal to the retained `[code] message` envelope at the status
@@ -823,7 +767,6 @@ mod direct_writer_lifetime {
         CoreService::open(CoreOpenOptions {
             user_home: user_home.to_path_buf(),
             access: CoreAccess::DirectWriter,
-            memory: None,
         })
         .await
         .expect("the direct writer opens on the seeded home")

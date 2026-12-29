@@ -36,8 +36,6 @@ async fn init_pool_convenience() {
     let table_names: Vec<&str> = tables.iter().map(|t| t.0.as_str()).collect();
     assert!(table_names.contains(&"workspace_meta"));
     assert!(table_names.contains(&"local_identities"));
-    assert!(table_names.contains(&"soul_meta"));
-    assert!(table_names.contains(&"memory_fragments"));
 
     let v = read_versions(&pool).await.unwrap();
     assert_eq!(v.db_schema_version, nexus_local_db::DB_SCHEMA_VERSION);

@@ -10,9 +10,8 @@ use nexus_contracts::{
     WorldKbGraphResponse, WorldKbPatchEntityRequest, WorldKbPatchEntityResponse,
 };
 use nexus_home_layout::active_context::{
-    read_active_creator_id, read_active_workspace_slug, read_memory_provider_config,
-    try_resolve_state_db_path, try_resolve_state_db_path_read_only, CliConfigSnapshot,
-    MemoryProviderConfig,
+    read_active_creator_id, read_active_workspace_slug, try_resolve_state_db_path,
+    try_resolve_state_db_path_read_only, CliConfigSnapshot,
 };
 use nexus_local_db::open_pool_read_only;
 use nexus_local_db::writer_protocol::{
@@ -23,12 +22,14 @@ use sqlx::SqlitePool;
 use crate::actor_fence::ActorFenceTable;
 use crate::changes::read_changes;
 use crate::error::{local_db_err, CoreError, CoreResult};
-use crate::memory_binding::MemoryProviderBinding;
-use crate::memory_provider_error::{provider_error_with_resource, PROVIDER_OPEN_RESOURCE};
-use crate::memory_selection::MemoryProviderSelection;
 use crate::principal::Principal;
 use crate::world_kb::{candidates, graph, patch};
-use nexus_memory_provider::LocalMemoryProvider;
+use nexus_creator_memory::mindcore::MindcoreMemoryPort;
+#[cfg(feature = "test-hooks")]
+use spoke_operations::MemoryPort;
+
+/// The resource a provider open names when it refuses.
+const PROVIDER_OPEN_RESOURCE: &str = "memory: provider-open";
 
 /// Refuse an open whose config-resolved database is not the caller's bound one.
 ///
@@ -67,8 +68,6 @@ pub enum CoreAccess {
 pub struct CoreOpenOptions {
     pub user_home: PathBuf,
     pub access: CoreAccess,
-    /// Open-only provider override (§2.2). `None` reads the on-disk table.
-    pub memory: Option<MemoryProviderSelection>,
 }
 
 pub struct CoreInner {
@@ -95,11 +94,11 @@ pub struct CoreInner {
     /// reported released.
     ///
     /// `None` only after a confirmed close gives the handle up (and until an
-    /// open stores it); every open pins one. A read-only open pins the
-    /// read-only binding, so a read-only core serves memory reads through it
-    /// while its write handlers refuse via [`Self::memory_writer_binding`]
-    /// (NXM-5 Task 2 fix round 1, finding F6).
-    memory: Mutex<Option<Arc<MemoryProviderBinding>>>,
+    /// open stores it); every open pins one. A read-only open pins a read-only
+    /// port, so a read-only core serves memory reads through it while its write
+    /// handlers refuse via [`Self::memory_writer_port`] (NXM-5 Task 2 fix
+    /// round 1, finding F6).
+    memory: Mutex<Option<Arc<MindcoreMemoryPort>>>,
     /// Active creator this service was opened against (open-scoped).
     pub(crate) nexus_home: PathBuf,
     creator_id: String,
@@ -206,95 +205,6 @@ pub struct CoreService {
     pub(crate) inner: Arc<CoreInner>,
 }
 
-/// The one disk snapshot of `[memory_provider]` an open takes.
-///
-/// It reads the document under the daemon-home config lock (I-000288): a
-/// read-modify-write in progress can no longer expose its truncated body as
-/// "no `[memory_provider]`", the implicit local default. The lock is held for
-/// this one read only, and reader admission does not change writer exclusion
-/// (read-modify-write lost-update safety stays with the writers).
-///
-/// Whole-document writers publish through
-/// [`nexus_home_layout::config_lock::publish_document`] — an atomic rename —
-/// so an admitted reader still always observes one complete version.
-///
-/// Lock acquisition and the protected read report through separate layers: a
-/// failed protected read propagates and is never retried outside the lock,
-/// where a concurrent in-place rewrite would be observable. The one justified
-/// unlocked read is the documented read-only home (I-000291), now proven
-/// rather than assumed (I-000336): a denied acquisition is classified by
-/// re-attempting the lock-file create once, and only the denied create with
-/// no existing lock file — the same directory-write authority every writer
-/// needs for its lock file, staging directory and rename — takes the
-/// uncoordinated read. In such a home no writer the coordination could
-/// exclude exists, and the read is whole-document by that permission
-/// boundary. Falling back there preserves I-000291: an
-/// already-provisioned read-only home still serves a no-override `ReadOnly`
-/// open instead of failing on the lock. Every other denial — an existing
-/// lock file another principal may hold, an ownership-token write this
-/// process could not complete, a home it cannot even create — establishes
-/// nothing about writers and fails closed with its own diagnostic, as does
-/// any non-denied acquisition failure (an unremovable stale lock after the
-/// steal deadline, an unwritable ownership token surfaced as a non-denied
-/// error kind).
-///
-/// # Errors
-///
-/// [`CoreError::Internal`] for a lock acquisition failure that is not the
-/// proven read-only-home denial (the diagnostic carries the failing
-/// classification) and for an unreadable document, and the mapped
-/// [`CoreError::InvalidInput`] of a stored remote reference that fails
-/// validation — a malformed table never degrades to local silently.
-fn selection_snapshot(nexus_home: &Path) -> CoreResult<MemoryProviderSelection> {
-    snapshot_with_lock(nexus_home, |home| {
-        let _lock = nexus_home_layout::config_lock::acquire(home)?;
-        Ok(read_provider_snapshot(home))
-    })
-}
-
-/// The snapshot with the daemon-home config lock acquired around its read.
-///
-/// `locked_read` reports the acquisition failure in its outer layer and the
-/// protected read's result in its inner one, so the two failure kinds stay
-/// distinguishable; injected in tests to fail each layer independently.
-fn snapshot_with_lock(
-    nexus_home: &Path,
-    locked_read: impl FnOnce(&Path) -> Result<CoreResult<Option<MemoryProviderConfig>>, std::io::Error>,
-) -> CoreResult<MemoryProviderSelection> {
-    let config = match locked_read(nexus_home) {
-        Ok(config) => config?,
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            match nexus_home_layout::config_lock::probe_authority(nexus_home) {
-                nexus_home_layout::config_lock::LockAuthority::ReadOnlyHome => {
-                    read_provider_snapshot(nexus_home)?
-                }
-                authority => {
-                    return Err(CoreError::Internal {
-                        category: format!(
-                            "config_lock: denied acquisition is not a proven read-only home \
-                             ({authority:?}): {error}"
-                        ),
-                    })
-                }
-            }
-        }
-        Err(error) => {
-            return Err(CoreError::Internal {
-                category: format!("config_lock: {error}"),
-            })
-        }
-    };
-    MemoryProviderSelection::from_config(config)
-}
-
-/// `read_memory_provider_config` mapped onto the core error carrier, shared by
-/// the locked and the read-only-home snapshot paths.
-fn read_provider_snapshot(nexus_home: &Path) -> CoreResult<Option<MemoryProviderConfig>> {
-    read_memory_provider_config(nexus_home).map_err(|error| CoreError::Internal {
-        category: format!("config_load: {error}"),
-    })
-}
-
 impl CoreService {
     /// Open a [`CoreService`] against the active workspace state DB under
     /// `options.user_home`.
@@ -336,79 +246,30 @@ impl CoreService {
         Self::open_impl(options, Some(expected)).await
     }
 
-    /// Resolve this open's provider selection and pin its binding (§2.2, §4.1).
-    ///
-    /// `Some(selection)` is an open-only override and NEVER reads the disk;
-    /// `None` reads the `[memory_provider]` table exactly once. The pinned
-    /// binding is never re-read or retargeted: changing the table affects only
-    /// a later open.
+    /// Construct this open's MindCore-backed memory port unconditionally.
     ///
     /// # Errors
     ///
-    /// [`CoreError::InvalidInput`] for a malformed selection,
-    /// [`CoreError::Internal`] for an unreadable provider table, the mapped
-    /// local-provider open error, and — for a remote selection — the real
-    /// signed Connect open under `memory-remote`, or the static
-    /// `memory_remote_disabled` refusal when that feature is off. Neither
-    /// branch ever falls back to the local provider.
-    async fn pin_memory_provider(
+    /// [`CoreError::Internal`] for the mapped port-open error.
+    async fn open_memory_port(
         options: &CoreOpenOptions,
-        nexus_home: &Path,
+        pool: SqlitePool,
         creator_id: &str,
         workspace_slug: &str,
-    ) -> CoreResult<Arc<MemoryProviderBinding>> {
-        let selection = if let Some(selection) = &options.memory {
-            selection.clone()
-        } else {
-            selection_snapshot(nexus_home)?
-        };
-        selection.validate()?;
-        match selection {
-            MemoryProviderSelection::Local => {
-                let user_home = options.user_home.clone();
-                let provider = match options.access {
-                    CoreAccess::ReadOnly => {
-                        LocalMemoryProvider::open_read_only(user_home, creator_id, workspace_slug)
-                            .await
-                            .map_err(|error| {
-                                provider_error_with_resource(error, PROVIDER_OPEN_RESOURCE)
-                            })?
-                    }
-                    CoreAccess::DirectWriter | CoreAccess::EngineOwner => {
-                        LocalMemoryProvider::open(user_home, creator_id, workspace_slug)
-                            .await
-                            .map_err(|error| {
-                                provider_error_with_resource(error, PROVIDER_OPEN_RESOURCE)
-                            })?
-                    }
-                };
-                Ok(Arc::new(MemoryProviderBinding::pin_local(Arc::new(
-                    provider,
-                ))))
-            }
-            MemoryProviderSelection::Remote(selection) => {
-                #[cfg(feature = "memory-remote")]
-                {
-                    Ok(Arc::new(
-                        crate::memory_remote::open_remote_binding(
-                            &options.user_home,
-                            &selection,
-                            options.access,
-                        )
-                        .await?,
-                    ))
-                }
-                #[cfg(not(feature = "memory-remote"))]
-                {
-                    drop(selection);
-                    Err(CoreError::Coded {
-                        code: "memory_remote_disabled".to_string(),
-                        message: "remote memory provider support is not enabled in this build"
-                            .to_string(),
-                    })
-                }
-            }
-        }
+    ) -> CoreResult<Arc<MindcoreMemoryPort>> {
+        let file_root = nexus_home_layout::operational_workspace_dir(
+            &options.user_home,
+            creator_id,
+            workspace_slug,
+        )
+        .join(nexus_creator_memory::journal::FILES_DIR);
+        let writable = !matches!(options.access, CoreAccess::ReadOnly);
+        let port = MindcoreMemoryPort::open(pool, creator_id, file_root, writable)
+            .await
+            .map_err(|error| CoreError::Internal {
+                category: format!("{PROVIDER_OPEN_RESOURCE}: {error}"),
+            })?;
+        Ok(Arc::new(port))
     }
 
     /// Open the pool and, for a writer access level, the admission it owns.
@@ -504,16 +365,20 @@ impl CoreService {
 
         let (pool, guarded) = Self::open_admissions(&db_path, &creator_id, options.access).await?;
 
-        let memory =
-            match Self::pin_memory_provider(&options, &nexus_home, &creator_id, &workspace_slug)
-                .await
-            {
-                Ok(binding) => Some(binding),
-                Err(error) => {
-                    Self::release_failed_open(pool, guarded).await;
-                    return Err(error);
-                }
-            };
+        let memory = match Self::open_memory_port(
+            &options,
+            pool.clone(),
+            &creator_id,
+            &workspace_slug,
+        )
+        .await
+        {
+            Ok(port) => Some(port),
+            Err(error) => {
+                Self::release_failed_open(pool, guarded).await;
+                return Err(error);
+            }
+        };
 
         Ok(Self {
             inner: Arc::new(CoreInner {
@@ -569,25 +434,24 @@ impl CoreService {
     /// handlers use). Compiled out of a production build.
     ///
     /// # Errors
-    /// [`CoreError::Closing`] after a close began, or an internal refusal when
-    /// the pinned binding is not local.
+    /// [`CoreError::Closing`] after a close began.
     #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
-    pub fn memory_provider_for_test(&self) -> CoreResult<Arc<LocalMemoryProvider>> {
-        let binding = self.memory_binding()?;
-        Ok(Arc::clone(binding.local()?))
+    pub fn memory_port_for_test(&self) -> CoreResult<Arc<dyn MemoryPort + Send + Sync>> {
+        let port: Arc<dyn MemoryPort + Send + Sync> = self.memory_port()?;
+        Ok(port)
     }
 
-    /// The provider authority this open pinned for the memory family.
+    /// The MindCore-backed memory port this open pinned for the memory family.
     ///
     /// The handle is shared, not copied: every E4 handler runs against the one
-    /// binding (and therefore the one provider and guarded pool) this open
+    /// port (and therefore the one provider and guarded pool) this open
     /// admitted, and a close that already gave it up refuses here instead of
     /// serving a released service.
     ///
     /// # Errors
     /// [`CoreError::Closing`] after a close began.
-    pub(crate) fn memory_binding(&self) -> CoreResult<Arc<MemoryProviderBinding>> {
+    pub(crate) fn memory_port(&self) -> CoreResult<Arc<MindcoreMemoryPort>> {
         self.ensure_open()?;
         self.inner
             .memory
@@ -597,8 +461,8 @@ impl CoreService {
             .ok_or(CoreError::Closing)
     }
 
-    /// The binding a memory **write** handler must use (NXM-5 Task 2 fix round
-    /// 1, finding F6).
+    /// The port a memory **write** handler must use (NXM-5 Task 2 fix round 1,
+    /// finding F6).
     ///
     /// A read-only core serves reads, not writes: a dismissal attempted through
     /// it keeps its typed refusal instead of reaching a write on a read-only
@@ -607,13 +471,13 @@ impl CoreService {
     /// # Errors
     /// [`CoreError::Closing`] after a close began, and [`CoreError::Forbidden`]
     /// under read-only core access.
-    pub(crate) fn memory_writer_binding(&self) -> CoreResult<Arc<MemoryProviderBinding>> {
+    pub(crate) fn memory_writer_port(&self) -> CoreResult<Arc<MindcoreMemoryPort>> {
         if self.inner.access == CoreAccess::ReadOnly {
             return Err(CoreError::Forbidden {
                 resource: "memory: read-only core access".to_string(),
             });
         }
-        self.memory_binding()
+        self.memory_port()
     }
 
     #[must_use]
@@ -949,15 +813,13 @@ async fn close_drain(inner: Arc<CoreInner>) {
     if let Some(handle) = &execution_handle {
         handle.shutdown().await;
     }
-    let binding = inner
-        .memory
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
-    if let Some(binding) = &binding {
-        binding.close().await;
-    }
-    drop(binding);
+    drop(
+        inner
+            .memory
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(),
+    );
     inner.pool.close().await;
     let guarded = inner
         .guarded
@@ -1004,453 +866,5 @@ const fn interrupted_close_report() -> CoreCloseReport {
         cleanup_confirmed: false,
         pending_operations: Vec::new(),
         reason: None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::memory_selection::RemoteMemoryProviderSelection;
-
-    /// A valid stored remote selection: the only selection an empty document
-    /// cannot be confused with, because the layout reads "no table" as local.
-    fn remote_selection() -> MemoryProviderSelection {
-        MemoryProviderSelection::Remote(RemoteMemoryProviderSelection {
-            space_id: "spc_writer_race".to_string(),
-            credential_id: "cred_writer_race".to_string(),
-            connect_endpoint: "ws://127.0.0.1:7519/spoke".to_string(),
-            remote_pubkey_hex: "11".repeat(32),
-            allowlist: vec!["peer_writer_race".to_string()],
-        })
-    }
-
-    /// The exact document the home writer produces for that selection.
-    fn config_document(selection: &MemoryProviderSelection) -> String {
-        let mut table = toml::Table::new();
-        table.insert(
-            "memory_provider".to_string(),
-            toml::Value::try_from(selection.to_config()).expect("provider table"),
-        );
-        toml::to_string(&table).expect("config document")
-    }
-
-    /// The lock-point observation: the same exclusive create
-    /// `config_lock::acquire` makes, so an `AlreadyExists` proves a writer holds
-    /// the daemon-home lock *now* rather than that the reader was about to look.
-    /// The home is a fresh temporary directory, so that writer is this test's.
-    ///
-    /// # Errors
-    ///
-    /// The I/O error that kept the exclusive create from running, and
-    /// [`std::io::ErrorKind::Other`] when the lock was free — the observation
-    /// that never happened.
-    fn probe_held_config_lock(nexus_home: &Path) -> std::io::Result<()> {
-        let path = nexus_home.join("config.toml.lock");
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        match options.open(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-            Err(error) => Err(error),
-            // The lock was free: drop the would-be lock this probe created so a
-            // later acquisition in the same home does not wait out its stale
-            // threshold, and report the observation that did not happen.
-            Ok(_) => {
-                let _ = std::fs::remove_file(&path);
-                Err(std::io::Error::other(
-                    "the config lock was free: the reader never hit the writer's held lock",
-                ))
-            }
-        }
-    }
-
-    /// Restores a sealed directory's mode so the temporary parent can be
-    /// removed after a permission test.
-    #[cfg(unix)]
-    struct Restore(std::path::PathBuf);
-
-    #[cfg(unix)]
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            use std::os::unix::fs::PermissionsExt as _;
-
-            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
-        }
-    }
-
-    /// The snapshot reads the whole stored document, so a disk-selected remote
-    /// provider is not replaced by the implicit local default.
-    #[test]
-    fn the_snapshot_reads_the_whole_stored_selection() {
-        let home = tempfile::tempdir().expect("home");
-        std::fs::write(
-            home.path().join("config.toml"),
-            config_document(&remote_selection()),
-        )
-        .expect("config");
-
-        assert_eq!(
-            selection_snapshot(home.path()).expect("the stored selection is readable"),
-            remote_selection()
-        );
-    }
-
-    /// A table that does not match the layout fails the snapshot instead of
-    /// reading as "no table" (the implicit local default).
-    #[test]
-    fn a_malformed_provider_table_is_refused_not_read_as_local() {
-        let home = tempfile::tempdir().expect("home");
-        std::fs::write(
-            home.path().join("config.toml"),
-            "[memory_provider]\nkind = \"remote\"\nspace_id = 5\n",
-        )
-        .expect("config");
-
-        let error = selection_snapshot(home.path()).expect_err("refused");
-        assert!(
-            matches!(error, CoreError::Internal { .. }),
-            "the malformed table is refused, not read as local: {error:?}"
-        );
-    }
-
-    /// I-000288: while a config writer holds the lock mid-rewrite — the
-    /// in-place truncation an older binary could still publish — the snapshot
-    /// joins the writers' lock and never observes the truncated body. The
-    /// window is real and observable: the document on disk is empty while the
-    /// lock is held, and a reader that skipped the lock would read exactly
-    /// that empty body as the implicit local default.
-    ///
-    /// The window is proven, not guessed: the reader takes the same exclusive
-    /// create the snapshot's acquisition takes, signals only once that attempt
-    /// reports the lock held, and the writer closes the window only after a
-    /// bounded wait shows that reader is still unfinished. A reader that never
-    /// hit the held lock, or that finished or died inside the wait, fails the
-    /// test by name instead of passing on a reader released after the rewrite.
-    #[test]
-    fn the_snapshot_never_reads_a_writer_in_progress_rewrite_as_local() {
-        /// Only a stuck thread trips this one.
-        const SIGNAL_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
-        /// A reader that reached the lock while it is held stays unfinished at
-        /// least this long.
-        const BLOCKED_WINDOW: std::time::Duration = std::time::Duration::from_millis(300);
-
-        let home = tempfile::tempdir().expect("home");
-        let home_path = home.path().to_path_buf();
-        let path = home_path.join("config.toml");
-        let document = config_document(&remote_selection());
-        std::fs::write(&path, &document).expect("seed config");
-
-        let (truncated, truncated_rx) = std::sync::mpsc::channel();
-        let (reader_at_lock, reader_at_lock_rx) = std::sync::mpsc::channel();
-        let (reader_finished, reader_finished_rx) = std::sync::mpsc::channel();
-        let writer_document = document;
-        let writer_path = path.clone();
-        let writer_home = home_path.clone();
-        let writer = std::thread::spawn(move || {
-            let lock = nexus_home_layout::config_lock::acquire(&writer_home).expect("writer lock");
-            std::fs::write(&writer_path, "").expect("truncate under the lock");
-            truncated.send(()).expect("signal the truncated window");
-            reader_at_lock_rx
-                .recv_timeout(SIGNAL_WINDOW)
-                .expect("the reader reaches the lock point inside the truncated window");
-            assert!(
-                matches!(
-                    reader_finished_rx.recv_timeout(BLOCKED_WINDOW),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                ),
-                "the truncated window was not observed: the reader finished or died before the \
-                 rewrite was released"
-            );
-            std::fs::write(&writer_path, writer_document).expect("rewrite the whole document");
-            drop(lock);
-        });
-
-        truncated_rx
-            .recv_timeout(SIGNAL_WINDOW)
-            .expect("the truncated window is live");
-        assert_eq!(
-            std::fs::read_to_string(&path).expect("window document"),
-            "",
-            "the truncated rewrite is really on disk"
-        );
-
-        let reader_path = home_path;
-        let reader = std::thread::spawn(move || {
-            probe_held_config_lock(&reader_path)
-                .expect("the reader hits the writer's held config lock before it reads");
-            reader_at_lock.send(()).expect("signal the lock point");
-            let snapshot = selection_snapshot(&reader_path);
-            // The writer listens only while the window is open, so a signal
-            // sent after it released has no receiver left.
-            let _ = reader_finished.send(());
-            snapshot
-        });
-        writer.join().expect("writer thread");
-
-        assert_eq!(
-            reader
-                .join()
-                .expect("reader thread")
-                .expect("the snapshot waits out the rewrite"),
-            remote_selection(),
-            "the snapshot reads the whole document, never the truncated window"
-        );
-    }
-
-    /// A failed protected read propagates and is never retried outside the
-    /// lock: the home holds a complete valid document, so any unlocked retry
-    /// would succeed and the error below would not surface. The layers are
-    /// injected because the real acquisition seams (the ownership-token
-    /// failure hook) live behind the home-layout crate's own `cfg(test)` build.
-    #[test]
-    fn a_failed_protected_read_is_never_retried_unlocked() {
-        let home = tempfile::tempdir().expect("home");
-        std::fs::write(
-            home.path().join("config.toml"),
-            config_document(&remote_selection()),
-        )
-        .expect("config");
-
-        let reads = std::cell::Cell::new(0u8);
-        let error = snapshot_with_lock(home.path(), |_| {
-            reads.set(reads.get() + 1);
-            Ok(Err(CoreError::Internal {
-                category: "config_load: injected read failure".to_string(),
-            }))
-        })
-        .expect_err("the failed protected read propagates");
-
-        let CoreError::Internal { category } = &error else {
-            panic!("unexpected error shape: {error:?}");
-        };
-        assert_eq!(
-            category, "config_load: injected read failure",
-            "the protected read's own error propagates unchanged: {error:?}"
-        );
-        assert_eq!(reads.get(), 1, "the read ran once, under the lock");
-    }
-
-    /// An acquisition failure that is not a denied lock-file write — the shape
-    /// the stale-lock steal deadline and the ownership-token failure surface
-    /// through — proves nothing about writer absence and fails closed instead
-    /// of falling back to the uncoordinated read (which would read the valid
-    /// document below as a successful snapshot).
-    #[test]
-    fn a_non_permission_lock_failure_fails_closed() {
-        let home = tempfile::tempdir().expect("home");
-        std::fs::write(
-            home.path().join("config.toml"),
-            config_document(&remote_selection()),
-        )
-        .expect("config");
-
-        let error = snapshot_with_lock(home.path(), |_| {
-            Err(std::io::Error::other("injected acquisition failure"))
-        })
-        .expect_err("the acquisition failure propagates");
-
-        let CoreError::Internal { category } = &error else {
-            panic!("unexpected error shape: {error:?}");
-        };
-        assert!(
-            category.starts_with("config_lock: "),
-            "the acquisition failure is the config_lock carrier, not an unlocked read: {error:?}"
-        );
-    }
-
-    /// The proven read-only-home fallback survives the classification: a
-    /// denied lock-file create in a home with no directory-write authority
-    /// (the probe's re-attempt is denied the same way) is the one acquisition
-    /// failure that reads the document without coordination. The end-to-end
-    /// acceptance is `tests/readonly_config_open.rs`; this pins the split
-    /// layer itself.
-    #[cfg(unix)]
-    #[test]
-    fn a_proven_read_only_home_still_falls_back_to_the_unlocked_read() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let home = tempfile::tempdir().expect("home");
-        std::fs::write(
-            home.path().join("config.toml"),
-            config_document(&remote_selection()),
-        )
-        .expect("config");
-        std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o555))
-            .expect("seal the nexus home");
-
-        let selection = snapshot_with_lock(home.path(), |_| {
-            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-        })
-        .expect("the proven read-only home falls back to the uncoordinated read");
-
-        assert_eq!(selection, remote_selection());
-    }
-
-    /// I-000336 negative: an existing lock file stands in the way of the
-    /// denied acquisition, and another principal may hold the writer lock —
-    /// the probe sees the file and the snapshot must refuse instead of
-    /// producing an unlocked successful read of the valid document below.
-    #[test]
-    fn an_existing_lock_file_denies_the_read_only_home_fallback() {
-        let home = tempfile::tempdir().expect("home");
-        std::fs::write(
-            home.path().join("config.toml"),
-            config_document(&remote_selection()),
-        )
-        .expect("config");
-        std::fs::write(home.path().join("config.toml.lock"), "held").expect("existing lock");
-
-        let error = snapshot_with_lock(home.path(), |_| {
-            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-        })
-        .expect_err("an existing lock file must not produce an unlocked snapshot");
-
-        let CoreError::Internal { category } = &error else {
-            panic!("unexpected error shape: {error:?}");
-        };
-        assert!(
-            category.starts_with("config_lock: denied acquisition"),
-            "the refusal names the unproven classification: {error:?}"
-        );
-    }
-
-    /// I-000336 fixup negative (QC1-W1): a denied create whose independent
-    /// stat is itself denied proves nothing — the lock entry's existence
-    /// cannot be ruled out, so the snapshot refuses instead of reading
-    /// unlocked. Stripping the directory's search bit denies both the
-    /// lock-file create and the separate stat with one real policy: the
-    /// ambiguous shape that must never admit the unlocked read.
-    #[cfg(unix)]
-    #[test]
-    fn an_unstatable_home_denied_acquisition_fails_closed() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let home = tempfile::tempdir().expect("home");
-        std::fs::write(
-            home.path().join("config.toml"),
-            config_document(&remote_selection()),
-        )
-        .expect("config");
-        std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o444))
-            .expect("strip the search bit");
-        let _restore = Restore(home.path().to_path_buf());
-
-        let error = snapshot_with_lock(home.path(), |_| {
-            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-        })
-        .expect_err("an unstatable home is not a proven read-only home");
-
-        let CoreError::Internal { category } = &error else {
-            panic!("unexpected error shape: {error:?}");
-        };
-        assert!(
-            category.contains("Unproven") && category.starts_with("config_lock: "),
-            "the refusal names the unproven classification: {error:?}"
-        );
-    }
-
-    /// Real-EACCES counterpart of the injected denials: a mode-000 directory
-    /// under a writable temporary parent denies both the lock-file create and
-    /// the probe's independent stat through the filesystem, so the snapshot's
-    /// classification branch sees a genuine `PermissionDenied` instead of a
-    /// fabricated one. The classification is `Unproven` — nothing about
-    /// writers was established — so the snapshot must refuse. Relaxing the
-    /// split to fall back for any authority still fails this case, but only
-    /// through the category assertion: the unlocked read is itself denied by
-    /// the same mode, so `expect_err` alone also passes on the fallback's
-    /// `config_load:` error.
-    ///
-    /// Unix-only, skipped (with the reason on stderr) on root or
-    /// privileged-container runners where mode 000 denies nothing, and on a
-    /// host whose policy denies only one of the two probes — the real-chmod
-    /// precedent in `owner::capabilities`.
-    #[cfg(unix)]
-    #[test]
-    fn a_real_permission_denied_home_fails_closed() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let writable_home = tempfile::tempdir().expect("writable home");
-        let sealed = writable_home.path().join("sealed-home");
-        std::fs::create_dir(&sealed).expect("sealed home");
-        std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000))
-            .expect("seal the home");
-        let _restore = Restore(sealed.clone());
-
-        // `Unproven` needs BOTH denials: the lock-file create and the probe's
-        // independent `symlink_metadata` of the lock entry. Root and
-        // privileged containers ignore mode 000, and a path-specific policy
-        // can deny one probe but not the other — either way the case is not
-        // the shape this test names, so skip with the probe results instead
-        // of failing on the wrong reason.
-        let create_denied = matches!(
-            std::fs::File::create(sealed.join("probe"))
-                .as_ref()
-                .map_err(std::io::Error::kind),
-            Err(std::io::ErrorKind::PermissionDenied)
-        );
-        let stat_denied = matches!(
-            std::fs::symlink_metadata(sealed.join("config.toml.lock"))
-                .as_ref()
-                .map_err(std::io::Error::kind),
-            Err(std::io::ErrorKind::PermissionDenied)
-        );
-        if !(create_denied && stat_denied) {
-            eprintln!(
-                "skipping real permission-denial assertion: mode 000 does not deny both \
-                 probes on this runner (create denied: {create_denied}, \
-                 symlink_metadata denied: {stat_denied}); root or privileged container, \
-                 or a policy that denies only one of the two"
-            );
-            return;
-        }
-
-        let error = selection_snapshot(&sealed)
-            .expect_err("a real denied home is not a proven read-only home");
-
-        let CoreError::Internal { category } = &error else {
-            panic!("unexpected error shape: {error:?}");
-        };
-        assert!(
-            category.starts_with("config_lock: denied acquisition")
-                && category.contains("Unproven"),
-            "the real denial is classified as config_lock, not attempted as an unlocked \
-             read; the fallback's own read is denied too, so expect_err alone would not \
-             catch it: {error:?}"
-        );
-    }
-
-    /// I-000336 negative: in a home this process CAN create the lock file in,
-    /// a denied acquisition was not a write-authority boundary (an
-    /// ownership-token write, not a read-only home) — writers may exist, so
-    /// the snapshot fails closed instead of reading unlocked.
-    #[test]
-    fn a_denied_acquisition_with_lock_write_authority_fails_closed() {
-        let home = tempfile::tempdir().expect("home");
-        std::fs::write(
-            home.path().join("config.toml"),
-            config_document(&remote_selection()),
-        )
-        .expect("config");
-
-        let error = snapshot_with_lock(home.path(), |_| {
-            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-        })
-        .expect_err("a writable home is not a proven read-only home");
-
-        let CoreError::Internal { category } = &error else {
-            panic!("unexpected error shape: {error:?}");
-        };
-        assert!(
-            category.starts_with("config_lock: denied acquisition"),
-            "the refusal names the unproven classification: {error:?}"
-        );
-        assert!(
-            !home.path().join("config.toml.lock").exists(),
-            "the probe leaves no lock file behind"
-        );
     }
 }

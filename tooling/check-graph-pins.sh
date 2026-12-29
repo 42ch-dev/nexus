@@ -497,12 +497,7 @@ if [[ "$COHORT" == "domain" ]]; then
   assert_graph_nonempty nexus-core "--no-default-features"
   # `domain` selects no feature: core's own resolved set stays empty.
   assert_features nexus-core "--no-default-features" nexus-core ""
-  assert_exactly_one nexus-core "--no-default-features" nexus-memory-provider
-  assert_features nexus-core "--no-default-features" nexus-memory-provider "default"
   assert_exactly_one nexus-core "--no-default-features" spoke-operations
-  # The provider's own forwarding edge is what carries `MemoryPort` into the
-  # domain graph; pin it separately from core's direct spoke-operations edge.
-  assert_exactly_one nexus-memory-provider "--no-default-features" spoke-operations
 
   # Engine, durable store, Host, WASM and Connect planes: one shared list.
   assert_core_plane_absent nexus-core "--no-default-features"
@@ -562,8 +557,6 @@ if [[ "$COHORT" == "catalog" ]]; then
   # Core's own resolved set stays the empty default.
   assert_features nexus-core "" nexus-core "default"
   # Positive authority + storage.
-  assert_exactly_one nexus-core "" nexus-memory-provider
-  assert_features nexus-core "" nexus-memory-provider "default"
   assert_exactly_one nexus-core "" spoke-operations
   # The adapter is a normal edge of the domain, but featureless: the compute
   # half (`compute` → the WASM host) is what this pin keeps out.
@@ -762,7 +755,6 @@ if [[ "$COHORT" == "connect" ]]; then
   # (2) Product: retained domain/storage/transport/compute.
   assert_graph_nonempty nexus42 "$CONNECT_PRODUCT"
   assert_exactly_one nexus42 "$CONNECT_PRODUCT" nexus-core
-  assert_exactly_one nexus42 "$CONNECT_PRODUCT" nexus-memory-provider
   assert_exactly_one nexus42 "$CONNECT_PRODUCT" nexus-local-db
   assert_exactly_one nexus42 "$CONNECT_PRODUCT" spoke-operations
   assert_exactly_one nexus42 "$CONNECT_PRODUCT" nexus-connect
@@ -900,21 +892,6 @@ assert_empty nexus-connect "--no-default-features" nexus-orchestration
 # unfeatured graph names no core, so an edge reaching this pin means the
 # extraction direction reversed.
 assert_empty nexus-execution "--no-default-features" nexus-core
-
-# --- nexus-memory-provider default graph -----------------------------------
-# v1.245: the extracted in-process memory provider must not depend back on the
-# crate that opens it, nor on the orchestration layer. The edge runs
-# `nexus-core → nexus-memory-provider` only.
-#
-# The forward half is the opposite shape from `nexus-execution`'s: the provider
-# is NOT optional (`service.rs` pins it on every core open, and `lib.rs`
-# declared the module ungated before the move), so "absent from core's default
-# graph" is false by construction here. What this pin asserts instead is that
-# the default graph resolves it exactly once — no version split between the
-# worked edge and the dev-time self-reference.
-assert_empty nexus-memory-provider "--no-default-features" nexus-core
-assert_empty nexus-memory-provider "--no-default-features" nexus-orchestration
-assert_exactly_one nexus-core "--no-default-features" nexus-memory-provider
 
 # --- native/TS host (nexus-core-node) ---------------------------------------
 

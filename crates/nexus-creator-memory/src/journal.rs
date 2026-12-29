@@ -1,13 +1,13 @@
-//! Durable intent journal and staged-file publish for the provider's
-//! cross-store writes (spoke-memory adoption plan §5.2, D-10, C-113).
+//! Durable intent journal and staged-file publish for memory file effects
+//! (spoke-memory adoption plan §5.2, D-10, C-113).
 //!
 //! SQLite cannot make a markdown write atomic with a row write, so the
-//! provider never claims file+SQL atomicity. Instead:
+//! publisher never claims file+SQL atomicity. Instead:
 //!
 //! 1. **Intent first.** Every mutating content operation that produces a file
 //!    effect commits a [`FileEffect`] list — target, exact bytes, content
-//!    digest and the digest of the projection it replaces — into
-//!    `memory_journal` in the SAME guarded transaction as its rows and
+//!    digest and the digest of the projection it replaces — into the durable
+//!    memory journal in the SAME guarded transaction as its rows and
 //!    receipt. That commit is the point of no return.
 //! 2. **Staged publish.** The bytes land in a hidden staged file
 //!    (`.<name>.<receipt_id>.staged`, dot-prefixed so no reader lists it),
@@ -37,11 +37,12 @@
 //!    reused — this intent's own or its recorded predecessor is obsolete and
 //!    dropped, anything else is preserved and the attempt refuses rather than
 //!    replacing it.
-//! 4. **Bounded recovery.** A reopen settles every unsettled entry of its
-//!    space ([`RECOVERY_BOUND`] entries per pass, rotating across passes so a
-//!    persistently conflicting head cannot starve the tail): a staged file
-//!    matching the intent digest is published, a scratch left by an interrupted
-//!    displacement holding that content completes the intent, a
+//! 4. **Bounded recovery.** A writable open — and the next operation after a
+//!    failed publication or settlement — settles unsettled entries of its space
+//!    ([`RECOVERY_BOUND`] entries per pass, rotating a durable cursor across
+//!    passes so a persistently failing head cannot starve the tail): a staged
+//!    file matching the intent digest is published, a scratch left by an
+//!    interrupted displacement holding that content completes the intent, a
 //!    missing/mismatched staged file is regenerated from the journaled bytes,
 //!    and an unsafe path, an I/O failure or a target holding content this
 //!    intent never produced quarantines it. An obsolete scratch (the intent's
@@ -49,28 +50,30 @@
 //!    settles, so a superseded or deleted body is never left on disk in a
 //!    hidden file; a cleanup that fails keeps the entry unsettled until a later
 //!    pass actually removes it. Objects of a subject with an unsettled entry
-//!    stay out of recall/list/get until it is resolved; a quarantined entry —
-//!    and one a bounded pass left behind, which is marked `deferred` — answers
-//!    the terminal `INTERNAL_ERROR` on that subject instead of serving
-//!    half-committed content.
+//!    stay out of recall/list/get until it is resolved; a quarantined entry
+//!    answers the terminal `INTERNAL_ERROR` on that subject instead of serving
+//!    half-committed content, and recovery records a non-quarantining failure
+//!    as `deferred` so a later pass retries it.
 //!
 //! # Who serializes the file effects, and in what order
 //!
 //! Every step above is serialized across **processes** by [`PublishFlock`]: one
-//! exclusive `flock` on `<file root>/.memory-publish.lock`, held by the whole
-//! predecessor-settlement → stage → publish → settle section. Without it the
+//! exclusive `flock` on `<file root>/.memory-publish.lock`, held across the
+//! whole stage → publish section of one publication (and across one recovery
+//! pass's target settlements). The guarded database transaction that settles
+//! the intent runs after the lease is released; the journal's pending state
+//! withholds the subject until that settlement commits. Without the flock the
 //! displacement is only ordered within one process: a second provider process
 //! could replace the target between the no-clobber link and the unlink that
 //! follows it, and the unlink would then delete bytes this intent never
 //! produced — the predecessor it displaced still sitting in the scratch.
 //!
-//! Publications of one workspace **in this process** additionally serialize on
-//! the store's workspace gate, and that gate is taken **first**. The one lock
-//! order is **gate → flock → transaction**: no path takes a write transaction
-//! before the pair, and the flock wait happens inside the gate, so at most one
-//! publication per workspace ever occupies a blocking worker waiting for the
-//! flock — a crowd of same-process waiters queues on the async gate instead of
-//! filling the pool the lock holder needs for its own file work.
+//! Publications of one workspace **in this process** serialize on the store's
+//! workspace gate, and that gate is taken **before** the flock; the flock wait
+//! happens inside the gate, so at most one publication per workspace ever
+//! occupies a blocking worker waiting for the flock — a crowd of same-process
+//! waiters queues on the async gate instead of filling the pool the lock holder
+//! needs for its own file work.
 //!
 //! The gate belongs to the blocking task that runs the wait, not to the awaiting
 //! future ([`PublishFlock::acquire`] takes the locked gate by value): a cancelled
@@ -99,58 +102,65 @@
 //! still be deleted with that name.
 //!
 //! A quarantined intent keeps its journaled payload: the projection it owes is
-//! still recoverable, so an operator who resolves the target lets a later pass
-//! re-drive the same intent (`quarantined` → `applied`). Its receipt records
-//! the failure terminally rather than reporting an outcome that never settles.
+//! still recoverable, so an operator who resolves the target resets its journal
+//! state to `pending` and a later pass re-drives the same intent
+//! (`quarantined` → `applied`). Recovery skips quarantined rows; its receipt
+//! records the failure terminally rather than reporting an outcome that never
+//! settles.
 //!
 //! The target is never overwritten blindly. [`FileEffect::prior`] carries the
-//! digest of the provider's own previous projection of the same row, so
+//! digest of the publisher's own previous projection of the same row, so
 //! publishing a committed new version over its legitimate predecessor is
 //! distinguishable from clobbering bytes a foreign writer left there; anything
 //! unrecognized is quarantined and left untouched.
 //!
-//! File effects are the provider's own markdown projection of its
-//! provider-owned content (`records/<record_id>.md`,
-//! `candidates/<candidate_id>.md`, `profiles/<digest>.md`) under the
-//! workspace's `memory-store/` directory. They never touch the legacy bearer
-//! layout (`SOUL.md`, `memory/long-term/*.md`), which D11/Global Constraints
-//! keep byte-identical, and they are the artifact N4 transfer tooling stages.
+//! File effects are markdown projections of memory content
+//! (`records/<record_id>.md`, `candidates/<candidate_id>.md`,
+//! `profiles/<digest>.md`) under the workspace's `memory-store/` directory.
+//! They never touch the legacy bearer layout (`SOUL.md`,
+//! `memory/long-term/*.md`), which D11/Global Constraints keep byte-identical,
+//! and they are the artifact N4 transfer tooling stages.
 //!
-//! The digest is the provider's standard `jcs_sha256_hex` over the rendered
-//! markdown as a JSON string — the same helper the candidate `content_digest`
-//! uses — so journal, publish and recovery all compare one computation.
+//! The digest is `jcs_sha256_hex` over `{"content": <rendered markdown>}`, the
+//! same computation mindcore 0.4.0 `FileEffect::new` uses. Pending intents
+//! written by the retired provider carry the earlier digest over the bare JSON
+//! string `Value::String(content)`, so `matches_digest` accepts both formulas;
+//! journal, publish and recovery still compare one computation for new intents.
 
 use std::path::{Component, Path, PathBuf};
 
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::storage::{CandidateRow, ProfileRow, RecordRow, StoreError, StoreResult};
+use crate::errors::MemoryError;
 
-/// The provider's file root inside the workspace directory, next to `state.db`.
+/// The memory file root inside the workspace directory, next to `state.db`.
 pub const FILES_DIR: &str = "memory-store";
 
-/// How many unsettled intents one recovery pass settles. Recovery runs at open
-/// and must never page an unbounded journal; a pass that leaves work behind
-/// marks it [`STATE_DEFERRED`], which reads answer terminally until a later
-/// pass reaches it.
+/// How many unsettled intents one recovery pass settles.
+///
+/// Recovery runs at open and must never page an unbounded journal; a pass that
+/// leaves work behind marks it [`STATE_DEFERRED`], which reads answer
+/// terminally until a later pass reaches it.
 pub const RECOVERY_BOUND: i64 = 64;
 
 pub const STATE_PENDING: &str = "pending";
 pub const STATE_APPLIED: &str = "applied";
 pub const STATE_QUARANTINED: &str = "quarantined";
-/// Left over by a bounded pass: still recoverable, but no longer silently
-/// withheld — the subject's reads answer the terminal refusal (§5.2 step 5).
+/// A recovery pass failed to settle it for a non-quarantine reason; it stays
+/// withheld and a later pass retries it.
 pub const STATE_DEFERRED: &str = "deferred";
 
-/// The workspace publication lock file, at the root of the provider's own file
-/// tree. Hidden, never removed: unlinking it would let the next holder lock a
+/// The workspace publication lock file, at the root of the provider's own file tree.
+///
+/// Hidden, never removed: unlinking it would let the next holder lock a
 /// different inode while an earlier one still holds the old.
 pub const PUBLISH_LOCK_FILE: &str = ".memory-publish.lock";
 
 /// The cross-process half of the publish lock (§5.2 step 2): an exclusive
-/// `flock` on [`PUBLISH_LOCK_FILE`], held for the whole settle → publish section
-/// of one operation (or recovery pass).
+/// `flock` on [`PUBLISH_LOCK_FILE`], held across the stage → publish section
+/// of one publication (or recovery's target settlements).
 ///
 /// Two provider **processes** on one workspace serialize their file effects
 /// through it, which is what closes the displacement window the ownership rule
@@ -218,6 +228,9 @@ impl PublishFlock {
     /// caller drops the task handle, never the lease: the section still runs its
     /// ordered operations to completion and releases the lock itself, which is
     /// what keeps a committed effect from outliving its own lock.
+    ///
+    /// # Panics
+    /// If the blocking task carrying the section is cancelled by the runtime.
     pub async fn section<T, F>(self, work: F) -> (Self, T)
     where
         F: FnOnce() -> T + Send + 'static,
@@ -230,10 +243,90 @@ impl PublishFlock {
     }
 }
 
-/// One planned file write: the target relative to the file root, the exact
-/// bytes, their digest, and the digest of the projection this intent replaces.
-/// The same shape is stored in the journal and replayed by recovery, so an
-/// intent and its effect cannot drift.
+/// Publishes one journaled file effect (`{path, digest, prior, content}`) under the memory file root.
+#[async_trait]
+pub trait EffectPublisher: Send + Sync {
+    async fn publish(&self, receipt_id: &str, effects: &[Value]) -> Result<(), MemoryError>;
+    async fn recover(&self, receipt_id: &str, effects: &[Value]) -> Result<(), MemoryError>;
+}
+
+/// The default publisher: stages each effect under the memory file root,
+/// installs it without clobbering foreign bytes, and settles a receipt from the
+/// crash-consistent state on disk.
+///
+/// Both entry points serialize on [`PublishFlock`].
+#[derive(Debug, Clone)]
+pub struct StagedFilePublisher {
+    root: PathBuf,
+}
+
+impl StagedFilePublisher {
+    #[must_use]
+    pub const fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    fn journal_error(step: &str, error: &std::io::Error) -> MemoryError {
+        MemoryError::Journal(format!("file effect {step}: {error}"))
+    }
+}
+
+fn parse_effects(effects: &[Value]) -> Result<Vec<FileEffect>, MemoryError> {
+    effects
+        .iter()
+        .map(|effect| {
+            serde_json::from_value::<FileEffect>(effect.clone())
+                .map_err(|error| MemoryError::Journal(format!("targets: {error}")))
+        })
+        .collect()
+}
+
+#[async_trait]
+impl EffectPublisher for StagedFilePublisher {
+    async fn publish(&self, receipt_id: &str, effects: &[Value]) -> Result<(), MemoryError> {
+        let planned = parse_effects(effects)?;
+        let (lease, ()) = PublishFlock::acquire(&self.root, (), || {})
+            .await
+            .map_err(|error| Self::journal_error("publication lock", &error))?;
+        let (root, receipt) = (self.root.clone(), receipt_id.to_string());
+        let (_lease, published) = lease
+            .section(move || {
+                for effect in &planned {
+                    stage(&root, &receipt, effect)?;
+                }
+                for effect in &planned {
+                    publish(&root, &receipt, effect)?;
+                }
+                Ok(())
+            })
+            .await;
+        published.map_err(|error| Self::journal_error("publish failed", &error))
+    }
+
+    async fn recover(&self, receipt_id: &str, effects: &[Value]) -> Result<(), MemoryError> {
+        let planned = parse_effects(effects)?;
+        let (lease, ()) = PublishFlock::acquire(&self.root, (), || {})
+            .await
+            .map_err(|error| Self::journal_error("publication lock", &error))?;
+        let (root, receipt) = (self.root.clone(), receipt_id.to_string());
+        let (_lease, settled) = lease
+            .section(move || {
+                for effect in &planned {
+                    if let Settled::Quarantined(reason) = settle(&root, &receipt, effect) {
+                        return Err(reason);
+                    }
+                }
+                Ok(())
+            })
+            .await;
+        settled.map_err(MemoryError::Quarantined)
+    }
+}
+
+/// One planned file write: target, exact bytes, digests, and replaced projection.
+///
+/// The target is relative to the file root. The same shape is stored in the
+/// journal and replayed by recovery, so an intent and its effect cannot drift.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEffect {
     pub path: String,
@@ -249,6 +342,7 @@ pub struct FileEffect {
 
 impl FileEffect {
     /// Declare the projection this effect replaces.
+    #[must_use]
     pub fn over(mut self, prior: Option<String>) -> Self {
         self.prior = prior;
         self
@@ -274,160 +368,19 @@ enum Point {
     BeforeScratchRemoval,
 }
 
-fn digest_of(content: &str) -> StoreResult<String> {
+fn digest_of(content: &str) -> Result<String, MemoryError> {
+    match spoke_operations::jcs_sha256_hex(&serde_json::json!({ "content": content })) {
+        spoke_operations::SpokeResult::Ok(digest) => Ok(digest),
+        spoke_operations::SpokeResult::Reject(reject) => Err(MemoryError::Journal(reject.message)),
+    }
+}
+
+/// The digest formula pending intents written by the retired provider carry.
+fn legacy_digest_of(content: &str) -> Result<String, MemoryError> {
     match spoke_operations::jcs_sha256_hex(&Value::String(content.to_string())) {
         spoke_operations::SpokeResult::Ok(digest) => Ok(digest),
-        spoke_operations::SpokeResult::Reject(reject) => Err(StoreError::Corrupt(reject.message)),
+        spoke_operations::SpokeResult::Reject(reject) => Err(MemoryError::Journal(reject.message)),
     }
-}
-
-fn effect(path: String, content: String) -> StoreResult<FileEffect> {
-    let digest = digest_of(&content)?;
-    Ok(FileEffect {
-        path,
-        digest,
-        prior: None,
-        content,
-    })
-}
-
-/// A frontmatter value must stay one line; ids come off the wire.
-fn line(value: &str) -> String {
-    value.replace(['\n', '\r'], " ")
-}
-
-fn body_text(content_json: &str) -> String {
-    match serde_json::from_str::<Value>(content_json) {
-        Ok(Value::Object(map)) => map
-            .get("text")
-            .and_then(Value::as_str)
-            .map_or_else(|| content_json.to_string(), str::to_string),
-        _ => content_json.to_string(),
-    }
-}
-
-fn document_text(document_json: &str) -> String {
-    match serde_json::from_str::<Value>(document_json) {
-        Ok(Value::Object(map)) => map
-            .get("body")
-            .and_then(Value::as_str)
-            .map_or_else(|| document_json.to_string(), str::to_string),
-        _ => document_json.to_string(),
-    }
-}
-
-/// A frontmatter line for an optional value, or nothing when it is absent.
-fn optional(label: &str, value: Option<&str>) -> String {
-    value.map_or_else(String::new, |value| format!("{label}: {}\n", line(value)))
-}
-
-/// §6.6 record projection target. The one source of "which file this row owns":
-/// the journal writes it and an operation's predecessor check asks for it.
-pub fn record_target(record_id: &str) -> String {
-    format!("records/{record_id}.md")
-}
-
-/// §6.7 consumed-candidate shell target.
-pub fn candidate_target(candidate_id: &str) -> String {
-    format!("candidates/{candidate_id}.md")
-}
-
-/// §6.8 profile target. The file name is the digest of the subject/kind pair, so
-/// open-vocabulary ids never become path components.
-pub fn profile_target(subject_id: &str, profile_kind: &str) -> StoreResult<String> {
-    let name = digest_of(&format!("{subject_id}\u{1f}{profile_kind}"))?;
-    Ok(format!("profiles/{name}.md"))
-}
-
-/// §6.6 record projection: the stored row as markdown.
-pub fn record_effect(row: &RecordRow) -> StoreResult<FileEffect> {
-    let out = format!(
-        "---\n\
-         record_id: {}\n\
-         space_id: {}\n\
-         subject_id: {}\n\
-         kind: {}\n\
-         visibility: {}\n\
-         {}\
-         revision: {}\n\
-         created_at: {}\n\
-         updated_at: {}\n\
-         {}\
-         {}\
-         ---\n\n\
-         {}",
-        line(&row.record_id),
-        line(&row.space_id),
-        line(&row.subject_id),
-        line(&row.kind),
-        line(&row.scope_visibility),
-        optional("context_id", row.scope_context_id.as_deref()),
-        row.revision,
-        line(&row.created_at),
-        line(&row.updated_at),
-        optional("occurred_at", row.occurred_at.as_deref()),
-        if row.tombstone_json.is_some() {
-            "tombstoned: true\n"
-        } else {
-            ""
-        },
-        body_text(&row.content_json),
-    );
-    effect(record_target(&row.record_id), out)
-}
-
-/// §6.7 consumed-candidate shell projection: the content-free audit shell.
-pub fn candidate_effect(row: &CandidateRow) -> StoreResult<FileEffect> {
-    let out = format!(
-        "---\n\
-         candidate_id: {}\n\
-         space_id: {}\n\
-         subject_id: {}\n\
-         kind: {}\n\
-         status: {}\n\
-         revision: {}\n\
-         created_at: {}\n\
-         {}\
-         ---\n\n\
-         {}",
-        line(&row.candidate_id),
-        line(&row.space_id),
-        line(&row.subject_id),
-        line(&row.kind),
-        line(&row.status),
-        row.revision,
-        line(&row.created_at),
-        optional("content_digest", row.content_digest.as_deref()),
-        row.consumed_by_json.as_deref().unwrap_or(""),
-    );
-    effect(candidate_target(&row.candidate_id), out)
-}
-
-/// §6.8 profile projection. The file name is the digest of the subject/kind
-/// pair, so open-vocabulary ids never become path components.
-pub fn profile_effect(row: &ProfileRow) -> StoreResult<FileEffect> {
-    let target = profile_target(&row.subject_id, &row.profile_kind)?;
-    let out = format!(
-        "---\n\
-         space_id: {}\n\
-         subject_id: {}\n\
-         profile_kind: {}\n\
-         revision: {}\n\
-         updated_by: {}\n\
-         created_at: {}\n\
-         updated_at: {}\n\
-         ---\n\n\
-         {}",
-        line(&row.space_id),
-        line(&row.subject_id),
-        line(&row.profile_kind),
-        row.revision,
-        line(&row.updated_by),
-        line(&row.created_at),
-        line(&row.updated_at),
-        document_text(&row.document_json),
-    );
-    effect(target, out)
 }
 
 /// Resolve an intent target below the file root, refusing anything that would
@@ -513,10 +466,13 @@ fn open_for_sync(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 fn matches_digest(bytes: &[u8], digest: &str) -> bool {
-    std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|content| digest_of(content).ok())
-        .is_some_and(|actual| actual == digest)
+    let Ok(content) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    [digest_of(content), legacy_digest_of(content)]
+        .into_iter()
+        .flatten()
+        .any(|actual| actual == digest)
 }
 
 /// Whether these bytes are content this intent may drop: its own projection or
@@ -533,6 +489,9 @@ fn obsolete(bytes: &[u8], effect: &FileEffect) -> bool {
 ///
 /// Synchronous by design: the caller runs it as part of a
 /// [`PublishFlock::section`], which owns the lease for the whole call.
+///
+/// # Errors
+/// The I/O error that prevented writing the staged file.
 pub fn stage(root: &Path, receipt_id: &str, effect: &FileEffect) -> std::io::Result<()> {
     write_staged(root, receipt_id, effect).map(|_| ())
 }
@@ -542,6 +501,10 @@ pub fn stage(root: &Path, receipt_id: &str, effect: &FileEffect) -> std::io::Res
 ///
 /// Synchronous by design: the caller runs it as part of a
 /// [`PublishFlock::section`], which owns the lease for the whole call.
+///
+/// # Errors
+/// The I/O error that prevented reading, verifying, installing, or syncing the
+/// target.
 pub fn publish(root: &Path, receipt_id: &str, effect: &FileEffect) -> std::io::Result<()> {
     let Some(target) = resolve(root, effect) else {
         return Err(std::io::Error::other("unsafe journal target"));
@@ -721,15 +684,17 @@ fn restore(scratch: &Path, target: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Settle one target from the crash-consistent state on disk: publish an
-/// already-consistent target, complete from a scratch a crash left behind,
-/// publish a matching staged file, or regenerate the staged file from the
-/// journaled bytes. Anything that would overwrite content the intent did not
-/// produce is quarantined instead, and obsolete scratch — this intent's own
-/// bytes or the predecessor it replaces — never survives the settlement.
+/// Settle one target from the crash-consistent state on disk.
+///
+/// Publish an already-consistent target, complete from a scratch a crash left
+/// behind, publish a matching staged file, or regenerate the staged file from
+/// the journaled bytes. Anything that would overwrite content the intent did
+/// not produce is quarantined instead, and obsolete scratch — this intent's
+/// own bytes or the predecessor it replaces — never survives the settlement.
 ///
 /// Synchronous by design: the caller runs it as part of a
 /// [`PublishFlock::section`], which owns the lease for the whole call.
+#[must_use]
 pub fn settle(root: &Path, receipt_id: &str, effect: &FileEffect) -> Settled {
     settle_verifying(root, receipt_id, effect, &noop)
 }
@@ -838,8 +803,58 @@ where
 mod tests {
     use super::*;
 
+    fn effect(path: String, content: String) -> Result<FileEffect, MemoryError> {
+        let digest = digest_of(&content)?;
+        Ok(FileEffect {
+            path,
+            digest,
+            prior: None,
+            content,
+        })
+    }
+
     fn sample() -> FileEffect {
         effect("records/rec_x.md".to_string(), "body\n".to_string()).unwrap()
+    }
+
+    fn legacy_digest(content: &str) -> String {
+        match spoke_operations::jcs_sha256_hex(&Value::String(content.to_string())) {
+            spoke_operations::SpokeResult::Ok(digest) => digest,
+            spoke_operations::SpokeResult::Reject(reject) => panic!("{}", reject.message),
+        }
+    }
+
+    /// A pending intent written by the retired provider carries the old digest
+    /// over the bare JSON string; publish and recovery must still accept it and
+    /// its recorded predecessor instead of quarantining a valid intent.
+    #[test]
+    fn legacy_string_digest_intents_publish_and_settle() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        let target = root.join("records/rec_x.md");
+
+        let first = FileEffect {
+            path: "records/rec_x.md".to_string(),
+            digest: legacy_digest("one\n"),
+            prior: None,
+            content: "one\n".to_string(),
+        };
+        stage(root, "rcp_legacy_a", &first).unwrap();
+        publish(root, "rcp_legacy_a", &first).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "one\n");
+
+        let second = FileEffect {
+            path: "records/rec_x.md".to_string(),
+            digest: legacy_digest("two\n"),
+            prior: Some(legacy_digest("one\n")),
+            content: "two\n".to_string(),
+        };
+        stage(root, "rcp_legacy_b", &second).unwrap();
+        assert!(matches!(
+            settle(root, "rcp_legacy_b", &second),
+            Settled::Published
+        ));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "two\n");
     }
 
     #[test]
@@ -1307,5 +1322,39 @@ mod tests {
             "two\n",
             "the committed section ran its last file operation past the cancellation"
         );
+    }
+
+    #[tokio::test]
+    async fn staged_publisher_publishes_and_recovers_json_effects() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        let publisher = StagedFilePublisher::new(root.to_path_buf());
+        let target = root.join("records/rec_x.md");
+
+        let first = effect("records/rec_x.md".to_string(), "one\n".to_string()).unwrap();
+        let targets = vec![serde_json::to_value(&first).unwrap()];
+        publisher.publish("rcp_a", &targets).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "one\n");
+
+        let second = effect("records/rec_x.md".to_string(), "two\n".to_string())
+            .unwrap()
+            .over(Some(first.digest));
+        let targets = vec![serde_json::to_value(&second).unwrap()];
+        stage(root, "rcp_b", &second).unwrap();
+        publisher.recover("rcp_b", &targets).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "two\n");
+        assert!(!displaced(&target, "rcp_b").exists());
+
+        let foreign = effect("records/rec_x.md".to_string(), "three\n".to_string())
+            .unwrap()
+            .over(Some(second.digest));
+        std::fs::write(&target, "foreign\n").unwrap();
+        let targets = vec![serde_json::to_value(&foreign).unwrap()];
+        let error = publisher.recover("rcp_c", &targets).await.unwrap_err();
+        assert!(
+            matches!(error, MemoryError::Quarantined(_)),
+            "a conflicting target is reported: {error}"
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "foreign\n");
     }
 }

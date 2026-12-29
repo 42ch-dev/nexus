@@ -858,7 +858,7 @@ async fn run_arm(
                 cursor,
                 json,
             } => {
-                memory_fragments(
+                character_fragments(
                     core,
                     principal,
                     &character_id,
@@ -2203,7 +2203,7 @@ async fn memory_review(
     Ok(Some(lines.join("\n")))
 }
 
-async fn memory_fragments(
+async fn character_fragments(
     core: &CoreService,
     principal: &Principal,
     character_id: &str,

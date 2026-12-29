@@ -14,25 +14,44 @@ use nexus_home_layout::{operational_workspace_dir, workspace_state_db_path};
 use nexus_local_db::writer_protocol::release_retained_writer_guards;
 use std::path::Path;
 
-/// Insert one creator fragment and release the seed writer before the CLI runs.
+/// Insert one provider `fact` record and release the seed writer before the CLI runs.
 async fn seed_fragment(home: &Path, creator_id: &str, keyword: &str) {
     let db_path = workspace_state_db_path(home, creator_id, "default");
     let pool = nexus_local_db::init_engine_pool(&db_path)
         .await
         .expect("workspace pool")
         .clone_pool();
-    let keywords = serde_json::json!([keyword]).to_string();
+    let content = serde_json::json!({
+        "text": "Seeded context fragment",
+        "structured": {
+            "nexus_legacy": {
+                "fragment_id": "frag_ctx_1",
+                "session_id": "sess_ctx_1",
+                "keywords": [keyword],
+                "created_at": "2026-01-01T00:00:00Z",
+            }
+        }
+    });
+    let provenance = serde_json::json!({
+        "source_context_ids": [],
+        "anchors": [],
+        "captured_by": "test",
+        "captured_at": "2026-01-01T00:00:00Z",
+    });
     sqlx::query(
-        "INSERT INTO memory_fragments \
-         (fragment_id, session_id, creator_id, keywords, summary, created_at, ttl) \
-         VALUES ('frag_ctx_1', 'sess_ctx_1', ?, ?, 'Seeded context fragment', \
-                 datetime('now'), NULL)",
+        "INSERT INTO memory_records \
+         (record_id, space_id, subject_id, kind, content_json, scope_visibility, \
+          scope_context_id, provenance_json, import_ref_json, occurred_at, tombstone_json, \
+          revision, created_at, updated_at) \
+         VALUES ('rec_ctx_1', 'spc_local_default', ?, 'fact', ?, 'shared', NULL, ?, NULL, NULL, \
+                 NULL, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
     )
-    .bind(creator_id)
-    .bind(keywords)
+    .bind(format!("sbj_legacy_creator_{creator_id}"))
+    .bind(content.to_string())
+    .bind(provenance.to_string())
     .execute(&pool)
     .await
-    .expect("seed memory fragment");
+    .expect("seed provider fragment record");
     pool.close().await;
     release_retained_writer_guards(&db_path);
 }

@@ -31,7 +31,7 @@ pub fn fragment(
     created_at: &str,
 ) -> RetainedRecord {
     record(&json!({
-        "record_id": format!("lgc:character_memory_fragments:{fragment_id}"),
+        "record_id": format!("lgc:fragment:{fragment_id}"),
         "kind": "fact",
         "text": summary,
         "structured": { "nexus_legacy": { "fragment_id": fragment_id, "keywords": keywords } },

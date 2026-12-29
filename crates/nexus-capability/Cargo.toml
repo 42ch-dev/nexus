@@ -47,6 +47,8 @@ nexus-spoke-adapter = { path = "../nexus-spoke-adapter", default-features = fals
 nexus-local-db = { path = "../nexus-local-db" }
 nexus-narrative = { path = "../nexus-narrative" }
 nexus-creator-memory = { path = "../nexus-creator-memory" }
+spoke-operations.workspace = true
+spoke-schemas.workspace = true
 nexus-wasm-host = { path = "../nexus-wasm-host", optional = true }
 nexus-compute-policy = { path = "../nexus-compute-policy" }
 # Pure manifest metadata/validation surface (AR-8): gates 2–4 of admission and

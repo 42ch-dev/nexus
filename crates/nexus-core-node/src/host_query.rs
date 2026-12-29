@@ -581,7 +581,6 @@ mod tests {
             CoreService::open(CoreOpenOptions {
                 user_home,
                 access: CoreAccess::EngineOwner,
-                memory: None,
             })
             .await
             .expect("core open"),

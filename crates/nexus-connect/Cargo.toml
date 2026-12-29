@@ -42,8 +42,6 @@ connect-host = [
 connect-client = ["connect-host", "dep:rmcp"]
 # Model B's embedded MCP server shell (sink/stream session channels).
 embedded-mcp = ["connect-client", "dep:futures-channel", "dep:rmcp"]
-# The remote memory client: the WS transport alone.
-memory-remote = ["transport"]
 
 [dependencies]
 thiserror.workspace = true

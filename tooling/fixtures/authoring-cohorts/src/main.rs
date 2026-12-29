@@ -169,7 +169,6 @@ async fn main() {
     let core = CoreService::open(CoreOpenOptions {
         user_home: home.path.clone(),
         access: CoreAccess::EngineOwner,
-        memory: None,
     })
     .await
     .expect("open the core domain");

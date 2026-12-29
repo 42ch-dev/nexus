@@ -492,9 +492,7 @@ fn audit_outcome(decision: &str, error_code: Option<&str>) -> String {
 /// `not_supported` must find it.
 fn err_code(err: &CoreError) -> &str {
     match err {
-        CoreError::Coded { code, .. }
-        | CoreError::PeerDenied { code, .. }
-        | CoreError::MemoryProviderRefused { code, .. } => code,
+        CoreError::Coded { code, .. } | CoreError::PeerDenied { code, .. } => code,
         CoreError::Forbidden { .. } | CoreError::WorldOwnerDenied { .. } => "forbidden",
         CoreError::NotFound { .. } => "not_found",
         CoreError::InvalidInput { .. } => "invalid_input",

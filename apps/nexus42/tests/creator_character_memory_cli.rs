@@ -44,13 +44,14 @@ fn fragment_digest(marker: &str) -> String {
     format!("{marker} — researched background detail for texture and continuity.")
 }
 
-/// Count the stored pending-review rows on the released workspace DB.
+/// Count the stored pending-review candidates on the released workspace DB.
 async fn pending_row_count(actor: &DirectActor) -> i64 {
     let pool = actor.read_only_pool().await;
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM character_memory_pending_review")
-        .fetch_one(&pool)
-        .await
-        .expect("count character_memory_pending_review");
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_candidates WHERE status = 'pending'")
+            .fetch_one(&pool)
+            .await
+            .expect("count pending candidates");
     pool.close().await;
     count
 }

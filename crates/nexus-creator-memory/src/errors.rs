@@ -91,4 +91,16 @@ pub enum MemoryError {
         /// Human-readable reason the draft was rejected.
         reason: String,
     },
+
+    /// Memory port error (a mapped `SpokeReject`).
+    #[error("memory port error: {0}")]
+    Port(String),
+
+    /// Memory journal error.
+    #[error("memory journal error: {0}")]
+    Journal(String),
+
+    /// A journaled file target conflicts with bytes this intent never produced.
+    #[error("memory journal quarantined: {0}")]
+    Quarantined(String),
 }

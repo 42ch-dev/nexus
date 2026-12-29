@@ -15,11 +15,11 @@ export interface MemoryFragmentInfo {
    */
   world_id?: string | null;
   /**
-   * Optional keyword labels extracted for this fragment, decoded from the `memory_fragments.keywords` JSON array for read-only visualization.
+   * Optional keyword labels extracted for this fragment, decoded from the fragment's `keywords` JSON array for read-only visualization.
    */
   keywords?: string[];
   /**
-   * Optional RFC 3339 creation timestamp copied from `memory_fragments.created_at`; used as the temporal-drift axis. Family convention keeps timestamps as plain strings.
+   * Optional RFC 3339 creation timestamp copied from the fragment's `created_at`; used as the temporal-drift axis. Family convention keeps timestamps as plain strings.
    */
   created_at?: string;
 }

@@ -104,7 +104,6 @@ pub async fn open_core(user_home: &Path) -> (CoreService, Principal) {
     let core = CoreService::open(CoreOpenOptions {
         user_home: user_home.to_path_buf(),
         access: CoreAccess::EngineOwner,
-        memory: None,
     })
     .await
     .unwrap();

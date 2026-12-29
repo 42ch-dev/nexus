@@ -114,10 +114,9 @@ function createWorkspace(crates, { lockfile = true, afterLock } = {}) {
 function domainCrates({ coreDeps = {}, coreDevDeps = {}, extra = {} } = {}) {
   return {
     'nexus-core': {
-      deps: { 'nexus-memory-provider': null, 'spoke-operations': null, ...coreDeps },
+      deps: { 'spoke-operations': null, ...coreDeps },
       devDeps: coreDevDeps,
     },
-    'nexus-memory-provider': { deps: { 'spoke-operations': null } },
     'spoke-operations': { deps: {} },
     ...extra,
   };
@@ -165,27 +164,23 @@ test('domain cohort passes on a domain-shaped workspace', () => {
   const run = domainRun(root);
 
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
-  assert.match(run.stdout, /ok: nexus-core --no-default-features resolves 2 distinct dependency package\(s\)/);
-  assert.match(run.stdout, /ok: nexus-memory-provider v0\.1\.0 feats=\[default\] for nexus-core/);
+  assert.match(run.stdout, /ok: nexus-core --no-default-features resolves 1 distinct dependency package\(s\)/);
   assert.match(run.stdout, /ok: spoke-operations single version .* for nexus-core/);
-  assert.match(run.stdout, /ok: spoke-operations single version .* for nexus-memory-provider/);
   assert.match(run.stdout, /ok: nexus-orchestration absent from nexus-core/);
   assert.match(run.stdout, /graph pins OK \(cohort: domain\)$/m);
 });
 
-test('a missing provider forwarding edge is refused', () => {
+test('a missing spoke-operations positive pin is refused', () => {
   const root = createWorkspace({
-    'nexus-core': { deps: { 'nexus-memory-provider': null, 'spoke-operations': null } },
-    'nexus-memory-provider': { deps: {} },
-    'spoke-operations': { deps: {} },
+    'nexus-core': { deps: { 'core-store': null } },
+    'core-store': { deps: {} },
   });
   const run = domainRun(root);
 
   assert.notEqual(run.status, 0, run.stdout);
-  assert.match(run.stdout, /ok: spoke-operations single version .* for nexus-core/);
   assert.match(
     run.stdout,
-    /spoke-operations expected in nexus-memory-provider--no-default-features graph, but absent/,
+    /spoke-operations expected in nexus-core--no-default-features graph, but absent/,
   );
 });
 
@@ -230,9 +225,8 @@ test('catalog cohort passes on a catalog-shaped workspace', () => {
   const run = catalogRun(root);
 
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
-  assert.match(run.stdout, /ok: nexus-core <default> resolves 3 distinct dependency package\(s\)/);
+  assert.match(run.stdout, /ok: nexus-core <default> resolves 2 distinct dependency package\(s\)/);
   assert.match(run.stdout, /ok: nexus-core v0\.1\.0 feats=\[default\] for nexus-core <default>/);
-  assert.match(run.stdout, /ok: nexus-memory-provider v0\.1\.0 feats=\[default\] for nexus-core/);
   assert.match(run.stdout, /ok: nexus-spoke-adapter v0\.1\.0 feats=\[\] for nexus-core/);
   assert.match(run.stdout, /ok: spoke-operations single version .* for nexus-core/);
   assert.match(run.stdout, /ok: nexus-wasm-host absent from nexus-core/);
@@ -265,17 +259,15 @@ test('catalog cohort fails when its graph is empty', () => {
 
 test('catalog cohort fails when a positive pin resolves no row', () => {
   const root = createWorkspace({
-    'nexus-core': { deps: { 'spoke-operations': null, 'nexus-spoke-adapter': null } },
-    'nexus-memory-provider': { deps: { 'spoke-operations': null } },
+    'nexus-core': { deps: { 'nexus-spoke-adapter': null } },
     'nexus-spoke-adapter': { deps: {} },
-    'spoke-operations': { deps: {} },
   });
   const run = catalogRun(root);
 
   assert.notEqual(run.status, 0);
   assert.match(run.stdout, /graph pin failed/);
-  assert.match(run.stdout, /nexus-memory-provider/);
-  assert.doesNotMatch(run.stdout, /ok: nexus-memory-provider/);
+  assert.match(run.stdout, /spoke-operations expected in nexus-core graph, but absent/);
+  assert.doesNotMatch(run.stdout, /ok: spoke-operations single version/);
 });
 
 
@@ -521,8 +513,7 @@ test('an invalid feature dependency fails through real Cargo resolution', () => 
         path.join(dir, 'nexus-core', 'Cargo.toml'),
         manifestFor('nexus-core', {
           deps: {
-            'nexus-memory-provider': ', features = ["does-not-exist"]',
-            'spoke-operations': null,
+            'spoke-operations': ', features = ["does-not-exist"]',
           },
         }),
       );
@@ -986,7 +977,6 @@ function connectCrates({
   ];
   const productDepLines = [
     ...(productCoreDep ? ['nexus-core = { path = "../nexus-core" }'] : []),
-    'nexus-memory-provider = { path = "../nexus-memory-provider" }',
     'nexus-local-db = { path = "../nexus-local-db" }',
     'spoke-operations = { path = "../spoke-operations" }',
     'nexus-connect = { path = "../nexus-connect", optional = true }',
@@ -1049,10 +1039,6 @@ ${libraryDepLines.join('\n')}
     nexus42: { manifest: app },
     'nexus-core': { manifest: core },
     'nexus-connect': { manifest: connect },
-    'nexus-memory-provider': {
-      features: ['default = []', 'compute = []'],
-      deps: { 'spoke-operations': null },
-    },
     'nexus-local-db': { deps: {} },
     'spoke-operations': { deps: {} },
     'nexus-spoke-adapter': {
@@ -1080,7 +1066,6 @@ test('connect cohort passes on a connect-shaped workspace', () => {
     /ok: nexus42 --no-default-features --features connect-host resolves \d+ distinct dependency package\(s\)/,
   );
   assert.match(run.stdout, /ok: nexus-core single version .* for nexus42 --no-default-features --features connect-host/);
-  assert.match(run.stdout, /ok: nexus-memory-provider single version .* for nexus42/);
   assert.match(
     run.stdout,
     /ok: nexus-spoke-adapter v0\.1\.0 feats=\[compute\] for nexus42 --no-default-features --features connect-host/,

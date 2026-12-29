@@ -1,0 +1,26 @@
+{
+  "retired": [
+    "memory_fragments",
+    "memory_pending_review",
+    "memory_soul_narratives",
+    "soul_meta",
+    "character_memory_fragments",
+    "character_memory_pending_review",
+    "character_soul_narratives",
+    "character_soul_meta",
+    "remote_binding_memory_admissions",
+    "remote_binding_memory_objects"
+  ],
+  "shared": [
+    "memory_spaces",
+    "memory_subjects",
+    "memory_grants",
+    "memory_candidates",
+    "memory_records",
+    "memory_profiles",
+    "memory_receipts",
+    "memory_provider_meta",
+    "memory_journal",
+    "memory_reflections"
+  ]
+}

@@ -3,7 +3,7 @@
   "$id": "https://nexus42.invalid/schemas/daemon-api/memory/pending-review-info.schema.json",
   "schema_version": 1,
   "title": "Nexus PendingReviewInfo",
-  "description": "A single pending-review row in list/get responses. Mirrors the `memory_pending_review` table projection 1:1. `task_kind` and `created_at` are always present here (defaults are applied server-side on insert), unlike the create-request where they are optional. `world_id` is nullable.",
+  "description": "A single pending-review row in list/get responses. Mirrors the retained pending-review row projection 1:1. `task_kind` and `created_at` are always present here (defaults are applied server-side on insert), unlike the create-request where they are optional. `world_id` is nullable.",
   "type": "object",
   "required": ["pending_id", "session_id", "creator_id", "task_kind", "raw_digest", "created_at"],
   "properties": {
