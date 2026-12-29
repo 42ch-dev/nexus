@@ -17,11 +17,11 @@ That duplication has no product boundary. Discovery, supervision, process/driver
 
 Owner rulings R2–R5 require the implementation layers to be fully replaced by published `agents-hub = 0.5.5` while Nexus keeps its communication contracts, does not retain a `nexus-agent-host` library or equivalent, and treats `agents-hub` as the single source of truth for local third-party SDK settings.
 
-## Proposal
+## Decision
 
 ### Replacement boundary
 
-Nexus stops maintaining its own agent-harness implementation. `agents-hub = 0.5.5` from crates.io becomes the sole source for:
+Nexus does not maintain its own agent-harness implementation. `agents-hub = 0.5.5` from crates.io is the sole source for:
 
 - harness discovery, manifests, PATH/registry probing and readiness evidence;
 - session/turn supervision, cancellation and process-tree reclaim;
@@ -51,16 +51,14 @@ The primary wiring location is inside the existing `nexus-core` host module: `cr
 
 `crates/nexus-agent-host` and `crates/nexus-acp-host` are retired, together with every workspace member, manifest, lockfile, CI, graph-pin and test edge. Direct Nexus dependencies on `agent-client-protocol`, `claude-codes`, `codex-codes` and `deepseek-harness-sdk` are removed; those edges follow `agents-hub` only. Consumer migration moves `HostHandle`, host config/catalog/readiness and the prompt executor boundary to `nexus-core` host APIs, with `nexus-core-node` consuming those APIs and `apps/nexus42` ACP CLI using `agents-hub` PATH enrichment while keeping its raw-spawn ACP CLI runner as an accepted residual.
 
-The migration is staged: the ADR/spec, dependency edge and mapping skeleton land first; runtime/discovery/session migration and consumer/test migration follow; deletion and old-SDK-edge cleanup land last so the workspace stays compiling until the replacement is proven.
-
-### Task 7 residual record: provider-only lane and reload_host
+### Provider-only lane and reload_host residual record
 
 Behavior differences from the old `HostManager` path are recorded; the `apps/nexus42` raw-spawn CLI approach remains an accepted residual:
 
 - **Provider-only lane without JS callbacks (Base-equivalent).** The old no-JS path built `ProviderPortAdapter` over `HostManager`'s registered native adapters (`HostManager::build_provider_port`), so `providerCall`/`nextProviderEvents` drove native providers through that raw port. The replacement keeps the same wire behavior through `HostProviderPort` (`crates/nexus-core/src/host/provider_port.rs`) over the shared `HostRuntimeSlot`: probe and launch verify the provider in the current runtime catalog and delegate to the runtime (`launch` creates a Host session and returns its id); execute parses the operation payload, runs it through `HostRuntime::exec`, registers the returned stream in a `ProviderEventReader` keyed by the operation id, and returns ok with the session and operation ids; `next` streams the resulting wire events through exactly one terminal (a completed prompt yields its text deltas and one `OpFinished(EndTurn)`); cancel and shutdown delegate to the runtime. `AdmittingProviderPort` still wraps an installed JS callback port.
 - **`reload_host` session replacement.** Old `HostManager::reload` cleared the provider set and re-ran `start` in place, leaving existing sessions registered across the provider swap. New `HostHandle::reload_host` builds a fresh `HubRuntime` (with its own bounded probe), reads the incumbent from the slot, awaits `previous.shutdown()` first, and publishes the replacement only after confirmed reclaim so sessions on the previous runtime do not survive and concurrent readers never observe an unconfirmed replacement. A non-confirmed previous shutdown is surfaced as `cleanup_unconfirmed` (naming the unconfirmed sessions); the incumbent stays published for retry and the never-published fresh runtime is shut down and dropped. Rationale: an `agents-hub` session is bound to its hub/runtime handle and cannot move across hubs; `restart_execution_owner` already retires the execution owner before reloading. Residual: provider-config reload is a session boundary (active sessions are closed, not migrated).
 - **`apps/nexus42` raw-spawn ACP CLI (PM-accepted residual).** The CLI ACP commands still spawn agent processes directly through `tokio::process::Command` in `apps/nexus42/src/commands/acp/mod.rs` and keep their own minimal registry cache; `agents-hub` is used directly only for PATH enrichment (`apps/nexus42/src/main.rs`). PM accepts this raw-spawn CLI parity approach as a recorded residual. `nexus42 acp run` is a standalone CLI ACP runner separate from daemon/workflow host execution and is not a host driver; daemon and JS host operations are served only by the `nexus-core` host over `agents-hub`.
-- **Real-`dsh` sealed-runtime proof (decision: qualify the spec).** Deleting `nexus-agent-host` removed the `dsh_real_runtime` suite and its `NEXUS_REQUIRE_REAL_DSH=1` macOS CI leg. Restoring it cleanly would require re-implementing the proof over `agents-hub`'s sealed recipe and reinstalling the upstream runtime in CI, so the decision is to qualify `docs/specs/agents/agent-host.md` §7: `agents-hub 0.5.5` owns the sealed recipe and its enforcement behavior, and Nexus does not currently runtime-gate that claim in CI.
+- **Real-`dsh` sealed-runtime proof (decision: qualify the spec).** Deletion of `nexus-agent-host` removes the `dsh_real_runtime` suite and its `NEXUS_REQUIRE_REAL_DSH=1` macOS CI leg. Restoring it cleanly would require re-implementing the proof over `agents-hub`'s sealed recipe and reinstalling the upstream runtime in CI, so the decision is to qualify `docs/specs/agents/agent-host.md` §7: `agents-hub 0.5.5` owns the sealed recipe and its enforcement behavior, and Nexus does not currently runtime-gate that claim in CI.
 
 ### Lossy wire mapping
 
@@ -90,7 +88,7 @@ Every turn emits exactly one terminal event (`OpFinished` or `OpFailed`) and no 
 
 `agents-hub 0.5.5` requires `deepseek-harness-sdk 0.2.6`. Nexus previously pinned `deepseek-harness-sdk = "=0.2.4"` because `0.2.6` rejects non-PE Windows launch programs through `validate_launch_program`, which breaks npm `.cmd`/`.ps1` shims and the Windows hermetic stubs (recorded by commit `2d62c77cd`). Cargo cannot resolve two semver-compatible versions of `deepseek-harness-sdk`, so adding the `agents-hub` `dsh` feature moved the retained direct edge to `=0.2.6`; after deletion of the old crates and direct SDK edges, `deepseek-harness-sdk 0.2.6` is reached only transitively through `agents-hub 0.5.5`.
 
-#### Windows dsh launch assessment (Task 8, before deletion)
+#### Windows dsh launch assessment
 
 **Conclusion: `residual-risk`.** The SDK 0.2.6 Windows rejection is not on the `agents-hub 0.5.5` DSH launch path, so deletion does not carry the `2d62c77cd` regression; real Windows execution could not be run on the local macOS host, so the conclusion records the verified source/test scope and the exact unverified Windows scope instead of claiming `verified`.
 
@@ -121,22 +119,22 @@ Every turn emits exactly one terminal event (`OpFinished` or `OpFailed`) and no 
 
 **Delete the old crates in the first change.** This would make the target topology visible immediately, but it breaks compilation before discovery, session, approval, reclaim and consumer migrations are proven. Staging the dependency edge and mapping skeleton first keeps the workspace compiling and gives the replacement tests a stable seam. Rejected.
 
-## Acceptance criteria
+## Consequences
 
-1. The replacement ADR and updated `docs/specs/agents/agent-host.md` describe the new topology, retained contracts, removed crates and lossy mapping; `python3 tooling/check-docs-specs.py` exits 0.
-2. `agents-hub 0.5.5` is present in `cargo metadata --locked --format-version 1`, enabled by `nexus-core`'s `provider-host` feature with `default-features = false` and the required driver features.
-3. `crates/nexus-core/src/host/wire.rs` maps `TurnFrame`, `TurnOutcome`, `StopReason` and `Refused` to `ProviderHostEvent` with focused unit tests proving frame/terminal mapping, exactly-one-terminal and no-post-terminal invariants; `cargo check --workspace` and the scoped wire tests pass.
-4. The live runtime, discovery/readiness, session/approval/reclaim and consumer migrations land behind `nexus-core` host APIs without introducing a `nexus-agent-host` equivalent library.
-5. `crates/nexus-agent-host` and `crates/nexus-acp-host` are deleted with every manifest/workspace/lockfile/CI/graph-pin/test edge; no direct `agent-client-protocol`, `claude-codes`, `codex-codes` or `deepseek-harness-sdk` dependency remains in Nexus manifests; `Cargo.lock` follows `agents-hub 0.5.5` and `deepseek-harness-sdk 0.2.6`.
-6. Existing host/provider contract tests and provider readiness tests are migrated and pass; wire schemas and daemon routes are unchanged; Windows dsh launch under `deepseek-harness-sdk 0.2.6` is assessed and recorded.
+### Landed outcome
 
-## Risks
+- `agents-hub 0.5.5` is present in `cargo metadata --locked --format-version 1`, enabled by `nexus-core`'s `provider-host` feature with `default-features = false` and the required driver features.
+- `crates/nexus-core/src/host/wire.rs` maps `TurnFrame`, `TurnOutcome`, `StopReason` and `Refused` to `ProviderHostEvent` with focused unit tests proving frame/terminal mapping, exactly-one-terminal and no-post-terminal invariants; `cargo check --workspace` and the scoped wire tests pass.
+- The live runtime, discovery/readiness, session/approval/reclaim and consumer migrations live behind `nexus-core` host APIs without introducing a `nexus-agent-host` equivalent library.
+- `crates/nexus-agent-host` and `crates/nexus-acp-host` are deleted with every manifest/workspace/lockfile/CI/graph-pin/test edge; no direct `agent-client-protocol`, `claude-codes`, `codex-codes` or `deepseek-harness-sdk` dependency remains in Nexus manifests; `Cargo.lock` follows `agents-hub 0.5.5` and `deepseek-harness-sdk 0.2.6`.
+- Existing host/provider contract tests and provider readiness tests are migrated and pass; wire schemas and daemon routes are unchanged; Windows dsh launch under `deepseek-harness-sdk 0.2.6` is assessed and recorded.
+- The replacement ADR and updated `docs/specs/agents/agent-host.md` describe the new topology, retained contracts, removed crates and lossy mapping; `python3 tooling/check-docs-specs.py` exits 0.
+
+### Residual risks and containment
 
 | Risk | Concrete breakage | Containment |
 | --- | --- | --- |
 | Windows dsh launch regression | `deepseek-harness-sdk 0.2.6` rejects npm `.cmd`/`.ps1` shims via `validate_launch_program`; Windows dsh and hermetic stubs fail at launch. | Assessed before deletion (`residual-risk`, see the Windows dsh launch assessment): `agents-hub 0.5.5` launches through its own supervisor and never calls the SDK runtime gate; the cross-platform fixture test covers the `.cmd` path and the Windows CI leg (`windows_dsh_launch`) is required to keep it proven. `.ps1`-only installs remain unsupported. |
 | Driver behavior differences | `PermissionMode` defaults, approval handling, MCP `env_keys`, refusal taxonomy and timeout semantics may differ from the old adapters. | Preserve fail-closed `DenyAll` and approval behavior in wiring; add mapping/ownership/readiness tests using isolated fixtures and mocks, never live providers. |
 | Lossy event mapping | Tool input/status, status level and usage disappear from wire events; unrecognized frames are dropped. | Document losses in this ADR, spec and `wire.rs`; map unknown stop reasons to `OpFailed`, never fabricated success; retain terminal invariants in tests. |
-| Partial migration leaves two stacks | During staging both `nexus-agent-host` and `agents-hub` compile, and call sites can drift or accidentally keep old SDK edges. | Stage behind one wiring location; make deletion of old crates/direct SDK edges a tracked final step with `git grep` and manifest checks. |
-| Shared-file conflict with the memory track | Root `Cargo.toml`, `Cargo.lock`, `crates/nexus-core/Cargo.toml` and `crates/nexus-core/src/lib.rs` are touched by both tracks. | Rebase the agent track onto the memory track's merged `main` and resolve shared-file changes there. |
 | Capability overclaim | Translating `Capabilities`/`CapabilitySupport` to the retained descriptor could advertise unproven features. | Translate only proven support; keep the truthfulness invariant and readiness/capability contract tests. |
