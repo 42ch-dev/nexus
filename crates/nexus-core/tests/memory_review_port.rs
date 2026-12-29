@@ -949,3 +949,87 @@ async fn promotion_retry_finishes_an_interrupted_cache_invalidation() {
         "one consistent state after the retry"
     );
 }
+/// Seed one binding-local provider `fact` with the given `nexus_legacy` block.
+async fn seed_legacy_fact(env: &Env, record_id: &str, legacy: serde_json::Value) {
+    let pool = db_pool(env).await;
+    let content = serde_json::json!({
+        "text": "a legacy fragment",
+        "structured": { "nexus_legacy": legacy },
+    });
+    let provenance = serde_json::json!({
+        "source_context_ids": [env.binding_id],
+        "anchors": [],
+        "captured_by": "test",
+        "captured_at": "2026-01-01T00:00:00Z",
+    });
+    sqlx::query(
+        "INSERT INTO memory_records \
+         (record_id, space_id, subject_id, kind, content_json, scope_visibility, \
+          scope_context_id, provenance_json, import_ref_json, occurred_at, tombstone_json, \
+          revision, created_at, updated_at) \
+         VALUES (?, 'spc_local_default', ?, 'fact', ?, 'context', ?, ?, NULL, NULL, NULL, 1, \
+                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(record_id)
+    .bind(legacy_character_subject_id(&env.character_id))
+    .bind(content.to_string())
+    .bind(&env.binding_id)
+    .bind(provenance.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
+/// A legacy bridge fragment row (`family: character_memory_fragments`) missing
+/// its required `session_id` is reported as damaged metadata instead of being
+/// dropped; an unrelated family stays unproven and is skipped.
+#[tokio::test]
+async fn damaged_legacy_family_fragment_is_reported_not_dropped() {
+    let env = seed_env().await;
+    let (core, principal) = open_core(&env).await;
+    let character_id = env.character_id.clone();
+    let binding_id = env.binding_id.clone();
+
+    seed_legacy_fact(
+        &env,
+        "rec_unrelated_family",
+        serde_json::json!({ "family": "memory_long_term" }),
+    )
+    .await;
+    let unrelated = core
+        .list_character_memory_fragments(
+            &principal,
+            character_id.clone(),
+            Some(binding_id.clone()),
+            50,
+            0,
+        )
+        .await
+        .expect("an unrelated family is unproven, not damaged");
+    assert!(
+        unrelated.fragments.is_empty(),
+        "an unproven record is never served as a fragment"
+    );
+
+    seed_legacy_fact(
+        &env,
+        "lgc:character_memory_fragments:frag_damaged",
+        serde_json::json!({
+            "family": "character_memory_fragments",
+            "fragment_id": "frag_damaged",
+        }),
+    )
+    .await;
+    let damaged = core
+        .list_character_memory_fragments(&principal, character_id, Some(binding_id), 50, 0)
+        .await
+        .expect_err("a legacy family row missing its session identity must be reported");
+    assert!(
+        matches!(
+            &damaged,
+            CoreError::Internal { category } if category.starts_with("memory_fragment_metadata:")
+        ),
+        "got {damaged:?}"
+    );
+}

@@ -2834,8 +2834,9 @@ enum CharacterFragmentFamily<'a> {
 /// Classify one provider record from its own retained metadata.
 ///
 /// Only an actual Character-fragment producer marker counts as the record's own
-/// origin claim: the review pipeline's `pending_id`. A bare `fragment_id`, an
-/// arbitrary `family` (e.g. the unrelated `memory_long_term` family) or any
+/// origin claim: the review pipeline's `pending_id` or the legacy bridge's
+/// `FAMILY_CHARACTER_FRAGMENTS` family. A bare `fragment_id`, any other
+/// `family` (e.g. the unrelated `memory_long_term` family) or any
 /// `kind`/provenance claim is not Character-fragment origin.
 fn character_fragment_family(record: &Value) -> CharacterFragmentFamily<'_> {
     if record["kind"].as_str() != Some("fact") {
@@ -2850,7 +2851,10 @@ fn character_fragment_family(record: &Value) -> CharacterFragmentFamily<'_> {
     }
     let names_origin = origin["pending_id"]
         .as_str()
-        .is_some_and(|pending_id| !pending_id.is_empty());
+        .is_some_and(|pending_id| !pending_id.is_empty())
+        || origin["family"]
+            .as_str()
+            .is_some_and(|family| family == FAMILY_CHARACTER_FRAGMENTS);
     if names_origin {
         CharacterFragmentFamily::Damaged
     } else {
