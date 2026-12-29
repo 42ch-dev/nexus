@@ -62,8 +62,8 @@ printf '%-26s src=%s\n' crates/nexus-core/src/memory.rs "$(wc -l < crates/nexus-
 
 | Surface | Source lines | Manifest dependents | Stage |
 |---|---|---|---|
-| `crates/nexus-creator-memory` | 7,735 | 5 — `nexus-core`, `nexus-capability`, `nexus-core-node`, `nexus-execution`, `nexus42` | S4 (landed) |
-| `crates/nexus-core/src/memory.rs` | 4,910 | — (module of `nexus-core`) | S5a (landed) |
+| `crates/nexus-creator-memory` | 7,952 | 5 — `nexus-core`, `nexus-capability`, `nexus-core-node`, `nexus-execution`, `nexus42` | S4 (landed) |
+| `crates/nexus-core/src/memory.rs` | 4,869 | — (module of `nexus-core`) | S5a (landed) |
 | `crates/nexus-embedding` | 591 | 0 — no manifest names it | not staged (S3 skipped) |
 | `crates/nexus-knowledge` | 6,070 | 9 | not staged |
 
@@ -195,9 +195,10 @@ remote_binding_memory_admissions
 remote_binding_memory_objects'
 WRITE='(INSERT[[:space:]]+INTO|UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+'
 EXCL_A=(':!crates/nexus-local-db/migrations' ':!crates/nexus-local-db/src/version.rs' ':!**/tests/**')
+NONSQL='FAMILY_CHARACTER_FRAGMENTS|lgc:character_memory_fragments'
 fail=0
 for t in $retired; do
-  n=$(git grep -hE "(^|[^a-z_])$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" | wc -l)
+  n=$(git grep -hE "(^|[^a-z_])$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" | grep -vE "$NONSQL" | wc -l)
   w=$(git grep -hE "$WRITE$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" | wc -l)
   r=$(git grep -hE "(FROM|JOIN)[[:space:]]+$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_A[@]}" \
         | grep -vE "$WRITE$t" | wc -l)
@@ -223,9 +224,10 @@ remote_binding_memory_admissions
 remote_binding_memory_objects'
 WRITE='(INSERT[[:space:]]+INTO|UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+'
 EXCL_B=(':!crates/nexus-local-db/migrations' ':!crates/nexus-local-db/src/version.rs')
+NONSQL='FAMILY_CHARACTER_FRAGMENTS|lgc:character_memory_fragments'
 fail=0
 for t in $retired; do
-  n=$(git grep -hE "(^|[^a-z_])$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_B[@]}" | wc -l)
+  n=$(git grep -hE "(^|[^a-z_])$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_B[@]}" | grep -vE "$NONSQL" | wc -l)
   w=$(git grep -hE "$WRITE$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_B[@]}" | wc -l)
   r=$(git grep -hE "(FROM|JOIN)[[:space:]]+$t([^a-z_]|$)" -- 'crates' 'apps' "${EXCL_B[@]}" \
         | grep -vE "$WRITE$t" | wc -l)
@@ -237,6 +239,8 @@ exit "$fail"
 ```
 
 Gate A exits 0 on this tree: S5a removed the runtime code named in the `names` column, including the `creators.rs` retained-list entry that read `soul_meta` dynamically. Gate B exits 0 after S5b rewrote the two assertion fixtures and dropped the ten retired tables in the same change: the pre-drop check is the post-rewrite run, never the pre-rewrite one.
+
+Both gates carry one registered non-SQL exclusion (`NONSQL`): the constant line `FAMILY_CHARACTER_FRAGMENTS = "character_memory_fragments"` in `crates/nexus-core/src/memory.rs` and the `lgc:character_memory_fragments` legacy external-id prefix (asserted in `crates/nexus-core/tests/memory_review_port.rs`). `FAMILY_CHARACTER_FRAGMENTS` builds legacy `memory_records` external ids (`lgc:character_memory_fragments:<id>`) so old records still resolve; the `character_memory_fragments` table itself is already dropped and no SQL reads or writes it. That identifier is data compatibility, not a table consumer, and a review thread requires keeping it, so the gates exclude those non-SQL lines rather than the constant being obfuscated. With that single documented exception, gate A and gate B both exit 0 on this tree.
 
 Both gates are repo-only scans: their `git grep` reaches `crates/` and `apps/` in this repository and nothing else. SQL inside a dependency crate is invisible to them — `mindcore-sqlite`'s `SqliteMemoryRepository` reads and writes the ten shared tables from outside the tree, and no gate run can see it. For the ten retired names that blind spot is empty, because no dependency names them; for the ten shared tables it is the reason a zero from either gate would be a false reading, and why they are kept rather than dropped. The gates admit the drop of the ten retired names only; they say nothing about the shared ten.
 
