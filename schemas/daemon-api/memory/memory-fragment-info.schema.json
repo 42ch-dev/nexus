@@ -15,12 +15,12 @@
     },
     "keywords": {
       "type": "array",
-      "description": "Optional keyword labels extracted for this fragment, decoded from the fragment's `keywords` JSON array for read-only visualization.",
+      "description": "Optional keyword labels extracted for this fragment, decoded from the `memory_fragments.keywords` JSON array for read-only visualization.",
       "items": { "type": "string" }
     },
     "created_at": {
       "type": "string",
-      "description": "Optional RFC 3339 creation timestamp copied from the fragment's `created_at`; used as the temporal-drift axis. Family convention keeps timestamps as plain strings."
+      "description": "Optional RFC 3339 creation timestamp copied from `memory_fragments.created_at`; used as the temporal-drift axis. Family convention keeps timestamps as plain strings."
     }
   },
   "additionalProperties": false
