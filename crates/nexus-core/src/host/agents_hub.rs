@@ -1,4 +1,4 @@
-//! Session/turn/approval/reclaim runtime over `agents-hub 0.5.2`.
+//! Session/turn/approval/reclaim runtime over `agents-hub 0.5.4`.
 //!
 //! This module is the self-contained replacement wiring for the live
 //! `nexus-agent-host` session runtime. It owns the [`AgentsHub`], the retained
