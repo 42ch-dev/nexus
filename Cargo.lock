@@ -4529,8 +4529,6 @@ dependencies = [
  "futures-util",
  "graph-flow",
  "hex",
- "http",
- "libc",
  "nexus-capability",
  "nexus-cloud-sync",
  "nexus-compute-policy",

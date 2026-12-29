@@ -2762,7 +2762,6 @@ mod tests {
             CoreService::open(CoreOpenOptions {
                 user_home: dir.path().to_path_buf(),
                 access: CoreAccess::EngineOwner,
-                memory: None,
             })
             .await
             .expect("open core"),
@@ -2865,7 +2864,6 @@ mod tests {
             CoreService::open(CoreOpenOptions {
                 user_home: dir.path().to_path_buf(),
                 access: CoreAccess::EngineOwner,
-                memory: None,
             })
             .await
             .expect("open core"),
