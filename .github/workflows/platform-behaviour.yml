@@ -58,8 +58,9 @@ jobs:
               - 'pnpm-lock.yaml'
               - '.github/workflows/platform-behaviour.yml'
       # The hosted Windows leg also runs on pull_request so platform
-      # regressions fail before merge; the self-hosted macOS leg stays
-      # push-only to preserve local runner capacity.
+      # regressions fail before merge; the self-hosted macOS leg stays off
+      # pull_request (push and workflow_dispatch only) to preserve local
+      # runner capacity.
       - name: Select platform subset matrix
         id: platform-matrix
         run: |

@@ -16,12 +16,12 @@ The pull-request gate is deliberately split between checks that need no native c
 | `CI` — `nexus-service boot & bind-gate regressions` | runs when `service-native` matches; restores the Linux native artifact cache | same | `workflow_dispatch` | Service boot, bind gate and native facade tests without a cold Rust compile on a cache hit |
 | `CI` — Rust test and feature cohorts | runs when `rust` matches | same | `workflow_dispatch` | Rust unit, integration and feature checks |
 | `Platform Behaviour` — `desktop-clean-home` | runs on `ubuntu-latest` when `desktop` matches; restores the Linux addon | same | `workflow_dispatch` | Platform-neutral desktop host tests; no macOS runner queue in the PR lane |
-| `Platform Behaviour` — `platform-subset` | runs on hosted `windows-latest` when `rust` matches | runs on hosted Windows and self-hosted macOS when `rust` matches | `workflow_dispatch` | Platform-specific Rust behavior proof; the macOS arm stays push-only |
+| `Platform Behaviour` — `platform-subset` | runs on hosted `windows-latest` when `rust` matches | runs on hosted Windows and self-hosted macOS when `rust` matches | `workflow_dispatch` | Platform-specific Rust behavior proof; the macOS arm runs on push and `workflow_dispatch` only |
 | `Native Artifacts` — build artifacts | not triggered | runs on native-input paths | nightly schedule and `workflow_dispatch` | Builds and caches the native addon and fixture binaries |
 | `Native Artifacts` — macOS desktop proof | not triggered | not triggered | nightly schedule and `workflow_dispatch` | Runs the complete desktop host suite on macOS from the `darwin-arm64` artifact |
 | `RFT Native Package Proof` | not triggered | runs on native-proof paths | nightly schedule and `workflow_dispatch` | Four-platform native package, inspection and install proof |
 
-`Platform Behaviour` on a pull request therefore has at most three jobs: `Classify changed files`, the Linux `Desktop clean-home tests` job, and the hosted Windows `Platform subset` job when `rust` matches. The Linux job runs `pnpm --filter nexus-desktop-electron run test` (the explicit file list in `apps/desktop-electron/package.json` is the single source and excludes `verify-launch.test.mjs`, which exercises the macOS-only direct-exec probe through `plutil`), and the nightly macOS desktop proof runs `pnpm --filter nexus-desktop-electron run test:macos` (that same explicit list plus `tests/verify-launch.test.mjs`) after the `darwin-arm64` artifact has been produced; new desktop test files must be manually registered in that package's `test`/`test:macos` scripts rather than being auto-discovered by globs. The Windows platform subset runs on `pull_request` as well as on `main` and dispatch; the self-hosted `macos-arm64` subset stays push-only to preserve local runner capacity.
+`Platform Behaviour` on a pull request therefore has at most three jobs: `Classify changed files`, the Linux `Desktop clean-home tests` job, and the hosted Windows `Platform subset` job when `rust` matches. The Linux job runs `pnpm --filter nexus-desktop-electron run test` (the explicit file list in `apps/desktop-electron/package.json` is the single source and excludes `verify-launch.test.mjs`, which exercises the macOS-only direct-exec probe through `plutil`), and the nightly macOS desktop proof runs `pnpm --filter nexus-desktop-electron run test:macos` (that same explicit list plus `tests/verify-launch.test.mjs`) after the `darwin-arm64` artifact has been produced; new desktop test files must be manually registered in that package's `test`/`test:macos` scripts rather than being auto-discovered by globs. The Windows platform subset runs on `pull_request` as well as on `main` and dispatch; the self-hosted `macos-arm64` subset stays off pull requests (push and `workflow_dispatch` only) to preserve local runner capacity.
 
 ### 2. Native artifact lane
 
@@ -51,7 +51,7 @@ The service job sets those variables to the restored or rebuilt paths under `tar
 - `RFT Native Package Proof` carries no `Swatinem/rust-cache` steps; its four platform jobs no longer retain multi-gigabyte Rust target caches.
 - `nexus-service-regressions` carries no `Swatinem/rust-cache`; it owns only the content-addressed native artifact cache entries.
 - Remaining `Swatinem/rust-cache` entries in `ci.yml` save only on `main` (`save-if: github.ref == 'refs/heads/main'`), so pull-request runs restore main caches without writing duplicate entries.
-- `Platform Behaviour` platform-subset caches also save only on `main` (`save-if: github.ref == 'refs/heads/main'`); pull-request Windows runs restore without writing branch-specific entries, and the self-hosted macOS leg stays push-only.
+- `Platform Behaviour` platform-subset caches also save only on `main` (`save-if: github.ref == 'refs/heads/main'`); pull-request Windows runs restore without writing branch-specific entries, and the self-hosted macOS leg runs only on push and `workflow_dispatch` (not pull requests).
 
 ## Invariants
 
@@ -67,7 +67,7 @@ The service job sets those variables to the restored or rebuilt paths under `tar
 
 - `.github/workflows/native-artifacts.yml` — nightly/main/dispatch native artifact build and macOS desktop proof.
 - `.github/workflows/ci.yml` — pull-request CI matrix, service artifact restore and `main`-only Rust cache saves.
-- `.github/workflows/platform-behaviour.yml` — Linux desktop clean-home PR job, Windows platform subset on PR, and push-only macOS arm subset.
+- `.github/workflows/platform-behaviour.yml` — Linux desktop clean-home PR job, Windows platform subset on PR, and macOS arm subset on push and `workflow_dispatch` only.
 - `.github/workflows/rft-native-proof.yml` — post-merge/nightly four-platform package proof without Rust target caches.
 - `scripts/native-artifact-key.mjs` — Git-blob content key for native artifacts.
 - `scripts/native-bins.mjs` — prebuilt binary resolution for JavaScript tests.
