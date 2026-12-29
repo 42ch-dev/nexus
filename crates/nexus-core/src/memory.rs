@@ -76,6 +76,8 @@ const RUN_PENDING_ID_PREFIX: &str = "run_";
 const FAMILY_MEMORY_LONG_TERM: &str = "memory_long_term";
 /// Legacy source family of a Character memory fragment record.
 const FAMILY_CHARACTER_FRAGMENTS: &str = "character_memory_fragments";
+/// Legacy source family of a Character pending-review record.
+const FAMILY_CHARACTER_PENDING_REVIEW: &str = "character_memory_pending_review";
 const LEGACY_ID_PREFIX: &str = "lgc";
 const LEGACY_HEX_DIGITS: [u8; 16] = *b"0123456789ABCDEF";
 
@@ -2219,7 +2221,7 @@ impl CoreService {
             .character_memory_writer(principal, &character_id)
             .await?;
         let mut origin = json!({
-            "family": "character_pending_review",
+            "family": FAMILY_CHARACTER_PENDING_REVIEW,
             "pending_id": pending_id.as_str(),
             "session_id": session_id.as_str(),
             "actor_world_binding_id": binding_id,
